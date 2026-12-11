@@ -1,0 +1,152 @@
+# Commit protocol
+
+Version 0.1 (draft). The chain is the coordinator: appends, ownership changes and trims are all
+records in one chain per commit group, and each generation is created exactly once.
+
+## Key layout
+
+```
+<prefix>/
+  cluster.json                                   created once: cluster id, format version
+  topics/<topic>/rev-<0000000001>.json           topic config revisions (create-if-absent)
+  cg/<cg>/log/<00000000000000001843>.json        commit chain: THE authority (create-if-absent)
+  cg/<cg>/ckpt/<99999999999999998156>.json       checkpoints, inverted generation keys
+  cg/<cg>/hint.json                              advisory head pointer (If-Match, best effort)
+  seg/<yyyy>/<mm>/<dd>/<hh>/<agent>-<epoch>-<ulid>.seg   immutable segments
+  groups/<group>/<topic>/<partition>/log/<gen>.json      consumer offset chains
+  agents/<agent>.json                            heartbeats (liveness only)
+```
+
+- Generations are zero-padded to 20 digits so lexicographic order equals numeric order.
+- Checkpoint keys use `99999999999999999999 - gen`, so `LIST MaxKeys=1` returns the newest.
+- Only `log/` records are authoritative. Segments are data that commits point to; checkpoints,
+  hints and heartbeats are derived or advisory and can be rebuilt or ignored.
+- A commit group is a set of partitions sharing one chain, owner and epoch sequence. v1 uses one
+  partition per group, but every record already carries a list of partition entries.
+
+## Commit records
+
+A commit record is a canonical JSON object (see [formats](../formats.md)) stored at
+`cg/<cg>/log/<gen>.json`, created once with `If-None-Match: *` and never modified.
+
+| Kind | Purpose | Kind field | Rules |
+|---|---|---|---|
+| `genesis` | First record of a group | `genesis: {owner, partitions}` | `gen = 1`, `epoch = 1`, no `prev` |
+| `append` | Commit one or more batches | `entries: [{topic, partition, offsets, blocks}]` | epoch in effect; offsets start at each partition's next offset |
+| `epoch_change` | Transfer ownership, fence the previous owner | `change: {from, owner, reason}` | `from` = epoch in effect, `epoch = from + 1`; reason is `takeover`, `handoff` or `bootstrap` |
+| `seal` | Owner stops voluntarily | `seal: {successor?}` | The sealing owner MUST NOT commit again at this epoch |
+| `trim` | Advance log start (retention) | `trims: [{topic, partition, log_start}]` | `log_start` never decreases and never passes the next offset |
+
+### Validity rules
+
+Every record MUST satisfy, and the reference model and verifier check:
+
+1. `gen = prev.gen + 1` and `prev.sha256` is the SHA-256 of the canonical bytes at `prev.gen`.
+2. `epoch` equals the epoch in effect, except in an `epoch_change`, where it is exactly one more.
+3. For every partition entry, `offsets.first` equals that partition's next offset, and the
+   block record counts sum to `last - first + 1`.
+4. Every block's segment lists `(cg, gen)` among its intents, and its byte range and SHA-256
+   match the segment's footer.
+5. No `(producer, partition, seq)` appears in more than one committed block.
+
+In addition, the reference model enforces the ownership rules below: records other than
+`epoch_change` are written by the owner in effect, nothing but an `epoch_change` follows a
+`seal`, and the epoch change is written by the agent it names.
+
+## Append and commit
+
+1. **Accept.** The group exists, this agent owns it, sizes are within limits, and the producer
+   sequence is next. Duplicates inside the window are answered with their original offsets.
+2. **Batch** per group until `max_batch_bytes` (4 MiB) or `max_batch_delay` (50 ms).
+3. **Upload the segment** to a fresh key with `If-None-Match: *`, listing the intent
+   `(cg, head + 1)`. An uploaded segment is not a commit and acknowledges nothing.
+4. **Build** record `g + 1` from the current head: previous hash, epoch, offsets from each
+   partition's next offset, block references, a fresh attempt ID.
+5. **Create** `cg/<cg>/log/<g+1>.json` with `If-None-Match: *`. This is the linearization point.
+6. **Resolve** the outcome (below). Only a resolved commit moves the head, the producer table
+   and the next offsets.
+7. **Acknowledge** every request in the commit with `COMMITTED` and its offsets.
+
+Each group has at most one outstanding commit, because record `g + 2` names the hash of `g + 1`.
+Segment uploads for later batches may overlap it.
+
+## Outcome resolution
+
+| Store response to the create of `g + 1` | Interpretation | Action | Client result |
+|---|---|---|---|
+| 200 | We created `g + 1` | Apply, acknowledge | `COMMITTED` |
+| 412, read-back returns our exact bytes | An earlier attempt of ours landed | Apply, acknowledge | `COMMITTED` |
+| 412, record has a higher epoch | A takeover fenced us | Step down, drop buffers | `NOT_OWNER` |
+| 412, record at our epoch from another writer | Impossible under the protocol | Halt the group, alert, dump state | `UNKNOWN_RESULT` |
+| 412, then the read-back is 404 | Provider violates C2 | Halt, mark the profile violated | `UNKNOWN_RESULT` |
+| 409 | Unexpected for log keys | Treat as ambiguous, read back | pending |
+| Timeout, reset, 5xx, 503 | Ambiguous | Retry identical bytes with jittered backoff; on 412, read back | pending |
+| 403 / 400 / missing bucket | Configuration error | Halt, alert | `UNAVAILABLE` |
+| Still ambiguous after the commit deadline (60 s) | Cannot decide now | Enter Uncertain, stop serving, recover | `UNKNOWN_RESULT` |
+| Budget exhausted before a retry or read-back | Must not spend | Enter Uncertain, never treat as failed | `UNKNOWN_RESULT` |
+
+Never treat a timeout as a failure, and never retry an ambiguous commit with different bytes or
+at a different generation. Retrying the identical record at the same slot is what makes every
+outcome decidable by a single read-back.
+
+## Ownership and fencing
+
+The owner of a group is the agent named by its latest `epoch_change` (or `genesis`), unless a
+later `seal` released it. A takeover is an ordinary create of the next slot:
+
+1. Recover the chain to its head `h` and read the epoch in effect `e`.
+2. Create `log/<h+1>` = `epoch_change{from: e, owner: me}` at epoch `e + 1`.
+3. On 200, serve at epoch `e + 1` from slot `h + 1`.
+4. On 412, read slot `h + 1`. Another epoch change means someone else won: abort. An append by
+   the old owner means it is alive: back off and let liveness reconsider.
+
+An agent MUST NOT accept writes until its own epoch change (or genesis) is the latest
+epoch-bearing record in its recovered chain, and MUST step down as soon as it observes any record
+with a higher epoch. A paused owner's next create targets a slot the new owner already filled,
+fails with 412, and the read-back tells it to step down. Clocks decide when to try a takeover,
+never whether a write is valid.
+
+Graceful handoff: the owner writes a `seal` and stops; the successor writes its epoch change at
+the next slot without waiting for a lease.
+
+## Idempotent producers
+
+Producer IDs are client-generated UUIDv7 values; sequences are per `(producer, partition)` and
+start at 0. With `L` the last committed sequence:
+
+| Incoming sequence `s` | Result |
+|---|---|
+| `s = L + 1`, or `s = 0` for a new producer | Accept |
+| `s <= L` and among the last 5 committed batches | `DUPLICATE` with the original offsets |
+| `s <= L` and older than the window | `DUPLICATE` without offsets |
+| `s > L + 1` | `OUT_OF_ORDER_SEQUENCE` |
+| Unknown producer and `s != 0` (state expired after 7 idle days) | `UNKNOWN_PRODUCER` |
+
+The table is rebuilt from the chain on recovery, so deduplication survives failover. Idle time
+is measured with commit timestamps, which are informational; expiry only bounds memory.
+
+## Writer states
+
+| State | Event | Action | Next |
+|---|---|---|---|
+| Unowned | Assigned, owner dead or sealed | Start recovery | Recovering |
+| Recovering | Head rebuilt and validated | Prepare epoch change `e + 1` | TakingOver |
+| Recovering | Corrupt or inconsistent record | Mark unavailable, alert | Unowned |
+| TakingOver | Create of `h + 1` returns 200 | Serve at `e + 1` | Serving |
+| TakingOver | 412, slot holds another epoch change | Abort | Unowned |
+| Serving | Batch sealed by size or time | Upload segment, create commit | Committing |
+| Committing | Resolved: ours | Acknowledge, advance head | Serving |
+| Committing | Resolved: higher epoch | Fail pending with `NOT_OWNER` | SteppingDown |
+| Committing | Deadline passed while ambiguous | Fail pending with `UNKNOWN_RESULT` | Uncertain |
+| Uncertain | Timer | Re-read the chain | Recovering |
+| Serving | Idle probe finds a higher epoch | Fail pending with `NOT_OWNER` | SteppingDown |
+| Serving | Handoff requested, dwell met | Create seal | SteppingDown |
+| SteppingDown | Pending requests failed | Release buffers | Unowned |
+
+Only Serving and Committing accept or acknowledge writes.
+
+## Open items
+
+- Inline commits for small flushes (records embedded in the commit, no segment).
+- Checkpoint, hint and consumer offset record schemas.
+- Multi-partition commit groups beyond `cg_size = 1`.
