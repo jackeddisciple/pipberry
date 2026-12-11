@@ -4,6 +4,9 @@
 *.test
 *.out
 
+# Test artifacts
+**/testdata/rapid/
+
 # Coverage
 coverage.html
 

@@ -1,0 +1,185 @@
+# Formats
+
+Version 1. Everything Pipberry persists is either canonical JSON metadata or a binary segment.
+Every object carries a format number, and readers MUST reject unknown versions rather than
+guess. Fields are never reinterpreted: a change adds a version, golden vectors and an ADR.
+
+The vectors at the end of this page are checked byte for byte against
+`testdata/formats/snapshot` by the test suite.
+
+## Canonical JSON
+
+Metadata objects are canonicalized per RFC 8785 (JCS), restricted to integers:
+
+- object keys sorted by UTF-16 code units, no duplicate keys;
+- no insignificant whitespace;
+- strings in UTF-8, escaping only `"`, `\` and control characters below U+0020
+  (`\b \f \n \r \t`, otherwise `\u00xx` with lowercase hex); everything else literal;
+- integers only, written exactly, within int64 or uint64 range. No fractions or exponents.
+  Up to 2^53 this is byte-identical to JCS; above it JCS would round, Pipberry does not;
+- `-0` canonicalizes to `0`; lone surrogates and invalid UTF-8 are rejected.
+
+The stored body is the canonical byte string, so the hash of an object is the hash of the
+record. A decoder accepts a record only if it is canonical, has no unknown fields, and
+re-encodes to exactly the bytes it read.
+
+## Hashing
+
+- SHA-256 links commit records (`prev.sha256`) and identifies blocks. Text form: 64 lowercase
+  hex digits.
+- CRC32C (Castagnoli) frames the segment header, every block and the footer.
+- Every PUT carries `x-amz-checksum-sha256` where the provider supports it.
+
+## Identifiers and keys
+
+Cluster, commit group, topic and agent identifiers are 1 to 249 bytes of `[A-Za-z0-9._-]`,
+not `.` or `..`. Attempt IDs are ULIDs. Producer IDs are UUIDs (v7 from the SDKs) written as
+lowercase `8-4-4-4-12`.
+
+| Object | Key |
+|---|---|
+| Commit record | `cg/<cg>/log/<gen:020>.json` |
+| Checkpoint | `cg/<cg>/ckpt/<99999999999999999999 - gen:020>.json` (per-digit nines' complement) |
+| Hint | `cg/<cg>/hint.json` |
+| Segment | `seg/<yyyy>/<mm>/<dd>/<hh>/<agent>-<epoch>-<ulid>.seg` (UTC hour of creation) |
+| Topic revision | `topics/<topic>/rev-<rev:010>.json` |
+| Consumer offset | `groups/<group>/<topic>/<partition>/log/<gen:020>.json` |
+| Heartbeat | `agents/<agent>.json` |
+
+## Commit records
+
+| Field | Type | Notes |
+|---|---|---|
+| `format` | int | `1` |
+| `cluster`, `cg` | id | |
+| `gen` | uint64 | starts at 1 |
+| `kind` | string | `genesis`, `append`, `epoch_change`, `seal`, `trim` |
+| `epoch` | uint64 | starts at 1 |
+| `writer` | `{agent, attempt}` | attempt is a ULID |
+| `prev` | `{gen, sha256}` | absent only in genesis |
+| `created_ms` | int64 | owner's wall clock, informational |
+| `genesis` | `{owner, partitions: [{topic, partition}]}` | genesis only |
+| `entries` | `[{topic, partition, offsets: {first, last}, blocks: [...]}]` | append only |
+| `change` | `{from, owner, reason}` | epoch_change only; `epoch = from + 1` |
+| `seal` | `{successor?}` | seal only |
+| `trims` | `[{topic, partition, log_start}]` | trim only |
+
+A block reference is `{segment, range: [offset, length], sha256, records, producer: {id, seq}}`.
+`range` and `sha256` must equal the block's footer entry. Exactly one kind field is present.
+Each partition appears at most once per record, and the block record counts of an entry sum to
+`last - first + 1`. Chain rules are in the [commit protocol](protocols/commit.md).
+
+## Segment format v1
+
+A segment is an immutable object: a header, one or more blocks, and a footer. All integers are
+big-endian. Segments carry no absolute offsets; the commit record that references a block
+assigns them.
+
+### Header
+
+| Field | Size |
+|---|---|
+| magic `PIPBSEG1` | 8 |
+| format version (`1`) | 2 |
+| flags (bit 0: compressed blocks present; must be `0` in v1) | 2 |
+| header length, magic through header CRC | 4 |
+| writer epoch | 8 |
+| created_ms | 8 |
+| writer agent: length, bytes | 2 + n |
+| intent count, then per intent: cg length, cg bytes, generation | 2 + k × (2 + n + 8) |
+| CRC32C of everything above | 4 |
+
+A commit at `(cg, gen)` may reference the segment only if `(cg, gen)` is one of its intents.
+That is what makes garbage collection decidable: once every intent slot is filled, the segment
+can never become committed.
+
+### Block
+
+| Field | Size |
+|---|---|
+| block length, length field through CRC | 4 |
+| block format (`1`) | 2 |
+| codec (`0` none; `1` zstd is reserved) | 2 |
+| topic: length, bytes | 2 + n |
+| partition | 4 |
+| producer ID | 16 |
+| batch sequence | 8 |
+| record count (at least 1) | 4 |
+| payload length | 4 |
+| payload: records | n |
+| CRC32C of everything above in the block | 4 |
+
+A block's byte range and SHA-256 cover the whole block, length field through CRC. Readers fetch
+one block with a ranged GET and check its SHA-256 before decoding any record.
+
+### Record
+
+All lengths are varints and must be minimally encoded, so every segment has one byte form.
+
+| Field | Encoding |
+|---|---|
+| body length | uvarint |
+| attributes (reserved, `0`) | uvarint |
+| timestamp delta from the segment's `created_ms` | zigzag varint |
+| key length (`-1` = null key), key | zigzag varint + bytes |
+| value length, value | uvarint + bytes |
+| header count, then per header: key length, key, value length, value | uvarints + bytes |
+
+### Footer
+
+| Field | Size |
+|---|---|
+| per block: offset, length, SHA-256 | n × (8 + 4 + 32) |
+| block count | 4 |
+| footer length, index through trailing magic | 4 |
+| CRC32C of the index, count and footer length | 4 |
+| magic `PIPBEND1` | 8 |
+
+The trailing magic detects truncation; the footer lets the verifier and GC scan a segment
+without any commit record. A full decode checks the header CRC, the footer CRC, that blocks
+tile the space between header and footer exactly, and every block's CRC and SHA-256.
+
+## Golden vectors
+
+`testdata/formats/snapshot` is a small valid bucket: one segment and a six-record chain for
+group `orders.g0` that uses every record kind. Regenerate with `make golden` only together
+with a version bump and an ADR.
+
+The append record at generation 2, as stored:
+
+<!-- golden:commit-append -->
+```json
+{"cg":"orders.g0","cluster":"c-golden","created_ms":1765411202000,"entries":[{"blocks":[{"producer":{"id":"0192f3a1-7c2e-7b44-9a1d-5f0c2b8e6d31","seq":0},"range":[66,84],"records":2,"segment":"seg/2025/12/11/00/agent-a-1-01KC5BA700ZW00000000000000.seg","sha256":"cbf6b31c33d86cc64f068c83ec649e1a3396c4100e1d8198c035a82cab2c667e"}],"offsets":{"first":0,"last":1},"partition":0,"topic":"orders"}],"epoch":1,"format":1,"gen":2,"kind":"append","prev":{"gen":1,"sha256":"6574ef1d4f309df91da26d0995fd06f731fbc7e1df2f99a5b8d2740f88e0024a"},"writer":{"agent":"agent-a","attempt":"01KC5BA7020800000000000000"}}
+```
+
+SHA-256 of each stored chain record:
+
+<!-- golden:chain-hashes -->
+```text
+00000000000000000001 genesis      6574ef1d4f309df91da26d0995fd06f731fbc7e1df2f99a5b8d2740f88e0024a
+00000000000000000002 append       d7fa5c79e4f63567fefb224ea07fda808f65b966e601ff9277f24aa02b4a8b33
+00000000000000000003 epoch_change dc4246367d2fe02b9911494b5b4e9daa8e8a7d1050e0231739b656c0a905d549
+00000000000000000004 trim         06fcc584c6a8cf727e7d636701937c52a36cc0a75d923bf709b2cf160cc0332a
+00000000000000000005 seal         32f5e271e7a615369e7c72dd856daeeed7d50118aadeb58323c76e54cde70505
+00000000000000000006 epoch_change 991da32543a6df97b6b83c8467f61e039fde261614a10d0e1597bca9b43c0a63
+```
+
+The segment it references (214 bytes: 66 header, 84 block, 64 footer):
+
+<!-- golden:segment-hex -->
+```text
+50 49 50 42 53 45 47 31 00 01 00 00 00 00 00 42
+00 00 00 00 00 00 00 01 00 00 01 9b 0a b5 1c 00
+00 07 61 67 65 6e 74 2d 61 00 01 00 09 6f 72 64
+65 72 73 2e 67 30 00 00 00 00 00 00 00 02 0d 3d
+13 82 00 00 00 54 00 01 00 00 00 06 6f 72 64 65
+72 73 00 00 00 00 01 92 f3 a1 7c 2e 7b 44 9a 1d
+5f 0c 2b 8e 6d 31 00 00 00 00 00 00 00 00 00 00
+00 02 00 00 00 1c 0c 00 00 04 6b 31 05 68 65 6c
+6c 6f 00 0e 00 06 01 05 77 6f 72 6c 64 01 01 68
+01 76 4a bf 7f ae 00 00 00 00 00 00 00 42 00 00
+00 54 cb f6 b3 1c 33 d8 6c c6 4f 06 8c 83 ec 64
+9e 1a 33 96 c4 10 0e 1d 81 98 c0 35 a8 2c ab 2c
+66 7e 00 00 00 01 00 00 00 40 76 36 ee 39 50 49
+50 42 45 4e 44 31
+```

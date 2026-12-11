@@ -1,0 +1,231 @@
+package format
+
+import (
+	"bytes"
+	"encoding/hex"
+	"flag"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+var update = flag.Bool("update", false, "rewrite golden files")
+
+const (
+	snapshotDir = "../../testdata/formats/snapshot"
+	formatsDoc  = "../../docs/formats.md"
+	goldenMs    = int64(1765411200000)
+	goldenCG    = "orders.g0"
+)
+
+// goldenSnapshot is a small valid bucket: one segment and a six-record chain
+// that uses every record kind. Keys are bucket keys.
+func goldenSnapshot(t testing.TB) map[string][]byte {
+	t.Helper()
+	files := map[string][]byte{}
+	segKey := SegmentKey(goldenMs, "agent-a", 1, NewULID(uint64(goldenMs), [10]byte{0xff}))
+	seg, idx, err := EncodeSegment(
+		SegmentHeader{WriterEpoch: 1, CreatedMs: goldenMs, WriterAgent: "agent-a", Intents: []Intent{{CG: goldenCG, Gen: 2}}},
+		[]Block{{Topic: "orders", Partition: 0, Producer: testProducer, Seq: 0, Records: []Record{
+			{TimestampDelta: 0, Key: []byte("k1"), Value: []byte("hello")},
+			{TimestampDelta: 3, Value: []byte("world"), Headers: []RecordHeader{{Key: "h", Value: []byte("v")}}},
+		}}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files[segKey] = seg
+
+	base := func(gen uint64, kind Kind, epoch uint64, agent string) *Commit {
+		return &Commit{Format: 1, Cluster: "c-golden", CG: goldenCG, Gen: gen, Kind: kind, Epoch: epoch,
+			Writer: Writer{Agent: agent, Attempt: NewULID(uint64(goldenMs)+gen, [10]byte{byte(gen)})}, CreatedMs: goldenMs + int64(gen)*1000}
+	}
+	chain := []*Commit{
+		func() *Commit {
+			c := base(1, KindGenesis, 1, "agent-a")
+			c.Genesis = &Genesis{Owner: "agent-a", Partitions: []PartitionRef{{Topic: "orders", Partition: 0}}}
+			return c
+		}(),
+		func() *Commit {
+			c := base(2, KindAppend, 1, "agent-a")
+			c.Entries = []Entry{{Topic: "orders", Partition: 0, Offsets: OffsetRange{First: 0, Last: 1}, Blocks: []BlockRef{{
+				Segment: segKey, Range: ByteRange{Offset: idx[0].Offset, Length: idx[0].Length}, SHA256: idx[0].SHA256,
+				Records: 2, Producer: ProducerSeq{ID: testProducer, Seq: 0},
+			}}}}
+			return c
+		}(),
+		func() *Commit {
+			c := base(3, KindEpochChange, 2, "agent-b")
+			c.Change = &EpochChange{From: 1, Owner: "agent-b", Reason: ReasonTakeover}
+			return c
+		}(),
+		func() *Commit {
+			c := base(4, KindTrim, 2, "agent-b")
+			c.Trims = []Trim{{Topic: "orders", Partition: 0, LogStart: 1}}
+			return c
+		}(),
+		func() *Commit {
+			c := base(5, KindSeal, 2, "agent-b")
+			c.Seal = &Seal{Successor: "agent-c"}
+			return c
+		}(),
+		func() *Commit {
+			c := base(6, KindEpochChange, 3, "agent-c")
+			c.Change = &EpochChange{From: 2, Owner: "agent-c", Reason: ReasonHandoff}
+			return c
+		}(),
+	}
+	var prev []byte
+	for _, c := range chain {
+		if prev != nil {
+			c.Prev = &PrevLink{Gen: c.Gen - 1, SHA256: SumSHA256(prev)}
+		}
+		b, err := EncodeCommit(c)
+		if err != nil {
+			t.Fatalf("gen %d: %v", c.Gen, err)
+		}
+		files[LogKey(goldenCG, c.Gen)] = b
+		prev = b
+	}
+	return files
+}
+
+func TestGoldenSnapshot(t *testing.T) {
+	want := goldenSnapshot(t)
+	if *update {
+		if err := os.RemoveAll(snapshotDir); err != nil {
+			t.Fatal(err)
+		}
+		for key, b := range want {
+			path := filepath.Join(snapshotDir, filepath.FromSlash(key))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	got := map[string][]byte{}
+	err := filepath.WalkDir(snapshotDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(snapshotDir, path)
+		got[filepath.ToSlash(rel)], err = os.ReadFile(path)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("%v (run `make golden` to create the goldens)", err)
+	}
+	for key := range want {
+		if !bytes.Equal(got[key], want[key]) {
+			t.Errorf("%s differs from the encoder's output; if the change is intended, bump the format version, add an ADR and run `make golden`", key)
+		}
+	}
+	for key := range got {
+		if _, ok := want[key]; !ok {
+			t.Errorf("unexpected golden file %s", key)
+		}
+	}
+}
+
+func TestGoldenDecodes(t *testing.T) {
+	keys := make([]string, 0)
+	files := goldenSnapshot(t)
+	for k := range files {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		var err error
+		if strings.HasSuffix(k, ".seg") {
+			_, err = DecodeSegment(files[k])
+		} else {
+			_, err = DecodeCommit(files[k])
+		}
+		if err != nil {
+			t.Errorf("%s: %v", k, err)
+		}
+	}
+}
+
+var docBlock = regexp.MustCompile("(?s)<!-- golden:([a-z0-9-]+) -->\\s*```[a-z]*\\n(.*?)```")
+
+// The vectors printed in docs/formats.md must be the golden bytes.
+func TestGoldenMatchesDocs(t *testing.T) {
+	doc, err := os.ReadFile(formatsDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := goldenSnapshot(t)
+	var segment []byte
+	for k, b := range files {
+		if strings.HasSuffix(k, ".seg") {
+			segment = b
+		}
+	}
+	want := map[string]string{
+		"segment-hex":   hexDump(segment),
+		"commit-append": string(files[LogKey(goldenCG, 2)]) + "\n",
+		"chain-hashes":  chainHashes(files),
+	}
+	if *update {
+		doc = docBlock.ReplaceAllFunc(doc, func(m []byte) []byte {
+			sub := docBlock.FindSubmatchIndex(m)
+			if w, ok := want[string(m[sub[2]:sub[3]])]; ok {
+				return append(append(bytes.Clone(m[:sub[4]]), w...), "```"...)
+			}
+			return m
+		})
+		if err := os.WriteFile(formatsDoc, doc, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	found := map[string]bool{}
+	for _, m := range docBlock.FindAllSubmatch(doc, -1) {
+		name, body := string(m[1]), string(m[2])
+		found[name] = true
+		if w, ok := want[name]; !ok {
+			t.Errorf("docs reference unknown golden %q", name)
+		} else if body != w {
+			t.Errorf("docs block %q is stale; it should read:\n%s", name, w)
+		}
+	}
+	for name := range want {
+		if !found[name] {
+			t.Errorf("docs are missing golden block %q:\n%s", name, want[name])
+		}
+	}
+}
+
+func hexDump(b []byte) string {
+	var sb strings.Builder
+	for i := 0; i < len(b); i += 16 {
+		line := b[i:min(i+16, len(b))]
+		for j, c := range line {
+			if j > 0 {
+				sb.WriteByte(' ')
+			}
+			sb.WriteString(hex.EncodeToString([]byte{c}))
+		}
+		sb.WriteByte('\n')
+	}
+	return sb.String()
+}
+
+func chainHashes(files map[string][]byte) string {
+	var sb strings.Builder
+	for gen := uint64(1); ; gen++ {
+		b, ok := files[LogKey(goldenCG, gen)]
+		if !ok {
+			return sb.String()
+		}
+		c, _ := DecodeCommit(b)
+		sb.WriteString(padGen(gen) + " " + string(c.Kind) + strings.Repeat(" ", 13-len(c.Kind)) + SumSHA256(b).String() + "\n")
+	}
+}

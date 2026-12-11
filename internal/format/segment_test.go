@@ -317,3 +317,27 @@ func FuzzDecodeSegmentHeader(f *testing.F) {
 		}
 	})
 }
+
+// Block CRCs stop most mutations early, so the record parser gets its own target.
+func FuzzDecodeRecords(f *testing.F) {
+	for i := range sampleBlocks() {
+		var p []byte
+		for j := range sampleBlocks()[i].Records {
+			p = appendRecord(p, &sampleBlocks()[i].Records[j])
+		}
+		f.Add(p)
+	}
+	f.Fuzz(func(t *testing.T, in []byte) {
+		recs, err := decodeRecords(in)
+		if err != nil {
+			return
+		}
+		var out []byte
+		for i := range recs {
+			out = appendRecord(out, &recs[i])
+		}
+		if !bytes.Equal(out, in) {
+			t.Fatalf("records do not re-encode to their input:\n in %x\nout %x", in, out)
+		}
+	})
+}

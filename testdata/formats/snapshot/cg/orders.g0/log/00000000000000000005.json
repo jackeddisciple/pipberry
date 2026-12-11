@@ -1,0 +1,1 @@
+{"cg":"orders.g0","cluster":"c-golden","created_ms":1765411205000,"epoch":2,"format":1,"gen":5,"kind":"seal","prev":{"gen":4,"sha256":"06fcc584c6a8cf727e7d636701937c52a36cc0a75d923bf709b2cf160cc0332a"},"seal":{"successor":"agent-c"},"writer":{"agent":"agent-b","attempt":"01KC5BA7050M00000000000000"}}

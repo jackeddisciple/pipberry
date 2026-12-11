@@ -1,0 +1,1 @@
+{"cg":"orders.g0","change":{"from":1,"owner":"agent-b","reason":"takeover"},"cluster":"c-golden","created_ms":1765411203000,"epoch":2,"format":1,"gen":3,"kind":"epoch_change","prev":{"gen":2,"sha256":"d7fa5c79e4f63567fefb224ea07fda808f65b966e601ff9277f24aa02b4a8b33"},"writer":{"agent":"agent-b","attempt":"01KC5BA7030C00000000000000"}}

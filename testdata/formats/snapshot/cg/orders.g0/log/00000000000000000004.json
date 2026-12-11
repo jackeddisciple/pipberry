@@ -1,0 +1,1 @@
+{"cg":"orders.g0","cluster":"c-golden","created_ms":1765411204000,"epoch":2,"format":1,"gen":4,"kind":"trim","prev":{"gen":3,"sha256":"dc4246367d2fe02b9911494b5b4e9daa8e8a7d1050e0231739b656c0a905d549"},"trims":[{"log_start":1,"partition":0,"topic":"orders"}],"writer":{"agent":"agent-b","attempt":"01KC5BA7040G00000000000000"}}
