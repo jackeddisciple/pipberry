@@ -1,0 +1,91 @@
+# Correctness contract
+
+Version 0.1. This contract is written before the engine. It states the system model, what
+Pipberry needs from object storage, what it guarantees, and what it deliberately does not.
+Every guarantee is a target until simulation, the verifier and provider evidence back it.
+
+Requirement keywords MUST, SHOULD and MAY follow RFC 2119.
+
+## System model
+
+| Element | Assumption |
+|---|---|
+| Agents | Crash-stop or crash-recovery. May pause for arbitrary periods and resume with stale memory. Not Byzantine. |
+| Network | Messages may be delayed, dropped, duplicated or reordered. A store request may apply while its response is lost, or apply after the client gave up. |
+| Clocks | Arbitrary skew, drift and jumps. Safety never depends on clocks; liveness assumes they eventually behave. |
+| Object store | A set of linearizable per-key registers for the operations below; keeps acknowledged writes durably. |
+| Credentials | Only Pipberry roles write under the Pipberry prefix. A principal with delete or overwrite rights can destroy data; the verifier detects but cannot prevent it. |
+
+## Capabilities required from the store
+
+| ID | Requirement | Used for | Required |
+|---|---|---|---|
+| C1 | Atomic create-if-absent: among concurrent creates of an absent key, at most one succeeds and the rest get 412 (or 409) | Commit point, takeover, fencing | Yes |
+| C2 | Strong read-after-write: after a create succeeds, every later GET returns it | Ambiguity resolution, head probing, recovery | Yes |
+| C3 | Authoritative keys are never overwritten or deleted except by GC and pruning | Chain immutability | Yes |
+| C4 | Strong list-after-write | Fast cold-start head discovery | Optional (fallback: GET probes) |
+| C5 | Conditional overwrite with If-Match | Hint object | Optional (fallback: best effort) |
+| C6 | Checksummed uploads verified by the store | End-to-end integrity | Recommended |
+| C7 | Ranged GET | Reading one block of a segment | Required for reads |
+
+A provider that fails C1 or C2 in the provider lab is unsupported for authoritative mode,
+whatever its documentation says. Pipberry refuses to start against such a profile unless an
+explicit unsafe flag is set, and then labels every write as unsafe.
+
+## Guarantees
+
+Guarantees hold per partition (offsets and order) and per commit group (ownership and fencing).
+
+| ID | Guarantee | Statement |
+|---|---|---|
+| G1 | Acknowledged durability | A record acknowledged as committed stays in the committed log at its offset until retention explicitly trims it. |
+| G2 | Unique, contiguous offsets | Committed offsets form `0..n-1` with no reuse and no gaps; trims remove only a prefix. |
+| G3 | Linearizable appends | If append A is acknowledged before append B is invoked, `offset(A) < offset(B)`. |
+| G4 | Prefix reads | A fetch returns a contiguous, in-order slice of committed records starting at the requested offset, never uncommitted data. |
+| G5 | Read freshness | In fresh mode a fetch issued after an ack observes it; in cached mode staleness is bounded by the head refresh interval (observed, not guaranteed). |
+| G6 | Idempotent producers | Within the dedup window, a retried batch with the same producer ID and sequence is committed at most once and the retry returns the original offsets. |
+| G7 | Stale-writer exclusion | After an epoch change to epoch `e` is committed, no record with epoch `< e` is committed at a later generation. |
+| G8 | Recovery equivalence | Any agent that recovers a group reconstructs exactly the state implied by its committed chain. |
+| G9 | Orphans stay invisible | Segments not referenced by a committed record are never served and are eventually collected. |
+
+## Client-visible results
+
+| Result | Meaning | Committed? | Client action |
+|---|---|---|---|
+| `COMMITTED` | Commit object created, or our own earlier attempt found by read-back | Yes | Done |
+| `DUPLICATE` | Same producer ID and sequence already committed within the window | Yes, once | Treat as success |
+| `NOT_OWNER` | This agent does not own the group, or stepped down after losing its slot | Not by this attempt | Retry at the hinted owner, same ID and sequence |
+| `UNKNOWN_RESULT` | Ambiguity not resolved before the deadline | Maybe | Retry with the same ID and sequence |
+| `UNAVAILABLE` | Store unavailable, buffer full, or request budget exhausted | No | Back off and retry |
+| `OUT_OF_ORDER_SEQUENCE`, `UNKNOWN_PRODUCER` | Producer session inconsistent or expired | No | Start a new producer |
+| `INVALID_REQUEST`, `TOPIC_NOT_FOUND` | Request cannot be served | No | Fix the request |
+
+## Not guaranteed
+
+- Atomicity or ordering across partitions.
+- Exactly-once delivery. Delivery is at-least-once; consumers deduplicate by
+  `(topic, partition, offset)`.
+- Availability while the store is unreachable or the request budget is exhausted. Pipberry fails
+  closed and never acknowledges a write it has not committed.
+- Meaningful record timestamps. They come from the owner's wall clock and are informational.
+- Protection against principals holding delete or overwrite rights on the prefix.
+
+## Safety and liveness
+
+G1 to G9 are safety properties: they hold in every execution the model allows. Liveness holds
+only when the environment eventually behaves:
+
+| Liveness property | Holds when |
+|---|---|
+| Writes to a group eventually succeed | The store is reachable, some agent is alive, budget remains, and membership settles long enough for one owner to commit |
+| A crashed owner is eventually replaced | Survivors' heartbeats reach the store and the lease timeout elapses on their monotonic clocks |
+| Ambiguous commits are eventually resolved | The store answers a GET of the attempted key |
+| Orphan segments are eventually collected | GC runs and every intent slot of the segment is filled |
+| Pending requests eventually complete | Faults stop for a quiet period |
+
+## What exactly-once means here
+
+- Produce: idempotent within the dedup window (G6).
+- Delivery: at-least-once.
+- Processing: effectively-once only when the consumer's side effect is idempotent by offset, or
+  stores its offset in the same transaction as its output.
