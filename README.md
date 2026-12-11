@@ -19,6 +19,11 @@ make fuzz    # every fuzz target, 1m each
 make build   # bin/pipberry and bin/pipberry-verify
 ```
 
+## Docs
+
+[Correctness contract](docs/correctness.md) · [Commit protocol](docs/protocols/commit.md) ·
+[Formats](docs/formats.md) · [Decisions](docs/adr) · [Changelog](CHANGELOG.md)
+
 ## License
 
 MIT
