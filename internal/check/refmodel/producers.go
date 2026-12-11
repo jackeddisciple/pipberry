@@ -8,13 +8,89 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/format"
 )
 
-type Config struct{}
+const (
+	DefaultDedupWindow      = 5
+	DefaultProducerExpiryMs = 7 * 24 * 60 * 60 * 1000
+)
 
-func (c Config) withDefaults() Config { return c }
+type Config struct {
+	// DedupWindow is how many committed batches per (producer, partition)
+	// keep their offsets for DUPLICATE answers.
+	DedupWindow int
+	// ProducerExpiryMs drops producer state after this much commit time without
+	// a write. Commit timestamps are informational, so expiry only bounds memory.
+	ProducerExpiryMs int64
+}
+
+func (c Config) withDefaults() Config {
+	if c.DedupWindow <= 0 {
+		c.DedupWindow = DefaultDedupWindow
+	}
+	if c.ProducerExpiryMs <= 0 {
+		c.ProducerExpiryMs = DefaultProducerExpiryMs
+	}
+	return c
+}
 
 // Batch is one committed producer batch and the offsets it was given.
 type Batch struct {
 	Seq, First, Last uint64
+}
+
+type Verdict int
+
+const (
+	Accept Verdict = iota
+	Duplicate
+	DuplicateOutOfWindow
+	OutOfOrderSequence
+	UnknownProducer
+)
+
+func (v Verdict) String() string {
+	switch v {
+	case Accept:
+		return "ACCEPT"
+	case Duplicate:
+		return "DUPLICATE"
+	case DuplicateOutOfWindow:
+		return "DUPLICATE_OUT_OF_WINDOW"
+	case OutOfOrderSequence:
+		return "OUT_OF_ORDER_SEQUENCE"
+	default:
+		return "UNKNOWN_PRODUCER"
+	}
+}
+
+// Decision answers an incoming batch. Original is set for Duplicate.
+type Decision struct {
+	Verdict  Verdict
+	Original Batch
+}
+
+// CheckProducer is what an owner answers for an incoming batch at the current head.
+func (m *Model) CheckProducer(part format.PartitionRef, id format.UUID, seq uint64) Decision {
+	return decide(m.producers[producerKey{part: part, id: id}], seq)
+}
+
+func decide(cur *producerEntry, seq uint64) Decision {
+	switch {
+	case cur == nil && seq == 0:
+		return Decision{Verdict: Accept}
+	case cur == nil:
+		return Decision{Verdict: UnknownProducer}
+	case seq == cur.lastSeq+1 && cur.lastSeq+1 != 0:
+		return Decision{Verdict: Accept}
+	case seq <= cur.lastSeq:
+		for _, b := range cur.recent {
+			if b.Seq == seq {
+				return Decision{Verdict: Duplicate, Original: b}
+			}
+		}
+		return Decision{Verdict: DuplicateOutOfWindow}
+	default:
+		return Decision{Verdict: OutOfOrderSequence}
+	}
 }
 
 type producerKey struct {
@@ -25,40 +101,68 @@ type producerKey struct {
 type producerEntry struct {
 	lastSeq     uint64
 	lastWriteMs int64
+	recent      []Batch // oldest first, at most DedupWindow
+}
+
+func (e *producerEntry) expired(nowMs, expiryMs int64) bool {
+	return nowMs-e.lastWriteMs >= expiryMs
 }
 
 type producerTable map[producerKey]*producerEntry
+
+// expire drops every entry idle for at least expiryMs at commit time nowMs.
+// Deletion order does not matter, so ranging over the map is deterministic.
+func (t producerTable) expire(nowMs, expiryMs int64) {
+	for k, e := range t {
+		if e.expired(nowMs, expiryMs) {
+			delete(t, k)
+		}
+	}
+}
 
 // stagedProducers collects one record's producer updates so a rejected record
 // changes nothing.
 type stagedProducers struct {
 	base    producerTable
+	cfg     Config
 	changes map[producerKey]*producerEntry
 }
 
-func (t producerTable) stage() *stagedProducers {
-	return &stagedProducers{base: t, changes: map[producerKey]*producerEntry{}}
+func (t producerTable) stage(cfg Config) *stagedProducers {
+	return &stagedProducers{base: t, cfg: cfg, changes: map[producerKey]*producerEntry{}}
 }
 
-func (s *stagedProducers) lookup(k producerKey) *producerEntry {
+func (s *stagedProducers) lookup(k producerKey, nowMs int64) *producerEntry {
 	if e, ok := s.changes[k]; ok {
 		return e
 	}
-	return s.base[k]
+	if e := s.base[k]; e != nil && !e.expired(nowMs, s.cfg.ProducerExpiryMs) {
+		return e
+	}
+	return nil
 }
 
 func (s *stagedProducers) commit(part format.PartitionRef, id format.UUID, b Batch, nowMs int64) error {
 	k := producerKey{part: part, id: id}
-	cur := s.lookup(k)
-	switch {
-	case cur == nil && b.Seq != 0:
+	cur := s.lookup(k, nowMs)
+	switch decide(cur, b.Seq).Verdict {
+	case Accept:
+	case UnknownProducer:
 		return ErrUnknownProducer
-	case cur != nil && b.Seq <= cur.lastSeq:
+	case Duplicate, DuplicateOutOfWindow:
 		return ErrDuplicateSequence
-	case cur != nil && b.Seq != cur.lastSeq+1:
+	case OutOfOrderSequence:
 		return ErrSequenceGap
 	}
-	s.changes[k] = &producerEntry{lastSeq: b.Seq, lastWriteMs: nowMs}
+	next := &producerEntry{lastSeq: b.Seq, lastWriteMs: nowMs}
+	if cur != nil {
+		next.recent = append(next.recent, cur.recent...)
+	}
+	next.recent = append(next.recent, b)
+	if n := len(next.recent) - s.cfg.DedupWindow; n > 0 {
+		next.recent = slices.Delete(next.recent, 0, n)
+	}
+	s.changes[k] = next
 	return nil
 }
 
@@ -74,6 +178,7 @@ type ProducerState struct {
 	ID          format.UUID
 	LastSeq     uint64
 	LastWriteMs int64
+	Recent      []Batch
 }
 
 func (t producerTable) snapshot() []ProducerState {
@@ -87,7 +192,10 @@ func (t producerTable) snapshot() []ProducerState {
 	out := make([]ProducerState, 0, len(keys))
 	for _, k := range keys {
 		e := t[k]
-		out = append(out, ProducerState{Topic: k.part.Topic, Partition: k.part.Partition, ID: k.id, LastSeq: e.lastSeq, LastWriteMs: e.lastWriteMs})
+		out = append(out, ProducerState{
+			Topic: k.part.Topic, Partition: k.part.Partition, ID: k.id,
+			LastSeq: e.lastSeq, LastWriteMs: e.lastWriteMs, Recent: slices.Clone(e.recent),
+		})
 	}
 	return out
 }

@@ -129,6 +129,7 @@ func (m *Model) Apply(c *format.Commit) error {
 	if err != nil {
 		return err
 	}
+	m.producers.expire(c.CreatedMs, m.cfg.ProducerExpiryMs)
 	m.head, m.headHash = c.Gen, format.SumSHA256(raw)
 	return nil
 }
@@ -188,7 +189,7 @@ func (m *Model) applyAppend(c *format.Commit) error {
 	if err := m.checkOwnerWrite(c); err != nil {
 		return err
 	}
-	staged := m.producers.stage()
+	staged := m.producers.stage(m.cfg)
 	nexts := make([]uint64, len(c.Entries))
 	for i := range c.Entries {
 		e := &c.Entries[i]

@@ -21,14 +21,20 @@ var (
 	prodB = format.UUID{0x01, 0xb}
 )
 
+// tb is the part of testing.TB that *rapid.T also provides.
+type tb interface {
+	Helper()
+	Fatalf(format string, args ...any)
+}
+
 // chain builds records linked to the model's current head.
 type chain struct {
-	t  testing.TB
+	t  tb
 	m  *Model
 	ms int64
 }
 
-func newChain(t testing.TB, cfg Config, segs Segments) *chain {
+func newChain(t tb, cfg Config, segs Segments) *chain {
 	t.Helper()
 	ch := &chain{t: t, m: New(cfg, segs)}
 	ch.mustApply(&format.Commit{
