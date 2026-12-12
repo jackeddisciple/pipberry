@@ -54,10 +54,10 @@ func (s *Store) Get(_ context.Context, req store.GetRequest) store.Result {
 		return fatal(err)
 	}
 	body, err := os.ReadFile(p)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return store.Result{Outcome: store.NotFound, Status: 404}
-	case err != nil:
+	if err != nil {
+		if st, serr := os.Stat(p); errors.Is(err, fs.ErrNotExist) || serr == nil && st.IsDir() {
+			return store.Result{Outcome: store.NotFound, Status: 404}
+		}
 		return fatal(err)
 	}
 	size := int64(len(body))

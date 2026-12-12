@@ -82,3 +82,17 @@ func TestIsReadOnlyAndStaysInsideTheRoot(t *testing.T) {
 		t.Fatal("opened a file as a root")
 	}
 }
+
+func TestDirectoriesAreNotObjects(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "cg", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := s.Get(context.Background(), store.GetRequest{Key: "cg/x"}); r.Outcome != store.NotFound {
+		t.Fatalf("get of a directory: %+v", r)
+	}
+}

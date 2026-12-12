@@ -24,8 +24,16 @@ import (
 
 // client dials the agents named by --server (comma separated).
 func (c *cli) client(ctx context.Context) (*pipberry.Client, error) {
-	urls := strings.Split(c.server, ",")
-	cl, err := pipberry.Dial(ctx, strings.TrimSpace(urls[0]), pipberry.WithToken(c.token), pipberry.WithEndpoints(urls[1:]...))
+	var urls []string
+	for u := range strings.SplitSeq(c.server, ",") {
+		if u = strings.TrimSpace(u); u != "" {
+			urls = append(urls, u)
+		}
+	}
+	if len(urls) == 0 {
+		return nil, usagef("--server names no agent")
+	}
+	cl, err := pipberry.Dial(ctx, urls[0], pipberry.WithToken(c.token), pipberry.WithEndpoints(urls[1:]...))
 	if err != nil {
 		return nil, fmt.Errorf("%w\nstart an agent with pipberry dev, or point --server or PIPBERRY_SERVER at one", err)
 	}
@@ -326,7 +334,7 @@ type producedRange struct {
 
 func (c *cli) produceCmd() *cobra.Command {
 	var file string
-	var partition int64
+	var partition uint32
 	cmd := &cobra.Command{
 		Use:   "produce <topic> --file events.jsonl",
 		Short: "Produce records from JSON lines: {\"key\": ..., \"value\": ..., \"headers\": {...}}",
@@ -361,13 +369,26 @@ before anything is sent.`,
 			if err != nil {
 				return err
 			}
+			topic, err := cl.DescribeTopic(ctx, a[0])
+			if err != nil {
+				return err
+			}
+			fixed := cmd.Flags().Changed("partition")
+			if fixed && partition >= topic.Partitions {
+				return fmt.Errorf("--partition %d: %s has %d partitions", partition, a[0], topic.Partitions)
+			}
+			for _, r := range recs {
+				if !fixed && r.partition != nil && *r.partition >= topic.Partitions {
+					return fmt.Errorf("line %d: partition %d, %s has %d partitions", r.line, *r.partition, a[0], topic.Partitions)
+				}
+			}
 			// Close flushes, so batches wait for it rather than a timer.
 			p := cl.Producer(a[0], pipberry.ProducerOptions{MaxBatchDelay: time.Minute})
 			results := make([]*pipberry.Result, len(recs))
 			for i, r := range recs {
 				switch {
-				case partition >= 0:
-					results[i] = p.SendTo(ctx, uint32(partition), r.rec)
+				case fixed:
+					results[i] = p.SendTo(ctx, partition, r.rec)
 				case r.partition != nil:
 					results[i] = p.SendTo(ctx, *r.partition, r.rec)
 				default:
@@ -417,7 +438,7 @@ before anything is sent.`,
 		},
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", "-", "JSON lines file, - for stdin")
-	cmd.Flags().Int64Var(&partition, "partition", -1, "send every record to this partition")
+	cmd.Flags().Uint32Var(&partition, "partition", 0, "send every record to this partition")
 	return cmd
 }
 
@@ -457,6 +478,9 @@ offset, key and value separated by tabs. With --json each line is a JSON
 object. Reading stops at the end unless --follow is given.`,
 		Args: args(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, a []string) error {
+			if maxRecords < 0 {
+				return usagef("--max cannot be negative")
+			}
 			opts := []pipberry.ConsumerOption{}
 			switch from {
 			case "beginning":

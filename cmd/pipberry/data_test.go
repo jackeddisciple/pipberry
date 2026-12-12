@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -128,7 +129,7 @@ func TestProduceChecksEveryLineFirst(t *testing.T) {
 	if r := pb(t, "produce", "nope", "-f", f, srv); r.code != 1 || !strings.Contains(r.stderr, "topic not found") {
 		t.Fatalf("missing topic: %+v", r)
 	}
-	if r := pb(t, "produce", "orders", "-f", f, "--partition", "9", srv); r.code != 1 || !strings.Contains(r.stderr, "line 1:") {
+	if r := pb(t, "produce", "orders", "-f", f, "--partition", "9", srv); r.code != 1 || !strings.Contains(r.stderr, "--partition 9: orders has 1 partitions") {
 		t.Fatalf("missing partition: %+v", r)
 	}
 }
@@ -227,5 +228,74 @@ func TestDebugChain(t *testing.T) {
 	t.Setenv("PIPBERRY_STORAGE_PROVIDER", "memory")
 	if r := pb(t, "debug", "chain", "orders.g0"); r.code != 2 || !strings.Contains(r.stderr, "in-memory store") {
 		t.Fatalf("memory config: %+v", r)
+	}
+}
+
+// Partitions are checked against the topic before anything is sent, and a
+// missing topic is reported once, not once per line.
+func TestProduceChecksTheTopicFirst(t *testing.T) {
+	srv := "--server=" + start(t, "dev", "--listen", "127.0.0.1:0").url
+	pb(t, "topic", "create", "two", "--partitions", "2", srv).ok(t)
+	dir := t.TempDir()
+	lines := filepath.Join(dir, "lines.jsonl")
+	if err := os.WriteFile(lines, []byte("{\"value\": \"a\"}\n{\"value\": \"b\", \"partition\": 9}\n{\"value\": \"c\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(dir, "plain.jsonl")
+	if err := os.WriteFile(plain, []byte("{\"value\": \"a\"}\n{\"value\": \"b\"}\n{\"value\": \"c\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		args []string
+		code int
+		want string
+	}{
+		"missing topic":        {[]string{"produce", "nosuch", "-f", plain}, 1, "topic not found"},
+		"flag past the end":    {[]string{"produce", "two", "-f", plain, "--partition", "7"}, 1, "two has 2 partitions"},
+		"line past the end":    {[]string{"produce", "two", "-f", lines}, 1, "line 2: partition 9, two has 2 partitions"},
+		"flag beyond uint32":   {[]string{"produce", "two", "-f", plain, "--partition", "4294967296"}, 2, "partition"},
+		"negative flag":        {[]string{"produce", "two", "-f", plain, "--partition", "-5"}, 2, "partition"},
+		"negative max":         {[]string{"consume", "two", "--max", "-1"}, 2, "--max"},
+		"empty server address": {[]string{"topic", "list", "--server", " , "}, 2, "--server"},
+	} {
+		r := pb(t, append(c.args, srv)...)
+		if c.args[0] == "topic" {
+			r = pb(t, c.args...)
+		}
+		if r.code != c.code || !strings.Contains(r.stderr, c.want) || strings.Count(strings.TrimSpace(r.stderr), "\n") > 1 {
+			t.Errorf("%s: exit %d, stderr %q", name, r.code, r.stderr)
+		}
+	}
+	for p := range 2 {
+		if out := pb(t, "consume", "two", "-p", strconv.Itoa(p), srv).ok(t).stdout; out != "" {
+			t.Fatalf("a refused produce wrote to partition %d: %q", p, out)
+		}
+	}
+	url := strings.TrimPrefix(srv, "--server=")
+	if out := pb(t, "topic", "list", "--server", url+" , "+url+",").ok(t).stdout; !strings.Contains(out, "two") {
+		t.Fatalf("a spaced server list: %q", out)
+	}
+}
+
+// The producer rules come from the topic's first revision. A missing one is
+// said out loud; an unreadable one stops the check rather than guess.
+func TestDebugChainNeedsTheTopicRules(t *testing.T) {
+	snap := copyTree(t, "../../testdata/formats/snapshot")
+	rev := filepath.Join(snap, "topics/orders/rev-0000000001.json")
+	if err := os.Chmod(rev, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(rev); err == nil {
+		t.Skip("running with privileges that ignore file modes")
+	}
+	if r := pb(t, "debug", "chain", "orders.g0", "--dir", snap); r.code != 1 || !strings.Contains(r.stderr, "rev-0000000001.json") || r.stdout != "" {
+		t.Fatalf("unreadable revision: %+v", r)
+	}
+	if err := os.Remove(rev); err != nil {
+		t.Fatal(err)
+	}
+	r := pb(t, "debug", "chain", "orders.g0", "--dir", snap).ok(t)
+	if !strings.Contains(r.stderr, "default producer rules") || !strings.HasSuffix(r.stdout, "owner agent-c\n") {
+		t.Fatalf("missing revision: %+v", r)
 	}
 }

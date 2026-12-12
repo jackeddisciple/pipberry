@@ -75,24 +75,37 @@ link or an impossible record is reported where it is. The bucket comes from
 
 // rulesFor reads the producer rules from the group's topic, which readers
 // validate with; they never change after revision 1.
-func rulesFor(cmd *cobra.Command, s store.Store, cg string) producer.Config {
+func (c *cli) rulesFor(cmd *cobra.Command, s store.Store, cg string) (producer.Config, error) {
 	topic, _, err := format.ParseGroupID(cg)
 	if err != nil {
-		return producer.Config{}
+		return producer.Config{}, usagef("%q is not a commit group: %v", cg, err)
 	}
-	r := s.Get(cmd.Context(), store.GetRequest{Key: format.TopicRevisionKey(topic, 1)})
-	if r.Outcome != store.OK {
-		return producer.Config{}
+	key := format.TopicRevisionKey(topic, 1)
+	r := s.Get(cmd.Context(), store.GetRequest{Key: key})
+	switch r.Outcome {
+	case store.OK:
+	case store.NotFound:
+		fmt.Fprintf(c.stderr, "pipberry: %s is missing, so producer sequences are checked with the default producer rules\n", key)
+		return producer.Config{}, nil
+	default:
+		if r.Err != nil {
+			return producer.Config{}, fmt.Errorf("reading %s: %s: %w", key, r.Outcome, r.Err)
+		}
+		return producer.Config{}, fmt.Errorf("reading %s: %s", key, r.Outcome)
 	}
 	rev, err := format.DecodeTopicRevision(r.Body)
 	if err != nil {
-		return producer.Config{}
+		return producer.Config{}, fmt.Errorf("%s: %w", key, err)
 	}
-	return producer.Config{Window: int(rev.Producers.Window), ExpiryMs: rev.Producers.ExpiryMs}
+	return producer.Config{Window: int(rev.Producers.Window), ExpiryMs: rev.Producers.ExpiryMs}, nil
 }
 
 func (c *cli) printChain(cmd *cobra.Command, s store.Store, cg string, from uint64) error {
-	st := chain.New(rulesFor(cmd, s, cg))
+	rules, err := c.rulesFor(cmd, s, cg)
+	if err != nil {
+		return err
+	}
+	st := chain.New(rules)
 	tw := c.table()
 	if !c.json {
 		fmt.Fprintln(tw, "GEN\tKIND\tEPOCH\tWRITER\tCREATED\tDETAIL")
