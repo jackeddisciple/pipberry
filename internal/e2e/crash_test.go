@@ -52,18 +52,26 @@ func (a *alerts) unexpected() []string {
 	return out
 }
 
-func boot(t testing.TB, s store.Store, cfg writer.Config, al *alerts) *process {
-	t.Helper()
+func boot(s store.Store, cfg writer.Config, al *alerts) (*process, error) {
 	rt := runtime.New(runtime.Config{Store: s, NewEnv: func(string) env.Env { return env.NewSystem() }, OnAlert: al.add})
 	w, err := writer.Recover(cfg)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	a, err := rt.Spawn("writer", w)
 	if err != nil {
+		return nil, err
+	}
+	return &process{rt: rt, w: a}, nil
+}
+
+func mustBoot(t *testing.T, s store.Store, cfg writer.Config, al *alerts) *process {
+	t.Helper()
+	p, err := boot(s, cfg, al)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return &process{rt: rt, w: a}
+	return p
 }
 
 // kill stops the process the way a crash does, then waits for its requests
@@ -97,7 +105,7 @@ func crashAndRetry(t *testing.T, s store.Store, scale int) {
 	var al alerts
 	cfg := crashConfig()
 	var mu sync.Mutex
-	cur := boot(t, s, cfg, &al)
+	cur := mustBoot(t, s, cfg, &al)
 	current := func() *runtime.Actor {
 		mu.Lock()
 		defer mu.Unlock()
@@ -160,7 +168,11 @@ func crashAndRetry(t *testing.T, s store.Store, scale int) {
 			old := cur
 			mu.Unlock()
 			old.kill(s)
-			next := boot(t, s, cfg, &al)
+			next, err := boot(s, cfg, &al)
+			if err != nil {
+				errs <- err
+				return
+			}
 			mu.Lock()
 			cur = next
 			mu.Unlock()
@@ -267,7 +279,7 @@ func uncertainCommit(t *testing.T, s store.Store) {
 	st := &stalling{Store: s}
 	cfg := crashConfig()
 	cfg.CommitDeadline = 300 * time.Millisecond
-	p := boot(t, st, cfg, &al)
+	p := mustBoot(t, st, cfg, &al)
 	defer p.rt.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

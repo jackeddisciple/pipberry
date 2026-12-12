@@ -1283,7 +1283,7 @@ type DescribePartitionResponse struct {
 	NextOffset     uint64                 `protobuf:"varint,7,opt,name=next_offset,json=nextOffset,proto3" json:"next_offset,omitempty"`
 	LogStart       uint64                 `protobuf:"varint,8,opt,name=log_start,json=logStart,proto3" json:"log_start,omitempty"`
 	Sealed         bool                   `protobuf:"varint,9,opt,name=sealed,proto3" json:"sealed,omitempty"`
-	// serving, fenced or halted.
+	// bootstrapping, recovering, serving, uncertain, fenced or halted.
 	State         string `protobuf:"bytes,10,opt,name=state,proto3" json:"state,omitempty"`
 	Reason        string `protobuf:"bytes,11,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields

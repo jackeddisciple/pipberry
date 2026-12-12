@@ -5,6 +5,14 @@ Version: 0.0.5
 Spend to date: $0
 Next: ownership changes and takeover with an epoch bump, checkpoints, then the simulator.
 
+## Fixes since 0.0.5 (2026-12-12)
+Fixed: a writer that met its own earlier genesis at slot 1 fenced itself; a halted writer left
+an ambiguous commit's clients unanswered at the deadline; a group whose recovery halted after
+the open timeout was never reopened; `debug recover` could wait forever on a failing store
+(now `--timeout`); `debug chain --dir` needed a `cluster.json` it never used. Each has a test
+that failed first.
+Requests used: MinIO only.
+
 ## 0.0.5 (2026-12-12)
 Shipped: hint record (ADR-013); recovery run and machine (hint, checkpoint list, LIST head
 discovery, 32 parallel GETs, probes, validated replay, halts on corruption, holes and

@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Writer: a genesis create that finds a genesis this agent wrote in an earlier, stopped attempt
+  adopts it. Before, the writer fenced itself and answered `NOT_OWNER` naming its own agent.
+- Writer: a halted writer whose commit is still ambiguous at the deadline answers that
+  commit's clients with `UNKNOWN_RESULT`. Before, they got no answer at all.
+- Agent: a group whose recovery outlives the open timeout and then halts is reopened by the
+  next request, like one that halts in time. Before, it stayed halted until a restart.
+- CLI: `debug recover --timeout` (default 1m) bounds a recovery against a store that keeps
+  failing. Before, it waited until interrupted.
+- CLI: `debug chain --dir` reads a snapshot that has no `cluster.json` again. Only
+  `debug recover` needs the cluster ID.
+- API: the `state` field of `DescribePartition` documents every writer phase.
+
+### Testing
+- The end to end crash test reports a failed restart from its own goroutine instead of
+  calling `t.Fatal` there.
+
 ## [0.0.5] - 2026-12-12
 
 Recovery and ambiguity. A group now opens by rebuilding its state from the bucket alone. Every

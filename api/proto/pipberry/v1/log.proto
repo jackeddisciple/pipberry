@@ -196,7 +196,7 @@ message DescribePartitionResponse {
   uint64 next_offset = 7;
   uint64 log_start = 8;
   bool sealed = 9;
-  // serving, fenced or halted.
+  // bootstrapping, recovering, serving, uncertain, fenced or halted.
   string state = 10;
   string reason = 11;
 }
