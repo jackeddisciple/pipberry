@@ -34,8 +34,9 @@ func (c *cluster) await(ref core.ClientRef, step time.Duration) (Result, time.Du
 	return Result{}, 0
 }
 
-func (c *cluster) phaseAfter(w *Writer, d time.Duration) string {
-	c.d.Advance(d)
+// phaseAfter advances the clock a second and reports w's phase.
+func (c *cluster) phaseAfter(w *Writer) string {
+	c.d.Advance(time.Second)
 	ph, _ := w.Phase()
 	return ph
 }
@@ -101,12 +102,16 @@ func TestADelayedApplyLandsWhileUncertainAndIsFound(t *testing.T) {
 	if r.Code != core.UnknownResult {
 		t.Fatalf("got %+v", r)
 	}
-	for c.phaseAfter(w, time.Second) == "uncertain" {
+	for ph := c.phaseAfter(w); ph == "uncertain" || ph == "recovering"; ph = c.phaseAfter(w) {
 		if c.clock.Now() > 10*time.Minute {
 			t.Fatal("the slot was never decided")
 		}
 	}
 	wantPhase(t, w, "serving")
+	if now := c.clock.Now(); now < 90*time.Second || now > 2*time.Minute {
+		t.Fatalf("decided at %v: the record landed at 90s and a reread must find it", now)
+	}
+	c.store.ClearFaults()
 	if s := w.State(); s.Head() != 2 {
 		t.Fatalf("head %d: the landed record must be applied", s.Head())
 	}
@@ -166,24 +171,72 @@ func TestASegmentNotStoredByTheDeadlineFailsUnavailable(t *testing.T) {
 	}
 }
 
-func TestAHigherEpochFoundWhileUncertainFencesTheWriter(t *testing.T) {
-	s := newStepper(t, testConfig())
+// uncertainProbe drives a stepper's commit past its deadline and returns
+// the commit, then the probe of its slot that the first recheck sends.
+func uncertainProbe(t *testing.T, s *stepper) (core.StorePut, core.StoreGet) {
+	t.Helper()
 	put := s.toCommit(produce(prodA, 0, 1))
 	one[core.SetTimer](t, s.result(put.ID, store.Ambiguous, nil))
 	effects := s.send(core.TimerFired{ID: deadlineTimer(t, s)})
 	if r := replies(effects); r[1].Code != core.UnknownResult {
 		t.Fatalf("got %+v", r)
 	}
-	recheck := one[core.SetTimer](t, effects)
-	again := one[core.StorePut](t, s.send(core.TimerFired{ID: recheck.ID}))
+	probe := one[core.StoreGet](t, s.send(core.TimerFired{ID: one[core.SetTimer](t, effects).ID}))
+	if probe.Key != put.Key {
+		t.Fatalf("recheck read %s, want the uncertain slot %s", probe.Key, put.Key)
+	}
+	wantPhase(t, s.w, "recovering")
+	return put, probe
+}
+
+func TestAnOpenSlotGetsTheIdenticalBytesAfterTheChainIsReread(t *testing.T) {
+	s := newStepper(t, testConfig())
+	put, probe := uncertainProbe(t, s)
+	again := one[core.StorePut](t, s.result(probe.ID, store.NotFound, nil))
 	sameAttempt(t, put, again)
-	get := one[core.StoreGet](t, s.result(again.ID, store.PreconditionFailed, nil))
-	if got := s.result(get.ID, store.OK, foreignRecord(t, s, format.KindEpochChange, 2)); len(all[core.Reply](got)) != 0 {
+	wantPhase(t, s.w, "uncertain")
+	if got := s.result(again.ID, store.OK, nil); len(all[core.Reply](got)) != 0 {
+		t.Fatalf("answered twice: %#v", got)
+	}
+	wantPhase(t, s.w, "serving")
+}
+
+func TestOurRecordFoundByTheRereadIsAdopted(t *testing.T) {
+	s := newStepper(t, testConfig())
+	put, probe := uncertainProbe(t, s)
+	next := one[core.StoreGet](t, s.result(probe.ID, store.OK, put.Body))
+	if next.Key != format.LogKey("orders.g0", 3) {
+		t.Fatalf("probed %s", next.Key)
+	}
+	if got := s.result(next.ID, store.NotFound, nil); len(all[core.Reply](got)) != 0 {
+		t.Fatalf("answered twice: %#v", got)
+	}
+	wantPhase(t, s.w, "serving")
+	if s.w.State().Head() != 2 {
+		t.Fatalf("head %d", s.w.State().Head())
+	}
+}
+
+func TestAHigherEpochFoundWhileUncertainFencesTheWriter(t *testing.T) {
+	s := newStepper(t, testConfig())
+	_, probe := uncertainProbe(t, s)
+	next := one[core.StoreGet](t, s.result(probe.ID, store.OK, foreignRecord(t, s, format.KindEpochChange, 2)))
+	if got := s.result(next.ID, store.NotFound, nil); len(all[core.Reply](got)) != 0 {
 		t.Fatalf("clients were already answered: %#v", got)
 	}
 	wantPhase(t, s.w, "fenced")
 	if r := replies(s.send(core.Request{From: 9, Body: produce(prodA, 0, 1)})); r[9].Code != core.NotOwner || r[9].Owner != "agent-b" {
 		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestAnImpossibleRecordFoundWhileUncertainHalts(t *testing.T) {
+	s := newStepper(t, testConfig())
+	_, probe := uncertainProbe(t, s)
+	got := s.result(probe.ID, store.OK, foreignRecord(t, s, format.KindSeal, 1))
+	wantPhase(t, s.w, "halted")
+	if a := all[core.Alert](got); len(a) != 1 || a[0].Code != core.AlertCorruptChain {
+		t.Fatalf("alerts %+v", a)
 	}
 }
 
@@ -207,12 +260,18 @@ func TestALateSuccessEndsUncertaintyWithoutAnsweringTwice(t *testing.T) {
 
 func TestARefusalWhileUncertainHalts(t *testing.T) {
 	s := newStepper(t, testConfig())
-	put := s.toCommit(produce(prodA, 0, 1))
-	effects := s.send(core.TimerFired{ID: deadlineTimer(t, s)})
-	again := one[core.StorePut](t, s.send(core.TimerFired{ID: one[core.SetTimer](t, effects).ID}))
+	put, probe := uncertainProbe(t, s)
+	again := one[core.StorePut](t, s.result(probe.ID, store.NotFound, nil))
 	sameAttempt(t, put, again)
 	if got := s.result(again.ID, store.Fatal, nil); len(all[core.Reply](got)) != 0 {
 		t.Fatalf("answered twice: %#v", got)
+	}
+	wantPhase(t, s.w, "halted")
+
+	s = newStepper(t, testConfig())
+	_, probe = uncertainProbe(t, s)
+	if a := all[core.Alert](s.result(probe.ID, store.Fatal, nil)); len(a) != 1 || a[0].Code != core.AlertStoreRefused {
+		t.Fatalf("alerts %+v", a)
 	}
 	wantPhase(t, s.w, "halted")
 }
@@ -240,7 +299,7 @@ func TestGenesisPastItsDeadlineIsUncertainUntilDecided(t *testing.T) {
 	if r, ok := c.d.Reply(early); !ok || r.(Result).Code != core.Unavailable {
 		t.Fatalf("a request queued behind genesis: %+v", r)
 	}
-	for c.phaseAfter(w, time.Second) == "uncertain" {
+	for ph := c.phaseAfter(w); ph == "uncertain" || ph == "recovering"; ph = c.phaseAfter(w) {
 		if c.clock.Now() > 10*time.Minute {
 			t.Fatal("genesis never decided")
 		}

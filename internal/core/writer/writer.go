@@ -9,6 +9,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/chain"
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
+	"github.com/jackeddisciple/pipberry/internal/core/recovery"
 	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
@@ -155,6 +156,9 @@ const (
 	// uncertain: a commit outlived its deadline undecided. The writer
 	// refuses work until the chain decides that slot.
 	uncertain
+	// recovering: re-reading the chain, at start or to settle an uncertain
+	// slot. Work is refused.
+	recovering
 	fenced
 	halted
 )
@@ -167,6 +171,8 @@ func (p phase) String() string {
 		return "serving"
 	case uncertain:
 		return "uncertain"
+	case recovering:
+		return "recovering"
 	case fenced:
 		return "fenced"
 	case halted:
@@ -192,6 +198,10 @@ type Writer struct {
 	st    *chain.State
 	// lastMs keeps created_ms non-decreasing across this writer's records.
 	lastMs int64
+
+	// rec is the recovery run in progress. opening: it is the cold start.
+	rec     *recovery.Run
+	opening bool
 
 	open     batch
 	sealed   *flush // the next slot's batch: uploading, or uploaded and waiting
@@ -289,16 +299,34 @@ func New(cfg Config, initial *chain.State) (*Writer, error) {
 	if initial.Cluster() != cfg.Cluster || initial.CG() != cfg.CG {
 		return nil, fmt.Errorf("writer: state is for %s/%s, not %s/%s", initial.Cluster(), initial.CG(), cfg.Cluster, cfg.CG)
 	}
-	w.st = initial.Clone()
+	w.adopt(initial.Clone())
+	return w, nil
+}
+
+// Recover returns a writer that first rebuilds the group from its chain in
+// the store, then creates genesis if the chain is empty, or continues from
+// the recovered state. It answers Describe once that is settled.
+func Recover(cfg Config) (*Writer, error) {
+	w, err := New(cfg, nil)
+	if err != nil {
+		return nil, err
+	}
+	w.phase, w.opening = recovering, true
+	return w, nil
+}
+
+// adopt takes st as the committed state and decides from it whether this
+// writer may serve.
+func (w *Writer) adopt(st *chain.State) {
+	w.st = st
 	switch {
-	case w.st.Owner() != cfg.Agent:
+	case w.st.Owner() != w.cfg.Agent:
 		w.phase, w.why, w.owner = fenced, "owner is "+w.st.Owner(), w.st.Owner()
 	case w.st.Sealed():
 		w.phase, w.why = fenced, "this owner sealed the group"
 	default:
-		w.phase = serving
+		w.phase, w.why = serving, ""
 	}
-	return w, nil
 }
 
 // State returns a copy of the committed state.
@@ -312,7 +340,10 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 	w.env, w.out = e, nil
 	switch ev := ev.(type) {
 	case core.Start:
-		if w.phase == bootstrapping {
+		switch {
+		case w.opening:
+			w.recover(nil)
+		case w.phase == bootstrapping:
 			w.bootstrap()
 		}
 	case core.Request:
@@ -328,17 +359,21 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 			w.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("writer takes Produce, Describe or Limits, not %T", ev.Body)})
 		}
 	case core.StoreResult:
-		if o, ok := w.ops[ev.ID]; ok {
+		if w.rec != nil && w.rec.Owns(ev.ID) {
+			w.recovering(ev)
+		} else if o, ok := w.ops[ev.ID]; ok {
 			delete(w.ops, ev.ID)
 			w.storeResult(o, ev)
 		}
 	case core.TimerFired:
-		if o, ok := w.ops[ev.ID]; ok {
+		if w.rec != nil && w.rec.Owns(ev.ID) {
+			w.recovering(ev)
+		} else if o, ok := w.ops[ev.ID]; ok {
 			delete(w.ops, ev.ID)
 			w.timer(ev.ID, o)
 		}
 	}
-	if w.phase != bootstrapping {
+	if w.phase != bootstrapping && !w.opening {
 		for _, to := range w.describers {
 			w.emit(core.Reply{To: to, Body: w.status()})
 		}
@@ -452,7 +487,7 @@ func (w *Writer) produce(from core.ClientRef, p Produce) {
 	case fenced:
 		w.reply(from, w.refusal(core.NotOwner))
 		return
-	case halted, uncertain:
+	case halted, uncertain, recovering:
 		w.reply(from, Result{Code: core.Unavailable, Reason: w.why})
 		return
 	case bootstrapping, serving:
@@ -615,7 +650,7 @@ func (w *Writer) putSegment(f *flush) { w.issue(opSegmentPut, f) }
 // backoff waits before reissuing kind: exponential from RetryBase, capped at
 // RetryMax, with the upper half jittered.
 func (w *Writer) backoff(kind opKind, f *flush, tries *int) {
-	if w.phase == uncertain {
+	if w.phase == uncertain || w.phase == recovering {
 		w.recheckLater(f)
 		return
 	}
@@ -646,7 +681,7 @@ func (w *Writer) timer(id uint64, o op) {
 			o.f.recheck = 0
 			w.recheckSlot(o.f)
 		}
-	case o.retry && w.current(o.f) && w.phase != uncertain:
+	case o.retry && w.current(o.f) && w.phase != uncertain && w.phase != recovering:
 		w.issue(o.kind, o.f)
 	}
 }
@@ -846,8 +881,8 @@ func (w *Writer) resolved(f *flush) {
 		w.failInflight(core.UnknownResult, "bug: own committed record rejected: "+err.Error())
 		return
 	}
-	w.inflight = nil
-	if w.phase == bootstrapping || w.phase == uncertain {
+	w.inflight, w.rec = nil, nil
+	if w.phase == bootstrapping || w.phase == uncertain || w.phase == recovering {
 		w.phase, w.why = serving, ""
 	}
 	for _, a := range f.reqs {
@@ -861,7 +896,7 @@ func (w *Writer) resolved(f *flush) {
 // fence steps down: a higher epoch holds our slot, so nothing we sent can
 // ever be committed there.
 func (w *Writer) fence(f *flush, why, owner string) {
-	w.inflight = nil
+	w.inflight, w.rec = nil, nil
 	w.phase, w.why, w.owner = fenced, why, owner
 	for _, a := range f.reqs {
 		w.answer(a, w.refusal(core.NotOwner))
@@ -897,6 +932,7 @@ func (w *Writer) halt(why string) {
 	if w.phase != halted && w.phase != fenced {
 		w.phase, w.why = halted, why
 	}
+	w.rec, w.opening = nil, false
 	w.failQueued(core.Unavailable)
 }
 
@@ -945,10 +981,58 @@ func (w *Writer) recheckLater(f *flush) {
 	w.emit(core.SetTimer{ID: f.recheck, After: d/2 + time.Duration(w.env.Rand().Int64N(int64(d/2)+1))})
 }
 
-// recheckSlot sends the identical create again. Only those bytes may ever
-// fill the slot: anything else could race a delayed apply of them.
-func (w *Writer) recheckSlot(f *flush) {
-	w.issue(opCommitPut, f)
+// recheckSlot re-reads the chain past the head this writer validated, to
+// learn whether the uncertain slot has been filled.
+func (w *Writer) recheckSlot(*flush) {
+	w.phase = recovering
+	w.recover(w.st)
+}
+
+func (w *Writer) recover(from *chain.State) {
+	cfg := recovery.Config{Cluster: w.cfg.Cluster, CG: w.cfg.CG, RetryBase: w.cfg.RetryBase, RetryMax: w.cfg.RetryMax, Producers: w.cfg.Producers}
+	run, effects := recovery.Start(cfg, from, &w.ids, w.env)
+	w.rec = run
+	w.out = append(w.out, effects...)
+	w.recovered()
+}
+
+func (w *Writer) recovering(ev core.Event) {
+	w.out = append(w.out, w.rec.Handle(ev, w.env)...)
+	w.recovered()
+}
+
+// recovered acts on a finished run. At start an empty chain means genesis
+// and anything else is adopted. For an uncertain slot, a slot still empty
+// gets the identical bytes again, and a filled one hands the writer to
+// whatever the chain now says: its own record, a takeover or a seal.
+func (w *Writer) recovered() {
+	res, done := w.rec.Done()
+	if !done {
+		return
+	}
+	w.rec = nil
+	if res.Code != core.OK {
+		w.halt(res.Reason)
+		return
+	}
+	if w.opening {
+		w.opening = false
+		if res.State.Head() == 0 {
+			w.phase = bootstrapping
+			w.bootstrap()
+			return
+		}
+		w.adopt(res.State)
+		return
+	}
+	f := w.inflight
+	if res.State.Head() < f.gen {
+		w.phase = uncertain
+		w.issue(opCommitPut, f)
+		return
+	}
+	w.inflight = nil
+	w.adopt(res.State)
 }
 
 func (w *Writer) failQueued(code core.Code) {

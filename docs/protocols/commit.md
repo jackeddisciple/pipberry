@@ -155,10 +155,12 @@ Only Serving and Committing accept or acknowledge writes.
 
 `internal/core/writer` implements the append path for one group with one owner.
 
-- **Start.** With no recovered chain it creates genesis and serves once that create resolves.
-  A 412 is read back: our bytes mean we created it, anything else means the group already
-  exists and the writer fences itself. Given a recovered chain, it serves only if the chain
-  names it as owner and the group is not sealed.
+- **Start.** `Recover` first rebuilds the group from the bucket with the
+  [recovery protocol](recovery.md), refusing work meanwhile. An empty chain means genesis; a
+  corrupt one halts the writer with a `corrupt_chain` alert. Genesis is created once: a 412
+  is read back, our bytes mean we created it, anything else means the group already exists
+  and the writer fences itself. Given a recovered chain, it serves only if the chain names it
+  as owner and the group is not sealed. `Describe` is answered once this is settled.
 - **Accept.** A request is checked against committed state plus every batch not yet resolved.
   The next sequence is accepted. A sequence still in flight joins it and gets `DUPLICATE` with
   the same offsets once it commits. A gap gets `OUT_OF_ORDER_SEQUENCE`. Limits: the topic's
@@ -185,10 +187,12 @@ Only Serving and Committing accept or acknowledge writes.
 - **Uncertain.** The commit's clients hear `UNKNOWN_RESULT`, queued batches `UNAVAILABLE`, and
   so does every new request. An `uncertain` alert carries the undecided record. The fast
   retry loop stops; the writer rechecks the slot from 1 s, backing off to 30 s, and only ever
-  with the identical bytes, because any other content could race a delayed apply of them. A
-  200 or a read-back of our bytes applies the record and the writer serves again; a client
-  that retries its sequence then gets `DUPLICATE` with the original offsets. A higher epoch
-  fences it, an impossible record or a refusal halts it.
+  with the identical bytes, because any other content could race a delayed apply of them. Each
+  recheck first re-reads the chain past the head it validated (phase `recovering`). An empty
+  slot gets the identical create again. A filled slot is adopted with whatever the chain now
+  says: our record, so the writer serves again and a client retrying its sequence gets
+  `DUPLICATE` with the original offsets; a higher epoch, which fences it; or a record that
+  breaks the chain, which halts it. A late 200 or read-back of our bytes ends it at once.
 - **Halt.** Halting fails everything queued with `UNAVAILABLE` and refuses new requests. The
   commit in flight still resolves and acknowledges.
 - **Fence.** A higher epoch in our slot fails the in-flight commit, every queued request and
