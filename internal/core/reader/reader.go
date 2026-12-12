@@ -2,6 +2,7 @@ package reader
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
@@ -22,6 +23,10 @@ const (
 	DefaultCorruptRetries = 2
 	DefaultRetryBase      = 20 * time.Millisecond
 	DefaultRetryMax       = 2 * time.Second
+
+	DefaultRefreshInterval = 100 * time.Millisecond
+	DefaultIdleAfter       = time.Second
+	DefaultMaxWait         = 30 * time.Second
 )
 
 type Config struct {
@@ -35,6 +40,14 @@ type Config struct {
 	CacheBytes          int64
 	CorruptRetries      int
 	RetryBase, RetryMax time.Duration
+	// RefreshInterval is how often the head is probed while consumers are
+	// active, and how stale a cached-mode answer may be.
+	RefreshInterval time.Duration
+	// IdleAfter stops background refreshes once no fetch has arrived for
+	// this long and none is waiting.
+	IdleAfter time.Duration
+	// MaxWait caps how long one fetch may long poll.
+	MaxWait time.Duration
 	// Producers must match the writers' settings: the reader validates
 	// every record with the same rules.
 	Producers producer.Config
@@ -59,8 +72,37 @@ func (c Config) withDefaults() Config {
 	if c.RetryMax < c.RetryBase {
 		c.RetryMax = max(DefaultRetryMax, c.RetryBase)
 	}
+	if c.RefreshInterval <= 0 {
+		c.RefreshInterval = DefaultRefreshInterval
+	}
+	if c.IdleAfter <= 0 {
+		c.IdleAfter = DefaultIdleAfter
+	}
+	if c.MaxWait <= 0 {
+		c.MaxWait = DefaultMaxWait
+	}
 	c.Producers = c.Producers.WithDefaults()
 	return c
+}
+
+type Mode uint8
+
+const (
+	// Cached answers from a head confirmed within RefreshInterval.
+	Cached Mode = iota
+	// Fresh confirms the head after the fetch arrived before answering from
+	// it, so a fetch issued after an ack observes the acked records.
+	Fresh
+)
+
+func (m Mode) String() string {
+	switch m {
+	case Cached:
+		return "cached"
+	case Fresh:
+		return "fresh"
+	}
+	return fmt.Sprintf("mode(%d)", m)
 }
 
 // Fetch asks for committed records of one partition starting at Offset.
@@ -71,6 +113,10 @@ type Fetch struct {
 	// MaxBytes bounds the block bytes read. At least one block is always
 	// read, so a consumer can make progress past a large batch.
 	MaxBytes int
+	Mode     Mode
+	// MaxWait is how long a fetch at the head waits for records before
+	// answering empty.
+	MaxWait time.Duration
 }
 
 func (f Fetch) Ref() format.PartitionRef {
@@ -86,7 +132,8 @@ type Record struct {
 }
 
 // Result answers a Fetch: a contiguous run of committed records starting at
-// the requested offset, possibly empty.
+// the requested offset, possibly empty. HighWatermark is the next offset as
+// of the head the answer was built from.
 type Result struct {
 	Code          core.Code
 	Records       []Record
@@ -103,12 +150,20 @@ type Reader struct {
 	index  map[format.PartitionRef]*partIndex
 	halted string
 
-	synced     bool
-	sync       *syncRun
-	syncStarts uint64
-	syncDone   uint64
+	sync   *syncRun
+	runs   uint64
+	synced bool
+	// clock orders fetch arrivals against probes: a fetch is fresh once a
+	// probe issued after it has found the end of the chain.
+	clock        uint64
+	confirmedSeq uint64
+	confirmedAt  time.Duration
+
+	lastFetch  time.Duration
+	refreshing bool
 
 	waiting []*fetch
+	polls   []*fetch
 	reads   map[blockKey]*blockRead
 	cache   *blockCache
 	ops     map[uint64]op
@@ -118,10 +173,12 @@ type Reader struct {
 }
 
 type fetch struct {
-	from   core.ClientRef
-	req    Fetch
-	minRun uint64
-	done   bool
+	from     core.ClientRef
+	req      Fetch
+	arrived  uint64
+	deadline time.Duration
+	timed    bool
+	done     bool
 
 	plan  []planned
 	parts [][]format.Record
@@ -135,13 +192,17 @@ const (
 	opRecord
 	opProbe
 	opBlock
+	opRefresh
+	opDeadline
 )
 
 type op struct {
 	kind  opKind
+	run   uint64
 	gen   uint64
 	block blockKey
-	retry bool
+	fetch *fetch
+	timer bool
 }
 
 func New(cfg Config) (*Reader, error) {
@@ -171,14 +232,14 @@ func (r *Reader) Handle(ev core.Event, e env.Env) []core.Effect {
 		}
 		r.fetch(ev.From, req)
 	case core.StoreResult:
-		if o, ok := r.ops[ev.ID]; ok {
+		if o, ok := r.ops[ev.ID]; ok && !o.timer {
 			delete(r.ops, ev.ID)
 			r.storeResult(o, ev)
 		}
 	case core.TimerFired:
-		if o, ok := r.ops[ev.ID]; ok {
+		if o, ok := r.ops[ev.ID]; ok && o.timer {
 			delete(r.ops, ev.ID)
-			r.timer(o)
+			r.timerFired(o)
 		}
 	case core.Start:
 	}
@@ -190,6 +251,13 @@ func (r *Reader) Handle(ev core.Event, e env.Env) []core.Effect {
 func (r *Reader) emit(eff core.Effect) { r.out = append(r.out, eff) }
 
 func (r *Reader) reply(to core.ClientRef, res Result) { r.emit(core.Reply{To: to, Body: res}) }
+
+func (r *Reader) setTimer(o op, after time.Duration) {
+	o.timer = true
+	id := r.ids.Next()
+	r.ops[id] = o
+	r.emit(core.SetTimer{ID: id, After: after})
+}
 
 func (r *Reader) finish(f *fetch, res Result) {
 	if f.done {
@@ -204,36 +272,75 @@ func (r *Reader) fail(f *fetch, why string) {
 }
 
 func (r *Reader) fetch(from core.ClientRef, req Fetch) {
-	if format.ValidateID(req.Topic) != nil || req.MaxBytes < 0 {
-		r.reply(from, Result{Code: core.InvalidRequest, Reason: "bad topic or negative max bytes"})
+	switch {
+	case format.ValidateID(req.Topic) != nil:
+		r.reply(from, Result{Code: core.InvalidRequest, Reason: "bad topic"})
+		return
+	case req.MaxBytes < 0 || req.MaxWait < 0:
+		r.reply(from, Result{Code: core.InvalidRequest, Reason: "negative max bytes or max wait"})
+		return
+	case req.Mode > Fresh:
+		r.reply(from, Result{Code: core.InvalidRequest, Reason: "unknown " + req.Mode.String()})
 		return
 	}
 	if req.MaxBytes == 0 {
 		req.MaxBytes = DefaultMaxFetchBytes
 	}
-	f := &fetch{from: from, req: req, minRun: r.syncStarts + 1}
-	r.evaluate(f)
+	req.MaxWait = min(req.MaxWait, r.cfg.MaxWait)
+	now := r.env.Now()
+	r.clock++
+	r.lastFetch = now
+	r.evaluate(&fetch{from: from, req: req, arrived: r.clock, deadline: now + req.MaxWait})
+	r.armRefresh()
+}
+
+// current reports whether the known head may answer f. Committed records
+// never change, so only answers that depend on where the chain ends need it.
+func (r *Reader) current(f *fetch) bool {
+	if r.confirmedSeq > f.arrived {
+		return true
+	}
+	return f.req.Mode == Cached && r.synced && r.env.Now()-r.confirmedAt <= r.cfg.RefreshInterval
 }
 
 // evaluate answers f as far as the reader's knowledge allows, or parks it
 // until the next head refresh.
 func (r *Reader) evaluate(f *fetch) {
-	if r.halted != "" {
+	switch {
+	case f.done:
+		return
+	case r.halted != "":
 		r.fail(f, r.halted)
 		return
-	}
-	if r.syncDone < f.minRun {
+	case !r.synced:
 		r.wait(f)
 		return
 	}
 	p, ok := r.st.Partition(f.req.Ref())
+	if ok && f.req.Offset < p.LogStart {
+		r.finish(f, Result{Code: core.OffsetOutOfRange, HighWatermark: p.Next, LogStart: p.LogStart, Reason: "below the log start"})
+		return
+	}
+	if ok && f.req.Offset < p.Next {
+		plan := r.index[f.req.Ref()].blocksFrom(f.req.Offset, f.req.MaxBytes)
+		switch {
+		case len(plan) == 0:
+			r.fail(f, "bug: no indexed block holds a committed offset")
+		case plan[len(plan)-1].last+1 < p.Next || r.current(f):
+			// A slice that MaxBytes cuts short of the head does not depend on it.
+			r.serve(f, plan)
+		default:
+			r.wait(f)
+		}
+		return
+	}
 	switch {
+	case !r.current(f):
+		r.wait(f)
 	case !ok:
 		r.finish(f, Result{Code: core.TopicNotFound, Reason: fmt.Sprintf("%s/%d is not in group %s", f.req.Topic, f.req.Partition, r.cfg.CG)})
-	case f.req.Offset < p.LogStart:
-		r.finish(f, Result{Code: core.OffsetOutOfRange, HighWatermark: p.Next, LogStart: p.LogStart, Reason: "below the log start"})
-	case f.req.Offset < p.Next:
-		r.serve(f)
+	case r.env.Now() < f.deadline:
+		r.park(f)
 	default:
 		r.finish(f, Result{Code: core.OK, HighWatermark: p.Next, LogStart: p.LogStart})
 	}
@@ -244,10 +351,52 @@ func (r *Reader) wait(f *fetch) {
 	r.startSync()
 }
 
+// park holds a fetch at the head until records arrive or its wait ends.
+func (r *Reader) park(f *fetch) {
+	r.polls = append(r.polls, f)
+	if !f.timed {
+		f.timed = true
+		r.setTimer(op{kind: opDeadline, fetch: f}, f.deadline-r.env.Now())
+	}
+	r.armRefresh()
+}
+
+func (r *Reader) expire(f *fetch) {
+	if f.done {
+		return
+	}
+	r.polls = slices.DeleteFunc(r.polls, func(g *fetch) bool { return g == f })
+	if r.halted != "" {
+		r.fail(f, r.halted)
+		return
+	}
+	p, _ := r.st.Partition(f.req.Ref())
+	r.finish(f, Result{Code: core.OK, HighWatermark: p.Next, LogStart: p.LogStart})
+}
+
+// armRefresh keeps the head refreshing every RefreshInterval while fetches
+// arrive or wait, and lets it stop when the reader goes idle.
+func (r *Reader) armRefresh() {
+	if r.refreshing || r.halted != "" {
+		return
+	}
+	r.refreshing = true
+	r.setTimer(op{kind: opRefresh}, r.cfg.RefreshInterval)
+}
+
+func (r *Reader) refreshTick() {
+	r.refreshing = false
+	if len(r.polls) == 0 && r.env.Now()-r.lastFetch >= r.cfg.IdleAfter {
+		return
+	}
+	r.startSync()
+	r.armRefresh()
+}
+
 // refreshed re-evaluates every parked fetch once a refresh completes.
 func (r *Reader) refreshed() {
-	parked := r.waiting
-	r.waiting = nil
+	parked := slices.Concat(r.waiting, r.polls)
+	r.waiting, r.polls = nil, nil
 	for _, f := range parked {
 		r.evaluate(f)
 	}
@@ -265,6 +414,10 @@ func (r *Reader) halt(why string) {
 	r.halted = why
 	r.sync = nil
 	r.syncFailed(why)
+	for _, f := range r.polls {
+		r.fail(f, why)
+	}
+	r.polls = nil
 	for _, br := range r.reads {
 		for _, f := range br.waiters {
 			r.fail(f, why)
@@ -279,32 +432,33 @@ func (r *Reader) backoff(o op, tries *int) {
 		d = r.cfg.RetryMax
 	}
 	*tries++
-	d = d/2 + time.Duration(r.env.Rand().Int64N(int64(d/2)+1))
-	o.retry = true
-	id := r.ids.Next()
-	r.ops[id] = o
-	r.emit(core.SetTimer{ID: id, After: d})
+	r.setTimer(o, d/2+time.Duration(r.env.Rand().Int64N(int64(d/2)+1)))
 }
 
-func (r *Reader) timer(o op) {
-	if !o.retry {
-		return
-	}
+// live reports whether o belongs to the sync run in progress: results and
+// retries of an abandoned run are dropped.
+func (r *Reader) live(o op) bool { return r.sync != nil && r.sync.n == o.run }
+
+func (r *Reader) timerFired(o op) {
 	switch o.kind {
+	case opRefresh:
+		r.refreshTick()
+	case opDeadline:
+		r.expire(o.fetch)
 	case opList:
-		if r.sync != nil {
+		if r.live(o) {
 			r.list()
 		}
 	case opRecord:
-		if r.sync != nil {
+		if r.live(o) {
 			r.getRecord(o.gen)
 		}
 	case opProbe:
-		if r.sync != nil {
+		if r.live(o) {
 			r.probe()
 		}
 	case opBlock:
-		if br := r.reads[o.block]; br != nil {
+		if r.reads[o.block] != nil {
 			r.getBlock(o.block)
 		}
 	}
@@ -313,12 +467,19 @@ func (r *Reader) timer(o op) {
 func (r *Reader) storeResult(o op, res core.StoreResult) {
 	switch o.kind {
 	case opList:
-		r.listResult(res)
+		if r.live(o) {
+			r.listResult(res)
+		}
 	case opRecord:
-		r.recordResult(o.gen, res)
+		if r.live(o) {
+			r.recordResult(o.gen, res)
+		}
 	case opProbe:
-		r.probeResult(res)
+		if r.live(o) {
+			r.probeResult(res)
+		}
 	case opBlock:
 		r.blockResult(o.block, res)
+	case opRefresh, opDeadline:
 	}
 }

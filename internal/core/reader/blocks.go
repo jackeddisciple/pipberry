@@ -27,12 +27,8 @@ func keyOf(b planned) blockKey {
 	return blockKey{segment: b.ref.Segment, offset: b.ref.Range.Offset, length: b.ref.Range.Length, sha: b.ref.SHA256}
 }
 
-func (r *Reader) serve(f *fetch) {
-	f.plan = r.index[f.req.Ref()].blocksFrom(f.req.Offset, f.req.MaxBytes)
-	if len(f.plan) == 0 {
-		r.fail(f, "bug: no indexed block holds a committed offset")
-		return
-	}
+func (r *Reader) serve(f *fetch, plan []planned) {
+	f.plan = plan
 	f.parts = make([][]format.Record, len(f.plan))
 	for i, b := range f.plan {
 		k := keyOf(b)

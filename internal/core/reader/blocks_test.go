@@ -113,8 +113,15 @@ func TestRepeatReadsHitTheCache(t *testing.T) {
 	for off := range uint64(8) {
 		w.check(w.fetch(r, Fetch{Offset: off}), off)
 	}
+	if used := s.Usage().Sub(before); used.Get != 0 {
+		t.Fatalf("cached mode within the refresh interval needs no store calls, used %v", used)
+	}
+	before = s.Usage()
+	for off := range uint64(8) {
+		w.check(w.fetch(r, Fetch{Offset: off, Mode: Fresh}), off)
+	}
 	if used := s.Usage().Sub(before); used.Get != 8 {
-		t.Fatalf("eight probes and no block reads, used %v", used)
+		t.Fatalf("fresh mode probes once per fetch and reads no blocks, used %v", used)
 	}
 
 }
@@ -155,6 +162,7 @@ func TestConcurrentFetchesShareOneBlockRead(t *testing.T) {
 			queue = append(queue, rd.Handle(exec(t, s, eff), e)...)
 		case core.StoreList:
 			queue = append(queue, rd.Handle(exec(t, s, eff), e)...)
+		case core.SetTimer:
 		default:
 			t.Fatalf("unexpected %#v", eff)
 		}

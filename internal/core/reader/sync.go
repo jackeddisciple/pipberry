@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/format"
@@ -24,6 +25,8 @@ type syncRun struct {
 	listTries  int
 	tries      map[uint64]int
 	probeTries int
+	probeSeq   uint64
+	probeAt    time.Duration
 }
 
 func (r *Reader) logPrefix() string { return "cg/" + r.cfg.CG + "/log/" }
@@ -32,8 +35,8 @@ func (r *Reader) startSync() {
 	if r.sync != nil || r.halted != "" {
 		return
 	}
-	r.syncStarts++
-	r.sync = &syncRun{n: r.syncStarts, fetched: map[uint64][]byte{}, tries: map[uint64]int{}}
+	r.runs++
+	r.sync = &syncRun{n: r.runs, fetched: map[uint64][]byte{}, tries: map[uint64]int{}}
 	if !r.synced {
 		r.sync.listing = true
 		if r.st.Head() > 0 {
@@ -47,15 +50,12 @@ func (r *Reader) startSync() {
 
 func (r *Reader) list() {
 	id := r.ids.Next()
-	r.ops[id] = op{kind: opList}
+	r.ops[id] = op{kind: opList, run: r.sync.n}
 	r.emit(core.StoreList{ID: id, Prefix: r.logPrefix(), StartAfter: r.sync.listAfter, Max: r.cfg.ListPage})
 }
 
 func (r *Reader) listResult(res core.StoreResult) {
 	s := r.sync
-	if s == nil {
-		return
-	}
 	switch {
 	case res.Outcome == store.OK:
 		// Only a contiguous run after the head can be applied; anything past
@@ -88,7 +88,7 @@ func (r *Reader) listResult(res core.StoreResult) {
 		}
 		r.pump()
 	case res.Outcome.Retryable():
-		r.backoff(op{kind: opList}, &s.listTries)
+		r.backoff(op{kind: opList, run: s.n}, &s.listTries)
 	default:
 		// No usable LIST: probing alone still finds every record.
 		s.listing = false
@@ -112,15 +112,12 @@ func (r *Reader) pump() {
 
 func (r *Reader) getRecord(gen uint64) {
 	id := r.ids.Next()
-	r.ops[id] = op{kind: opRecord, gen: gen}
+	r.ops[id] = op{kind: opRecord, run: r.sync.n, gen: gen}
 	r.emit(core.StoreGet{ID: id, Key: format.LogKey(r.cfg.CG, gen)})
 }
 
 func (r *Reader) recordResult(gen uint64, res core.StoreResult) {
 	s := r.sync
-	if s == nil {
-		return
-	}
 	switch {
 	case res.Outcome == store.OK:
 		s.inflight--
@@ -145,7 +142,7 @@ func (r *Reader) recordResult(gen uint64, res core.StoreResult) {
 		r.pump()
 	case res.Outcome.Retryable():
 		n := s.tries[gen]
-		r.backoff(op{kind: opRecord, gen: gen}, &n)
+		r.backoff(op{kind: opRecord, run: s.n, gen: gen}, &n)
 		s.tries[gen] = n
 	default:
 		r.sync = nil
@@ -154,16 +151,16 @@ func (r *Reader) recordResult(gen uint64, res core.StoreResult) {
 }
 
 func (r *Reader) probe() {
+	s := r.sync
+	r.clock++
+	s.probeSeq, s.probeAt = r.clock, r.env.Now()
 	id := r.ids.Next()
-	r.ops[id] = op{kind: opProbe}
+	r.ops[id] = op{kind: opProbe, run: s.n}
 	r.emit(core.StoreGet{ID: id, Key: format.LogKey(r.cfg.CG, r.st.Head()+1)})
 }
 
 func (r *Reader) probeResult(res core.StoreResult) {
 	s := r.sync
-	if s == nil {
-		return
-	}
 	switch {
 	case res.Outcome == store.OK:
 		s.probeTries = 0
@@ -171,10 +168,11 @@ func (r *Reader) probeResult(res core.StoreResult) {
 			r.probe()
 		}
 	case res.Outcome == store.NotFound:
-		r.sync, r.synced, r.syncDone = nil, true, s.n
+		r.sync, r.synced = nil, true
+		r.confirmedSeq, r.confirmedAt = s.probeSeq, s.probeAt
 		r.refreshed()
 	case res.Outcome.Retryable():
-		r.backoff(op{kind: opProbe}, &s.probeTries)
+		r.backoff(op{kind: opProbe, run: s.n}, &s.probeTries)
 	default:
 		r.sync = nil
 		r.syncFailed(fmt.Sprintf("probing for record %d: %v", r.st.Head()+1, res.Outcome))
