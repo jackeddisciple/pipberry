@@ -125,7 +125,10 @@ start at 0. With `L` the last committed sequence:
 | Unknown producer and `s != 0` (state expired after 7 idle days) | `UNKNOWN_PRODUCER` |
 
 The table is rebuilt from the chain on recovery, so deduplication survives failover. Idle time
-is measured with commit timestamps, which are informational; expiry only bounds memory.
+is measured with commit timestamps, which are informational; expiry only bounds memory. The
+writer decides a request when it arrives and again at the commit time of the record it goes
+into, so a producer that expires in between gets `UNKNOWN_PRODUCER`. See
+[ADR-017](../adr/017-idempotent-producers.md).
 
 Expiry is part of the chain rules: whether a sequence is valid depends on whether its producer's
 state had expired at that commit's time. The writer, every reader and the verifier must

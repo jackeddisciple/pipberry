@@ -30,6 +30,16 @@ func (b Bucket) Segment(key string) (refmodel.SegmentInfo, bool) {
 // genesis to the first missing generation. A log key past that point is a
 // detached record and an error, like any record the model rejects.
 func (b Bucket) Replay(cg string, rules producer.Config) (refmodel.State, []*format.Commit, error) {
+	m, recs, err := b.Model(cg, rules)
+	if err != nil {
+		return refmodel.State{}, nil, err
+	}
+	return m.State(), recs, nil
+}
+
+// Model is Replay returning the reference model itself, to ask it what an
+// owner would answer next.
+func (b Bucket) Model(cg string, rules producer.Config) (*refmodel.Model, []*format.Commit, error) {
 	m := refmodel.New(refmodel.Config{DedupWindow: rules.Window, ProducerExpiryMs: rules.ExpiryMs}, b)
 	var recs []*format.Commit
 	for gen := uint64(1); ; gen++ {
@@ -38,7 +48,7 @@ func (b Bucket) Replay(cg string, rules producer.Config) (refmodel.State, []*for
 			break
 		}
 		if err := m.ApplyBytes(raw); err != nil {
-			return refmodel.State{}, nil, fmt.Errorf("record %d breaks the chain: %w", gen, err)
+			return nil, nil, fmt.Errorf("record %d breaks the chain: %w", gen, err)
 		}
 		c, _ := format.DecodeCommit(raw)
 		recs = append(recs, c)
@@ -48,10 +58,10 @@ func (b Bucket) Replay(cg string, rules producer.Config) (refmodel.State, []*for
 			continue
 		}
 		if _, gen, err := format.ParseLogKey(key); err != nil || gen > uint64(len(recs)) {
-			return refmodel.State{}, nil, fmt.Errorf("stray or detached log key %s", key)
+			return nil, nil, fmt.Errorf("stray or detached log key %s", key)
 		}
 	}
-	return m.State(), recs, nil
+	return m, recs, nil
 }
 
 // ModelState is s in the reference model's terms, for direct comparison.

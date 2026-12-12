@@ -73,6 +73,16 @@ func (m *Model) CheckProducer(part format.PartitionRef, id format.UUID, seq uint
 	return decide(m.producers[producerKey{part: part, id: id}], seq)
 }
 
+// CheckProducerAt is CheckProducer for a batch committed at nowMs: a
+// producer idle for the expiry by then has no state.
+func (m *Model) CheckProducerAt(part format.PartitionRef, id format.UUID, seq uint64, nowMs int64) Decision {
+	cur := m.producers[producerKey{part: part, id: id}]
+	if cur != nil && cur.expired(nowMs, m.cfg.ProducerExpiryMs) {
+		cur = nil
+	}
+	return decide(cur, seq)
+}
+
 func decide(cur *producerEntry, seq uint64) Decision {
 	switch {
 	case cur == nil && seq == 0:

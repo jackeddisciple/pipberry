@@ -62,6 +62,35 @@ func TestProducerExpiry(t *testing.T) {
 	ch.mustApply(ch.appendRec("agent-a", p0, blk{prodA, 0, 1}))
 }
 
+func TestCheckProducerAtDecidesAtCommitTime(t *testing.T) {
+	const expiry = 10_000
+	ch := newChain(t, Config{ProducerExpiryMs: expiry, DedupWindow: 2}, nil)
+	for seq := range uint64(3) {
+		ch.mustApply(ch.appendRec("agent-a", p0, blk{prodA, seq, 1}))
+	}
+	last := ch.m.State().Producers[0].LastWriteMs
+	for _, tt := range []struct {
+		seq  uint64
+		at   int64
+		want Decision
+	}{
+		{3, last + expiry - 1, Decision{Verdict: Accept}},
+		{2, last + expiry - 1, Decision{Verdict: Duplicate, Original: Batch{Seq: 2, First: 2, Last: 2}}},
+		{0, last + expiry - 1, Decision{Verdict: DuplicateOutOfWindow}},
+		{5, last + expiry - 1, Decision{Verdict: OutOfOrderSequence}},
+		{3, last + expiry, Decision{Verdict: UnknownProducer}},
+		{2, last + expiry, Decision{Verdict: UnknownProducer}},
+		{0, last + expiry, Decision{Verdict: Accept}},
+	} {
+		if got := ch.m.CheckProducerAt(p0, prodA, tt.seq, tt.at); got != tt.want {
+			t.Errorf("seq %d at last+%d: got %+v, want %+v", tt.seq, tt.at-last, got, tt.want)
+		}
+	}
+	if got, want := ch.m.CheckProducerAt(p0, prodA, 1, last), ch.m.CheckProducer(p0, prodA, 1); got != want {
+		t.Errorf("a live producer: CheckProducerAt %+v, CheckProducer %+v", got, want)
+	}
+}
+
 func TestVerdictString(t *testing.T) {
 	for v, want := range map[Verdict]string{
 		Accept: "ACCEPT", Duplicate: "DUPLICATE", DuplicateOutOfWindow: "DUPLICATE_OUT_OF_WINDOW",
