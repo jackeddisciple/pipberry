@@ -22,8 +22,8 @@ const (
 	goldenCG    = "orders.g0"
 )
 
-// goldenSnapshot is a small valid bucket: one segment and a six-record chain
-// that uses every record kind. Keys are bucket keys.
+// goldenSnapshot is a small valid bucket: one segment, a six-record chain
+// that uses every record kind, and the group's hint. Keys are bucket keys.
 func goldenSnapshot(t testing.TB) map[string][]byte {
 	t.Helper()
 	files := map[string][]byte{}
@@ -101,6 +101,12 @@ func goldenSnapshot(t testing.TB) map[string][]byte {
 		files[TopicRevisionKey("orders", rev.Rev)] = prevRev
 	}
 
+	hint, err := EncodeHint(&Hint{Format: HintFormat, Cluster: "c-golden", CG: goldenCG, HeadAtLeast: 6, Epoch: 3, Owner: "agent-c", UpdatedMs: goldenMs + 6000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files[HintKey(goldenCG)] = hint
+
 	var prev []byte
 	for _, c := range chain {
 		if prev != nil {
@@ -172,6 +178,8 @@ func TestGoldenDecodes(t *testing.T) {
 			_, err = DecodeClusterInfo(files[k])
 		case strings.HasPrefix(k, "topics/"):
 			_, err = DecodeTopicRevision(files[k])
+		case k == HintKey(goldenCG):
+			_, err = DecodeHint(files[k])
 		default:
 			_, err = DecodeCommit(files[k])
 		}
@@ -202,6 +210,7 @@ func TestGoldenMatchesDocs(t *testing.T) {
 		"chain-hashes":  chainHashes(files),
 		"topic-rev":     string(files[TopicRevisionKey("orders", 1)]) + "\n",
 		"cluster":       string(files[ClusterKey()]) + "\n",
+		"hint":          string(files[HintKey(goldenCG)]) + "\n",
 	}
 	if *update {
 		doc = docBlock.ReplaceAllFunc(doc, func(m []byte) []byte {

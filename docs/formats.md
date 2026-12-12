@@ -85,6 +85,27 @@ agent reads it back at start and refuses a prefix that names another cluster.
 {"cluster":"c-golden","created_ms":1765411198000,"format":1}
 ```
 
+## Hint
+
+`cg/<cg>/hint.json` says where a writer last saw the head. It is advisory: recovery may use
+`head_at_least` to fetch records without a LIST, and never takes ownership, epochs or offsets
+from it ([ADR-013](adr/013-hint-is-advisory.md)). A missing, stale, unreadable or lying hint
+costs extra requests, never correctness.
+
+| Field | Type | Notes |
+|---|---|---|
+| `format` | int | `1` |
+| `cluster`, `cg`, `owner` | id | |
+| `head_at_least` | uint64 | at least 1 |
+| `latest_ckpt` | uint64 | newest checkpoint generation, `0` for none; at most `head_at_least` |
+| `epoch` | uint64 | at least 1 |
+| `updated_ms` | int64 | informational |
+
+<!-- golden:hint -->
+```json
+{"cg":"orders.g0","cluster":"c-golden","epoch":3,"format":1,"head_at_least":6,"latest_ckpt":0,"owner":"agent-c","updated_ms":1765411206000}
+```
+
 ## Topic revisions
 
 A topic's configuration is a short chain of revisions at `topics/<topic>/rev-<rev:010>.json`,
@@ -190,8 +211,8 @@ tile the space between header and footer exactly, and every block's CRC and SHA-
 
 ## Golden vectors
 
-`testdata/formats/snapshot` is a small valid bucket: one segment and a six-record chain for
-group `orders.g0` that uses every record kind. Regenerate with `make golden` only together
+`testdata/formats/snapshot` is a small valid bucket: one segment, a six-record chain for
+group `orders.g0` that uses every record kind, and the group's hint. Regenerate with `make golden` only together
 with a version bump and an ADR.
 
 The append record at generation 2, as stored:
