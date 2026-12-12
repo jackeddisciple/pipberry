@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -196,5 +197,59 @@ func TestCacheEvictsLeastRecentlyUsedByBytes(t *testing.T) {
 	off.put(k(1, 1), nil)
 	if off.len() != 0 {
 		t.Fatal("a disabled cache kept an entry")
+	}
+}
+
+// TestHaltFailsWaitersInAFixedOrder halts a reader while seven fetches wait
+// on six block reads. The replies must come out in the same order every run,
+// one per fetch.
+func TestHaltFailsWaitersInAFixedOrder(t *testing.T) {
+	var first string
+	for run := range 30 {
+		w, s := memWorld(t, memory.Config{})
+		w.addWriter()
+		for range 6 {
+			w.produce(1)
+		}
+		rd, err := New(Config{Cluster: "c1", CG: cg, CacheBytes: -1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := w.clock
+		queue := rd.Handle(core.Request{From: 100, Body: Fetch{Topic: "orders"}}, e)
+		for len(queue) > 0 {
+			eff := queue[0]
+			queue = queue[1:]
+			switch eff := eff.(type) {
+			case core.StoreGet:
+				if eff.Range == nil {
+					queue = append(queue, rd.Handle(exec(t, s, eff), e)...)
+				}
+			case core.StoreList:
+				queue = append(queue, rd.Handle(exec(t, s, eff), e)...)
+			}
+		}
+		for i := range 6 {
+			rd.Handle(core.Request{From: core.ClientRef(i + 1), Body: Fetch{Topic: "orders", Offset: uint64(i), MaxBytes: 1}}, e)
+		}
+		bad, err := format.EncodeCommit(&format.Commit{Format: 1, Cluster: "c1", CG: cg, Gen: 99, Kind: format.KindSeal, Epoch: 1,
+			Writer: format.Writer{Agent: "x", Attempt: format.NewULID(1, [10]byte{})}, Prev: &format.PrevLink{Gen: 98}, Seal: &format.Seal{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var order []core.ClientRef
+		probe := one[core.StoreGet](t, rd.Handle(core.Request{From: 50, Body: Fetch{Topic: "orders", Offset: 100, Mode: Fresh}}, e))
+		for _, eff := range rd.Handle(core.StoreResult{ID: probe.ID, Outcome: store.OK, Body: bad}, e) {
+			order = append(order, eff.(core.Reply).To)
+		}
+		if len(order) != 8 {
+			t.Fatalf("%d replies for 8 waiting fetches: %v", len(order), order)
+		}
+		got := fmt.Sprint(order)
+		if run == 0 {
+			first = got
+		} else if got != first {
+			t.Fatalf("run %d replied in order %s, run 0 in %s", run, got, first)
+		}
 	}
 }

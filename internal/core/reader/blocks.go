@@ -1,7 +1,10 @@
 package reader
 
 import (
+	"bytes"
+	"cmp"
 	"fmt"
+	"strings"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/format"
@@ -21,6 +24,10 @@ type blockRead struct {
 	waiters []*fetch
 	tries   int
 	corrupt int
+}
+
+func compareBlockKeys(a, b blockKey) int {
+	return cmp.Or(strings.Compare(a.segment, b.segment), cmp.Compare(a.offset, b.offset), cmp.Compare(a.length, b.length), bytes.Compare(a.sha[:], b.sha[:]))
 }
 
 func keyOf(b planned) blockKey {

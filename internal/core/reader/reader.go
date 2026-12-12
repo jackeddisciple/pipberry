@@ -418,8 +418,8 @@ func (r *Reader) halt(why string) {
 		r.fail(f, why)
 	}
 	r.polls = nil
-	for _, br := range r.reads {
-		for _, f := range br.waiters {
+	for _, k := range core.SortedKeysFunc(r.reads, compareBlockKeys) {
+		for _, f := range r.reads[k].waiters {
 			r.fail(f, why)
 		}
 	}
