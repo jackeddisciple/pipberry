@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -542,6 +543,69 @@ func TestACorruptChainAlertsRefusesWorkAndReopensOnceRepaired(t *testing.T) {
 
 	s.Put(context.Background(), store.PutRequest{Key: key, Body: good, Cond: store.Unconditional()})
 	mustProduce(t, b, writer.Produce{Topic: "orders", Partition: 0, Producer: producerA, Seq: 3, Records: recs("x", 1)}, core.Committed)
+}
+
+// slowLog delays reads of commit records while delay is set.
+type slowLog struct {
+	store.Store
+	delay atomic.Int64
+}
+
+func (s *slowLog) Get(ctx context.Context, req store.GetRequest) store.Result {
+	if d := time.Duration(s.delay.Load()); d > 0 && strings.Contains(req.Key, "/log/") {
+		time.Sleep(d)
+	}
+	return s.Store.Get(ctx, req)
+}
+
+// TestARecoveryThatHaltsAfterTheOpenTimeoutIsReopened: a group whose
+// recovery outlives the open timeout and then halts is opened again by a
+// later request, like one that halts in time.
+func TestARecoveryThatHaltsAfterTheOpenTimeoutIsReopened(t *testing.T) {
+	s := memory.New(memory.Config{})
+	a := startAgent(t, s, "agent-a")
+	mustCreate(t, a, "orders", 1)
+	p := writer.Produce{Topic: "orders", Partition: 0, Producer: producerA, Records: recs("x", 1)}
+	for seq := range uint64(3) {
+		p.Seq = seq
+		mustProduce(t, a, p, core.Committed)
+	}
+	a.Close()
+	key := format.LogKey("orders.g0", 3)
+	good := s.Get(context.Background(), store.GetRequest{Key: key}).Body
+	s.Put(context.Background(), store.PutRequest{Key: key, Body: []byte(`{"format":1}`), Cond: store.Unconditional()})
+
+	slow := &slowLog{Store: s}
+	slow.delay.Store(int64(100 * time.Millisecond))
+	logs := &lockedBuffer{}
+	cfg := testAgentConfig(slow, "agent-a")
+	cfg.OpenTimeout = 20 * time.Millisecond
+	cfg.Logger = slog.New(slog.NewJSONHandler(logs, nil))
+	b, err := StartAgent(testCtx(t), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	p.Seq = 3
+	if res := mustProduce(t, b, p, core.Unavailable); !strings.Contains(res.Reason, "recovering orders.g0") {
+		t.Fatalf("reason %q", res.Reason)
+	}
+	for end := time.Now().Add(5 * time.Second); len(logs.alerts(t)) == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("recovery never halted")
+		}
+	}
+	slow.delay.Store(0)
+	s.Put(context.Background(), store.PutRequest{Key: key, Body: good, Cond: store.Unconditional()})
+	var res writer.Result
+	for end := time.Now().Add(5 * time.Second); res.Code != core.Committed; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("never reopened: %+v", res)
+		}
+		if res, err = b.Produce(testCtx(t), p); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestDescribeShowsAnUncertainGroupUntilItsSlotIsDecided(t *testing.T) {

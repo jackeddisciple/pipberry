@@ -335,6 +335,7 @@ func (a *Agent) open(g *group, rev *format.TopicRevision, p uint32) {
 	switch {
 	case err != nil:
 		a.log.Warn("group still recovering", "cg", cg, "err", err)
+		go a.settleOpen(cg, name, g, wa)
 	case out.(writer.Status).Phase == "halted":
 		a.rt.Stop(name)
 		fail("recovering " + cg + ": " + out.(writer.Status).Reason)
@@ -345,6 +346,27 @@ func (a *Agent) open(g *group, rev *format.TopicRevision, p uint32) {
 	}
 	g.reader, g.writer, g.limitsRev = rd, wa, rev.Rev
 	close(g.ready)
+}
+
+// settleOpen waits for a writer still opening at the open timeout. One
+// that halts is stopped and forgotten, so the next request opens it again.
+func (a *Agent) settleOpen(cg, name string, g *group, wa *runtime.Actor) {
+	out, err := wa.Call(context.Background(), writer.Describe{})
+	if err != nil {
+		return
+	}
+	s := out.(writer.Status)
+	if s.Phase != "halted" {
+		a.log.Info("group open", "cg", cg, "phase", s.Phase, "head", s.Head, "epoch", s.Epoch, "owner", s.Owner)
+		return
+	}
+	a.rt.Stop(name)
+	a.mu.Lock()
+	if a.groups[cg] == g {
+		delete(a.groups, cg)
+	}
+	a.mu.Unlock()
+	a.log.Warn("group open failed", "cg", cg, "reason", "recovering "+cg+": "+s.Reason)
 }
 
 // reader returns the group's reader actor, which outlives failed opens.
