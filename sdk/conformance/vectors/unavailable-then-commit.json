@@ -1,0 +1,67 @@
+{
+  "name": "unavailable-then-commit",
+  "description": "UNAVAILABLE is retried with identical bytes until the agent accepts.",
+  "topic": {
+    "name": "orders",
+    "partitions": 2
+  },
+  "agents": [
+    {
+      "id": "agent-a",
+      "script": [
+        {
+          "action": "unavailable"
+        },
+        {
+          "action": "unavailable"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "offset": 0
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1,
+        "same_as": 0
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1,
+        "same_as": 0
+      }
+    ],
+    "log": {
+      "0": [
+        "a"
+      ]
+    }
+  }
+}

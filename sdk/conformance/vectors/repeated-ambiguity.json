@@ -1,0 +1,77 @@
+{
+  "name": "repeated-ambiguity",
+  "description": "Several ambiguous answers in a row, some after the batch landed: the batch is still written once and keeps its first offsets.",
+  "topic": {
+    "name": "orders",
+    "partitions": 2
+  },
+  "agents": [
+    {
+      "id": "agent-a",
+      "script": [
+        {
+          "action": "commit_then_drop"
+        },
+        {
+          "action": "commit_then_unknown"
+        },
+        {
+          "action": "unavailable"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "offset": 0
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1,
+        "same_as": 0
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1,
+        "same_as": 0
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1,
+        "same_as": 0
+      }
+    ],
+    "log": {
+      "0": [
+        "a"
+      ]
+    }
+  }
+}

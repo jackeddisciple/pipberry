@@ -1,0 +1,84 @@
+{
+  "name": "lost-response",
+  "description": "The agent commits but the reply is lost. The SDK resends identical bytes with the same sequence and takes the original offsets from DUPLICATE; nothing is written twice.",
+  "topic": {
+    "name": "orders",
+    "partitions": 2
+  },
+  "agents": [
+    {
+      "id": "agent-a",
+      "script": [
+        {
+          "action": "commit_then_drop"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          },
+          {
+            "value": "b"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "c"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "offset": 0
+      },
+      {
+        "offset": 1
+      },
+      {
+        "offset": 2
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 2
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 2,
+        "same_as": 0
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 1,
+        "records": 1
+      }
+    ],
+    "log": {
+      "0": [
+        "a",
+        "b",
+        "c"
+      ]
+    }
+  }
+}

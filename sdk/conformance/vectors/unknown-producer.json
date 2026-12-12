@@ -1,0 +1,59 @@
+{
+  "name": "unknown-producer",
+  "description": "UNKNOWN_PRODUCER breaks the partition like a refused sequence.",
+  "topic": {
+    "name": "orders",
+    "partitions": 2
+  },
+  "agents": [
+    {
+      "id": "agent-a",
+      "script": [
+        {
+          "action": "unknown_producer"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "b"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "error": "sequence"
+      },
+      {
+        "error": "sequence"
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      }
+    ],
+    "log": {}
+  }
+}

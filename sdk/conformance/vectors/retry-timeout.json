@@ -1,0 +1,66 @@
+{
+  "name": "retry-timeout",
+  "description": "An agent that never answers definitively: retries of identical bytes stop at the retry timeout with an unknown outcome, and the partition stops.",
+  "topic": {
+    "name": "orders",
+    "partitions": 2
+  },
+  "agents": [
+    {
+      "id": "agent-a",
+      "default": "unavailable"
+    }
+  ],
+  "producer": {
+    "retry_timeout_ms": 200
+  },
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "b"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "error": "unknown_result"
+      },
+      {
+        "error": "unknown_result"
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1,
+        "same_as": 0,
+        "repeat": true
+      }
+    ],
+    "log": {}
+  }
+}

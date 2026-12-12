@@ -1,0 +1,60 @@
+{
+  "name": "not-owner-without-hint",
+  "description": "NOT_OWNER without a hint: the SDK tries the next agent with the same sequence.",
+  "topic": {
+    "name": "orders",
+    "partitions": 2
+  },
+  "agents": [
+    {
+      "id": "agent-a",
+      "script": [
+        {
+          "action": "not_owner"
+        }
+      ]
+    },
+    {
+      "id": "agent-b"
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "offset": 0
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      },
+      {
+        "agent": "agent-b",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1,
+        "same_as": 0
+      }
+    ],
+    "log": {
+      "0": [
+        "a"
+      ]
+    }
+  }
+}

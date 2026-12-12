@@ -1,0 +1,85 @@
+{
+  "name": "not-owner-with-hint",
+  "description": "NOT_OWNER names the owner: the SDK resends the same sequence to that agent, not merely the next one, and keeps routing the partition there.",
+  "topic": {
+    "name": "orders",
+    "partitions": 2
+  },
+  "agents": [
+    {
+      "id": "agent-a",
+      "script": [
+        {
+          "action": "not_owner",
+          "hint": "agent-c"
+        }
+      ]
+    },
+    {
+      "id": "agent-b",
+      "default": "not_owner"
+    },
+    {
+      "id": "agent-c"
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "b"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "offset": 0
+      },
+      {
+        "offset": 1
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      },
+      {
+        "agent": "agent-c",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1,
+        "same_as": 0
+      },
+      {
+        "agent": "agent-c",
+        "partition": 0,
+        "sequence": 1,
+        "records": 1
+      }
+    ],
+    "log": {
+      "0": [
+        "a",
+        "b"
+      ]
+    }
+  }
+}

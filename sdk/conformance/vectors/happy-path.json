@@ -1,0 +1,53 @@
+{
+  "name": "happy-path",
+  "description": "One batch commits; its records get consecutive offsets from sequence 0.",
+  "topic": {
+    "name": "orders",
+    "partitions": 2
+  },
+  "agents": [
+    {
+      "id": "agent-a"
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a",
+            "key": "k1"
+          },
+          {
+            "value": "b"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "offset": 0
+      },
+      {
+        "offset": 1
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 2
+      }
+    ],
+    "log": {
+      "0": [
+        "a",
+        "b"
+      ]
+    }
+  }
+}

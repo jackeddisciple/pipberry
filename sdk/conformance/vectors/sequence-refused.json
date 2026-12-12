@@ -1,0 +1,82 @@
+{
+  "name": "sequence-refused",
+  "description": "OUT_OF_ORDER_SEQUENCE breaks that partition for this producer: later records to it fail without a request, other partitions carry on.",
+  "topic": {
+    "name": "orders",
+    "partitions": 2
+  },
+  "agents": [
+    {
+      "id": "agent-a",
+      "script": [
+        {
+          "action": "out_of_order"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "b"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "partition": 1,
+        "records": [
+          {
+            "value": "c"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "error": "sequence"
+      },
+      {
+        "error": "sequence"
+      },
+      {
+        "offset": 0
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      },
+      {
+        "agent": "agent-a",
+        "partition": 1,
+        "sequence": 0,
+        "records": 1
+      }
+    ],
+    "log": {
+      "1": [
+        "c"
+      ]
+    }
+  }
+}

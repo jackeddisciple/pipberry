@@ -1,0 +1,69 @@
+{
+  "name": "refusal-after-ambiguity",
+  "description": "A refusal after an ambiguous attempt cannot prove the sequence unused, so the outcome is unknown and the partition stops rather than re-number.",
+  "topic": {
+    "name": "orders",
+    "partitions": 2
+  },
+  "agents": [
+    {
+      "id": "agent-a",
+      "script": [
+        {
+          "action": "unknown"
+        },
+        {
+          "action": "invalid"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "b"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "error": "unknown_result"
+      },
+      {
+        "error": "unknown_result"
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1,
+        "same_as": 0
+      }
+    ],
+    "log": {}
+  }
+}

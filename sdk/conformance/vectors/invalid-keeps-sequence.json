@@ -1,0 +1,66 @@
+{
+  "name": "invalid-keeps-sequence",
+  "description": "A batch refused as invalid was never written, so the next batch reuses its sequence.",
+  "topic": {
+    "name": "orders",
+    "partitions": 1,
+    "max_record_bytes": 1024
+  },
+  "agents": [
+    {
+      "id": "agent-a"
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "big",
+            "size": 2048
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "ok"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "error": "invalid"
+      },
+      {
+        "offset": 0
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      }
+    ],
+    "log": {
+      "0": [
+        "ok"
+      ]
+    }
+  }
+}
