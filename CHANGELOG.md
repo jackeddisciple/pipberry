@@ -6,22 +6,38 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.0.6] - 2026-12-12
+
+Bug fixes and improvements to group recovery, the commit deadline and the debug tools. Each fix
+comes with a test that failed before it. Total spend: $0. Only MinIO and the in-memory store
+were touched.
+
 ### Fixed
 - Writer: a genesis create that finds a genesis this agent wrote in an earlier, stopped attempt
-  adopts it. Before, the writer fenced itself and answered `NOT_OWNER` naming its own agent.
-- Writer: a halted writer whose commit is still ambiguous at the deadline answers that
+  now adopts it. Before, the writer fenced itself and answered `NOT_OWNER` naming its own agent
+  until the agent restarted.
+- Writer: a halted writer whose commit is still ambiguous at the deadline now answers that
   commit's clients with `UNKNOWN_RESULT`. Before, they got no answer at all.
-- Agent: a group whose recovery outlives the open timeout and then halts is reopened by the
-  next request, like one that halts in time. Before, it stayed halted until a restart.
-- CLI: `debug recover --timeout` (default 1m) bounds a recovery against a store that keeps
-  failing. Before, it waited until interrupted.
-- CLI: `debug chain --dir` reads a snapshot that has no `cluster.json` again. Only
-  `debug recover` needs the cluster ID.
-- API: the `state` field of `DescribePartition` documents every writer phase.
+- Agent: a group whose recovery outlives the open timeout and then halts is now reopened by the
+  next request, like one that halts in time. Before, it stayed halted until a restart, even
+  once the bucket was repaired.
+- CLI: `debug recover` against a store that keeps failing gave up only when interrupted, and
+  then said just "context deadline exceeded".
+- CLI: `debug chain --dir` reads a snapshot that has no `cluster.json` again. This was a
+  regression in 0.0.5; only `debug recover` needs the cluster ID.
 
-### Testing
-- The end to end crash test reports a failed restart from its own goroutine instead of
-  calling `t.Fatal` there.
+### Improved
+- CLI: `debug recover --timeout` (default 1m) bounds the wait and says why recovery did not
+  finish.
+- API: the `state` field of `DescribePartition` documents every writer phase:
+  `bootstrapping`, `recovering`, `serving`, `uncertain`, `fenced` and `halted`.
+- Tests:
+  - writer tests for its own earlier genesis, one that does not fit, and a halt with an
+    ambiguous commit at the deadline;
+  - an agent test for a recovery that halts after the open timeout;
+  - CLI tests for a failing store and a snapshot without a cluster record;
+  - the end to end crash test reports a failed restart from its own goroutine instead of
+    calling `t.Fatal` there.
 
 ## [0.0.5] - 2026-12-12
 
@@ -662,7 +678,8 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
-[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.0.5...HEAD
+[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.0.6...HEAD
+[0.0.6]: https://github.com/jackeddisciple/pipberry/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/jackeddisciple/pipberry/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/jackeddisciple/pipberry/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/jackeddisciple/pipberry/compare/v0.0.2...v0.0.3

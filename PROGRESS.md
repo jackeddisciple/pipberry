@@ -1,17 +1,19 @@
 # Progress
 
 ## Current
-Version: 0.0.5
+Version: 0.0.6
 Spend to date: $0
 Next: ownership changes and takeover with an epoch bump, checkpoints, then the simulator.
 
-## Fixes since 0.0.5 (2026-12-12)
-Fixed: a writer that met its own earlier genesis at slot 1 fenced itself; a halted writer left
-an ambiguous commit's clients unanswered at the deadline; a group whose recovery halted after
-the open timeout was never reopened; `debug recover` could wait forever on a failing store
-(now `--timeout`); `debug chain --dir` needed a `cluster.json` it never used. Each has a test
-that failed first.
+## 0.0.6 (2026-12-12)
+Shipped: bug fixes and improvements. A writer adopts its own earlier genesis instead of fencing
+itself; a halted writer answers an ambiguous commit's clients with UNKNOWN_RESULT at the
+deadline; the agent reopens a group whose recovery halts after the open timeout; `debug
+recover --timeout`; `debug chain --dir` reads snapshots without `cluster.json` again (a 0.0.5
+regression); the partition state docs list every phase.
+Numbers: 5 new tests, each failing before its fix; make check, the MinIO suite and CI green.
 Requests used: MinIO only.
+Open issues: unchanged from 0.0.5.
 
 ## 0.0.5 (2026-12-12)
 Shipped: hint record (ADR-013); recovery run and machine (hint, checkpoint list, LIST head
