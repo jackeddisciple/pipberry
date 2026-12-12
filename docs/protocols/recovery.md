@@ -57,3 +57,15 @@ many times as it takes. A run either confirms a head with a 404 or stops on a fi
 
 Until checkpoints exist, `n` is every record in the chain. With them, recovery will start at
 the newest valid checkpoint and read at most about 1,000 records.
+
+## Equivalence
+
+The recovered state equals the reference model's state at the same head (INV-11). A property
+test runs 500 random workloads under store faults, crashes the writer after every `Handle`
+call (about 12,000 crash points), lets each request it had outstanding land or vanish, plants
+no hint or an honest, stale or too high one, and recovers on a strong or lagging-LIST store.
+Every crash point must give the reference model's state with every acknowledged record at its
+offsets. A record below the head with one flipped bit must halt recovery. Then every request
+is sent again with the same producer and sequence to a writer continuing from the recovered
+state, and each must be committed exactly once (INV-06) with answers that agree with the
+chain. `PIPBERRY_CRASH_WORKLOADS` changes the number of workloads.

@@ -32,6 +32,8 @@ type Driver struct {
 	Record bool
 	// Shuffle completes queued store effects in a seeded random order.
 	Shuffle bool
+	// OnHandle, when set, sees every Handle call once its effects are queued.
+	OnHandle func(Entry)
 
 	store   store.Store
 	clock   *env.Manual
@@ -148,6 +150,9 @@ func (d *Driver) Send(name string, ev core.Event) {
 		default:
 			panic(fmt.Sprintf("coretest: %s returned unknown effect %T", name, eff))
 		}
+	}
+	if d.OnHandle != nil {
+		d.OnHandle(Entry{Node: name, Event: ev, Effects: effects})
 	}
 }
 
