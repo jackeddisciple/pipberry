@@ -1,0 +1,135 @@
+package reader
+
+import (
+	"fmt"
+
+	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/store"
+)
+
+type blockKey struct {
+	segment string
+	offset  uint64
+	length  uint32
+}
+
+// blockRead is one ranged GET shared by every fetch that needs the block.
+type blockRead struct {
+	loc     planned
+	waiters []*fetch
+	tries   int
+	records []format.Record
+}
+
+func keyOf(b planned) blockKey {
+	return blockKey{segment: b.ref.Segment, offset: b.ref.Range.Offset, length: b.ref.Range.Length}
+}
+
+func (r *Reader) serve(f *fetch) {
+	f.plan = r.index[f.req.Ref()].blocksFrom(f.req.Offset, f.req.MaxBytes)
+	if len(f.plan) == 0 {
+		r.fail(f, "bug: no indexed block holds a committed offset")
+		return
+	}
+	f.parts = make([][]format.Record, len(f.plan))
+	for _, b := range f.plan {
+		k := keyOf(b)
+		if br := r.reads[k]; br != nil {
+			br.waiters = append(br.waiters, f)
+			continue
+		}
+		r.reads[k] = &blockRead{loc: b, waiters: []*fetch{f}}
+		r.getBlock(k)
+	}
+}
+
+func (r *Reader) getBlock(k blockKey) {
+	id := r.ids.Next()
+	r.ops[id] = op{kind: opBlock, block: k}
+	r.emit(core.StoreGet{ID: id, Key: k.segment, Range: &store.ByteRange{Off: int64(k.offset), Len: int64(k.length)}})
+}
+
+func (r *Reader) blockResult(k blockKey, res core.StoreResult) {
+	br := r.reads[k]
+	if br == nil {
+		return
+	}
+	switch {
+	case res.Outcome == store.OK:
+		recs, err := decode(br.loc, res.Body)
+		if err != nil {
+			r.dropRead(k, fmt.Sprintf("block at %s [%d,%d]: %v", k.segment, k.offset, k.length, err))
+			return
+		}
+		br.records = recs
+		r.delivered(k, br)
+	case res.Outcome == store.NotFound:
+		r.dropRead(k, "committed segment "+k.segment+" is missing")
+	case res.Outcome.Retryable():
+		r.backoff(op{kind: opBlock, block: k}, &br.tries)
+	default:
+		r.dropRead(k, fmt.Sprintf("reading %s: %v", k.segment, res.Outcome))
+	}
+}
+
+// decode verifies the block's SHA-256 before decoding anything, then checks
+// that the block is the one its commit record describes.
+func decode(loc planned, body []byte) ([]format.Record, error) {
+	if len(body) != int(loc.ref.Range.Length) {
+		return nil, fmt.Errorf("%w: got %d bytes, want %d", format.ErrBlockHash, len(body), loc.ref.Range.Length)
+	}
+	blk, err := format.DecodeBlock(body, loc.ref.SHA256)
+	if err != nil {
+		return nil, err
+	}
+	if blk.Topic != loc.part.Topic || blk.Partition != loc.part.Partition || blk.Producer != loc.ref.Producer.ID ||
+		blk.Seq != loc.ref.Producer.Seq || uint64(len(blk.Records)) != uint64(loc.ref.Records) {
+		return nil, fmt.Errorf("block does not match its commit record")
+	}
+	return blk.Records, nil
+}
+
+func (r *Reader) dropRead(k blockKey, why string) {
+	br := r.reads[k]
+	delete(r.reads, k)
+	for _, f := range br.waiters {
+		r.fail(f, why)
+	}
+}
+
+func (r *Reader) delivered(k blockKey, br *blockRead) {
+	delete(r.reads, k)
+	for _, f := range br.waiters {
+		if f.done {
+			continue
+		}
+		for i, b := range f.plan {
+			if keyOf(b) == k && f.parts[i] == nil {
+				f.parts[i] = br.records
+				f.ready++
+			}
+		}
+		if f.ready == len(f.plan) {
+			r.assemble(f)
+		}
+	}
+}
+
+// assemble returns the planned blocks' records from the requested offset on.
+// Timestamps are relative to the commit's created_ms, which the writer also
+// stamps on the segment.
+func (r *Reader) assemble(f *fetch) {
+	var out []Record
+	for i, b := range f.plan {
+		for j, rec := range f.parts[i] {
+			off := b.first + uint64(j)
+			if off < f.req.Offset {
+				continue
+			}
+			out = append(out, Record{Offset: off, TimestampMs: b.createdMs + rec.TimestampDelta, Key: rec.Key, Value: rec.Value, Headers: rec.Headers})
+		}
+	}
+	p, _ := r.st.Partition(f.req.Ref())
+	r.finish(f, Result{Code: core.OK, Records: out, HighWatermark: p.Next, LogStart: p.LogStart})
+}
