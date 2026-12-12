@@ -20,7 +20,7 @@ help: ## Show this help
 ## ---- everyday ---------------------------------------------------------------
 
 .PHONY: check
-check: fmt-check vet lint tidy-check test ## Everything that must pass before a commit
+check: fmt-check vet lint pipberrylint tidy-check test ## Everything that must pass before a commit
 
 .PHONY: fmt
 fmt: ## Format all Go code
@@ -39,6 +39,10 @@ vet: ## go vet every module, integration tests included
 lint: ## golangci-lint every module
 	@command -v $(GOLANGCI_LINT) >/dev/null || { echo "golangci-lint not found: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0"; exit 1; }
 	@for m in $(MODULES); do (cd $$m && $(GOLANGCI_LINT) run --config $(CURDIR)/.golangci.yml ./...) || exit 1; done
+
+.PHONY: pipberrylint
+pipberrylint: ## Determinism analyzer: no clocks or global randomness in the core
+	@$(GO) run ./tools/pipberrylint/cmd/pipberrylint ./...
 
 .PHONY: tidy-check
 tidy-check: ## Fail if go.mod or go.sum are not tidy
