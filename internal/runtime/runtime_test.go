@@ -1,0 +1,459 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/env"
+	"github.com/jackeddisciple/pipberry/internal/store"
+	"github.com/jackeddisciple/pipberry/internal/store/memory"
+)
+
+type machineFunc func(core.Event, env.Env) []core.Effect
+
+func (f machineFunc) Handle(ev core.Event, e env.Env) []core.Effect { return f(ev, e) }
+
+func newRuntime(t *testing.T, cfg Config) *Runtime {
+	t.Helper()
+	if cfg.Store == nil {
+		cfg.Store = memory.New(memory.Config{})
+	}
+	r := New(cfg)
+	t.Cleanup(r.Close)
+	return r
+}
+
+func spawn(t *testing.T, r *Runtime, name string, m core.Machine) *Actor {
+	t.Helper()
+	a, err := r.Spawn(name, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func call(t *testing.T, a *Actor, body any) any {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	got, err := a.Call(ctx, body)
+	if err != nil {
+		t.Fatalf("call %v: %v", body, err)
+	}
+	return got
+}
+
+// recorder notes every int it is sent, issues a GET for each so store
+// results interleave with sends, and reports overlapping Handle calls.
+type recorder struct {
+	ids     core.IDs
+	seen    []int
+	results int
+	inside  atomic.Int32
+	overlap atomic.Bool
+}
+
+func (m *recorder) Handle(ev core.Event, _ env.Env) []core.Effect {
+	if m.inside.Add(1) > 1 {
+		m.overlap.Store(true)
+	}
+	defer m.inside.Add(-1)
+	switch ev := ev.(type) {
+	case core.Start:
+		m.seen = append(m.seen, -1)
+	case core.StoreResult:
+		m.results++
+	case core.Request:
+		if ev.Body == "dump" {
+			return []core.Effect{core.Reply{To: ev.From, Body: slices.Clone(m.seen)}}
+		}
+		n := ev.Body.(int)
+		m.seen = append(m.seen, n)
+		return []core.Effect{core.StoreGet{ID: m.ids.Next(), Key: "k"}, core.Reply{To: ev.From}}
+	}
+	return nil
+}
+
+func TestOneActorHandlesEventsStrictlyInArrivalOrder(t *testing.T) {
+	r := newRuntime(t, Config{})
+	m := &recorder{}
+	a := spawn(t, r, "g", m)
+	const n = 5000
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := range n {
+			if _, err := a.Call(context.Background(), i); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	wg.Wait()
+	seen := call(t, a, "dump").([]int)
+	if len(seen) != n+1 || seen[0] != -1 {
+		t.Fatalf("saw %d events, first %v; Start must come first", len(seen), seen[:1])
+	}
+	for i, v := range seen[1:] {
+		if v != i {
+			t.Fatalf("event %d is %d: order broken", i, v)
+		}
+	}
+	if m.overlap.Load() {
+		t.Fatal("two Handle calls overlapped on one actor")
+	}
+}
+
+func TestSendersInterleaveButEachSendersOrderHolds(t *testing.T) {
+	r := newRuntime(t, Config{})
+	m := &recorder{}
+	a := spawn(t, r, "g", m)
+	var wg sync.WaitGroup
+	for s := range 8 {
+		wg.Go(func() {
+			for i := range 300 {
+				if _, err := a.Call(context.Background(), s*1000+i); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	last := map[int]int{}
+	for _, v := range call(t, a, "dump").([]int)[1:] {
+		s, i := v/1000, v%1000
+		if prev, ok := last[s]; ok && i != prev+1 {
+			t.Fatalf("sender %d: %d after %d", s, i, prev)
+		}
+		last[s] = i
+	}
+	if m.overlap.Load() {
+		t.Fatal("two Handle calls overlapped on one actor")
+	}
+}
+
+func TestGroupsRunInParallel(t *testing.T) {
+	r := newRuntime(t, Config{})
+	release := make(chan struct{})
+	blocked := make(chan struct{})
+	spawn(t, r, "a", machineFunc(func(ev core.Event, _ env.Env) []core.Effect {
+		if req, ok := ev.(core.Request); ok {
+			close(blocked)
+			<-release
+			return []core.Effect{core.Reply{To: req.From}}
+		}
+		return nil
+	}))
+	b := spawn(t, r, "b", machineFunc(func(ev core.Event, _ env.Env) []core.Effect {
+		if req, ok := ev.(core.Request); ok {
+			return []core.Effect{core.Reply{To: req.From, Body: "b"}}
+		}
+		return nil
+	}))
+	a, _ := r.Actor("a")
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.Call(context.Background(), "x")
+		done <- err
+	}()
+	<-blocked
+	for range 100 {
+		if got := call(t, b, "y"); got != "b" {
+			t.Fatalf("b answered %v", got)
+		}
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+type sized int
+
+func (s sized) Size() int { return int(s) }
+
+// holder keeps requests until it is sent "release".
+func holder() core.Machine {
+	var held []core.ClientRef
+	return machineFunc(func(ev core.Event, _ env.Env) []core.Effect {
+		req, ok := ev.(core.Request)
+		if !ok {
+			return nil
+		}
+		if req.Body != "release" {
+			held = append(held, req.From)
+			return nil
+		}
+		out := []core.Effect{core.Reply{To: req.From}}
+		for _, c := range held {
+			out = append(out, core.Reply{To: c, Body: "released"})
+		}
+		held = nil
+		return out
+	})
+}
+
+func TestBackpressureFailsFastPerGroupAndPerAgent(t *testing.T) {
+	const size = 400 - RequestOverhead
+	r := newRuntime(t, Config{MaxGroupBytes: 1000, MaxAgentBytes: 1300})
+	a := spawn(t, r, "a", holder())
+	b := spawn(t, r, "b", holder())
+
+	results := make(chan error, 8)
+	hold := func(x *Actor) {
+		go func() {
+			got, err := x.Call(context.Background(), sized(size))
+			if err == nil && got != "released" {
+				err = errors.New("wrong reply")
+			}
+			results <- err
+		}()
+	}
+	waitBuffered := func(want int64) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for r.Buffered() != want {
+			if time.Now().After(deadline) {
+				t.Fatalf("buffered %d, want %d", r.Buffered(), want)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	hold(a)
+	hold(a)
+	waitBuffered(800)
+	start := time.Now()
+	if _, err := a.Call(context.Background(), sized(size)); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("third call on a: %v, want ErrUnavailable", err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("over the group cap must fail fast, not queue")
+	}
+	hold(b)
+	waitBuffered(1200)
+	if _, err := b.Call(context.Background(), sized(size)); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("b over the agent cap: %v", err)
+	}
+	if got := call(t, a, "release"); got != nil {
+		t.Fatalf("release reply %v", got)
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	hold(b)
+	waitBuffered(800)
+	call(t, b, "release")
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitBuffered(0)
+}
+
+func TestACanceledCallerKeepsItsBytesUntilTheReply(t *testing.T) {
+	r := newRuntime(t, Config{})
+	a := spawn(t, r, "a", holder())
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := a.Call(ctx, sized(1000)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v", err)
+	}
+	if r.Buffered() != 1000+RequestOverhead {
+		t.Fatalf("buffered %d: the machine still holds the request", r.Buffered())
+	}
+	call(t, a, "release")
+	if r.Buffered() != 0 {
+		t.Fatalf("buffered %d after the reply", r.Buffered())
+	}
+}
+
+func TestTimersFireInOrderAndNotEarly(t *testing.T) {
+	r := newRuntime(t, Config{})
+	var fired []uint64
+	var from core.ClientRef
+	var began time.Time
+	a := spawn(t, r, "t", machineFunc(func(ev core.Event, _ env.Env) []core.Effect {
+		switch ev := ev.(type) {
+		case core.Request:
+			from = ev.From
+			began = time.Now()
+			return []core.Effect{
+				core.SetTimer{ID: 3, After: 60 * time.Millisecond},
+				core.SetTimer{ID: 1, After: 20 * time.Millisecond},
+				core.SetTimer{ID: 2, After: 40 * time.Millisecond},
+			}
+		case core.TimerFired:
+			fired = append(fired, ev.ID)
+			if len(fired) == 3 {
+				return []core.Effect{core.Reply{To: from, Body: time.Since(began)}}
+			}
+		}
+		return nil
+	}))
+	elapsed := call(t, a, nil).(time.Duration)
+	if !slices.Equal(fired, []uint64{1, 2, 3}) || elapsed < 60*time.Millisecond {
+		t.Fatalf("fired %v after %v", fired, elapsed)
+	}
+}
+
+// slowStore holds GETs for a moment and segment PUTs until released, and
+// tracks how many GETs run at once.
+type slowStore struct {
+	store.Store
+	segments      chan struct{}
+	inGet, maxGet atomic.Int32
+}
+
+func (s *slowStore) Get(ctx context.Context, req store.GetRequest) store.Result {
+	n := s.inGet.Add(1)
+	defer s.inGet.Add(-1)
+	for {
+		m := s.maxGet.Load()
+		if n <= m || s.maxGet.CompareAndSwap(m, n) {
+			break
+		}
+	}
+	time.Sleep(5 * time.Millisecond)
+	return s.Store.Get(ctx, req)
+}
+
+func (s *slowStore) Put(ctx context.Context, req store.PutRequest) store.Result {
+	if strings.HasPrefix(req.Key, "seg/") {
+		select {
+		case <-s.segments:
+		case <-ctx.Done():
+			return store.Result{Outcome: store.Ambiguous, Err: ctx.Err()}
+		}
+	}
+	return s.Store.Put(ctx, req)
+}
+
+// fan issues the effects a request names and replies once all results are in.
+func fan() core.Machine {
+	var ids core.IDs
+	waiting := map[core.ClientRef]int{}
+	owner := map[uint64]core.ClientRef{}
+	return machineFunc(func(ev core.Event, _ env.Env) []core.Effect {
+		switch ev := ev.(type) {
+		case core.Request:
+			var out []core.Effect
+			for _, key := range ev.Body.([]string) {
+				id := ids.Next()
+				owner[id] = ev.From
+				if strings.HasPrefix(key, "get:") {
+					out = append(out, core.StoreGet{ID: id, Key: key[4:]})
+				} else {
+					out = append(out, core.StorePut{ID: id, Key: key, Body: []byte("x")})
+				}
+			}
+			waiting[ev.From] = len(out)
+			return out
+		case core.StoreResult:
+			from := owner[ev.ID]
+			if waiting[from]--; waiting[from] == 0 {
+				return []core.Effect{core.Reply{To: from, Body: ev.Outcome}}
+			}
+		}
+		return nil
+	})
+}
+
+func TestStoreEffectsRunOnBoundedPoolsPerClass(t *testing.T) {
+	s := &slowStore{Store: memory.New(memory.Config{}), segments: make(chan struct{})}
+	r := newRuntime(t, Config{Store: s, Workers: Workers{Gets: 3, SegmentPuts: 1, Puts: 1, Lists: 1}})
+	a := spawn(t, r, "a", fan())
+	var keys []string
+	for range 24 {
+		keys = append(keys, "get:k")
+	}
+	call(t, a, keys)
+	if got := s.maxGet.Load(); got < 2 || got > 3 {
+		t.Fatalf("%d GETs ran at once with a pool of 3", got)
+	}
+	b := spawn(t, r, "b", fan())
+	stuck := make(chan error, 1)
+	go func() {
+		_, err := b.Call(context.Background(), []string{"seg/2026/01/01/00/a-1-x.seg"})
+		stuck <- err
+	}()
+	if got := call(t, a, []string{"cg/a/log/1.json"}); got != store.OK {
+		t.Fatalf("commit create behind a stuck segment upload: %v", got)
+	}
+	close(s.segments)
+	if err := <-stuck; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCloseFailsWaitersAndRefusesNewWork(t *testing.T) {
+	r := New(Config{Store: memory.New(memory.Config{})})
+	a, err := r.Spawn("a", holder())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Spawn("a", holder()); err == nil {
+		t.Fatal("spawned the same name twice")
+	}
+	waiting := make(chan error, 1)
+	go func() {
+		_, err := a.Call(context.Background(), sized(10))
+		waiting <- err
+	}()
+	for r.Buffered() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	r.Close()
+	if err := <-waiting; !errors.Is(err, ErrClosed) {
+		t.Fatalf("waiter got %v", err)
+	}
+	if _, err := a.Call(context.Background(), 1); !errors.Is(err, ErrClosed) {
+		t.Fatalf("call after close: %v", err)
+	}
+	if _, err := r.Spawn("b", holder()); !errors.Is(err, ErrClosed) {
+		t.Fatalf("spawn after close: %v", err)
+	}
+	if err := a.Send(core.TimerFired{ID: 1}); !errors.Is(err, ErrClosed) {
+		t.Fatalf("send after close: %v", err)
+	}
+	r.Close()
+}
+
+func TestTraceSeesEveryHandleCallWithItsEnv(t *testing.T) {
+	var mu sync.Mutex
+	var events []string
+	r := newRuntime(t, Config{
+		NewEnv: func(name string) env.Env { return env.NewManual(uint64(len(name))) },
+		Trace: func(name string, ev core.Event, effects []core.Effect) {
+			mu.Lock()
+			defer mu.Unlock()
+			if _, ok := ev.(core.Request); ok {
+				events = append(events, name)
+			}
+			_ = effects
+		},
+	})
+	a := spawn(t, r, "abc", machineFunc(func(ev core.Event, e env.Env) []core.Effect {
+		if req, ok := ev.(core.Request); ok {
+			return []core.Effect{core.Reply{To: req.From, Body: e.Rand().Uint64()}}
+		}
+		return nil
+	}))
+	got := call(t, a, nil)
+	if want := env.NewManual(3).Rand().Uint64(); got != want {
+		t.Fatalf("machine did not get the env from NewEnv: %v vs %v", got, want)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(events, []string{"abc"}) {
+		t.Fatalf("trace saw %v", events)
+	}
+}

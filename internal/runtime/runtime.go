@@ -1,0 +1,150 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+
+	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/env"
+	"github.com/jackeddisciple/pipberry/internal/store"
+)
+
+const (
+	DefaultMaxGroupBytes = 64 << 20
+	DefaultMaxAgentBytes = 512 << 20
+	// RequestOverhead is charged per request on top of its Size, so empty
+	// requests cannot queue without bound.
+	RequestOverhead = 64
+)
+
+var (
+	ErrUnavailable = errors.New("runtime: unavailable: buffered bytes over the cap")
+	ErrClosed      = errors.New("runtime: closed")
+)
+
+// Sizer is implemented by request bodies that count against backpressure.
+type Sizer interface{ Size() int }
+
+type Config struct {
+	Store store.Store
+	// NewEnv gives each actor its environment. Nil means env.NewSystem.
+	NewEnv  func(name string) env.Env
+	Workers Workers
+	// MaxGroupBytes caps the request bytes one actor holds unanswered, and
+	// MaxAgentBytes caps all actors together. Over either, Call fails fast.
+	MaxGroupBytes int64
+	MaxAgentBytes int64
+	// Trace, when set, sees every Handle call on the actor's goroutine.
+	Trace func(name string, ev core.Event, effects []core.Effect)
+}
+
+// Workers sizes the executor pools. Segment uploads have their own pool so a
+// burst of large uploads never delays a commit create.
+type Workers struct {
+	SegmentPuts int
+	Puts        int
+	Gets        int
+	Lists       int
+}
+
+func (w Workers) withDefaults() Workers {
+	def := func(n, d int) int {
+		if n <= 0 {
+			return d
+		}
+		return n
+	}
+	return Workers{SegmentPuts: def(w.SegmentPuts, 8), Puts: def(w.Puts, 16), Gets: def(w.Gets, 32), Lists: def(w.Lists, 4)}
+}
+
+// Runtime hosts actors. Nothing is shared between actors except the pools.
+type Runtime struct {
+	cfg    Config
+	ctx    context.Context
+	cancel context.CancelFunc
+	pools  [numPools]*pool
+	bytes  atomic.Int64
+	wg     sync.WaitGroup
+
+	mu     sync.Mutex
+	actors map[string]*Actor
+	closed bool
+}
+
+func New(cfg Config) *Runtime {
+	if cfg.NewEnv == nil {
+		cfg.NewEnv = func(string) env.Env { return env.NewSystem() }
+	}
+	if cfg.MaxGroupBytes <= 0 {
+		cfg.MaxGroupBytes = DefaultMaxGroupBytes
+	}
+	if cfg.MaxAgentBytes <= 0 {
+		cfg.MaxAgentBytes = DefaultMaxAgentBytes
+	}
+	cfg.Workers = cfg.Workers.withDefaults()
+	r := &Runtime{cfg: cfg, actors: map[string]*Actor{}}
+	r.ctx, r.cancel = context.WithCancel(context.Background())
+	sizes := [numPools]int{poolSegments: cfg.Workers.SegmentPuts, poolPuts: cfg.Workers.Puts, poolGets: cfg.Workers.Gets, poolLists: cfg.Workers.Lists}
+	for i, n := range sizes {
+		p := newPool()
+		r.pools[i] = p
+		for range n {
+			r.wg.Go(func() { p.work(r.ctx, cfg.Store) })
+		}
+	}
+	return r
+}
+
+// Spawn starts an actor for m. Its first event is core.Start.
+func (r *Runtime) Spawn(name string, m core.Machine) (*Actor, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil, ErrClosed
+	}
+	if _, dup := r.actors[name]; dup {
+		return nil, fmt.Errorf("runtime: actor %q already exists", name)
+	}
+	a := &Actor{
+		rt: r, name: name, m: m, env: r.cfg.NewEnv(name),
+		inbox:   []core.Event{core.Start{}},
+		waiters: map[core.ClientRef]*pending{},
+		timers:  map[uint64]stopper{},
+		wake:    make(chan struct{}, 1),
+		done:    make(chan struct{}),
+	}
+	r.actors[name] = a
+	a.signal()
+	r.wg.Go(a.run)
+	return a, nil
+}
+
+func (r *Runtime) Actor(name string) (*Actor, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, ok := r.actors[name]
+	return a, ok
+}
+
+// Buffered is the request bytes held unanswered across all actors.
+func (r *Runtime) Buffered() int64 { return r.bytes.Load() }
+
+// Close stops every actor and pool and waits for them. In-flight store calls
+// are canceled; their outcomes are never reported as failures to anyone.
+func (r *Runtime) Close() {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return
+	}
+	r.closed = true
+	r.mu.Unlock()
+	r.cancel()
+	for _, p := range r.pools {
+		p.close()
+	}
+	r.wg.Wait()
+}
