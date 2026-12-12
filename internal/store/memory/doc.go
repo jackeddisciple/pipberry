@@ -1,2 +1,3 @@
-// Package memory is an in-memory store with fault hooks.
+// Package memory is a deterministic in-memory object store with S3 semantics,
+// selectable consistency profiles and fault hooks.
 package memory
