@@ -1,6 +1,6 @@
 {
   "name": "unknown-producer",
-  "description": "UNKNOWN_PRODUCER breaks the partition like a refused sequence.",
+  "description": "UNKNOWN_PRODUCER breaks the partition like a refused sequence: later records to it fail as not sent.",
   "topic": {
     "name": "orders",
     "partitions": 2
@@ -43,7 +43,7 @@
         "error": "sequence"
       },
       {
-        "error": "sequence"
+        "error": "not_sent"
       }
     ],
     "requests": [

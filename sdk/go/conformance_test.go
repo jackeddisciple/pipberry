@@ -21,6 +21,8 @@ func category(err error) string {
 		return conformance.ErrTopicNotFound
 	case errors.Is(err, ErrClosed):
 		return conformance.ErrClosed
+	case errors.Is(err, ErrNotSent):
+		return conformance.ErrNotSent
 	}
 	return "unmapped: " + err.Error()
 }

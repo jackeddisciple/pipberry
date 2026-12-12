@@ -24,6 +24,7 @@ import (
 	pipberryv1 "github.com/jackeddisciple/pipberry/api/gen/pipberry/v1"
 	"github.com/jackeddisciple/pipberry/api/gen/pipberry/v1/pipberryv1connect"
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
+	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
 )
 
@@ -36,7 +37,10 @@ const (
 	ErrInvalid       = "invalid"
 	ErrTopicNotFound = "topic_not_found"
 	ErrClosed        = "closed"
+	ErrNotSent       = "not_sent"
 )
+
+var categories = []string{ErrUnknownResult, ErrSequence, ErrInvalid, ErrTopicNotFound, ErrClosed, ErrNotSent}
 
 type Vector struct {
 	Name        string   `json:"name"`
@@ -199,6 +203,11 @@ func (v *Vector) validate() error {
 		return errors.New("at least one agent and one partition")
 	case len(v.Expect.Results) != sent:
 		return fmt.Errorf("%d results expected for %d records", len(v.Expect.Results), sent)
+	}
+	for i, r := range v.Expect.Results {
+		if (r.Offset == nil) == (r.Error == "") || r.Error != "" && !slices.Contains(categories, r.Error) {
+			return fmt.Errorf("result %d: want an offset or one of the errors %v", i, categories)
+		}
 	}
 	for i, r := range v.Expect.Requests {
 		if r.SameAs != nil && (*r.SameAs < 0 || *r.SameAs >= i) {
@@ -428,7 +437,11 @@ func (c *Cluster) apply(req *pipberryv1.ProduceRequest) *pipberryv1.ProduceRespo
 		return &pipberryv1.ProduceResponse{Result: pipberryv1.Result_RESULT_TOPIC_NOT_FOUND}
 	}
 	for _, r := range req.Records {
-		if t.MaxRecordBytes > 0 && len(r.Value)+len(r.Key) > int(t.MaxRecordBytes) {
+		rec := format.Record{Key: r.Key, Value: r.Value}
+		for _, h := range r.Headers {
+			rec.Headers = append(rec.Headers, format.RecordHeader{Key: h.Key, Value: h.Value})
+		}
+		if t.MaxRecordBytes > 0 && writer.RecordSize(&rec) > int(t.MaxRecordBytes) {
 			return &pipberryv1.ProduceResponse{Result: pipberryv1.Result_RESULT_INVALID_REQUEST, Reason: "record too large"}
 		}
 	}

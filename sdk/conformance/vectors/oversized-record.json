@@ -1,0 +1,88 @@
+{
+  "name": "oversized-record",
+  "description": "Records are measured as 16 bytes plus key and value, plus 4 bytes, key and value per header. One over 8 MiB, the most any topic accepts, fails as invalid without a request. One at 8 MiB is the agent's to judge. Neither uses up the sequence.",
+  "topic": {
+    "name": "orders",
+    "partitions": 1,
+    "max_record_bytes": 1024
+  },
+  "agents": [
+    {
+      "id": "agent-a"
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "key": "k",
+            "value": "",
+            "size": 8388586,
+            "headers": {
+              "h": "v"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "key": "k",
+            "value": "",
+            "size": 8388585,
+            "headers": {
+              "h": "v"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "ok"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "error": "invalid"
+      },
+      {
+        "error": "invalid"
+      },
+      {
+        "offset": 0
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      }
+    ],
+    "log": {
+      "0": [
+        "ok"
+      ]
+    }
+  }
+}

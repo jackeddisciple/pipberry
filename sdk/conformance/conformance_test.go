@@ -34,6 +34,8 @@ func TestLoadRejectsBadVectors(t *testing.T) {
 		"happy-path":   strings.Replace(string(good), `"topic"`, `"topik"`, 1),
 		"other-name":   string(good),
 		"happy-path-2": strings.Replace(string(good), `"name": "happy-path"`, `"name": "happy-path-2"`, 1) + "{",
+		"typo":         strings.Replace(strings.Replace(string(good), `"name": "happy-path"`, `"name": "typo"`, 1), `"offset": 0`, `"error": "unknown"`, 1),
+		"both":         strings.Replace(strings.Replace(string(good), `"name": "happy-path"`, `"name": "both"`, 1), `"offset": 0`, `"offset": 0, "error": "invalid"`, 1),
 	} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, name+".json"), []byte(body), 0o600); err != nil {

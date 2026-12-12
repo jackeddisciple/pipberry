@@ -13,5 +13,8 @@ own producer table. The Go runner is `sdk/go/conformance_test.go`:
     go test ./sdk/go -run Conformance
 
 Records of one `send` step go out as one batch: queue them, then flush.
-Error categories: `unknown_result`, `sequence`, `invalid`, `topic_not_found`,
-`closed`.
+Error categories: `unknown_result`, `not_sent`, `sequence`, `invalid`,
+`topic_not_found`, `closed`. Only `unknown_result` means the record may have been
+written; `not_sent` is a record that never left the client because its partition
+broke first. Records are measured as the engine measures them: 16 bytes plus key
+and value, plus 4 bytes, key and value per header.

@@ -31,6 +31,7 @@ type Record struct {
 type ProducerOptions struct {
 	// A partition's batch is sent when it reaches MaxBatchBytes or
 	// MaxBatchDelay after its first record. Defaults: 1 MiB and 10ms.
+	// MaxBatchBytes above MaxRecordBytes is lowered to it.
 	MaxBatchBytes int
 	MaxBatchDelay time.Duration
 	// RetryTimeout is how long an ambiguous batch is retried before Wait
@@ -40,6 +41,10 @@ type ProducerOptions struct {
 	// producers is only safe if the new one continues the old sequences.
 	ID [16]byte
 }
+
+// MaxRecordBytes is the largest record any topic accepts, measured as 16
+// bytes plus key and value, plus 4 bytes, key and value per header.
+const MaxRecordBytes = 8 << 20
 
 const (
 	DefaultMaxBatchBytes = 1 << 20
@@ -107,6 +112,11 @@ func (r *Result) Wait(ctx context.Context) (uint64, error) {
 	select {
 	case <-r.done:
 		return r.offset, r.err
+	default:
+	}
+	select {
+	case <-r.done:
+		return r.offset, r.err
 	case <-ctx.Done():
 		return 0, ctx.Err()
 	}
@@ -120,6 +130,7 @@ func (c *Client) Producer(topic string, opts ProducerOptions) *Producer {
 	if opts.MaxBatchBytes <= 0 {
 		opts.MaxBatchBytes = DefaultMaxBatchBytes
 	}
+	opts.MaxBatchBytes = min(opts.MaxBatchBytes, MaxRecordBytes)
 	if opts.MaxBatchDelay <= 0 {
 		opts.MaxBatchDelay = DefaultMaxBatchDelay
 	}
@@ -182,13 +193,17 @@ func (p *Producer) SendTo(_ context.Context, partition uint32, r Record) *Result
 		res.resolve(0, ErrClosed)
 		return res
 	}
+	if n := wireSize(r); n > MaxRecordBytes {
+		res.resolve(0, fmt.Errorf("%w: record is %d bytes, no topic accepts more than %d", ErrInvalid, n, MaxRecordBytes))
+		return res
+	}
 	ps := p.parts[partition]
 	if ps == nil {
 		ps = &partState{}
 		p.parts[partition] = ps
 	}
 	if ps.broken != nil {
-		res.resolve(0, ps.broken)
+		res.resolve(0, notSent(ps.broken))
 		return res
 	}
 	ps.pending = append(ps.pending, &pending{rec: r, res: res})
@@ -207,6 +222,25 @@ func (p *Producer) SendTo(_ context.Context, partition uint32, r Record) *Result
 	}
 	return res
 }
+
+// wireSize measures a record the way agents check it against a limit.
+func wireSize(r Record) int {
+	n := 16 + len(r.Key) + len(r.Value)
+	for _, h := range r.Headers {
+		n += 4 + len(h.Key) + len(h.Value)
+	}
+	return n
+}
+
+// notSentError names the failure that broke the partition without wrapping
+// it: that outcome belongs to the batch that was in flight, not this record.
+type notSentError struct{ cause error }
+
+func (e notSentError) Error() string { return ErrNotSent.Error() + ": " + e.cause.Error() }
+
+func (notSentError) Unwrap() error { return ErrNotSent }
+
+func notSent(cause error) error { return notSentError{cause} }
 
 func recordBytes(r Record) int {
 	n := len(r.Key) + len(r.Value) + 16
@@ -270,8 +304,12 @@ func (p *Producer) sender(partition uint32, ps *partState) {
 			}
 		}
 		if ps.broken != nil {
+			why := notSent(ps.broken)
+			if p.ctx.Err() != nil {
+				why = ErrClosed
+			}
 			for _, b := range ps.pending {
-				b.res.resolve(0, ps.broken)
+				b.res.resolve(0, why)
 			}
 			ps.pending, ps.bytes = nil, 0
 		}

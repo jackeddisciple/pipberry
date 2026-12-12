@@ -35,6 +35,10 @@ var (
 	// partition's producer state is broken.
 	ErrSequence = errors.New("pipberry: producer sequence refused")
 	ErrClosed   = errors.New("pipberry: producer closed")
+	// ErrNotSent means the record never left the producer: an earlier batch
+	// to the same partition broke the producer's state first. Sending it
+	// again with a new Producer cannot duplicate it.
+	ErrNotSent = errors.New("pipberry: not sent, the partition broke earlier")
 	// ErrOffsetOutOfRange means a consumer asked for an offset the log does
 	// not hold.
 	ErrOffsetOutOfRange = errors.New("pipberry: offset out of range")

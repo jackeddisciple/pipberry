@@ -224,8 +224,12 @@ func TestSequenceRefusalBreaksOnlyThatPartition(t *testing.T) {
 	if _, err := p.SendTo(testCtx(t), 0, Record{Value: []byte("x")}).Wait(testCtx(t)); !errors.Is(err, ErrSequence) {
 		t.Fatalf("got %v", err)
 	}
-	if _, err := p.SendTo(testCtx(t), 0, Record{Value: []byte("y")}).Wait(testCtx(t)); !errors.Is(err, ErrSequence) {
+	sent := len(f.seen())
+	if _, err := p.SendTo(testCtx(t), 0, Record{Value: []byte("y")}).Wait(testCtx(t)); !errors.Is(err, ErrNotSent) {
 		t.Fatalf("broken partition accepted a record: %v", err)
+	}
+	if len(f.seen()) != sent {
+		t.Fatal("broken partition sent a request")
 	}
 	if _, err := p.SendTo(testCtx(t), 1, Record{Value: []byte("z")}).Wait(testCtx(t)); err != nil {
 		t.Fatal(err)
@@ -278,8 +282,12 @@ func TestRefusalAfterAmbiguityBreaksThePartition(t *testing.T) {
 			if _, err := p.SendTo(testCtx(t), 0, Record{Value: []byte("x")}).Wait(testCtx(t)); !errors.Is(err, ErrUnknownResult) || !errors.Is(err, ErrInvalid) {
 				t.Fatalf("got %v", err)
 			}
-			if _, err := p.SendTo(testCtx(t), 0, Record{Value: []byte("y")}).Wait(testCtx(t)); !errors.Is(err, ErrUnknownResult) {
-				t.Fatalf("partition reused a doubtful sequence: %v", err)
+			sent := len(f.seen())
+			if _, err := p.SendTo(testCtx(t), 0, Record{Value: []byte("y")}).Wait(testCtx(t)); !errors.Is(err, ErrNotSent) || errors.Is(err, ErrUnknownResult) {
+				t.Fatalf("a record after the break: %v", err)
+			}
+			if len(f.seen()) != sent {
+				t.Fatal("partition reused a doubtful sequence")
 			}
 		})
 	}

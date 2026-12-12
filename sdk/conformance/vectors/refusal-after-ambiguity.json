@@ -1,6 +1,6 @@
 {
   "name": "refusal-after-ambiguity",
-  "description": "A refusal after an ambiguous attempt cannot prove the sequence unused, so the outcome is unknown and the partition stops rather than re-number.",
+  "description": "A refusal after an ambiguous attempt cannot prove the sequence unused, so the outcome is unknown and the partition stops rather than re-number. Later records are not sent.",
   "topic": {
     "name": "orders",
     "partitions": 2
@@ -46,7 +46,7 @@
         "error": "unknown_result"
       },
       {
-        "error": "unknown_result"
+        "error": "not_sent"
       }
     ],
     "requests": [

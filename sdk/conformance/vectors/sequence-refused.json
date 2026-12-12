@@ -1,6 +1,6 @@
 {
   "name": "sequence-refused",
-  "description": "OUT_OF_ORDER_SEQUENCE breaks that partition for this producer: later records to it fail without a request, other partitions carry on.",
+  "description": "OUT_OF_ORDER_SEQUENCE breaks that partition for this producer: later records to it fail as not sent, without a request, and other partitions carry on.",
   "topic": {
     "name": "orders",
     "partitions": 2
@@ -53,7 +53,7 @@
         "error": "sequence"
       },
       {
-        "error": "sequence"
+        "error": "not_sent"
       },
       {
         "offset": 0

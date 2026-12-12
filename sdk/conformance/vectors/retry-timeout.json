@@ -1,6 +1,6 @@
 {
   "name": "retry-timeout",
-  "description": "An agent that never answers definitively: retries of identical bytes stop at the retry timeout with an unknown outcome, and the partition stops.",
+  "description": "An agent that never answers definitively: retries of identical bytes stop at the retry timeout with an unknown outcome, and the partition stops. Later records are not sent, so their outcome is known.",
   "topic": {
     "name": "orders",
     "partitions": 2
@@ -42,7 +42,7 @@
         "error": "unknown_result"
       },
       {
-        "error": "unknown_result"
+        "error": "not_sent"
       }
     ],
     "requests": [
