@@ -1,0 +1,268 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"connectrpc.com/connect"
+
+	pipberryv1 "github.com/jackeddisciple/pipberry/api/gen/pipberry/v1"
+	"github.com/jackeddisciple/pipberry/api/gen/pipberry/v1/pipberryv1connect"
+	"github.com/jackeddisciple/pipberry/internal/store"
+	"github.com/jackeddisciple/pipberry/internal/store/memory"
+)
+
+type served struct {
+	agent *Agent
+	url   string
+	srv   *httptest.Server
+}
+
+func serve(t testing.TB, s store.Store, cfg HTTPConfig) *served {
+	t.Helper()
+	a := startAgent(t, s, "agent-a")
+	srv := httptest.NewUnstartedServer(NewHandler(a, cfg))
+	srv.Config.Protocols = new(http.Protocols)
+	srv.Config.Protocols.SetHTTP1(true)
+	srv.Config.Protocols.SetUnencryptedHTTP2(true)
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return &served{agent: a, url: srv.URL, srv: srv}
+}
+
+func h2c() *http.Client {
+	tr := &http.Transport{Protocols: new(http.Protocols)}
+	tr.Protocols.SetUnencryptedHTTP2(true)
+	return &http.Client{Transport: tr}
+}
+
+func (s *served) client(opts ...connect.ClientOption) pipberryv1connect.LogServiceClient {
+	return pipberryv1connect.NewLogServiceClient(h2c(), s.url, opts...)
+}
+
+func TestEveryProtocolRoundTrips(t *testing.T) {
+	sv := serve(t, memory.New(memory.Config{}), HTTPConfig{})
+	ctx := testCtx(t)
+	if _, err := sv.client().CreateTopic(ctx, connect.NewRequest(&pipberryv1.CreateTopicRequest{Name: "orders", Partitions: 1})); err != nil {
+		t.Fatal(err)
+	}
+	for i, opts := range [][]connect.ClientOption{nil, {connect.WithGRPC()}, {connect.WithGRPCWeb()}, {connect.WithProtoJSON()}} {
+		c := sv.client(opts...)
+		res, err := c.Produce(ctx, connect.NewRequest(&pipberryv1.ProduceRequest{
+			Topic: "orders", ProducerId: producerA[:], Sequence: uint64(i),
+			Records: []*pipberryv1.Record{{Key: []byte("k"), Value: []byte("v"), Headers: []*pipberryv1.Header{{Key: "h", Value: []byte("x")}}}, {Value: []byte("no key")}, {Key: []byte{}, Value: []byte("empty key")}},
+		}))
+		if err != nil {
+			t.Fatalf("protocol %d: %v", i, err)
+		}
+		if res.Msg.Result != pipberryv1.Result_RESULT_COMMITTED || res.Msg.FirstOffset != uint64(3*i) || res.Header().Get(AgentHeader) != "agent-a" {
+			t.Fatalf("protocol %d: %+v %v", i, res.Msg, res.Header())
+		}
+		got, err := c.Fetch(ctx, connect.NewRequest(&pipberryv1.FetchRequest{Topic: "orders", Offset: uint64(3 * i), Mode: pipberryv1.ReadMode_READ_MODE_FRESH}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		recs := got.Msg.Records
+		if len(recs) != 3 || string(recs[0].Key) != "k" || recs[0].Headers[0].Key != "h" || recs[1].Key != nil || recs[2].Key == nil || len(recs[2].Key) != 0 {
+			t.Fatalf("protocol %d fetched %+v", i, recs)
+		}
+	}
+}
+
+func post(t *testing.T, base, method, body string, header http.Header) (int, map[string]any, http.Header) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(testCtx(t), http.MethodPost, base+"/pipberry.v1.LogService/"+method, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range header {
+		req.Header[k] = v
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(res.Body)
+	out := map[string]any{}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("%s answered %s", method, raw)
+	}
+	return res.StatusCode, out, res.Header
+}
+
+// What curl would send: plain HTTP/1.1 and JSON.
+func TestPlainJSONOverHTTP1(t *testing.T) {
+	sv := serve(t, memory.New(memory.Config{}), HTTPConfig{})
+	if code, out, _ := post(t, sv.url, "CreateTopic", `{"name":"orders","partitions":2}`, nil); code != 200 || out["created"] != true {
+		t.Fatalf("create %d %v", code, out)
+	}
+	code, out, _ := post(t, sv.url, "Produce", `{"topic":"orders","partition":1,"producerId":"AZUAAAAAAAAAAAAAAAAACg==","records":[{"value":"aGVsbG8="}]}`, nil)
+	if code != 200 || out["result"] != "RESULT_COMMITTED" {
+		t.Fatalf("produce %d %v", code, out)
+	}
+	code, out, _ = post(t, sv.url, "Fetch", `{"topic":"orders","partition":1,"mode":"READ_MODE_FRESH"}`, nil)
+	recs, _ := out["records"].([]any)
+	if code != 200 || len(recs) != 1 || recs[0].(map[string]any)["value"] != "aGVsbG8=" || out["highWatermark"] != "1" {
+		t.Fatalf("fetch %d %v", code, out)
+	}
+	q := url.Values{"encoding": {"json"}, "message": {`{"name":"orders"}`}}
+	res, err := http.Get(sv.url + "/pipberry.v1.LogService/DescribeTopic?" + q.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !strings.Contains(string(raw), `"partitions":2`) {
+		t.Fatalf("GET describe %d %s", res.StatusCode, raw)
+	}
+	if code, out, hdr := post(t, sv.url, "DescribeTopic", `{"name":"nope"}`, nil); code != 404 || out["code"] != "not_found" || hdr.Get(AgentHeader) != "agent-a" {
+		t.Fatalf("missing topic %d %v %v", code, out, hdr)
+	}
+}
+
+func TestAdminErrorsUseConnectCodes(t *testing.T) {
+	sv := serve(t, memory.New(memory.Config{}), HTTPConfig{})
+	c, ctx := sv.client(), testCtx(t)
+	if _, err := c.CreateTopic(ctx, connect.NewRequest(&pipberryv1.CreateTopicRequest{Name: "orders", Partitions: 2})); err != nil {
+		t.Fatal(err)
+	}
+	two, one := uint32(2), uint32(1)
+	for name, call := range map[string]struct {
+		err  error
+		want connect.Code
+	}{
+		"invalid create": {func() error {
+			_, err := c.CreateTopic(ctx, connect.NewRequest(&pipberryv1.CreateTopicRequest{Name: "x"}))
+			return err
+		}(), connect.CodeInvalidArgument},
+		"clashing create": {func() error {
+			_, err := c.CreateTopic(ctx, connect.NewRequest(&pipberryv1.CreateTopicRequest{Name: "orders", Partitions: 3}))
+			return err
+		}(), connect.CodeAlreadyExists},
+		"missing topic": {func() error {
+			_, err := c.DescribeTopic(ctx, connect.NewRequest(&pipberryv1.DescribeTopicRequest{Name: "nope"}))
+			return err
+		}(), connect.CodeNotFound},
+		"shrinking alter": {func() error {
+			_, err := c.AlterTopic(ctx, connect.NewRequest(&pipberryv1.AlterTopicRequest{Name: "orders", Partitions: &one}))
+			return err
+		}(), connect.CodeInvalidArgument},
+		"missing partition": {func() error {
+			_, err := c.DescribePartition(ctx, connect.NewRequest(&pipberryv1.DescribePartitionRequest{Topic: "orders", Partition: two}))
+			return err
+		}(), connect.CodeNotFound},
+	} {
+		if connect.CodeOf(call.err) != call.want {
+			t.Errorf("%s: %v, want %v", name, call.err, call.want)
+		}
+	}
+	res, err := c.Produce(ctx, connect.NewRequest(&pipberryv1.ProduceRequest{Topic: "orders", ProducerId: []byte{1, 2}}))
+	if err != nil || res.Msg.Result != pipberryv1.Result_RESULT_INVALID_REQUEST {
+		t.Fatalf("short producer id: %+v %v", res, err)
+	}
+	ag, err := c.DescribeAgent(ctx, connect.NewRequest(&pipberryv1.DescribeAgentRequest{}))
+	if err != nil || ag.Msg.AgentId != "agent-a" || ag.Msg.Mode != ModeSingle || ag.Msg.Cluster != "c1" {
+		t.Fatalf("agent %+v %v", ag, err)
+	}
+}
+
+func TestBearerTokens(t *testing.T) {
+	sv := serve(t, memory.New(memory.Config{}), HTTPConfig{Tokens: []string{"t0ken", "other"}})
+	ctx := testCtx(t)
+	call := func(token string) error {
+		req := connect.NewRequest(&pipberryv1.ListTopicsRequest{})
+		if token != "" {
+			req.Header().Set("Authorization", "Bearer "+token)
+		}
+		_, err := sv.client().ListTopics(ctx, req)
+		return err
+	}
+	for _, bad := range []string{"", "t0ke", "t0kenx", "Bearer t0ken"} {
+		err := call(bad)
+		var ce *connect.Error
+		if connect.CodeOf(err) != connect.CodeUnauthenticated || !errors.As(err, &ce) || ce.Meta().Get(AgentHeader) != "agent-a" {
+			t.Errorf("token %q: %v", bad, err)
+		}
+	}
+	for _, good := range []string{"t0ken", "other"} {
+		if err := call(good); err != nil {
+			t.Errorf("token %q: %v", good, err)
+		}
+	}
+	if code, _, _ := post(t, sv.url, "ListTopics", `{}`, http.Header{"Authorization": {"Bearer other"}}); code != 200 {
+		t.Fatalf("json with a token: %d", code)
+	}
+	if code, out, _ := post(t, sv.url, "ListTopics", `{}`, nil); code != 401 || out["code"] != "unauthenticated" {
+		t.Fatalf("json without a token: %d %v", code, out)
+	}
+	res, err := http.Get(sv.url + "/healthz")
+	if err != nil || res.StatusCode != 200 {
+		t.Fatalf("healthz %v %v", res, err)
+	}
+	res.Body.Close()
+}
+
+// The round trip across restarts: a new agent over the same bucket serves
+// everything the old one acknowledged.
+func TestProduceAndFetchAcrossRestarts(t *testing.T) {
+	s := memory.New(memory.Config{})
+	ctx := testCtx(t)
+	var acked []uint64
+	for round := range 3 {
+		sv := serve(t, s, HTTPConfig{})
+		c := sv.client()
+		if round == 0 {
+			if _, err := c.CreateTopic(ctx, connect.NewRequest(&pipberryv1.CreateTopicRequest{Name: "orders", Partitions: 1})); err != nil {
+				t.Fatal(err)
+			}
+		}
+		res, err := c.Produce(ctx, connect.NewRequest(&pipberryv1.ProduceRequest{Topic: "orders", ProducerId: producerA[:], Sequence: uint64(round), Records: []*pipberryv1.Record{{Value: []byte{byte(round)}}}}))
+		if err != nil || res.Msg.Result != pipberryv1.Result_RESULT_COMMITTED {
+			t.Fatalf("round %d: %+v %v", round, res, err)
+		}
+		acked = append(acked, res.Msg.FirstOffset)
+		got, err := c.Fetch(ctx, connect.NewRequest(&pipberryv1.FetchRequest{Topic: "orders", Mode: pipberryv1.ReadMode_READ_MODE_FRESH}))
+		if err != nil || len(got.Msg.Records) != round+1 {
+			t.Fatalf("round %d fetched %+v %v", round, got, err)
+		}
+		for i, r := range got.Msg.Records {
+			if r.Offset != acked[i] || !bytes.Equal(r.Value, []byte{byte(i)}) {
+				t.Fatalf("round %d record %d: %+v", round, i, r)
+			}
+		}
+		sv.srv.Close()
+		sv.agent.Close()
+	}
+}
+
+func TestServerSpeaksH2CAndHTTP1(t *testing.T) {
+	a := startAgent(t, memory.New(memory.Config{}), "agent-a")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewHTTPServer(ln.Addr().String(), NewHandler(a, HTTPConfig{}))
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
+	base := "http://" + ln.Addr().String()
+	for _, hc := range []*http.Client{h2c(), http.DefaultClient} {
+		c := pipberryv1connect.NewLogServiceClient(hc, base, connect.WithGRPC())
+		if hc == http.DefaultClient {
+			c = pipberryv1connect.NewLogServiceClient(hc, base)
+		}
+		if _, err := c.DescribeAgent(testCtx(t), connect.NewRequest(&pipberryv1.DescribeAgentRequest{})); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

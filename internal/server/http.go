@@ -1,0 +1,97 @@
+package server
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"connectrpc.com/connect"
+
+	"github.com/jackeddisciple/pipberry/api/gen/pipberry/v1/pipberryv1connect"
+)
+
+// AgentHeader names the agent that answered, so clients can map owner hints
+// to endpoints.
+const AgentHeader = "Pipberry-Agent"
+
+const DefaultMaxRequestBytes = 16 << 20
+
+type HTTPConfig struct {
+	// Tokens are the accepted bearer tokens. None means no authentication,
+	// which suits local development only.
+	Tokens          []string
+	MaxRequestBytes int
+}
+
+// NewHandler serves the Connect API (Connect, gRPC and gRPC-Web, binary or
+// JSON) plus an unauthenticated /healthz.
+func NewHandler(a *Agent, cfg HTTPConfig) http.Handler {
+	if cfg.MaxRequestBytes <= 0 {
+		cfg.MaxRequestBytes = DefaultMaxRequestBytes
+	}
+	mux := http.NewServeMux()
+	path, h := pipberryv1connect.NewLogServiceHandler(service{a},
+		connect.WithInterceptors(agentHeader(a.ID()), bearer(cfg.Tokens)),
+		connect.WithReadMaxBytes(cfg.MaxRequestBytes),
+	)
+	mux.Handle(path, h)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(AgentHeader, a.ID())
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	return mux
+}
+
+// NewHTTPServer speaks HTTP/1.1 and cleartext HTTP/2, so gRPC clients work
+// without TLS on a local network. No write timeout: fetches long poll.
+func NewHTTPServer(addr string, h http.Handler) *http.Server {
+	var p http.Protocols
+	p.SetHTTP1(true)
+	p.SetUnencryptedHTTP2(true)
+	return &http.Server{Addr: addr, Handler: h, Protocols: &p, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+}
+
+func agentHeader(id string) connect.UnaryInterceptorFunc {
+	return func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			res, err := next(ctx, req)
+			if err != nil {
+				var ce *connect.Error
+				if !errors.As(err, &ce) {
+					ce = connect.NewError(connect.CodeOf(err), err)
+				}
+				ce.Meta().Set(AgentHeader, id)
+				return nil, ce
+			}
+			res.Header().Set(AgentHeader, id)
+			return res, nil
+		}
+	}
+}
+
+// bearer is the authentication stub: static tokens compared in constant time.
+func bearer(tokens []string) connect.UnaryInterceptorFunc {
+	return func(next connect.UnaryFunc) connect.UnaryFunc {
+		if len(tokens) == 0 {
+			return next
+		}
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			got, ok := strings.CutPrefix(req.Header().Get("Authorization"), "Bearer ")
+			if !ok || !accepted(tokens, got) {
+				return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("a valid bearer token is required"))
+			}
+			return next(ctx, req)
+		}
+	}
+}
+
+func accepted(tokens []string, got string) bool {
+	match := 0
+	for _, t := range tokens {
+		match |= subtle.ConstantTimeCompare([]byte(t), []byte(got))
+	}
+	return match == 1
+}
