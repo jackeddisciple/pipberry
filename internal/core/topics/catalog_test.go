@@ -1,0 +1,420 @@
+package topics
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/coretest"
+	"github.com/jackeddisciple/pipberry/internal/env"
+	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/store"
+	"github.com/jackeddisciple/pipberry/internal/store/memory"
+)
+
+type world struct {
+	t *testing.T
+	d *coretest.Driver
+	s *memory.Store
+}
+
+func newWorld(t *testing.T) *world {
+	clock := env.NewManual(1)
+	s := memory.New(memory.Config{Clock: clock})
+	return &world{t: t, d: coretest.New(s, clock, 7), s: s}
+}
+
+func (w *world) add(node, cluster string) {
+	w.t.Helper()
+	c, err := New(Config{Cluster: cluster, Agent: "agent-" + node, ListPage: 2})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.d.Add(node, c, uint64(len(node)))
+	w.d.Start(node)
+}
+
+func (w *world) call(node string, body any) Result {
+	w.t.Helper()
+	ref := w.d.Call(node, body)
+	w.d.RunUntilIdle(5 * time.Minute)
+	r, ok := w.d.Reply(ref)
+	if !ok {
+		w.t.Fatalf("%T got no reply", body)
+	}
+	return r.(Result)
+}
+
+func (w *world) want(node string, body any, o Outcome) Result {
+	w.t.Helper()
+	r := w.call(node, body)
+	if r.Outcome != o {
+		w.t.Fatalf("%+v answered %v (%s), want %v", body, r.Outcome, r.Reason, o)
+	}
+	return r
+}
+
+func (w *world) stored(key string) []byte {
+	w.t.Helper()
+	return w.s.Snapshot()[key]
+}
+
+func (w *world) plant(key string, body []byte) {
+	w.t.Helper()
+	if r := w.s.Put(w.t.Context(), store.PutRequest{Key: key, Body: body, Cond: store.IfAbsent()}); r.Outcome != store.OK {
+		w.t.Fatalf("plant %s: %v", key, r)
+	}
+}
+
+func (w *world) puts(key string) int {
+	n := 0
+	for _, e := range w.d.Log() {
+		for _, eff := range e.Effects {
+			if p, ok := eff.(core.StorePut); ok && p.Key == key {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func u32(v uint32) *uint32 { return &v }
+func i64(v int64) *int64   { return &v }
+
+var orders = Create{Name: "orders", Partitions: 4}
+
+func TestStartTiesThePrefixToTheCluster(t *testing.T) {
+	w := newWorld(t)
+	w.add("a", "cluster-a")
+	w.want("a", Ready{}, OK)
+	info, err := format.DecodeClusterInfo(w.stored(format.ClusterKey()))
+	if err != nil || info.Cluster != "cluster-a" {
+		t.Fatalf("cluster.json %+v %v", info, err)
+	}
+	w.add("b", "cluster-a")
+	w.want("b", Ready{}, OK)
+	w.add("c", "cluster-b")
+	r := w.want("c", Ready{}, Unavailable)
+	if !strings.Contains(r.Reason, "belongs to cluster cluster-a") {
+		t.Fatalf("reason %q", r.Reason)
+	}
+	w.want("c", Describe{Name: "orders"}, Unavailable)
+}
+
+func TestRequestsWaitForTheClusterRecord(t *testing.T) {
+	w := newWorld(t)
+	w.s.Inject(memory.Rule{Key: format.ClusterKey(), Times: 3, Fault: memory.Fault{Reject: store.Transient}})
+	w.add("a", "c1")
+	ref := w.d.Call("a", Describe{Name: "orders"})
+	if _, ok := w.d.Reply(ref); ok {
+		t.Fatal("answered before cluster.json was settled")
+	}
+	w.d.RunUntilIdle(time.Minute)
+	if r, _ := w.d.Reply(ref); r.(Result).Outcome != NotFound {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestCreateWritesRevisionOneAndIsIdempotent(t *testing.T) {
+	w := newWorld(t)
+	w.add("a", "c1")
+	r := w.want("a", orders, OK)
+	if !r.Changed || r.Topic.Rev != 1 || r.Topic.Partitions != 4 || r.Topic.CGSize != 1 || r.Topic.MaxRecordBytes != DefaultMaxRecordBytes {
+		t.Fatalf("created %+v", r)
+	}
+	if r.Topic.Producers.Window != 5 || r.Topic.Producers.ExpiryMs != 7*24*3600*1000 || r.Topic.Agent != "agent-a" {
+		t.Fatalf("recorded %+v", r.Topic)
+	}
+	raw := w.stored(format.TopicRevisionKey("orders", 1))
+	if got, err := format.DecodeTopicRevision(raw); err != nil || got.TopicID != r.Topic.TopicID {
+		t.Fatalf("stored %s: %v", raw, err)
+	}
+	if again := w.want("a", orders, OK); again.Changed || again.Topic.TopicID != r.Topic.TopicID {
+		t.Fatalf("second create %+v", again)
+	}
+	w.want("a", Create{Name: "orders", Partitions: 8}, Exists)
+	if d := w.want("a", Describe{Name: "orders"}, OK); d.Topic.TopicID != r.Topic.TopicID {
+		t.Fatalf("describe %+v", d.Topic)
+	}
+	w.add("b", "c1")
+	if d := w.want("b", Describe{Name: "orders"}, OK); d.Topic.TopicID != r.Topic.TopicID {
+		t.Fatalf("a second catalog sees %+v", d.Topic)
+	}
+}
+
+func TestCreateRejectsBadRequestsWithoutWriting(t *testing.T) {
+	w := newWorld(t)
+	w.add("a", "c1")
+	w.want("a", Ready{}, OK)
+	for _, c := range []Create{
+		{Name: "", Partitions: 1},
+		{Name: "a/b", Partitions: 1},
+		{Name: strings.Repeat("t", format.MaxTopicLen+1), Partitions: 1},
+		{Name: "orders"},
+		{Name: "orders", Partitions: format.MaxPartitions + 1},
+		{Name: "orders", Partitions: 1, CGSize: 2},
+		{Name: "orders", Partitions: 1, RetentionMs: -1},
+		{Name: "orders", Partitions: 1, MaxRecordBytes: format.MaxRecordLimit + 1},
+	} {
+		w.want("a", c, Invalid)
+	}
+	w.want("a", "not a request", Invalid)
+	if n := len(w.s.Snapshot()); n != 1 {
+		t.Fatalf("%d objects stored, want only cluster.json", n)
+	}
+}
+
+func TestLostCreateReplyIsReadBack(t *testing.T) {
+	w := newWorld(t)
+	w.d.Record = true
+	key := format.TopicRevisionKey("orders", 1)
+	w.s.Inject(memory.Rule{Op: store.OpPut, Key: key, Times: 1, Fault: memory.Fault{Mask: store.Ambiguous}})
+	w.add("a", "c1")
+	r := w.want("a", orders, OK)
+	if !r.Changed {
+		t.Fatal("our own landed create was not recognized")
+	}
+	if w.puts(key) != 2 {
+		t.Fatalf("%d creates of rev 1, want the original and one identical retry", w.puts(key))
+	}
+	var bodies [][]byte
+	for _, e := range w.d.Log() {
+		for _, eff := range e.Effects {
+			if p, ok := eff.(core.StorePut); ok && p.Key == key {
+				bodies = append(bodies, p.Body)
+			}
+		}
+	}
+	if !bytes.Equal(bodies[0], bodies[1]) {
+		t.Fatal("the retry changed the bytes")
+	}
+}
+
+func TestCreateRaceIsSettledByTheStoredRevision(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		theirs  Create
+		want    Outcome
+		changed bool
+	}{
+		{"identical settings", orders, OK, false},
+		{"other settings", Create{Name: "orders", Partitions: 2}, Exists, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.add("a", "c1")
+			w.add("b", "c1")
+			w.want("a", Ready{}, OK)
+			w.want("b", Ready{}, OK)
+			// a's probe runs before b's create lands, so a builds its own rev 1.
+			key := format.TopicRevisionKey("orders", 1)
+			w.d.Intercept = func(node string, eff core.Effect) (store.Result, bool) {
+				if g, ok := eff.(core.StoreGet); ok && node == "a" && g.Key == key {
+					w.d.Intercept = nil
+					w.want("b", tc.theirs, OK)
+					return store.Result{Outcome: store.NotFound}, true
+				}
+				return store.Result{}, false
+			}
+			r := w.want("a", orders, tc.want)
+			if r.Changed != tc.changed || r.Topic.Agent != "agent-b" {
+				t.Fatalf("got %+v", r)
+			}
+		})
+	}
+}
+
+func TestAlterAppendsLinkedRevisions(t *testing.T) {
+	w := newWorld(t)
+	w.add("a", "c1")
+	first := w.want("a", orders, OK).Topic
+	grown := w.want("a", Alter{Name: "orders", Partitions: u32(8)}, OK)
+	if !grown.Changed || grown.Topic.Rev != 2 || grown.Topic.Partitions != 8 || grown.Topic.TopicID != first.TopicID {
+		t.Fatalf("alter %+v", grown.Topic)
+	}
+	if grown.Topic.Prev.SHA256 != format.SumSHA256(w.stored(format.TopicRevisionKey("orders", 1))) {
+		t.Fatal("rev 2 does not link to rev 1")
+	}
+	ret := w.want("a", Alter{Name: "orders", RetentionMs: i64(3600_000), RetentionBytes: i64(1 << 30)}, OK)
+	if ret.Topic.Rev != 3 || ret.Topic.Partitions != 8 || ret.Topic.RetentionMs != 3600_000 {
+		t.Fatalf("alter %+v", ret.Topic)
+	}
+	if same := w.want("a", Alter{Name: "orders", Partitions: u32(8)}, OK); same.Changed || same.Topic.Rev != 3 {
+		t.Fatalf("a no-op alter wrote %+v", same)
+	}
+	w.want("a", Alter{Name: "orders", Partitions: u32(2)}, Invalid)
+	w.want("a", Alter{Name: "orders", MaxRecordBytes: u32(0)}, Invalid)
+	w.want("a", Alter{Name: "orders", RetentionMs: i64(-5)}, Invalid)
+	w.want("a", Alter{Name: "nope", Partitions: u32(2)}, NotFound)
+	w.add("b", "c1")
+	if d := w.want("b", Describe{Name: "orders"}, OK); d.Topic.Rev != 3 {
+		t.Fatalf("fresh catalog sees rev %d", d.Topic.Rev)
+	}
+}
+
+func TestConcurrentAltersCannotBothWin(t *testing.T) {
+	w := newWorld(t)
+	w.add("a", "c1")
+	w.add("b", "c1")
+	w.want("a", orders, OK)
+	w.want("b", Describe{Name: "orders"}, OK)
+	w.want("a", Alter{Name: "orders", Partitions: u32(6)}, OK)
+	// b misses a's revision on its probe and builds the same slot.
+	key := format.TopicRevisionKey("orders", 2)
+	w.d.Intercept = func(node string, eff core.Effect) (store.Result, bool) {
+		if g, ok := eff.(core.StoreGet); ok && node == "b" && g.Key == key {
+			w.d.Intercept = nil
+			return store.Result{Outcome: store.NotFound}, true
+		}
+		return store.Result{}, false
+	}
+	r := w.want("b", Alter{Name: "orders", Partitions: u32(10)}, Conflict)
+	if r.Topic.Rev != 2 || r.Topic.Partitions != 6 {
+		t.Fatalf("conflict shows %+v", r.Topic)
+	}
+	if again := w.want("b", Alter{Name: "orders", Partitions: u32(10)}, OK); again.Topic.Rev != 3 {
+		t.Fatalf("retry wrote rev %d", again.Topic.Rev)
+	}
+}
+
+func TestBrokenRevisionsStopTheTopic(t *testing.T) {
+	cases := map[string]func(r *format.TopicRevision){
+		"wrong prev hash":   func(r *format.TopicRevision) { r.Prev.SHA256 = format.SumSHA256([]byte("x")) },
+		"shrinks":           func(r *format.TopicRevision) { r.Partitions = 2 },
+		"new topic id":      func(r *format.TopicRevision) { r.TopicID = "01JC2Q7Z5T9V4M3K8R6W2X1Y0B" },
+		"new cg size":       func(r *format.TopicRevision) { r.CGSize = 2 },
+		"new producer rule": func(r *format.TopicRevision) { r.Producers.Window = 9 },
+		"other cluster":     func(r *format.TopicRevision) { r.Cluster = "c9" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.add("a", "c1")
+			first := w.want("a", orders, OK).Topic
+			next := *first
+			next.Rev, next.Prev = 2, &format.RevLink{Rev: 1, SHA256: format.SumSHA256(w.stored(format.TopicRevisionKey("orders", 1)))}
+			mutate(&next)
+			raw, err := format.EncodeTopicRevision(&next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.plant(format.TopicRevisionKey("orders", 2), raw)
+			w.add("b", "c1")
+			r := w.want("b", Describe{Name: "orders"}, Unavailable)
+			if !strings.Contains(r.Reason, "revision 2") {
+				t.Fatalf("reason %q", r.Reason)
+			}
+			w.want("b", Alter{Name: "orders", Partitions: u32(9)}, Unavailable)
+			if l := w.want("b", List{}, OK); len(l.Topics) != 0 || len(l.Skipped) != 1 {
+				t.Fatalf("list %+v", l)
+			}
+		})
+	}
+	t.Run("garbage", func(t *testing.T) {
+		w := newWorld(t)
+		w.add("a", "c1")
+		w.plant(format.TopicRevisionKey("orders", 1), []byte("{not json"))
+		w.want("a", Describe{Name: "orders"}, Unavailable)
+		w.want("a", orders, Unavailable)
+	})
+}
+
+func TestListFindsEveryTopicAcrossPages(t *testing.T) {
+	w := newWorld(t)
+	w.add("a", "c1")
+	for _, n := range []string{"payments", "orders", "audit"} {
+		w.want("a", Create{Name: n, Partitions: 1}, OK)
+	}
+	w.want("a", Alter{Name: "orders", Partitions: u32(3)}, OK)
+	w.plant("topics/stray", []byte("x"))
+	w.plant(format.TopicRevisionKey("ghost", 2), []byte("x"))
+	w.add("b", "c1")
+	l := w.want("b", List{}, OK)
+	var names []string
+	for _, r := range l.Topics {
+		names = append(names, r.Topic)
+	}
+	if strings.Join(names, ",") != "audit,orders,payments" || l.Topics[1].Rev != 2 || len(l.Skipped) != 0 {
+		t.Fatalf("list %v %+v", names, l)
+	}
+}
+
+func TestAmbiguousCreatePastTheDeadlineIsUnknownThenSettles(t *testing.T) {
+	w := newWorld(t)
+	key := format.TopicRevisionKey("orders", 1)
+	w.s.Inject(memory.Rule{Op: store.OpPut, Key: key, Fault: memory.Fault{Mask: store.Ambiguous}})
+	w.add("a", "c1")
+	r := w.want("a", orders, Unknown)
+	if !strings.Contains(r.Reason, "ask again") {
+		t.Fatalf("reason %q", r.Reason)
+	}
+	w.s.ClearFaults()
+	if again := w.want("a", orders, OK); again.Changed {
+		t.Fatalf("settled create %+v", again)
+	}
+}
+
+func TestRefusedCreateIsUnavailable(t *testing.T) {
+	w := newWorld(t)
+	w.s.Inject(memory.Rule{Op: store.OpPut, Prefix: "topics/", Fault: memory.Fault{Reject: store.Fatal}})
+	w.add("a", "c1")
+	w.want("a", orders, Unavailable)
+	if w.stored(format.TopicRevisionKey("orders", 1)) != nil {
+		t.Fatal("a refused create stored something")
+	}
+}
+
+func TestStoreOutageAnswersUnavailable(t *testing.T) {
+	w := newWorld(t)
+	w.add("a", "c1")
+	w.want("a", Ready{}, OK)
+	w.s.Inject(memory.Rule{Op: store.OpGet, Fault: memory.Fault{Reject: store.Transient}})
+	w.want("a", Describe{Name: "orders"}, Unavailable)
+	w.s.Inject(memory.Rule{Op: store.OpList, Fault: memory.Fault{Reject: store.Throttled}})
+	w.want("a", List{}, Unavailable)
+}
+
+func TestRequestsAreServedInArrivalOrder(t *testing.T) {
+	w := newWorld(t)
+	w.add("a", "c1")
+	refs := []core.ClientRef{
+		w.d.Call("a", Describe{Name: "orders"}),
+		w.d.Call("a", orders),
+		w.d.Call("a", Describe{Name: "orders"}),
+		w.d.Call("a", Alter{Name: "orders", Partitions: u32(5)}),
+	}
+	w.d.Shuffle = true
+	w.d.RunUntilIdle(time.Minute)
+	want := []Outcome{NotFound, OK, OK, OK}
+	for i, ref := range refs {
+		r, ok := w.d.Reply(ref)
+		if !ok || r.(Result).Outcome != want[i] {
+			t.Fatalf("request %d: %+v", i, r)
+		}
+	}
+	if r, _ := w.d.Reply(refs[3]); r.(Result).Topic.Rev != 2 {
+		t.Fatal("alter did not follow the create")
+	}
+}
+
+// Revisions are immutable, so a known topic costs one probe of the next one.
+func TestKnownTopicCostsOneProbe(t *testing.T) {
+	w := newWorld(t)
+	w.add("a", "c1")
+	w.want("a", orders, OK)
+	w.d.Record = true
+	w.want("a", Describe{Name: "orders"}, OK)
+	var gets []string
+	for _, e := range w.d.Log() {
+		for _, eff := range e.Effects {
+			if g, ok := eff.(core.StoreGet); ok {
+				gets = append(gets, g.Key)
+			}
+		}
+	}
+	if len(gets) != 1 || gets[0] != format.TopicRevisionKey("orders", 2) {
+		t.Fatalf("describe read %v", gets)
+	}
+}
