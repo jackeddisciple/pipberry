@@ -75,12 +75,13 @@ func (p Produce) Ref() format.PartitionRef {
 func (p Produce) Size() int {
 	n := 0
 	for i := range p.Records {
-		n += recordSize(&p.Records[i])
+		n += RecordSize(&p.Records[i])
 	}
 	return n
 }
 
-func recordSize(r *format.Record) int {
+// RecordSize is how a record is measured against the record limit.
+func RecordSize(r *format.Record) int {
 	n := 16 + len(r.Key) + len(r.Value)
 	for _, h := range r.Headers {
 		n += 4 + len(h.Key) + len(h.Value)
@@ -98,6 +99,15 @@ type Result struct {
 	Owner       string
 	Reason      string
 }
+
+// Limits sets the record limit from a topic revision, for requests that
+// arrive after it. A revision older than one already applied is ignored.
+type Limits struct {
+	Rev            uint64
+	MaxRecordBytes int
+}
+
+type LimitsResult struct{}
 
 // Describe asks for the writer's committed state. A writer still creating
 // genesis answers once that create resolves.
@@ -145,10 +155,13 @@ func (p phase) String() string {
 // produces, uploads a segment naming its slot, creates the next generation
 // and acknowledges only what the chain proves is committed.
 type Writer struct {
-	cfg   Config
-	ids   core.IDs
-	phase phase
-	why   string
+	cfg Config
+	// baseBatch is the configured batch size, before a record limit raised it.
+	baseBatch int
+	limitsRev uint64
+	ids       core.IDs
+	phase     phase
+	why       string
 	// owner is the hint sent with NOT_OWNER: who the chain says owns the group.
 	owner string
 	st    *chain.State
@@ -228,7 +241,7 @@ func New(cfg Config, initial *chain.State) (*Writer, error) {
 			return nil, fmt.Errorf("writer: %w", err)
 		}
 	}
-	w := &Writer{cfg: cfg, pending: map[producer.Key][]*accepted{}, ops: map[uint64]op{}}
+	w := &Writer{cfg: cfg, baseBatch: cfg.MaxBatchBytes, pending: map[producer.Key][]*accepted{}, ops: map[uint64]op{}}
 	if initial == nil {
 		g := &format.Genesis{Owner: cfg.Agent, Partitions: slices.Clone(cfg.Partitions)}
 		if err := (&format.Commit{Format: format.CommitFormat, Cluster: cfg.Cluster, CG: cfg.CG, Gen: 1, Kind: format.KindGenesis, Epoch: 1,
@@ -272,8 +285,11 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 			w.produce(ev.From, b)
 		case Describe:
 			w.describers = append(w.describers, ev.From)
+		case Limits:
+			w.limits(b)
+			w.emit(core.Reply{To: ev.From, Body: LimitsResult{}})
 		default:
-			w.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("writer takes Produce or Describe, not %T", ev.Body)})
+			w.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("writer takes Produce, Describe or Limits, not %T", ev.Body)})
 		}
 	case core.StoreResult:
 		if o, ok := w.ops[ev.ID]; ok {
@@ -348,6 +364,15 @@ func (w *Writer) knows(ref format.PartitionRef) bool {
 	return ok
 }
 
+func (w *Writer) limits(l Limits) {
+	if l.Rev <= w.limitsRev || l.MaxRecordBytes <= 0 {
+		return
+	}
+	w.limitsRev = l.Rev
+	w.cfg.MaxRecordBytes = l.MaxRecordBytes
+	w.cfg.MaxBatchBytes = max(w.baseBatch, l.MaxRecordBytes)
+}
+
 func (w *Writer) validate(p *Produce) (core.Code, string) {
 	if format.ValidateID(p.Topic) != nil || p.Producer == (format.UUID{}) {
 		return core.InvalidRequest, "bad topic or nil producer id"
@@ -359,7 +384,7 @@ func (w *Writer) validate(p *Produce) (core.Code, string) {
 		return core.InvalidRequest, "empty batch"
 	}
 	for i := range p.Records {
-		if recordSize(&p.Records[i]) > w.cfg.MaxRecordBytes {
+		if RecordSize(&p.Records[i]) > w.cfg.MaxRecordBytes {
 			return core.InvalidRequest, fmt.Sprintf("record %d exceeds %d bytes", i, w.cfg.MaxRecordBytes)
 		}
 	}

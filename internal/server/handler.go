@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -116,7 +117,7 @@ func (s service) DescribePartition(ctx context.Context, req *connect.Request[pip
 			code = connect.CodeInvalidArgument
 		default:
 		}
-		return nil, connect.NewError(code, refused)
+		return nil, connect.NewError(code, errors.New(refused.Reason))
 	}
 	return connect.NewResponse(&pipberryv1.DescribePartitionResponse{
 		Topic: info.Topic, Partition: info.Partition, CommitGroup: info.CG, Owner: info.Owner, Epoch: info.Epoch,

@@ -356,3 +356,114 @@ func TestCachedReadsSeeTheAgentsOwnAcks(t *testing.T) {
 		}
 	}
 }
+
+// Altering the record limit applies to groups that are already open, in both
+// directions, and the limit holds after a restart.
+func TestAlteredRecordLimitReachesOpenGroups(t *testing.T) {
+	s := memory.New(memory.Config{})
+	a := startAgent(t, s, "agent-a")
+	mustCreate(t, a, "orders", 1)
+	sized := func(seq uint64, n int) writer.Produce {
+		return writer.Produce{Topic: "orders", Producer: producerA, Seq: seq, Records: []format.Record{{Value: make([]byte, n)}}}
+	}
+	alter := func(a *Agent, limit uint32) {
+		t.Helper()
+		if res, err := a.AlterTopic(testCtx(t), topics.Alter{Name: "orders", MaxRecordBytes: &limit}); err != nil || res.Outcome != topics.OK {
+			t.Fatalf("alter to %d: %+v %v", limit, res, err)
+		}
+	}
+	mustProduce(t, a, sized(0, 1500<<10), core.InvalidRequest)
+	alter(a, 2<<20)
+	mustProduce(t, a, sized(0, 1500<<10), core.Committed)
+	alter(a, 1<<10)
+	mustProduce(t, a, sized(1, 2<<10), core.InvalidRequest)
+	mustProduce(t, a, sized(1, 512), core.Committed)
+	a.Close()
+
+	b := startAgent(t, s, "agent-a")
+	mustProduce(t, b, sized(2, 2<<10), core.InvalidRequest)
+	mustProduce(t, b, sized(2, 512), core.Committed)
+}
+
+// Produces racing alters never see a limit older than the newest alter that
+// returned before they started.
+func TestRecordLimitNeverGoesBackwards(t *testing.T) {
+	a := startAgent(t, memory.New(memory.Config{}), "agent-a")
+	mustCreate(t, a, "orders", 1)
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			id := producerA
+			id[15] = byte(i + 1)
+			for seq := range uint64(20) {
+				if _, err := a.Produce(testCtx(t), writer.Produce{Topic: "orders", Producer: id, Seq: seq, Records: recs("x", 1)}); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	for limit := uint32(1 << 20); limit < 1<<20+20; limit++ {
+		if res, err := a.AlterTopic(testCtx(t), topics.Alter{Name: "orders", MaxRecordBytes: &limit}); err != nil || res.Outcome != topics.OK {
+			t.Fatalf("alter: %+v %v", res, err)
+		}
+	}
+	wg.Wait()
+	last := uint32(1<<20 + 19)
+	over := writer.Produce{Topic: "orders", Producer: producerA, Seq: 0, Records: []format.Record{{Value: make([]byte, int(last)-16+1)}}}
+	mustProduce(t, a, over, core.InvalidRequest)
+	over.Records[0].Value = over.Records[0].Value[:len(over.Records[0].Value)-1]
+	mustProduce(t, a, over, core.Committed)
+}
+
+// gate holds the create of one key until released, so a test can look at
+// the bucket while a commit is in flight.
+type gate struct {
+	store.Store
+	key      string
+	reached  chan struct{}
+	released chan struct{}
+}
+
+func (g *gate) Put(ctx context.Context, req store.PutRequest) store.Result {
+	if req.Key == g.key {
+		close(g.reached)
+		<-g.released
+	}
+	return g.Store.Put(ctx, req)
+}
+
+// Records are invisible until the commit that holds them exists, though
+// their segment is already in the bucket, and visible right after.
+func TestNothingIsVisibleBeforeItsCommit(t *testing.T) {
+	mem := memory.New(memory.Config{})
+	g := &gate{Store: mem, key: format.LogKey("orders.g0", 2), reached: make(chan struct{}), released: make(chan struct{})}
+	a := startAgent(t, g, "agent-a")
+	mustCreate(t, a, "orders", 1)
+	done := make(chan writer.Result, 1)
+	go func() {
+		res, _ := a.Produce(testCtx(t), writer.Produce{Topic: "orders", Producer: producerA, Records: recs("x", 3)})
+		done <- res
+	}()
+	<-g.reached
+	if l := mem.List(context.Background(), store.ListRequest{Prefix: "seg/"}); l.Outcome != store.OK || len(l.Keys()) != 1 {
+		t.Fatalf("the segment should be uploaded before its commit: %+v", l)
+	}
+	for _, mode := range []reader.Mode{reader.Fresh, reader.Cached} {
+		res, err := a.Fetch(testCtx(t), reader.Fetch{Topic: "orders", Mode: mode})
+		if err != nil || res.Code != core.OK || len(res.Records) != 0 || res.HighWatermark != 0 {
+			t.Fatalf("%v fetch saw uncommitted data: %+v %v", mode, res, err)
+		}
+	}
+	select {
+	case res := <-done:
+		t.Fatalf("acknowledged before its commit was created: %+v", res)
+	default:
+	}
+	close(g.released)
+	if res := <-done; res.Code != core.Committed {
+		t.Fatalf("produce: %+v", res)
+	}
+	if got := fetchAll(t, a, "orders", 0); len(got) != 3 {
+		t.Fatalf("after the commit: %d records", len(got))
+	}
+}

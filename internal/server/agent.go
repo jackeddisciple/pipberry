@@ -66,6 +66,8 @@ type group struct {
 	fail   string
 	writer *runtime.Actor
 	reader *runtime.Actor
+	// limitsRev is the newest topic revision whose limits the writer has.
+	limitsRev uint64
 }
 
 // PartitionInfo answers DescribePartition from the writer's committed state.
@@ -335,7 +337,7 @@ func (a *Agent) open(g *group, rev *format.TopicRevision, p uint32) {
 		fail(err.Error())
 		return
 	}
-	g.reader, g.writer = rd, wa
+	g.reader, g.writer, g.limitsRev = rd, wa, rev.Rev
 	st, err := wa.Call(ctx, writer.Describe{})
 	if err == nil {
 		s := st.(writer.Status)
@@ -375,6 +377,12 @@ func (a *Agent) Produce(ctx context.Context, p writer.Produce) (writer.Result, e
 	if err != nil {
 		return writer.Result{}, err
 	}
+	if err := a.syncLimits(ctx, g, p.Topic); err != nil {
+		if code, why, ok := runtimeRefusal(err); ok {
+			return writer.Result{Code: code, Reason: why}, nil
+		}
+		return writer.Result{}, err
+	}
 	out, err := g.writer.Call(ctx, p)
 	switch {
 	case errors.Is(err, runtime.ErrUnavailable):
@@ -391,6 +399,26 @@ func (a *Agent) Produce(ctx context.Context, p writer.Produce) (writer.Result, e
 		_, _ = g.reader.Call(ctx, reader.Acked{Ref: format.PartitionRef{Topic: p.Topic, Partition: p.Partition}, Next: res.Offsets.Last + 1})
 	}
 	return res, nil
+}
+
+// syncLimits gives the group's writer the newest record limit this agent
+// knows for the topic. The writer handles requests in arrival order, so a
+// produce sent after this is checked against that limit.
+func (a *Agent) syncLimits(ctx context.Context, g *group, topic string) error {
+	a.mu.Lock()
+	rev := a.topics[topic]
+	behind := rev != nil && rev.Rev > g.limitsRev
+	a.mu.Unlock()
+	if !behind {
+		return nil
+	}
+	if _, err := g.writer.Call(ctx, writer.Limits{Rev: rev.Rev, MaxRecordBytes: int(rev.MaxRecordBytes)}); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	g.limitsRev = max(g.limitsRev, rev.Rev)
+	a.mu.Unlock()
+	return nil
 }
 
 func (a *Agent) Fetch(ctx context.Context, f reader.Fetch) (reader.Result, error) {

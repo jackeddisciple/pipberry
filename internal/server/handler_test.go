@@ -166,6 +166,11 @@ func TestAdminErrorsUseConnectCodes(t *testing.T) {
 		if connect.CodeOf(call.err) != call.want {
 			t.Errorf("%s: %v, want %v", name, call.err, call.want)
 		}
+		// The code travels as the Connect code, so the message does not repeat it.
+		var ce *connect.Error
+		if errors.As(call.err, &ce) && (strings.Contains(ce.Message(), "NOT_FOUND") || strings.Contains(ce.Message(), "INVALID")) {
+			t.Errorf("%s: message %q repeats the code", name, ce.Message())
+		}
 	}
 	res, err := c.Produce(ctx, connect.NewRequest(&pipberryv1.ProduceRequest{Topic: "orders", ProducerId: []byte{1, 2}}))
 	if err != nil || res.Msg.Result != pipberryv1.Result_RESULT_INVALID_REQUEST {
