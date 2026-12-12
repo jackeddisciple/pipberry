@@ -15,6 +15,7 @@ var commands = []struct{ name, summary string }{
 	{"version", "Print version information"},
 	{"server", "Run an agent"},
 	{"dev", "Run a local single-agent cluster"},
+	{"storage", "Check that a bucket gives Pipberry the guarantees it needs"},
 	{"sim", "Run, replay, minimize and inspect simulations"},
 	{"verify", "Audit a bucket or snapshot"},
 	{"provider", "Run the provider lab"},
@@ -39,6 +40,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "version":
 		return runVersion(args[1:], stdout, stderr)
+	case "storage":
+		return runStorage(args[1:], stdout, stderr)
 	}
 	for _, c := range commands {
 		if c.name == args[0] {

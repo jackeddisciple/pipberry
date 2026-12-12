@@ -124,6 +124,19 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 // Usage counts every HTTP request sent, SDK retries included.
 func (s *Store) Usage() store.Usage { return s.usage.Usage() }
 
+// EnsureBucket creates the bucket unless we already own it. It is for local
+// development and tests: production buckets are provisioned by their owner.
+func (s *Store) EnsureBucket(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	_, err := s.client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(s.bucket)})
+	var api smithy.APIError
+	if err == nil || errors.As(err, &api) && api.ErrorCode() == "BucketAlreadyOwnedByYou" {
+		return nil
+	}
+	return fmt.Errorf("s3: creating bucket %q: %w", s.bucket, err)
+}
+
 // noRetries makes a write a single attempt: if the SDK retried a create
 // whose first attempt landed, the 412 would hide the ambiguity from us.
 func noRetries(o *s3.Options) { o.Retryer = aws.NopRetryer{} }

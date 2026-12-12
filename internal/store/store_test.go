@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -60,6 +61,17 @@ func TestCounterTotalsByOpAndClass(t *testing.T) {
 	}
 	if got := (Usage{Put: 2, Get: 1}).String(); got != "put=2 get=1 head=0 list=0 delete=0 (A=2 B=1)" {
 		t.Fatalf("String() = %q", got)
+	}
+	if sum := (Usage{Put: 1, Get: 2}).Add(Usage{Put: 3, List: 1, Delete: 4}); sum != (Usage{Put: 4, Get: 2, List: 1, Delete: 4}) {
+		t.Fatalf("Add = %+v", sum)
+	}
+	js, err := json.Marshal(Usage{Put: 2, Get: 1, List: 1})
+	if err != nil || string(js) != `{"put":2,"get":1,"head":0,"list":1,"delete":0,"class_a":3,"class_b":1}` {
+		t.Fatalf("json %s %v", js, err)
+	}
+	var back Usage
+	if err := json.Unmarshal(js, &back); err != nil || back != (Usage{Put: 2, Get: 1, List: 1}) {
+		t.Fatalf("round trip %+v %v", back, err)
 	}
 	var nilCounter *Counter
 	nilCounter.Add(OpPut)

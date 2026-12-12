@@ -76,7 +76,7 @@ minio-down: ## Stop MinIO and drop its data
 
 .PHONY: test-int
 test-int: minio-up ## Store conformance, chain and request counting against MinIO
-	@PIPBERRY_S3_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) $(GO) test -tags integration -count=1 -run Integration ./internal/store/s3/
+	@PIPBERRY_S3_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) $(GO) test -tags integration -count=1 -run Integration ./internal/store/s3/ ./cmd/pipberry/
 
 .PHONY: build
 build: ## Build pipberry and pipberry-verify into bin/

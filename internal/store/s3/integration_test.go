@@ -17,7 +17,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/storetest"
@@ -65,22 +64,20 @@ func minio(t interface {
 }
 
 func TestMain(m *testing.M) {
-	s, err := New(context.Background(), Config{
-		Endpoint: env("PIPBERRY_S3_ENDPOINT", "http://127.0.0.1:19000"), Bucket: testBucket, PathStyle: true,
-		AccessKey: env("PIPBERRY_S3_ACCESS_KEY", "pipberry"), SecretKey: env("PIPBERRY_S3_SECRET_KEY", "pipberry-local-only"),
-	})
-	if err == nil {
-		_, err = s.client.CreateBucket(context.Background(), &s3.CreateBucketInput{Bucket: aws.String(testBucket)})
-		var owned interface{ ErrorCode() string }
-		if errors.As(err, &owned) && (owned.ErrorCode() == "BucketAlreadyOwnedByYou" || owned.ErrorCode() == "BucketAlreadyExists") {
-			err = nil
-		}
-	}
-	if err != nil {
+	if err := minio(fatal{}, nil).EnsureBucket(context.Background()); err != nil {
 		fmt.Fprintln(os.Stderr, "minio is not reachable, run make minio-up:", err)
 		os.Exit(1)
 	}
 	os.Exit(m.Run())
+}
+
+type fatal struct{}
+
+func (fatal) Helper() {}
+
+func (fatal) Fatalf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
+	os.Exit(1)
 }
 
 func TestIntegrationConformance(t *testing.T) {

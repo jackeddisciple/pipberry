@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"sync/atomic"
@@ -86,7 +87,11 @@ func (c *Counter) Usage() Usage {
 
 // Usage is a snapshot of request counts.
 type Usage struct {
-	Put, Get, Head, List, Delete uint64
+	Put    uint64 `json:"put"`
+	Get    uint64 `json:"get"`
+	Head   uint64 `json:"head"`
+	List   uint64 `json:"list"`
+	Delete uint64 `json:"delete"`
 }
 
 func (u Usage) Count(op Op) uint64 {
@@ -118,8 +123,22 @@ func (u Usage) ByClass(c Class) uint64 {
 
 func (u Usage) Total() uint64 { return u.Put + u.Get + u.Head + u.List + u.Delete }
 
+func (u Usage) Add(o Usage) Usage {
+	return Usage{Put: u.Put + o.Put, Get: u.Get + o.Get, Head: u.Head + o.Head, List: u.List + o.List, Delete: u.Delete + o.Delete}
+}
+
 func (u Usage) Sub(prev Usage) Usage {
 	return Usage{Put: u.Put - prev.Put, Get: u.Get - prev.Get, Head: u.Head - prev.Head, List: u.List - prev.List, Delete: u.Delete - prev.Delete}
+}
+
+// MarshalJSON adds the class totals, which are what a provider bills.
+func (u Usage) MarshalJSON() ([]byte, error) {
+	type plain Usage
+	return json.Marshal(struct {
+		plain
+		ClassA uint64 `json:"class_a"`
+		ClassB uint64 `json:"class_b"`
+	}{plain(u), u.ByClass(ClassA), u.ByClass(ClassB)})
 }
 
 func (u Usage) String() string {

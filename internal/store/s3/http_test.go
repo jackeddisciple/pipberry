@@ -324,3 +324,26 @@ func TestListUsesThePrefixBothWays(t *testing.T) {
 		t.Fatalf("key outside the prefix: %v", r)
 	}
 }
+
+func TestEnsureBucket(t *testing.T) {
+	cases := []struct {
+		h    http.HandlerFunc
+		ok   bool
+		name string
+	}{
+		{object("", ""), true, "created"},
+		{s3Error(409, "BucketAlreadyOwnedByYou"), true, "already ours"},
+		{s3Error(409, "BucketAlreadyExists"), false, "someone else's"},
+		{s3Error(403, "AccessDenied"), false, "forbidden"},
+	}
+	for _, c := range cases {
+		f := newFake(t, c.h)
+		err := f.store(t).EnsureBucket(ctx)
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if r := f.requests()[0]; r.Method != http.MethodPut || r.URL.Path != "/b" {
+			t.Errorf("%s: %s %s", c.name, r.Method, r.URL.Path)
+		}
+	}
+}
