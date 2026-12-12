@@ -1,0 +1,238 @@
+// Package coretest runs core machines against a store on a manual clock,
+// one effect at a time, so every run depends only on its inputs and seed.
+package coretest
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"time"
+
+	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/env"
+	"github.com/jackeddisciple/pipberry/internal/store"
+)
+
+// Entry is one Handle call: the event and the effects it returned.
+type Entry struct {
+	Node    string
+	Event   core.Event
+	Effects []core.Effect
+}
+
+// Driver hosts named machines that share a store and a clock. Store effects
+// queue up and run one per Step, in FIFO order or, with Shuffle, in a seeded
+// random order. Timers fire only when the clock is advanced.
+type Driver struct {
+	// Intercept, when set, may answer a store effect in place of the store.
+	Intercept func(node string, eff core.Effect) (store.Result, bool)
+	// Record keeps every Handle call in Log.
+	Record bool
+	// Shuffle completes queued store effects in a seeded random order.
+	Shuffle bool
+
+	store   store.Store
+	clock   *env.Manual
+	rand    *rand.Rand
+	nodes   map[string]*node
+	queue   []queued
+	timers  []timer
+	seq     uint64
+	refs    core.ClientRef
+	open    map[core.ClientRef]string
+	replies map[core.ClientRef]any
+	log     []Entry
+}
+
+type node struct {
+	m   core.Machine
+	env env.Env
+}
+
+type queued struct {
+	node string
+	eff  core.Effect
+}
+
+type timer struct {
+	at   time.Duration
+	seq  uint64
+	node string
+	id   uint64
+}
+
+func New(s store.Store, clock *env.Manual, seed uint64) *Driver {
+	return &Driver{
+		store: s, clock: clock, rand: env.NewManual(seed).Rand(),
+		nodes: map[string]*node{}, open: map[core.ClientRef]string{}, replies: map[core.ClientRef]any{},
+	}
+}
+
+// nodeEnv shares the driver's clock but gives each node its own stream.
+type nodeEnv struct {
+	clock *env.Manual
+	rand  *rand.Rand
+}
+
+func (e nodeEnv) Now() time.Duration       { return e.clock.Now() }
+func (e nodeEnv) Wall() time.Time          { return e.clock.Wall() }
+func (e nodeEnv) Rand() *rand.Rand         { return e.rand }
+func (e nodeEnv) Buggify(site string) bool { return e.clock.Buggify(site) }
+
+// Add hosts m under name with its own random stream.
+func (d *Driver) Add(name string, m core.Machine, seed uint64) {
+	if _, dup := d.nodes[name]; dup {
+		panic("coretest: node " + name + " added twice")
+	}
+	d.nodes[name] = &node{m: m, env: nodeEnv{clock: d.clock, rand: env.NewManual(seed).Rand()}}
+}
+
+func (d *Driver) Store() store.Store { return d.store }
+func (d *Driver) Clock() *env.Manual { return d.clock }
+func (d *Driver) Log() []Entry       { return d.log }
+func (d *Driver) Queued() int        { return len(d.queue) }
+func (d *Driver) Timers() int        { return len(d.timers) }
+
+// Outstanding counts requests that have no reply yet.
+func (d *Driver) Outstanding() int { return len(d.open) }
+
+func (d *Driver) Start(name string) { d.Send(name, core.Start{}) }
+
+// Send delivers ev to the named machine right away.
+func (d *Driver) Send(name string, ev core.Event) {
+	n, ok := d.nodes[name]
+	if !ok {
+		panic("coretest: no node " + name)
+	}
+	effects := n.m.Handle(ev, n.env)
+	if d.Record {
+		d.log = append(d.log, Entry{Node: name, Event: ev, Effects: effects})
+	}
+	for _, eff := range effects {
+		switch e := eff.(type) {
+		case core.StorePut, core.StoreGet, core.StoreList:
+			d.queue = append(d.queue, queued{node: name, eff: e})
+		case core.SetTimer:
+			if e.After < 0 {
+				panic(fmt.Sprintf("coretest: %s set a negative timer", name))
+			}
+			d.seq++
+			d.timers = append(d.timers, timer{at: d.clock.Now() + e.After, seq: d.seq, node: name, id: e.ID})
+		case core.Reply:
+			if d.open[e.To] != name {
+				panic(fmt.Sprintf("coretest: %s replied to client %d, which it does not owe a reply", name, e.To))
+			}
+			delete(d.open, e.To)
+			d.replies[e.To] = e.Body
+		default:
+			panic(fmt.Sprintf("coretest: %s returned unknown effect %T", name, eff))
+		}
+	}
+}
+
+// Call sends a client request and returns the ref its reply will carry.
+func (d *Driver) Call(name string, body any) core.ClientRef {
+	d.refs++
+	d.open[d.refs] = name
+	d.Send(name, core.Request{From: d.refs, Body: body})
+	return d.refs
+}
+
+func (d *Driver) Reply(ref core.ClientRef) (any, bool) {
+	r, ok := d.replies[ref]
+	return r, ok
+}
+
+// Step runs one queued store effect and delivers its result.
+func (d *Driver) Step() bool {
+	if len(d.queue) == 0 {
+		return false
+	}
+	i := 0
+	if d.Shuffle {
+		i = d.rand.IntN(len(d.queue))
+	}
+	q := d.queue[i]
+	d.queue = slices.Delete(d.queue, i, i+1)
+	d.Send(q.node, d.exec(q))
+	return true
+}
+
+func (d *Driver) exec(q queued) core.StoreResult {
+	var id uint64
+	var r store.Result
+	answered := false
+	if d.Intercept != nil {
+		r, answered = d.Intercept(q.node, q.eff)
+	}
+	ctx := context.Background()
+	switch e := q.eff.(type) {
+	case core.StorePut:
+		id = e.ID
+		if !answered {
+			r = d.store.Put(ctx, e.Request())
+		}
+	case core.StoreGet:
+		id = e.ID
+		if !answered {
+			r = d.store.Get(ctx, e.Request())
+		}
+	case core.StoreList:
+		id = e.ID
+		if !answered {
+			r = d.store.List(ctx, e.Request())
+		}
+	}
+	return core.ResultFor(id, r)
+}
+
+// Settle runs store effects until none are queued. Timers do not fire.
+func (d *Driver) Settle() {
+	for d.Step() {
+	}
+}
+
+// fireNext moves the clock to the earliest timer due by limit and fires every
+// timer due at that instant.
+func (d *Driver) fireNext(limit time.Duration) bool {
+	if len(d.timers) == 0 {
+		return false
+	}
+	slices.SortFunc(d.timers, func(a, b timer) int { return cmp.Or(cmp.Compare(a.at, b.at), cmp.Compare(a.seq, b.seq)) })
+	t := d.timers[0]
+	if t.at > limit {
+		return false
+	}
+	if now := d.clock.Now(); t.at > now {
+		d.clock.Advance(t.at - now)
+	}
+	d.timers = d.timers[1:]
+	d.Send(t.node, core.TimerFired{ID: t.id})
+	return true
+}
+
+// Advance settles, then moves the clock forward by dur, firing timers in
+// time order and settling after each.
+func (d *Driver) Advance(dur time.Duration) {
+	limit := d.clock.Now() + dur
+	d.Settle()
+	for d.fireNext(limit) {
+		d.Settle()
+	}
+	if now := d.clock.Now(); now < limit {
+		d.clock.Advance(limit - now)
+	}
+}
+
+// RunUntilIdle settles and fires timers until nothing is left or the clock
+// would pass now+limit. It reports whether the system went idle.
+func (d *Driver) RunUntilIdle(limit time.Duration) bool {
+	end := d.clock.Now() + limit
+	d.Settle()
+	for d.fireNext(end) {
+		d.Settle()
+	}
+	return len(d.queue) == 0 && len(d.timers) == 0
+}

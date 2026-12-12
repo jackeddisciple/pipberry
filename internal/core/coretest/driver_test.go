@@ -1,0 +1,311 @@
+package coretest
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/env"
+	"github.com/jackeddisciple/pipberry/internal/store"
+	"github.com/jackeddisciple/pipberry/internal/store/memory"
+)
+
+func newDriver(seed uint64) *Driver {
+	clock := env.NewManual(seed)
+	return New(memory.New(memory.Config{Clock: clock, Seed: seed}), clock, seed)
+}
+
+// relay writes toy/1..n one after another, reading each back and pausing
+// 10ms between them, then answers every request that waited.
+type relay struct {
+	ids     core.IDs
+	n, at   int
+	pending map[uint64]string
+	waiting []core.ClientRef
+	done    bool
+}
+
+func (r *relay) put() []core.Effect {
+	r.at++
+	id := r.ids.Next()
+	r.pending[id] = "put"
+	return []core.Effect{core.StorePut{ID: id, Key: fmt.Sprintf("toy/%d", r.at), Body: fmt.Appendf(nil, "v%d", r.at)}}
+}
+
+func (r *relay) Handle(ev core.Event, _ env.Env) []core.Effect {
+	switch ev := ev.(type) {
+	case core.Start:
+		return r.put()
+	case core.Request:
+		if r.done {
+			return []core.Effect{core.Reply{To: ev.From, Body: r.at}}
+		}
+		r.waiting = append(r.waiting, ev.From)
+	case core.StoreResult:
+		kind := r.pending[ev.ID]
+		delete(r.pending, ev.ID)
+		switch {
+		case kind == "put" && ev.Outcome == store.OK:
+			id := r.ids.Next()
+			r.pending[id] = "get"
+			return []core.Effect{core.StoreGet{ID: id, Key: fmt.Sprintf("toy/%d", r.at)}}
+		case kind == "get" && ev.Outcome == store.OK:
+			id := r.ids.Next()
+			r.pending[id] = "timer"
+			return []core.Effect{core.SetTimer{ID: id, After: 10 * time.Millisecond}}
+		}
+	case core.TimerFired:
+		if r.pending[ev.ID] != "timer" {
+			return nil
+		}
+		delete(r.pending, ev.ID)
+		if r.at < r.n {
+			return r.put()
+		}
+		r.done = true
+		var out []core.Effect
+		for _, c := range r.waiting {
+			out = append(out, core.Reply{To: c, Body: r.at})
+		}
+		r.waiting = nil
+		return out
+	}
+	return nil
+}
+
+func TestRelayRunsToCompletionOnVirtualTime(t *testing.T) {
+	d := newDriver(1)
+	d.Add("relay", &relay{n: 5, pending: map[uint64]string{}}, 1)
+	d.Start("relay")
+	ref := d.Call("relay", nil)
+	if !d.RunUntilIdle(time.Minute) {
+		t.Fatal("did not go idle")
+	}
+	if got, ok := d.Reply(ref); !ok || got != 5 {
+		t.Fatalf("reply %v %v", got, ok)
+	}
+	if d.Clock().Now() != 50*time.Millisecond {
+		t.Fatalf("clock at %v, want five 10ms pauses", d.Clock().Now())
+	}
+	if d.Outstanding() != 0 || d.Queued() != 0 || d.Timers() != 0 {
+		t.Fatal("work left over")
+	}
+	if snap := d.Store().(*memory.Store).Snapshot(); len(snap) != 5 || string(snap["toy/5"]) != "v5" {
+		t.Fatalf("store holds %v", snap)
+	}
+}
+
+// fanout issues k reads in one Handle call and replies with the order in
+// which their results arrived.
+type fanout struct {
+	ids   core.IDs
+	k     int
+	order []uint64
+	from  core.ClientRef
+}
+
+func (f *fanout) Handle(ev core.Event, _ env.Env) []core.Effect {
+	switch ev := ev.(type) {
+	case core.Request:
+		f.from = ev.From
+		out := make([]core.Effect, f.k)
+		for i := range out {
+			out[i] = core.StoreGet{ID: f.ids.Next(), Key: fmt.Sprintf("k/%d", i)}
+		}
+		return out
+	case core.StoreResult:
+		if ev.Outcome != store.NotFound {
+			panic("expected not found")
+		}
+		f.order = append(f.order, ev.ID)
+		if len(f.order) == f.k {
+			return []core.Effect{core.Reply{To: f.from, Body: slices.Clone(f.order)}}
+		}
+	}
+	return nil
+}
+
+func completionOrder(seed uint64, shuffle bool) []uint64 {
+	d := newDriver(seed)
+	d.Shuffle = shuffle
+	d.Add("f", &fanout{k: 16}, 7)
+	ref := d.Call("f", nil)
+	d.Settle()
+	got, _ := d.Reply(ref)
+	return got.([]uint64)
+}
+
+func TestCompletionOrderIsFIFOOrSeededShuffle(t *testing.T) {
+	fifo := completionOrder(1, false)
+	if !slices.IsSorted(fifo) || len(fifo) != 16 {
+		t.Fatalf("fifo order %v", fifo)
+	}
+	if a, b := completionOrder(3, true), completionOrder(3, true); !slices.Equal(a, b) {
+		t.Fatalf("same seed, different orders: %v %v", a, b)
+	}
+	differs := false
+	for seed := uint64(1); seed < 20 && !differs; seed++ {
+		differs = !slices.IsSorted(completionOrder(seed, true))
+	}
+	if !differs {
+		t.Fatal("shuffle never reordered completions")
+	}
+}
+
+type timers struct{ fired []uint64 }
+
+func (m *timers) Handle(ev core.Event, _ env.Env) []core.Effect {
+	switch ev := ev.(type) {
+	case core.Start:
+		return []core.Effect{
+			core.SetTimer{ID: 30, After: 30 * time.Millisecond},
+			core.SetTimer{ID: 10, After: 10 * time.Millisecond},
+			core.SetTimer{ID: 20, After: 20 * time.Millisecond},
+			core.SetTimer{ID: 11, After: 10 * time.Millisecond},
+		}
+	case core.TimerFired:
+		m.fired = append(m.fired, ev.ID)
+	}
+	return nil
+}
+
+func TestTimersFireInTimeOrderAndNeverEarly(t *testing.T) {
+	d := newDriver(1)
+	m := &timers{}
+	d.Add("t", m, 1)
+	d.Start("t")
+	d.Advance(9 * time.Millisecond)
+	if len(m.fired) != 0 {
+		t.Fatalf("fired early: %v", m.fired)
+	}
+	d.Advance(6 * time.Millisecond)
+	if !slices.Equal(m.fired, []uint64{10, 11}) || d.Clock().Now() != 15*time.Millisecond {
+		t.Fatalf("fired %v at %v", m.fired, d.Clock().Now())
+	}
+	d.Advance(time.Second)
+	if !slices.Equal(m.fired, []uint64{10, 11, 20, 30}) {
+		t.Fatalf("fired %v", m.fired)
+	}
+}
+
+type replier struct{ times int }
+
+func (m *replier) Handle(ev core.Event, _ env.Env) []core.Effect {
+	req, ok := ev.(core.Request)
+	if !ok {
+		return nil
+	}
+	out := make([]core.Effect, m.times)
+	for i := range out {
+		out[i] = core.Reply{To: req.From}
+	}
+	return out
+}
+
+func mustPanic(t *testing.T, name string, f func()) {
+	t.Helper()
+	defer func() {
+		if recover() == nil {
+			t.Fatalf("%s did not panic", name)
+		}
+	}()
+	f()
+}
+
+func TestEveryRequestGetsExactlyOneReply(t *testing.T) {
+	mustPanic(t, "double reply", func() {
+		d := newDriver(1)
+		d.Add("m", &replier{times: 2}, 1)
+		d.Call("m", nil)
+	})
+	d := newDriver(1)
+	d.Add("silent", &replier{}, 1)
+	d.Call("silent", nil)
+	if d.Outstanding() != 1 {
+		t.Fatal("an unanswered request was not counted")
+	}
+	mustPanic(t, "reply to a stranger", func() {
+		d := newDriver(1)
+		d.Add("m", core.Machine(&stranger{}), 1)
+		d.Start("m")
+	})
+}
+
+type stranger struct{}
+
+func (stranger) Handle(core.Event, env.Env) []core.Effect {
+	return []core.Effect{core.Reply{To: 42}}
+}
+
+func TestInterceptAnswersInPlaceOfTheStore(t *testing.T) {
+	d := newDriver(1)
+	d.Intercept = func(_ string, eff core.Effect) (store.Result, bool) {
+		if _, ok := eff.(core.StorePut); ok {
+			return store.Result{Outcome: store.PreconditionFailed, Status: 412}, true
+		}
+		return store.Result{}, false
+	}
+	var got []core.StoreResult
+	m := machineFunc(func(ev core.Event) []core.Effect {
+		switch ev := ev.(type) {
+		case core.Start:
+			return []core.Effect{core.StorePut{ID: 1, Key: "a", Body: []byte("x")}, core.StoreGet{ID: 2, Key: "a"}}
+		case core.StoreResult:
+			got = append(got, ev)
+		}
+		return nil
+	})
+	d.Add("m", m, 1)
+	d.Start("m")
+	d.Settle()
+	want := []core.StoreResult{{ID: 1, Outcome: store.PreconditionFailed}, {ID: 2, Outcome: store.NotFound}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("(-want +got):\n%s", diff)
+	}
+	if d.Store().(*memory.Store).Len() != 0 {
+		t.Fatal("an intercepted put reached the store")
+	}
+}
+
+type machineFunc func(core.Event) []core.Effect
+
+func (f machineFunc) Handle(ev core.Event, _ env.Env) []core.Effect { return f(ev) }
+
+func TestSameSeedGivesTheSameLog(t *testing.T) {
+	run := func() []Entry {
+		d := newDriver(9)
+		d.Record, d.Shuffle = true, true
+		d.Add("relay", &relay{n: 3, pending: map[uint64]string{}}, 1)
+		d.Add("f", &fanout{k: 8}, 2)
+		d.Start("relay")
+		d.Call("f", nil)
+		d.RunUntilIdle(time.Minute)
+		return d.Log()
+	}
+	a, b := run(), run()
+	if len(a) < 10 {
+		t.Fatalf("log too short: %d entries", len(a))
+	}
+	if diff := cmp.Diff(a, b, cmp.AllowUnexported(store.Condition{})); diff != "" {
+		t.Fatalf("logs differ (-first +second):\n%s", diff)
+	}
+}
+
+func TestEachNodeHasItsOwnRandomStream(t *testing.T) {
+	d := newDriver(1)
+	d.Add("a", &replier{}, 1)
+	d.Add("b", &replier{}, 2)
+	mustPanic(t, "duplicate node", func() { d.Add("a", &replier{}, 3) })
+	ea, eb := d.nodes["a"].env, d.nodes["b"].env
+	if ea.Rand().Uint64() == eb.Rand().Uint64() {
+		t.Fatal("nodes share a stream")
+	}
+	d.Clock().Advance(time.Second)
+	if ea.Now() != time.Second || eb.Now() != time.Second || ea.Wall() != eb.Wall() {
+		t.Fatal("nodes do not share the clock")
+	}
+}
