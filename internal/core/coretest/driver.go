@@ -103,6 +103,15 @@ func (d *Driver) Alerts() []NodeAlert { return d.alerts }
 func (d *Driver) Queued() int         { return len(d.queue) }
 func (d *Driver) Timers() int         { return len(d.timers) }
 
+// Pending returns the queued store effects in queue order.
+func (d *Driver) Pending() []core.Effect {
+	out := make([]core.Effect, len(d.queue))
+	for i, q := range d.queue {
+		out[i] = q.eff
+	}
+	return out
+}
+
 // Outstanding counts requests that have no reply yet.
 func (d *Driver) Outstanding() int { return len(d.open) }
 

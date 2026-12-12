@@ -9,6 +9,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/chain"
 	"github.com/jackeddisciple/pipberry/internal/core/coretest"
+	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
@@ -100,63 +101,20 @@ func (s *stepper) started() {
 	}
 }
 
-type bucket map[string][]byte
-
-func (b bucket) Segment(key string) (refmodel.SegmentInfo, bool) {
-	raw, ok := b[key]
-	if !ok {
-		return refmodel.SegmentInfo{}, false
-	}
-	seg, err := format.DecodeSegment(raw)
-	if err != nil {
-		return refmodel.SegmentInfo{}, false
-	}
-	return refmodel.SegmentInfoOf(seg), true
-}
+type bucket = coretest.Bucket
 
 // replay checks every record in the bucket against the reference model,
 // rule 4 included, and returns the final state.
 func replay(t testing.TB, b bucket) (refmodel.State, []*format.Commit) {
 	t.Helper()
-	const cg = "orders.g0"
-	m := refmodel.New(refmodel.Config{}, b)
-	var chainRecords []*format.Commit
-	for gen := uint64(1); ; gen++ {
-		raw, ok := b[format.LogKey(cg, gen)]
-		if !ok {
-			break
-		}
-		if err := m.ApplyBytes(raw); err != nil {
-			t.Fatalf("record %d breaks the chain: %v", gen, err)
-		}
-		c, _ := format.DecodeCommit(raw)
-		chainRecords = append(chainRecords, c)
+	st, recs, err := b.Replay("orders.g0", producer.Config{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	for key := range b {
-		if strings.HasPrefix(key, "cg/"+cg+"/log/") {
-			if _, gen, err := format.ParseLogKey(key); err != nil || gen > uint64(len(chainRecords)) {
-				t.Fatalf("stray or detached log key %s", key)
-			}
-		}
-	}
-	return m.State(), chainRecords
+	return st, recs
 }
 
-func stateOf(s *chain.State) refmodel.State {
-	out := refmodel.State{Cluster: s.Cluster(), CG: s.CG(), Head: s.Head(), HeadHash: s.HeadHash(), Epoch: s.Epoch(), Owner: s.Owner(), Sealed: s.Sealed(), Producers: []refmodel.ProducerState{}}
-	for _, ref := range s.Partitions() {
-		p, _ := s.Partition(ref)
-		out.Partitions = append(out.Partitions, refmodel.PartitionState{Topic: ref.Topic, Partition: ref.Partition, NextOffset: p.Next, LogStart: p.LogStart})
-	}
-	for _, ps := range s.Producers().Snapshot() {
-		st := refmodel.ProducerState{Topic: ps.Part.Topic, Partition: ps.Part.Partition, ID: ps.ID, LastSeq: ps.LastSeq, LastWriteMs: ps.LastWriteMs}
-		for _, b := range ps.Recent {
-			st.Recent = append(st.Recent, refmodel.Batch{Seq: b.Seq, First: b.First, Last: b.Last})
-		}
-		out.Producers = append(out.Producers, st)
-	}
-	return out
-}
+func stateOf(s *chain.State) refmodel.State { return coretest.ModelState(s) }
 
 // cluster runs writers on a memory store through the scripted driver.
 type cluster struct {
