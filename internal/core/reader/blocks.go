@@ -12,6 +12,7 @@ type blockKey struct {
 	segment string
 	offset  uint64
 	length  uint32
+	sha     format.Hash
 }
 
 // blockRead is one ranged GET shared by every fetch that needs the block.
@@ -19,11 +20,11 @@ type blockRead struct {
 	loc     planned
 	waiters []*fetch
 	tries   int
-	records []format.Record
+	corrupt int
 }
 
 func keyOf(b planned) blockKey {
-	return blockKey{segment: b.ref.Segment, offset: b.ref.Range.Offset, length: b.ref.Range.Length}
+	return blockKey{segment: b.ref.Segment, offset: b.ref.Range.Offset, length: b.ref.Range.Length, sha: b.ref.SHA256}
 }
 
 func (r *Reader) serve(f *fetch) {
@@ -33,14 +34,22 @@ func (r *Reader) serve(f *fetch) {
 		return
 	}
 	f.parts = make([][]format.Record, len(f.plan))
-	for _, b := range f.plan {
+	for i, b := range f.plan {
 		k := keyOf(b)
+		if recs, ok := r.cache.get(k); ok {
+			f.parts[i] = recs
+			f.ready++
+			continue
+		}
 		if br := r.reads[k]; br != nil {
 			br.waiters = append(br.waiters, f)
 			continue
 		}
 		r.reads[k] = &blockRead{loc: b, waiters: []*fetch{f}}
 		r.getBlock(k)
+	}
+	if f.ready == len(f.plan) {
+		r.assemble(f)
 	}
 }
 
@@ -59,11 +68,16 @@ func (r *Reader) blockResult(k blockKey, res core.StoreResult) {
 	case res.Outcome == store.OK:
 		recs, err := decode(br.loc, res.Body)
 		if err != nil {
-			r.dropRead(k, fmt.Sprintf("block at %s [%d,%d]: %v", k.segment, k.offset, k.length, err))
+			if br.corrupt < r.cfg.CorruptRetries {
+				br.corrupt++
+				r.getBlock(k)
+				return
+			}
+			r.dropRead(k, fmt.Sprintf("corrupt block at %s [%d+%d]: %v", k.segment, k.offset, k.length, err))
 			return
 		}
-		br.records = recs
-		r.delivered(k, br)
+		r.cache.put(k, recs)
+		r.delivered(k, recs)
 	case res.Outcome == store.NotFound:
 		r.dropRead(k, "committed segment "+k.segment+" is missing")
 	case res.Outcome.Retryable():
@@ -98,7 +112,8 @@ func (r *Reader) dropRead(k blockKey, why string) {
 	}
 }
 
-func (r *Reader) delivered(k blockKey, br *blockRead) {
+func (r *Reader) delivered(k blockKey, recs []format.Record) {
+	br := r.reads[k]
 	delete(r.reads, k)
 	for _, f := range br.waiters {
 		if f.done {
@@ -106,7 +121,7 @@ func (r *Reader) delivered(k blockKey, br *blockRead) {
 		}
 		for i, b := range f.plan {
 			if keyOf(b) == k && f.parts[i] == nil {
-				f.parts[i] = br.records
+				f.parts[i] = recs
 				f.ready++
 			}
 		}

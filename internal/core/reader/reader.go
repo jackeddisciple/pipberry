@@ -15,8 +15,13 @@ import (
 const (
 	DefaultMaxFetchBytes = 1 << 20
 	DefaultParallel      = 32
-	DefaultRetryBase     = 20 * time.Millisecond
-	DefaultRetryMax      = 2 * time.Second
+	DefaultCacheBytes    = 256 << 20
+	// DefaultCorruptRetries is how many more times a block that fails its
+	// hash is read before the fetch fails: a flipped bit in transit is
+	// retried, a corrupt object is reported.
+	DefaultCorruptRetries = 2
+	DefaultRetryBase      = 20 * time.Millisecond
+	DefaultRetryMax       = 2 * time.Second
 )
 
 type Config struct {
@@ -24,7 +29,11 @@ type Config struct {
 	// Parallel bounds the record GETs in flight during a cold start.
 	Parallel int
 	// ListPage is the most keys asked of one LIST.
-	ListPage            int
+	ListPage int
+	// CacheBytes bounds decoded blocks kept for repeat reads, charged by
+	// encoded size. Negative disables the cache.
+	CacheBytes          int64
+	CorruptRetries      int
 	RetryBase, RetryMax time.Duration
 	// Producers must match the writers' settings: the reader validates
 	// every record with the same rules.
@@ -37,6 +46,12 @@ func (c Config) withDefaults() Config {
 	}
 	if c.ListPage <= 0 || c.ListPage > store.MaxListKeys {
 		c.ListPage = store.MaxListKeys
+	}
+	if c.CacheBytes == 0 {
+		c.CacheBytes = DefaultCacheBytes
+	}
+	if c.CorruptRetries <= 0 {
+		c.CorruptRetries = DefaultCorruptRetries
 	}
 	if c.RetryBase <= 0 {
 		c.RetryBase = DefaultRetryBase
@@ -95,6 +110,7 @@ type Reader struct {
 
 	waiting []*fetch
 	reads   map[blockKey]*blockRead
+	cache   *blockCache
 	ops     map[uint64]op
 
 	env env.Env
@@ -137,7 +153,7 @@ func New(cfg Config) (*Reader, error) {
 	}
 	return &Reader{
 		cfg: cfg, st: chain.New(cfg.Producers), index: map[format.PartitionRef]*partIndex{},
-		reads: map[blockKey]*blockRead{}, ops: map[uint64]op{},
+		reads: map[blockKey]*blockRead{}, ops: map[uint64]op{}, cache: newBlockCache(max(cfg.CacheBytes, 0)),
 	}, nil
 }
 

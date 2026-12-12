@@ -170,3 +170,17 @@ func all[T core.Effect](effects []core.Effect) []T {
 	}
 	return out
 }
+
+// exec runs one read effect against the store, as the runtime would.
+func exec(t testing.TB, s store.Store, eff core.Effect) core.StoreResult {
+	t.Helper()
+	ctx := context.Background()
+	switch eff := eff.(type) {
+	case core.StoreGet:
+		return core.ResultFor(eff.ID, s.Get(ctx, store.GetRequest{Key: eff.Key, Range: eff.Range}))
+	case core.StoreList:
+		return core.ResultFor(eff.ID, s.List(ctx, store.ListRequest{Prefix: eff.Prefix, StartAfter: eff.StartAfter, Max: eff.Max}))
+	}
+	t.Fatalf("cannot exec %#v", eff)
+	return core.StoreResult{}
+}
