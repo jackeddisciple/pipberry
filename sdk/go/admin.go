@@ -1,0 +1,212 @@
+package pipberry
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"connectrpc.com/connect"
+
+	pipberryv1 "github.com/jackeddisciple/pipberry/api/gen/pipberry/v1"
+)
+
+// TopicSpec configures a new topic. Zero values take the agent's defaults.
+type TopicSpec struct {
+	Partitions     uint32
+	CGSize         uint32
+	RetentionMs    int64
+	RetentionBytes int64
+	MaxRecordBytes uint32
+}
+
+// TopicChange alters a topic; nil fields stay as they are. Values are
+// absolute, so repeating a change is harmless.
+type TopicChange struct {
+	Partitions     *uint32
+	RetentionMs    *int64
+	RetentionBytes *int64
+	MaxRecordBytes *uint32
+}
+
+type Topic struct {
+	Name           string    `json:"name"`
+	ID             string    `json:"topic_id"`
+	Revision       uint64    `json:"revision"`
+	Partitions     uint32    `json:"partitions"`
+	CGSize         uint32    `json:"cg_size"`
+	RetentionMs    int64     `json:"retention_ms"`
+	RetentionBytes int64     `json:"retention_bytes"`
+	MaxRecordBytes uint32    `json:"max_record_bytes"`
+	Created        time.Time `json:"created"`
+}
+
+type PartitionInfo struct {
+	Topic       string `json:"topic"`
+	Partition   uint32 `json:"partition"`
+	CommitGroup string `json:"commit_group"`
+	Owner       string `json:"owner"`
+	Epoch       uint64 `json:"epoch"`
+	Head        uint64 `json:"head_generation"`
+	NextOffset  uint64 `json:"next_offset"`
+	LogStart    uint64 `json:"log_start"`
+	Sealed      bool   `json:"sealed"`
+	State       string `json:"state"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+type AgentInfo struct {
+	ID      string `json:"agent_id"`
+	Cluster string `json:"cluster"`
+	Version string `json:"version"`
+	Mode    string `json:"mode"`
+	URL     string `json:"url"`
+}
+
+func topicOf(t *pipberryv1.TopicConfig) Topic {
+	if t == nil {
+		return Topic{}
+	}
+	return Topic{
+		Name: t.Name, ID: t.TopicId, Revision: t.Revision, Partitions: t.Partitions, CGSize: t.CgSize,
+		RetentionMs: t.RetentionMs, RetentionBytes: t.RetentionBytes, MaxRecordBytes: t.MaxRecordBytes,
+		Created: time.UnixMilli(t.CreatedMs).UTC(),
+	}
+}
+
+// adminError turns a Connect error into one that matches the package's
+// sentinel errors.
+func adminError(err error) error {
+	var ce *connect.Error
+	if !errors.As(err, &ce) {
+		return err
+	}
+	var kind error
+	switch ce.Code() {
+	case connect.CodeNotFound:
+		kind = ErrTopicNotFound
+	case connect.CodeAlreadyExists:
+		kind = ErrTopicExists
+	case connect.CodeInvalidArgument:
+		kind = ErrInvalid
+	case connect.CodeAborted:
+		kind = ErrConflict
+	case connect.CodeUnavailable:
+		kind = ErrUnavailable
+	default:
+		return err
+	}
+	return fmt.Errorf("%w: %s", kind, ce.Message())
+}
+
+// call retries an idempotent admin request across endpoints while the
+// answer is ambiguous or the agent is unavailable.
+func call[Req, Res any](ctx context.Context, c *Client, req *Req, rpc func(*endpoint, context.Context, *connect.Request[Req]) (*connect.Response[Res], error)) (*Res, error) {
+	k := partKey{}
+	for attempt := 0; ; attempt++ {
+		ep := c.route(k)
+		actx, cancel := context.WithTimeout(ctx, c.opts.attemptTimeout)
+		res, err := rpc(ep, actx, connect.NewRequest(req))
+		cancel()
+		if err == nil {
+			return res.Msg, nil
+		}
+		if ctx.Err() != nil || !retryable(err) || connect.CodeOf(err) == connect.CodeAborted {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, adminError(err)
+		}
+		c.rotate(k, ep)
+		if !sleep(ctx, c.backoff(attempt)) {
+			return nil, fmt.Errorf("%w (last error: %w)", ctx.Err(), adminError(err))
+		}
+	}
+}
+
+// CreateTopic creates a topic, or confirms it exists with the same spec
+// (created is then false).
+func (c *Client) CreateTopic(ctx context.Context, name string, spec TopicSpec) (Topic, bool, error) {
+	msg, err := call(ctx, c, &pipberryv1.CreateTopicRequest{
+		Name: name, Partitions: spec.Partitions, CgSize: spec.CGSize, RetentionMs: spec.RetentionMs,
+		RetentionBytes: spec.RetentionBytes, MaxRecordBytes: spec.MaxRecordBytes,
+	}, func(ep *endpoint, ctx context.Context, r *connect.Request[pipberryv1.CreateTopicRequest]) (*connect.Response[pipberryv1.CreateTopicResponse], error) {
+		return ep.api.CreateTopic(ctx, r)
+	})
+	if err != nil {
+		return Topic{}, false, err
+	}
+	return topicOf(msg.Topic), msg.Created, nil
+}
+
+// AlterTopic applies a change; changed is false when nothing differed.
+func (c *Client) AlterTopic(ctx context.Context, name string, ch TopicChange) (Topic, bool, error) {
+	msg, err := call(ctx, c, &pipberryv1.AlterTopicRequest{
+		Name: name, Partitions: ch.Partitions, RetentionMs: ch.RetentionMs, RetentionBytes: ch.RetentionBytes, MaxRecordBytes: ch.MaxRecordBytes,
+	}, func(ep *endpoint, ctx context.Context, r *connect.Request[pipberryv1.AlterTopicRequest]) (*connect.Response[pipberryv1.AlterTopicResponse], error) {
+		return ep.api.AlterTopic(ctx, r)
+	})
+	if err != nil {
+		return Topic{}, false, err
+	}
+	return topicOf(msg.Topic), msg.Changed, nil
+}
+
+func (c *Client) DescribeTopic(ctx context.Context, name string) (Topic, error) {
+	msg, err := call(ctx, c, &pipberryv1.DescribeTopicRequest{Name: name},
+		func(ep *endpoint, ctx context.Context, r *connect.Request[pipberryv1.DescribeTopicRequest]) (*connect.Response[pipberryv1.DescribeTopicResponse], error) {
+			return ep.api.DescribeTopic(ctx, r)
+		})
+	if err != nil {
+		return Topic{}, err
+	}
+	return topicOf(msg.Topic), nil
+}
+
+func (c *Client) ListTopics(ctx context.Context) ([]Topic, error) {
+	msg, err := call(ctx, c, &pipberryv1.ListTopicsRequest{},
+		func(ep *endpoint, ctx context.Context, r *connect.Request[pipberryv1.ListTopicsRequest]) (*connect.Response[pipberryv1.ListTopicsResponse], error) {
+			return ep.api.ListTopics(ctx, r)
+		})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Topic, len(msg.Topics))
+	for i, t := range msg.Topics {
+		out[i] = topicOf(t)
+	}
+	return out, nil
+}
+
+func (c *Client) DescribePartition(ctx context.Context, topic string, partition uint32) (PartitionInfo, error) {
+	msg, err := call(ctx, c, &pipberryv1.DescribePartitionRequest{Topic: topic, Partition: partition},
+		func(ep *endpoint, ctx context.Context, r *connect.Request[pipberryv1.DescribePartitionRequest]) (*connect.Response[pipberryv1.DescribePartitionResponse], error) {
+			return ep.api.DescribePartition(ctx, r)
+		})
+	if err != nil {
+		return PartitionInfo{}, err
+	}
+	return PartitionInfo{
+		Topic: msg.Topic, Partition: msg.Partition, CommitGroup: msg.CommitGroup, Owner: msg.Owner, Epoch: msg.Epoch,
+		Head: msg.HeadGeneration, NextOffset: msg.NextOffset, LogStart: msg.LogStart, Sealed: msg.Sealed, State: msg.State, Reason: msg.Reason,
+	}, nil
+}
+
+// Agents describes every endpoint; unreachable ones carry no ID.
+func (c *Client) Agents(ctx context.Context) ([]AgentInfo, error) {
+	out := make([]AgentInfo, len(c.eps))
+	var errs []error
+	for i, ep := range c.eps {
+		actx, cancel := context.WithTimeout(ctx, c.opts.attemptTimeout)
+		res, err := ep.api.DescribeAgent(actx, connect.NewRequest(&pipberryv1.DescribeAgentRequest{}))
+		cancel()
+		out[i].URL = ep.url
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", ep.url, err))
+			continue
+		}
+		m := res.Msg
+		out[i] = AgentInfo{ID: m.AgentId, Cluster: m.Cluster, Version: m.Version, Mode: m.Mode, URL: ep.url}
+	}
+	return out, errors.Join(errs...)
+}
