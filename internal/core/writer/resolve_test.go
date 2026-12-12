@@ -144,9 +144,12 @@ func TestAHigherEpochInOurSlotFencesTheWriter(t *testing.T) {
 	if r[1].Code != core.NotOwner || r[2].Code != core.NotOwner {
 		t.Fatalf("in-flight and queued must both get NOT_OWNER: %+v", r)
 	}
+	if r[1].Owner != "agent-b" || r[2].Owner != "agent-b" {
+		t.Fatalf("NOT_OWNER must name the new owner: %+v", r)
+	}
 	wantPhase(t, s.w, "fenced")
-	if r := replies(s.send(core.Request{From: 3, Body: produce(prodB, 1, 1)})); r[3].Code != core.NotOwner {
-		t.Fatalf("a fenced writer accepted: %+v", r)
+	if r := replies(s.send(core.Request{From: 3, Body: produce(prodB, 1, 1)})); r[3].Code != core.NotOwner || r[3].Owner != "agent-b" {
+		t.Fatalf("a fenced writer accepted, or lost the owner: %+v", r)
 	}
 	if s.w.State().Head() != 1 {
 		t.Fatal("a fenced writer must not apply the other record as its own")
@@ -283,7 +286,7 @@ func TestGenesisRaceIsDecidedByTheChain(t *testing.T) {
 	theirs, _ := New(other, nil)
 	theirPut := one[core.StorePut](t, theirs.Handle(core.Start{}, s.env))
 	get = one[core.StoreGet](t, s.result(put.ID, store.PreconditionFailed, nil))
-	if r := replies(s.result(get.ID, store.OK, theirPut.Body)); r[1].Code != core.NotOwner {
+	if r := replies(s.result(get.ID, store.OK, theirPut.Body)); r[1].Code != core.NotOwner || r[1].Owner != "agent-b" {
 		t.Fatalf("got %+v", r)
 	}
 	wantPhase(t, s.w, "fenced")

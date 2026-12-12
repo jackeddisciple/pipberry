@@ -337,8 +337,8 @@ func TestContinuesFromARecoveredChain(t *testing.T) {
 	other := testConfig()
 	other.Agent = "agent-b"
 	c.add("stranger", other, recover())
-	if r := c.produce("stranger", produce(prodB, 0, 1)); r.Code != core.NotOwner {
-		t.Fatalf("a non-owner accepted a write: %+v", r)
+	if r := c.produce("stranger", produce(prodB, 0, 1)); r.Code != core.NotOwner || r.Owner != "agent-a" {
+		t.Fatalf("a non-owner accepted a write, or did not name the owner: %+v", r)
 	}
 }
 

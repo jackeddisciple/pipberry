@@ -174,7 +174,9 @@ Only Serving and Committing accept or acknowledge writes.
 - **Halt.** Halting fails everything queued with `UNAVAILABLE` and refuses new requests. The
   commit in flight still resolves and acknowledges.
 - **Fence.** A higher epoch in our slot fails the in-flight commit, every queued request and
-  every later request with `NOT_OWNER`.
+  every later request with `NOT_OWNER`. Each answer names the owner that record put in effect,
+  so the client can retry there with the same producer ID and sequence. A writer started on a
+  chain owned by another agent names that agent the same way.
 
 Only commit records move the head, the producer table and offsets. An acknowledgement always
 follows the resolution of the record that holds it.

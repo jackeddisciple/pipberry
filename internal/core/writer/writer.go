@@ -89,11 +89,13 @@ func recordSize(r *format.Record) int {
 }
 
 // Result answers a Produce. Offsets are set for COMMITTED and for a
-// DUPLICATE inside the dedup window.
+// DUPLICATE inside the dedup window. Owner is the owner hint that comes with
+// NOT_OWNER when the chain names one.
 type Result struct {
 	Code        core.Code
 	Offsets     format.OffsetRange
 	OutOfWindow bool
+	Owner       string
 	Reason      string
 }
 
@@ -129,6 +131,8 @@ type Writer struct {
 	ids   core.IDs
 	phase phase
 	why   string
+	// owner is the hint sent with NOT_OWNER: who the chain says owns the group.
+	owner string
 	st    *chain.State
 	// lastMs keeps created_ms non-decreasing across this writer's records.
 	lastMs int64
@@ -220,7 +224,7 @@ func New(cfg Config, initial *chain.State) (*Writer, error) {
 	w.st = initial.Clone()
 	switch {
 	case w.st.Owner() != cfg.Agent:
-		w.phase, w.why = fenced, "owner is "+w.st.Owner()
+		w.phase, w.why, w.owner = fenced, "owner is "+w.st.Owner(), w.st.Owner()
 	case w.st.Sealed():
 		w.phase, w.why = fenced, "this owner sealed the group"
 	default:
@@ -341,7 +345,7 @@ func verdictResult(d producer.Decision) Result {
 func (w *Writer) produce(from core.ClientRef, p Produce) {
 	switch w.phase {
 	case fenced:
-		w.reply(from, Result{Code: core.NotOwner, Reason: w.why})
+		w.reply(from, w.refusal(core.NotOwner))
 		return
 	case halted:
 		w.reply(from, Result{Code: core.Unavailable, Reason: w.why})
@@ -687,19 +691,25 @@ func (w *Writer) foreign(f *flush, body []byte) {
 	case err != nil:
 		w.failInflight(core.UnknownResult, fmt.Sprintf("slot %d holds an unreadable record: %v", f.gen, err))
 	case f.genesis:
-		w.fence(f, "the group already exists, owned by "+genesisOwner(other))
+		w.fence(f, "the group already exists, owned by "+ownerOf(other), ownerOf(other))
 	case other.Epoch > f.commit.Epoch:
-		w.fence(f, fmt.Sprintf("slot %d holds epoch %d", f.gen, other.Epoch))
+		w.fence(f, fmt.Sprintf("slot %d holds epoch %d", f.gen, other.Epoch), ownerOf(other))
 	default:
 		w.failInflight(core.UnknownResult, fmt.Sprintf("impossible: slot %d holds a %s at epoch %d by %s", f.gen, other.Kind, other.Epoch, other.Writer.Agent))
 	}
 }
 
-func genesisOwner(c *format.Commit) string {
-	if c.Genesis != nil {
+// ownerOf is the owner a record puts in effect. Every other kind is written
+// by the owner in effect.
+func ownerOf(c *format.Commit) string {
+	switch {
+	case c.Genesis != nil:
 		return c.Genesis.Owner
+	case c.Change != nil:
+		return c.Change.Owner
+	default:
+		return c.Writer.Agent
 	}
-	return c.Writer.Agent
 }
 
 // resolved applies a record the chain now holds and acknowledges it.
@@ -722,13 +732,23 @@ func (w *Writer) resolved(f *flush) {
 
 // fence steps down: a higher epoch holds our slot, so nothing we sent can
 // ever be committed there.
-func (w *Writer) fence(f *flush, why string) {
+func (w *Writer) fence(f *flush, why, owner string) {
 	w.inflight = nil
-	w.phase, w.why = fenced, why
+	w.phase, w.why, w.owner = fenced, why, owner
 	for _, a := range f.reqs {
-		w.answer(a, Result{Code: core.NotOwner, Reason: why})
+		w.answer(a, w.refusal(core.NotOwner))
 	}
 	w.failQueued(core.NotOwner)
+}
+
+// refusal answers a request the writer will not serve, with the owner hint
+// when the answer is NOT_OWNER.
+func (w *Writer) refusal(code core.Code) Result {
+	r := Result{Code: code, Reason: w.why}
+	if code == core.NotOwner {
+		r.Owner = w.owner
+	}
+	return r
 }
 
 // failInflight gives up on deciding the commit in flight.
@@ -761,7 +781,7 @@ func (w *Writer) failQueued(code core.Code) {
 	queued = append(queued, w.open.reqs...)
 	w.open = batch{}
 	for _, a := range queued {
-		w.answer(a, Result{Code: code, Reason: w.why})
+		w.answer(a, w.refusal(code))
 	}
 	w.pending = map[producer.Key][]*accepted{}
 	if w.inflight != nil {
