@@ -9,7 +9,7 @@ import (
 	"runtime"
 )
 
-var version = "0.0.1"
+var version = "0.0.2"
 
 var commands = []struct{ name, summary string }{
 	{"version", "Print version information"},

@@ -9,7 +9,7 @@ import (
 	"github.com/jackeddisciple/pipberry/verifier"
 )
 
-var version = "0.0.1"
+var version = "0.0.2"
 
 func main() {
 	os.Exit(int(run(os.Args[1:], os.Stdout, os.Stderr)))

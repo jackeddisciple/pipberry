@@ -1,9 +1,23 @@
 # Progress
 
 ## Current
-Version: 0.0.1
+Version: 0.0.2
 Spend to date: $0
-Next: store interface, outcome taxonomy and the in-memory store.
+Next: sans-I/O core (events, effects, machine interface, scripted driver, runtime), then the
+single writer and reader.
+
+## 0.0.2 (2026-12-12)
+Shipped: store interface, outcome taxonomy, billing classes and request counter; env package;
+capability profiles with the unsafe gate; authoritative-key guard; deterministic memory store with
+five profiles and fault rules; 44-case conformance suite and the commit chain workload; S3 adapter
+on aws-sdk-go-v2; MinIO in compose with make test-int and a CI job; pipberry storage check.
+Numbers: broken profiles fail exactly their cases; chain survives 200 random fault schedules
+(about 1,200 retries, 140 read-backs); MinIO passes 41 of 44 (3 need quorum control); MinIO
+request counts equal both the wire count and the projection.
+Requests used: MinIO only, locally and in CI. No paid provider touched.
+Decisions: ADR-015 (proposed).
+Open issues: R2 conformance smoke not run (needs a human-set spend flag and budget guard); the
+quorum-loss cases can only run in memory; providerlab measurements still to come.
 
 ## 0.0.1 (2026-12-12)
 Shipped: repository scaffold with CI; correctness contract and commit protocol draft; reference

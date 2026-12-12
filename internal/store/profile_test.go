@@ -100,7 +100,7 @@ func TestParseProfileRejects(t *testing.T) {
 		"bad verdict":              edit("authoritative_mode: supported", "authoritative_mode: great"),
 		"missing verdict":          edit("verdict:\n  authoritative_mode: supported", ""),
 		"bad provider":             edit("provider: cloudflare-r2", "provider: Cloudflare R2"),
-		"bad date":                 edit("measured: 2026-12-08", "measured: last week"),
+		"bad date":                 edit("measured: 2026-12-08", "measured: yesterday"),
 		"free tier without source": edit(`  source: "developers.cloudflare.com/r2/pricing, checked 2026-12-09"`, ""),
 		"more winners than trials": edit("multiple_winners: 0", "multiple_winners: 1001"),
 		"race with one writer":     edit("writers: 8", "writers: 1"),

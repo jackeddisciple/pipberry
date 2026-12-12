@@ -3,6 +3,7 @@ package format
 import (
 	"errors"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,6 +116,32 @@ func FuzzParseKeys(f *testing.F) {
 			again := SegmentKey(s.Hour.UnixMilli(), s.Agent, s.Epoch, s.ULID)
 			if again != key {
 				t.Fatalf("segment key %q reparses as %q", key, again)
+			}
+		}
+	})
+}
+
+// MinIO drops keys from LIST when one key is also another's directory ("p"
+// beside "p/a"). No two keys in the layout may ever form such a pair.
+func TestNoKeyIsAnotherKeysDirectory(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		name := rapid.StringMatching(`[a-z][a-z0-9._-]{0,12}`)
+		gen := rapid.Uint64Range(0, math.MaxUint64)
+		var keys []string
+		for range 30 {
+			cg, topic := name.Draw(t, "cg"), name.Draw(t, "topic")
+			keys = append(keys,
+				ClusterKey(), HintKey(cg), AgentKey(name.Draw(t, "agent")),
+				TopicRevisionKey(topic, gen.Draw(t, "rev")), LogKey(cg, gen.Draw(t, "gen")),
+				CheckpointKey(cg, gen.Draw(t, "ckpt")), OffsetKey(name.Draw(t, "group"), topic, rapid.Uint32().Draw(t, "p"), gen.Draw(t, "off")),
+				SegmentKey(rapid.Int64Range(0, 4e12).Draw(t, "ms"), name.Draw(t, "seg-agent"), gen.Draw(t, "epoch"), NewULID(rapid.Uint64Range(0, 1<<48-1).Draw(t, "ulid-ms"), [10]byte{})),
+			)
+		}
+		for _, k := range keys {
+			for _, other := range keys {
+				if strings.HasPrefix(other, k+"/") {
+					t.Fatalf("%q is the directory of %q", k, other)
+				}
 			}
 		}
 	})

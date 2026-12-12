@@ -9,20 +9,33 @@ service.
 
 > Status: experimental, pre-alpha. Nothing here is production ready.
 
+## What works
+
+- Formats: canonical JSON commit records and segment format v1, with goldens and fuzzing.
+- A reference model that checks every chain rule.
+- Storage layer: an S3 adapter for MinIO, R2 and AWS S3; a deterministic in-memory store with
+  broken-provider profiles and fault injection; and a 44-case conformance suite for
+  capabilities C1 to C7.
+
 ## Develop
 
-Requires Go 1.27+ and [golangci-lint](https://golangci-lint.run) v2.
+Requires Go 1.27+ and [golangci-lint](https://golangci-lint.run) v2. Docker is needed only for
+`make test-int`.
 
 ```sh
-make check   # gofmt, vet, lint, tidy, race tests
-make fuzz    # every fuzz target, 1m each
-make build   # bin/pipberry and bin/pipberry-verify
+make check      # gofmt, vet, lint, tidy, race tests
+make test-int   # conformance and commit chain on MinIO in Docker
+make fuzz       # every fuzz target, 1m each
+make build      # bin/pipberry and bin/pipberry-verify
+
+bin/pipberry storage check --memory stale-get   # see a broken store get caught
 ```
 
 ## Docs
 
 [Correctness contract](docs/correctness.md) · [Commit protocol](docs/protocols/commit.md) ·
-[Formats](docs/formats.md) · [Decisions](docs/adr) · [Changelog](CHANGELOG.md)
+[Formats](docs/formats.md) · [Storage](docs/storage.md) · [Decisions](docs/adr) ·
+[Changelog](CHANGELOG.md)
 
 ## License
 

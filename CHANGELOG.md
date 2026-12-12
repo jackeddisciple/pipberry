@@ -4,6 +4,146 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/). Everything before 1.0.0 is experimental.
 
+## [0.0.2] - 2026-12-12
+
+The storage layer: everything Pipberry asks of an object store, and the evidence that a given
+store delivers it. There is still no agent. This release makes the bucket a component we can
+test and trust. Total spend: $0. Only MinIO and the in-memory store were touched.
+
+### Added
+
+**Store contract (`internal/store`)**
+- `Store` interface with five operations:
+  - `Put` creates if absent by default (`If-None-Match: *`). `If-Match` and unconditional
+    writes must be asked for explicitly.
+  - `Get` supports byte ranges.
+  - `Head`.
+  - `List` supports start-after and pagination. `ListAll` rejects out-of-order or stuck pages.
+  - `Delete`.
+- Closed outcome taxonomy: `ok`, `precondition_failed`, `conflict`, `not_found`, `throttled`,
+  `transient`, `ambiguous`, `fatal`.
+  - Each outcome states what it proves about a write (applied, not applied, maybe applied) and
+    whether it is retryable.
+  - The zero value is invalid, so an unset result never reads as success.
+  - `Classify(status, code)` is the single mapping from HTTP status and S3 error code to
+    outcome.
+- Keys, prefixes, ranges and conditions are validated before anything is sent.
+- Billing classes per operation (A: PUT and LIST, B: GET and HEAD, free: DELETE).
+  - An atomic, nil-safe request counter.
+  - `Usage` reports class totals in text and JSON.
+- Capability profiles (`profiles/*.yaml`) for MinIO, Cloudflare R2 and AWS S3, dated and all
+  `not_tested`.
+  - Strict YAML parsing and evidence rules: a C1 or C2 violation forces `unsupported`, and
+    `supported` needs lab data.
+  - A gate refuses unsupported providers without an explicit unsafe flag.
+- A guard refuses any overwrite or delete of an authoritative key before it is sent. Only
+  `agents/` and hint objects are mutable, and only the collector role may delete.
+
+**Environment (`internal/env`)**
+- `Env` bundles a clock (monotonic and wall time), a seeded random source and buggify sites.
+- A real system implementation, and a manual one for tests that moves time only when told.
+
+**In-memory store (`internal/store/memory`)**
+- A deterministic S3 model: sorted key index, virtual clock, seeded randomness, MD5 ETags and
+  SHA-256 verification.
+- Five profiles: `s3-strong`, `list-lag`, `stale-get`, `nonatomic-create` and `quorum-skip`.
+  The last three break C2, C1, and C1 with C5.
+- Fault rules match by operation, key, prefix, call count and time window, plus a hook for
+  arbitrary schedules. A rule can:
+  - reject a request;
+  - apply it and lose the reply;
+  - delay its apply (the condition is evaluated when the write lands);
+  - corrupt a read.
+
+**Conformance (`internal/storetest`)**
+- 44 cases over basic behavior and C1 to C7. They cover:
+  - creation races with 8 writers over many trials;
+  - quorum loss;
+  - read-after-write;
+  - guard refusals;
+  - LIST order, start-after, pagination and convergence;
+  - If-Match races;
+  - checksum rejection;
+  - every edge of ranged GET.
+- `Suite.Run` gives per-case subtests. `Suite.Check` returns a report for tools.
+- `Chain` is a protocol-level workload:
+  - It writes real segments with intents and commit records, each created exactly once.
+  - It retries ambiguous outcomes with identical bytes and settles 412s by reading back.
+  - It replays the group from the store alone, using LIST only as a hint plus GET probes,
+    with a ranged and SHA-256-checked read of every block.
+
+**S3 adapter (`internal/store/s3`)**
+- Built on aws-sdk-go-v2 for MinIO, R2 and AWS S3. Supports path-style addressing, a key
+  prefix, static or default-chain credentials and a per-call timeout.
+- Writes are always a single attempt, so the SDK can never turn a landed create into a
+  misleading 412. Reads retry up to 3 attempts with capped backoff.
+- An explicit `x-amz-checksum-sha256` on every PUT, with the SDK's own checksum logic off.
+- Ranged GETs are checked against `Content-Range`. A server that ignores the range is sliced
+  locally; a wrong range is `fatal`.
+- Short bodies, resets, timeouts, cancels and unparseable 2xx responses are `ambiguous`,
+  never `ok`.
+- Every HTTP attempt is counted by billing class, retries included.
+- `Local(endpoint)` lets tests and tools refuse anything that could be billed.
+- `EnsureBucket` for local development.
+
+**CLI**
+- `pipberry storage check` probes C1 to C7 against a memory profile or a bucket.
+  - It prints its projected requests first and removes everything it wrote.
+  - It reports per-capability results, failures, a verdict and the requests used; `--json`
+    gives the same as JSON.
+  - It exits 1 for an incompatible store. A store whose only failures are LIST lag passes with
+    a note.
+  - Non-local endpoints need `--allow-spend`. Unsupported profiles need `--allow-unsafe`.
+    `--dry-run` sends nothing.
+
+**Tooling**
+- MinIO in `deploy/docker-compose.yml`, bound to localhost. It pins a maintained community
+  rebuild, since upstream MinIO images are no longer published.
+- `make minio-up`, `make minio-down` and `make test-int`.
+- A CI job runs the integration suite on MinIO on a standard runner.
+- `make vet` and lint cover integration-tagged tests.
+
+**Docs**
+- `docs/storage.md`: interface, outcomes, memory profiles, adapter behavior and checking a store.
+- ADR-015: provider support decided by lab-backed capability profiles (proposed).
+
+### Changed
+- `pipberry` and `pipberry-verify` report version 0.0.2.
+- New dependencies: aws-sdk-go-v2 (S3 adapter) and go.yaml.in/yaml/v3 (profiles).
+
+### Testing
+- Every broken memory profile fails exactly its own conformance cases, and nothing else, across
+  seeds. `s3-strong` passes all 44.
+- The commit chain survives 200 random fault schedules on the memory store: lost replies, 500s
+  before and after apply, 409s, throttling, delayed applies and outages, about 1,200 identical
+  retries and 140 read-backs in all. Each schedule leaves exactly one stored copy of every
+  record. The replay matches the writer before and after every late write lands.
+- The chain catches what it should: stale reads, a corrupted segment read, foreign bytes in a
+  slot, and a 412 followed by a 404.
+- The adapter is tested against a scripted HTTP server for:
+  - every status and error code;
+  - connection resets, refused connections, timeouts and canceled contexts;
+  - truncated and garbled bodies;
+  - ignored, honored and wrong ranges;
+  - retry budgets (writes never retried, every attempt counted);
+  - conditional headers and checksums on the wire.
+- On MinIO:
+  - 41 of 44 cases pass; the other 3 need a store that can lose quorum on demand.
+  - The adapter's request counter equals an independent count of HTTP requests on the wire.
+  - Under a transport that drops a quarter of PUT responses after MinIO applied them, the chain
+    stores exactly one copy of every record.
+  - `storage check` sends exactly the requests it projected (242 PUT, 48 GET, 9 HEAD,
+    62 LIST, 83 DELETE).
+- CLI tests show that `storage check` catches every broken profile, refuses bad or billable
+  invocations, sends nothing on a dry run and honors the profile gate.
+- A property test: no object key is ever another key's directory.
+
+### Found along the way
+- MinIO accepts a key that is also another key's directory (`p` beside `p/a`), then silently
+  drops keys from LIST. Pipberry's key layout never forms such pairs, and a test keeps it so.
+- HEAD errors have no body, so the SDK reports codes like `NotFound` and `Forbidden`
+  synthesized from the status.
+
 ## [0.0.1] - 2026-12-12
 
 First tagged snapshot: the foundation everything else builds on. Nothing here talks to an
@@ -81,4 +221,5 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
+[0.0.2]: https://github.com/jackeddisciple/pipberry/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/jackeddisciple/pipberry/releases/tag/v0.0.1
