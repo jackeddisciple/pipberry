@@ -309,3 +309,21 @@ func TestEachNodeHasItsOwnRandomStream(t *testing.T) {
 		t.Fatal("nodes do not share the clock")
 	}
 }
+
+func TestAlertsAreKeptWithTheirNodeAndAskForNothing(t *testing.T) {
+	d := newDriver(1)
+	alert := core.Alert{Code: core.AlertImpossible, Reason: "slot 2", Objects: []core.Object{{Key: "k", Body: []byte("v")}}}
+	d.Add("w", machineFunc(func(ev core.Event) []core.Effect {
+		if req, ok := ev.(core.Request); ok {
+			return []core.Effect{alert, core.Reply{To: req.From, Body: 1}}
+		}
+		return nil
+	}), 1)
+	d.Call("w", nil)
+	if d.Queued() != 0 || d.Timers() != 0 {
+		t.Fatal("an alert queued work")
+	}
+	if diff := cmp.Diff([]NodeAlert{{Node: "w", Alert: alert}}, d.Alerts()); diff != "" {
+		t.Fatalf("alerts (-want +got):\n%s", diff)
+	}
+}

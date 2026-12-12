@@ -44,6 +44,13 @@ type Driver struct {
 	open    map[core.ClientRef]string
 	replies map[core.ClientRef]any
 	log     []Entry
+	alerts  []NodeAlert
+}
+
+// NodeAlert is an Alert and the machine that raised it.
+type NodeAlert struct {
+	Node string
+	core.Alert
 }
 
 type node struct {
@@ -89,11 +96,12 @@ func (d *Driver) Add(name string, m core.Machine, seed uint64) {
 	d.nodes[name] = &node{m: m, env: nodeEnv{clock: d.clock, rand: env.NewManual(seed).Rand()}}
 }
 
-func (d *Driver) Store() store.Store { return d.store }
-func (d *Driver) Clock() *env.Manual { return d.clock }
-func (d *Driver) Log() []Entry       { return d.log }
-func (d *Driver) Queued() int        { return len(d.queue) }
-func (d *Driver) Timers() int        { return len(d.timers) }
+func (d *Driver) Store() store.Store  { return d.store }
+func (d *Driver) Clock() *env.Manual  { return d.clock }
+func (d *Driver) Log() []Entry        { return d.log }
+func (d *Driver) Alerts() []NodeAlert { return d.alerts }
+func (d *Driver) Queued() int         { return len(d.queue) }
+func (d *Driver) Timers() int         { return len(d.timers) }
 
 // Outstanding counts requests that have no reply yet.
 func (d *Driver) Outstanding() int { return len(d.open) }
@@ -126,6 +134,8 @@ func (d *Driver) Send(name string, ev core.Event) {
 			}
 			delete(d.open, e.To)
 			d.replies[e.To] = e.Body
+		case core.Alert:
+			d.alerts = append(d.alerts, NodeAlert{Node: name, Alert: e})
 		default:
 			panic(fmt.Sprintf("coretest: %s returned unknown effect %T", name, eff))
 		}

@@ -39,6 +39,8 @@ type Config struct {
 	MaxAgentBytes int64
 	// Trace, when set, sees every Handle call on the actor's goroutine.
 	Trace func(name string, ev core.Event, effects []core.Effect)
+	// OnAlert, when set, sees every Alert on the raising actor's goroutine.
+	OnAlert func(name string, a core.Alert)
 }
 
 // Workers sizes the executor pools. Segment uploads have their own pool so a

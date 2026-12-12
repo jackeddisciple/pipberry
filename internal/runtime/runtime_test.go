@@ -457,3 +457,32 @@ func TestTraceSeesEveryHandleCallWithItsEnv(t *testing.T) {
 		t.Fatalf("trace saw %v", events)
 	}
 }
+
+func TestAlertsReachOnAlertWithTheActorName(t *testing.T) {
+	var mu sync.Mutex
+	var got []string
+	r := newRuntime(t, Config{OnAlert: func(name string, a core.Alert) {
+		mu.Lock()
+		got = append(got, name+" "+string(a.Code)+" "+a.Reason)
+		mu.Unlock()
+	}})
+	a := spawn(t, r, "writer/g0", machineFunc(func(ev core.Event, _ env.Env) []core.Effect {
+		if req, ok := ev.(core.Request); ok {
+			return []core.Effect{core.Alert{Code: core.AlertCorruptChain, Reason: "gen 3"}, core.Reply{To: req.From, Body: 1}}
+		}
+		return nil
+	}))
+	call(t, a, nil)
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(got, []string{"writer/g0 corrupt_chain gen 3"}) {
+		t.Fatalf("alerts %q", got)
+	}
+	quiet := newRuntime(t, Config{})
+	call(t, spawn(t, quiet, "x", machineFunc(func(ev core.Event, _ env.Env) []core.Effect {
+		if req, ok := ev.(core.Request); ok {
+			return []core.Effect{core.Alert{Code: core.AlertUncertain}, core.Reply{To: req.From}}
+		}
+		return nil
+	})), nil)
+}

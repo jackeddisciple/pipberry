@@ -14,11 +14,14 @@ type Machine interface {
 
 | Events | Effects |
 |---|---|
-| `Start`, `Request{From, Body}`, `StoreResult{ID, Outcome, ...}`, `TimerFired{ID}` | `StorePut`, `StoreGet`, `StoreList`, `SetTimer`, `Reply{To, Body}` |
+| `Start`, `Request{From, Body}`, `StoreResult{ID, Outcome, ...}`, `TimerFired{ID}` | `StorePut`, `StoreGet`, `StoreList`, `SetTimer`, `Reply{To, Body}`, `Alert{Code, Reason, Objects}` |
 
 - Each store effect and timer carries an ID that comes back with its result. Effects can
   complete in any order.
 - Timers are never canceled. A machine ignores an ID it no longer waits for.
+- `Alert` reports what an operator must see: an impossible record, a read-after-write
+  violation, a refused store call, a corrupt chain, a commit left uncertain. It carries the
+  stored bytes involved so the verifier can look at them. Nothing comes back from it.
 - Time, randomness and buggify come only from `env`. Attempt IDs and segment keys are drawn
   from `env.Rand()`, so a seed reproduces them.
 - Result codes are closed: `OK`, `COMMITTED`, `DUPLICATE`, `NOT_OWNER`, `UNKNOWN_RESULT`,
@@ -30,7 +33,8 @@ type Machine interface {
 **Scripted (`internal/core/coretest`)** runs any number of machines against one store on a
 manual clock, one effect at a time. Completion order is FIFO or a seeded shuffle. It can record
 every `Handle` call, intercept store effects, and run until idle or for a span of virtual time.
-It panics on a double reply, a reply to an unknown client, or an effect it does not know.
+It keeps every alert with the node that raised it, and panics on a double reply, a reply to
+an unknown client, or an effect it does not know.
 
 **Runtime (`internal/runtime`)** is the production driver:
 
@@ -39,7 +43,8 @@ It panics on a double reply, a reply to an unknown client, or an effect it does 
   be refused; requests are bounded by bytes instead (below and ADR-002).
 - Store effects run on fixed worker pools per operation class. A flood of segment uploads
   cannot starve commit creates.
-- Timers use `time.AfterFunc`. Replies go to the waiting caller.
+- Timers use `time.AfterFunc`. Replies go to the waiting caller. Alerts go to `OnAlert`, which
+  the agent logs at error level with the objects attached.
 - Backpressure is by bytes. A request that would push its group or the whole agent over its
   cap fails at once with `ErrUnavailable` and is never queued. Its reservation is held until
   the reply, even if the caller gave up.

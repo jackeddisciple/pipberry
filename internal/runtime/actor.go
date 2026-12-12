@@ -169,6 +169,10 @@ func (a *Actor) perform(effects []core.Effect) {
 			a.after(e)
 		case core.Reply:
 			a.deliver(e)
+		case core.Alert:
+			if a.rt.cfg.OnAlert != nil {
+				a.rt.cfg.OnAlert(a.name, e)
+			}
 		default:
 			panic(fmt.Sprintf("runtime: actor %s: unknown effect %T", a.name, eff))
 		}

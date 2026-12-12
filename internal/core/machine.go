@@ -88,11 +88,42 @@ type Reply struct {
 	Body any
 }
 
+// Alert reports what an operator must look at: a halted group, a record
+// that cannot be there, a store that broke its contract. Drivers log it. It
+// asks for no work and its outcome is never fed back.
+type Alert struct {
+	Code   AlertCode
+	Reason string
+	// Objects are the stored bytes involved, for the verifier.
+	Objects []Object
+}
+
+type Object struct {
+	Key  string
+	Body []byte
+}
+
+type AlertCode string
+
+const (
+	// AlertImpossible: the chain holds what the protocol cannot produce.
+	AlertImpossible AlertCode = "impossible_state"
+	// AlertReadAfterWrite: a 412 on a create, then a 404 reading it (C2).
+	AlertReadAfterWrite AlertCode = "read_after_write_violated"
+	// AlertStoreRefused: a configuration error such as 403 or a missing bucket.
+	AlertStoreRefused AlertCode = "store_refused"
+	// AlertCorruptChain: a stored record that is unreadable or breaks a rule.
+	AlertCorruptChain AlertCode = "corrupt_chain"
+	// AlertUncertain: a commit stayed ambiguous past its deadline.
+	AlertUncertain AlertCode = "uncertain"
+)
+
 func (StorePut) isEffect()  {}
 func (StoreGet) isEffect()  {}
 func (StoreList) isEffect() {}
 func (SetTimer) isEffect()  {}
 func (Reply) isEffect()     {}
+func (Alert) isEffect()     {}
 
 func (p StorePut) Request() store.PutRequest {
 	return store.PutRequest{Key: p.Key, Body: p.Body, Cond: p.Cond, SHA256: p.SHA256}
