@@ -2,6 +2,7 @@ package writer
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -302,6 +303,12 @@ func New(cfg Config, initial *chain.State) (*Writer, error) {
 	w.adopt(initial.Clone())
 	return w, nil
 }
+
+// Alerts carry the writer's own bytes under names that are never bucket keys.
+const (
+	attemptObject = "writer/attempt"
+	stateObject   = "writer/state"
+)
 
 // Recover returns a writer that first rebuilds the group from its chain in
 // the store, then creates genesis if the chain is empty, or continues from
@@ -714,7 +721,7 @@ func (w *Writer) segmentPut(f *flush, r core.StoreResult) {
 	case r.Outcome.Retryable():
 		w.backoff(opSegmentPut, f, &f.segTries)
 	default:
-		w.halt(fmt.Sprintf("segment upload failed: %v", r.Outcome))
+		w.stop(core.AlertStoreRefused, fmt.Sprintf("segment upload failed: %v", r.Outcome))
 	}
 }
 
@@ -731,7 +738,7 @@ func (w *Writer) segmentRead(f *flush, r core.StoreResult) {
 	case r.Outcome.Retryable():
 		w.backoff(opSegmentRead, f, &f.segTries)
 	default:
-		w.halt(fmt.Sprintf("segment read back after 412: %v", r.Outcome))
+		w.stop(core.AlertStoreRefused, fmt.Sprintf("segment read back after 412: %v", r.Outcome))
 	}
 }
 
@@ -747,7 +754,7 @@ func (w *Writer) bootstrap() {
 	}
 	raw, err := format.EncodeCommit(c)
 	if err != nil {
-		w.halt("genesis: " + err.Error())
+		w.stop(core.AlertImpossible, "genesis: "+err.Error())
 		return
 	}
 	f := &flush{gen: 1, createdMs: ms, genesis: true, commit: c, raw: raw, sum: format.SumSHA256(raw)}
@@ -764,7 +771,11 @@ func (w *Writer) tryCommit() {
 		return
 	}
 	if f.gen != w.st.Head()+1 {
-		w.halt(fmt.Sprintf("bug: segment names slot %d, head is %d", f.gen, w.st.Head()))
+		w.stop(core.AlertImpossible, fmt.Sprintf("bug: segment names slot %d, head is %d", f.gen, w.st.Head()))
+		return
+	}
+	if err := w.intended(f); err != nil {
+		w.stop(core.AlertImpossible, err.Error(), core.Object{Key: f.segKey, Body: f.segBody})
 		return
 	}
 	c := &format.Commit{
@@ -794,7 +805,7 @@ func (w *Writer) tryCommit() {
 	}
 	raw, err := format.EncodeCommit(c)
 	if err != nil {
-		w.halt("bug: own commit record is invalid: " + err.Error())
+		w.stop(core.AlertImpossible, "bug: own commit record is invalid: "+err.Error())
 		return
 	}
 	f.commit, f.raw, f.sum = c, raw, format.SumSHA256(raw)
@@ -818,9 +829,9 @@ func (w *Writer) commitPut(f *flush, r core.StoreResult) {
 		w.backoff(opCommitPut, f, &f.tries)
 	case store.NotFound, store.Fatal:
 		if f.maybeLanded {
-			w.failInflight(core.UnknownResult, fmt.Sprintf("commit at %d got %v after an ambiguous attempt", f.gen, r.Outcome))
+			w.failInflight(core.UnknownResult, core.AlertStoreRefused, fmt.Sprintf("commit at %d got %v after an ambiguous attempt", f.gen, r.Outcome), attempt(f))
 		} else {
-			w.failInflight(core.Unavailable, fmt.Sprintf("commit at %d refused: %v", f.gen, r.Outcome))
+			w.failInflight(core.Unavailable, core.AlertStoreRefused, fmt.Sprintf("commit at %d refused: %v", f.gen, r.Outcome), attempt(f))
 		}
 	}
 }
@@ -836,7 +847,7 @@ func (w *Writer) commitRead(f *flush, r core.StoreResult, afterConflict bool) {
 	case r.Outcome == store.NotFound && afterConflict:
 		w.backoff(opCommitPut, f, &f.tries)
 	case r.Outcome == store.NotFound:
-		w.failInflight(core.UnknownResult, fmt.Sprintf("slot %d: 412 then 404, the store broke read-after-write (C2)", f.gen))
+		w.failInflight(core.UnknownResult, core.AlertReadAfterWrite, fmt.Sprintf("slot %d: 412 then 404, the store broke read-after-write (C2)", f.gen), attempt(f))
 	case r.Outcome.Retryable():
 		kind := opCommitRead
 		if afterConflict {
@@ -844,21 +855,22 @@ func (w *Writer) commitRead(f *flush, r core.StoreResult, afterConflict bool) {
 		}
 		w.backoff(kind, f, &f.tries)
 	default:
-		w.failInflight(core.UnknownResult, fmt.Sprintf("slot %d read back: %v", f.gen, r.Outcome))
+		w.failInflight(core.UnknownResult, core.AlertStoreRefused, fmt.Sprintf("slot %d read back: %v", f.gen, r.Outcome), attempt(f))
 	}
 }
 
 func (w *Writer) foreign(f *flush, body []byte) {
+	found := core.Object{Key: format.LogKey(w.cfg.CG, f.gen), Body: body}
 	other, err := format.DecodeCommit(body)
 	switch {
 	case err != nil:
-		w.failInflight(core.UnknownResult, fmt.Sprintf("slot %d holds an unreadable record: %v", f.gen, err))
+		w.failInflight(core.UnknownResult, core.AlertCorruptChain, fmt.Sprintf("slot %d holds an unreadable record: %v", f.gen, err), found, attempt(f))
 	case f.genesis:
 		w.fence(f, "the group already exists, owned by "+ownerOf(other), ownerOf(other))
 	case other.Epoch > f.commit.Epoch:
 		w.fence(f, fmt.Sprintf("slot %d holds epoch %d", f.gen, other.Epoch), ownerOf(other))
 	default:
-		w.failInflight(core.UnknownResult, fmt.Sprintf("impossible: slot %d holds a %s at epoch %d by %s", f.gen, other.Kind, other.Epoch, other.Writer.Agent))
+		w.failInflight(core.UnknownResult, core.AlertImpossible, fmt.Sprintf("impossible: slot %d holds a %s at epoch %d by %s", f.gen, other.Kind, other.Epoch, other.Writer.Agent), found, attempt(f))
 	}
 }
 
@@ -878,7 +890,7 @@ func ownerOf(c *format.Commit) string {
 // resolved applies a record the chain now holds and acknowledges it.
 func (w *Writer) resolved(f *flush) {
 	if err := w.st.Apply(f.commit, f.raw); err != nil {
-		w.failInflight(core.UnknownResult, "bug: own committed record rejected: "+err.Error())
+		w.failInflight(core.UnknownResult, core.AlertImpossible, "bug: own committed record rejected: "+err.Error(), attempt(f))
 		return
 	}
 	w.inflight, w.rec = nil, nil
@@ -914,16 +926,67 @@ func (w *Writer) refusal(code core.Code) Result {
 	return r
 }
 
-// failInflight gives up on deciding the commit in flight.
-func (w *Writer) failInflight(code core.Code, why string) {
+// failInflight gives up on deciding the commit in flight, halts and raises
+// the alert.
+func (w *Writer) failInflight(code core.Code, alert core.AlertCode, why string, objs ...core.Object) {
 	f := w.inflight
 	w.inflight = nil
-	w.halt(why)
+	w.stop(alert, why, objs...)
 	if f != nil {
 		for _, a := range f.reqs {
 			w.answer(a, Result{Code: code, Reason: why})
 		}
 	}
+}
+
+// stop halts and raises an alert with the evidence and a dump of the
+// writer's view.
+func (w *Writer) stop(code core.AlertCode, why string, objs ...core.Object) {
+	w.halt(why)
+	w.alarm(code, why, objs...)
+}
+
+func (w *Writer) alarm(code core.AlertCode, why string, objs ...core.Object) {
+	w.emit(core.Alert{Code: code, Reason: w.cfg.CG + ": " + why, Objects: append(objs, w.dump())})
+}
+
+func (w *Writer) dump() core.Object {
+	var sealed uint64
+	if w.sealed != nil {
+		sealed = w.sealed.gen
+	}
+	b, err := json.Marshal(struct {
+		Cluster  string      `json:"cluster"`
+		CG       string      `json:"cg"`
+		Agent    string      `json:"agent"`
+		Phase    string      `json:"phase"`
+		Why      string      `json:"why,omitempty"`
+		Head     uint64      `json:"head"`
+		HeadHash format.Hash `json:"head_sha256"`
+		Epoch    uint64      `json:"epoch"`
+		Owner    string      `json:"owner"`
+		Sealed   uint64      `json:"sealed_gen,omitempty"`
+		Open     int         `json:"open_requests"`
+	}{w.cfg.Cluster, w.cfg.CG, w.cfg.Agent, w.phase.String(), w.why, w.st.Head(), w.st.HeadHash(), w.st.Epoch(), w.st.Owner(), sealed, len(w.open.reqs)})
+	if err != nil {
+		b = []byte(err.Error())
+	}
+	return core.Object{Key: stateObject, Body: b}
+}
+
+func attempt(f *flush) core.Object { return core.Object{Key: attemptObject, Body: f.raw} }
+
+// intended checks the bytes about to be referenced: a commit at (cg, gen)
+// may name a segment only if that segment's intents list (cg, gen).
+func (w *Writer) intended(f *flush) error {
+	hdr, _, err := format.DecodeSegmentHeader(f.segBody)
+	if err != nil {
+		return fmt.Errorf("bug: own segment %s: %w", f.segKey, err)
+	}
+	if !slices.Contains(hdr.Intents, format.Intent{CG: w.cfg.CG, Gen: f.gen}) {
+		return fmt.Errorf("bug: segment %s intends %v, not %s at %d", f.segKey, hdr.Intents, w.cfg.CG, f.gen)
+	}
+	return nil
 }
 
 // halt stops accepting work and fails everything not yet sent in a commit.
@@ -961,7 +1024,7 @@ func (w *Writer) deadlinePassed(f *flush) {
 	}
 	f.answered = true
 	w.failQueued(core.Unavailable)
-	w.emit(core.Alert{Code: core.AlertUncertain, Reason: w.cfg.CG + ": " + why, Objects: []core.Object{{Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw}}})
+	w.alarm(core.AlertUncertain, why, core.Object{Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw})
 	w.recheckLater(f)
 }
 

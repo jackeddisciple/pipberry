@@ -193,8 +193,14 @@ Only Serving and Committing accept or acknowledge writes.
   says: our record, so the writer serves again and a client retrying its sequence gets
   `DUPLICATE` with the original offsets; a higher epoch, which fences it; or a record that
   breaks the chain, which halts it. A late 200 or read-back of our bytes ends it at once.
+- **Intents.** Before building a commit, the writer decodes the header of the segment bytes
+  it uploaded and requires `(cg, gen)` among the intents. Anything else is a bug: the batch
+  fails with `UNAVAILABLE`, no commit is sent, and the writer halts.
 - **Halt.** Halting fails everything queued with `UNAVAILABLE` and refuses new requests. The
-  commit in flight still resolves and acknowledges.
+  commit in flight still resolves and acknowledges. Every halt raises an alert:
+  `impossible_state`, `read_after_write_violated`, `store_refused` or `corrupt_chain`. It
+  carries the records involved under their keys, our own attempt as `writer/attempt`, and the
+  writer's view (head, hash, epoch, owner, phase) as `writer/state`.
 - **Fence.** A higher epoch in our slot fails the in-flight commit, every queued request and
   every later request with `NOT_OWNER`. Each answer names the owner that record put in effect,
   so the client can retry there with the same producer ID and sequence. A writer started on a
