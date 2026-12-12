@@ -53,9 +53,9 @@ func serveAt(t *testing.T, addr string, s store.Store) (stop func()) {
 }
 
 // restartUnderLoad sends records while the agent restarts on the same
-// address and store. Every acknowledged record must be in the log once, at
-// the offset it was acknowledged with.
-func restartUnderLoad(t *testing.T, s store.Store, gap time.Duration) {
+// address and store, restarts times. Every acknowledged record must be in
+// the log once, at the offset it was acknowledged with.
+func restartUnderLoad(t *testing.T, s store.Store, gap time.Duration, restarts int) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -85,12 +85,14 @@ func restartUnderLoad(t *testing.T, s store.Store, gap time.Duration) {
 			}
 		}
 	}()
-	for sent.Load() < total/3 {
-		time.Sleep(time.Millisecond)
+	for i := range restarts {
+		for sent.Load() < int64(total*(i+1)/(restarts+2)) {
+			time.Sleep(time.Millisecond)
+		}
+		stop()
+		time.Sleep(gap)
+		stop = serveAt(t, addr, s)
 	}
-	stop()
-	time.Sleep(gap)
-	serveAt(t, addr, s)
 	<-done
 	if err := p.Close(ctx); err != nil {
 		t.Fatal(err)
@@ -126,6 +128,26 @@ func restartUnderLoad(t *testing.T, s store.Store, gap time.Duration) {
 	}
 }
 
-func TestProducersRideOutAnAgentRestart(t *testing.T) {
-	restartUnderLoad(t, memory.New(memory.Config{}), 10*time.Millisecond)
+func TestProducersRideOutAgentRestarts(t *testing.T) {
+	restartUnderLoad(t, memory.New(memory.Config{}), 10*time.Millisecond, 3)
+}
+
+// TestProducersRideOutRestartsOnAFaultyStore adds lost replies, writes that
+// fail after they apply and throttled reads to the restarts.
+func TestProducersRideOutRestartsOnAFaultyStore(t *testing.T) {
+	s := memory.New(memory.Config{Seed: 9})
+	s.SetHook(func(c memory.Call) memory.Fault {
+		switch {
+		case c.Op == store.OpPut && c.Seq%7 == 3:
+			return memory.Fault{Mask: store.Ambiguous}
+		case c.Op == store.OpPut && c.Seq%11 == 5:
+			return memory.Fault{Mask: store.Transient}
+		case c.Op == store.OpPut && c.Seq%17 == 2:
+			return memory.Fault{Reject: store.Throttled}
+		case c.Op == store.OpGet && c.Seq%9 == 4:
+			return memory.Fault{Reject: store.Throttled}
+		}
+		return memory.Fault{}
+	})
+	restartUnderLoad(t, s, 10*time.Millisecond, 3)
 }

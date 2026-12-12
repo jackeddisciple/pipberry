@@ -70,5 +70,5 @@ func TestIntegrationSDKOnMinIO(t *testing.T) {
 }
 
 func TestIntegrationProducersRideOutARestartOnMinIO(t *testing.T) {
-	restartUnderLoad(t, minio(t), 200*time.Millisecond)
+	restartUnderLoad(t, minio(t), 200*time.Millisecond, 2)
 }

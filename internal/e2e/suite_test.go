@@ -24,6 +24,8 @@ func suite(t *testing.T, newStore func(t *testing.T) store.Store, scale int) {
 	t.Run("Boundaries", func(t *testing.T) { boundaries(t, newStore(t)) })
 	t.Run("CorruptBlockIsRejected", func(t *testing.T) { corruptBlock(t, newStore(t)) })
 	t.Run("ColdReaderCatchesUp", func(t *testing.T) { coldReader(t, newStore(t)) })
+	t.Run("CrashesAndRetriesCommitEachSequenceOnce", func(t *testing.T) { crashAndRetry(t, newStore(t), scale) })
+	t.Run("UncertainCommitIsDecidedByItsOwnBytes", func(t *testing.T) { uncertainCommit(t, newStore(t)) })
 }
 
 func batch(r *rand.Rand, producer, seq int) []format.Record {
