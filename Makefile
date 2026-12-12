@@ -8,6 +8,8 @@ GO            ?= go
 GOLANGCI_LINT ?= golangci-lint
 MODULES       := . verifier
 FUZZTIME      ?= 1m
+MINIO_PORT    ?= 19000
+COMPOSE       := docker compose -f deploy/docker-compose.yml
 VERSION       ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS       := -s -w -X main.version=$(VERSION)
 
@@ -30,8 +32,8 @@ fmt-check: ## Fail if any Go file is not gofmt'ed
 	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 .PHONY: vet
-vet: ## go vet every module
-	@for m in $(MODULES); do (cd $$m && $(GO) vet ./...) || exit 1; done
+vet: ## go vet every module, integration tests included
+	@for m in $(MODULES); do (cd $$m && $(GO) vet -tags integration ./...) || exit 1; done
 
 .PHONY: lint
 lint: ## golangci-lint every module
@@ -59,6 +61,23 @@ golden: ## Regenerate golden files (review the diff before committing)
 fuzz: ## Run every fuzz target for FUZZTIME each (default 1m)
 	@scripts/fuzz.sh $(FUZZTIME)
 
+## ---- object store -----------------------------------------------------------
+
+.PHONY: minio-up
+minio-up: ## Start MinIO on 127.0.0.1:$(MINIO_PORT) and wait until it is ready
+	@PIPBERRY_MINIO_PORT=$(MINIO_PORT) $(COMPOSE) up -d minio
+	@for i in $$(seq 1 60); do \
+		curl -fs -o /dev/null http://127.0.0.1:$(MINIO_PORT)/minio/health/live 2>/dev/null && exit 0; sleep 0.5; \
+	done; echo "minio did not become ready"; $(COMPOSE) logs minio; exit 1
+
+.PHONY: minio-down
+minio-down: ## Stop MinIO and drop its data
+	@$(COMPOSE) down -v
+
+.PHONY: test-int
+test-int: minio-up ## Store conformance, chain and request counting against MinIO
+	@PIPBERRY_S3_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) $(GO) test -tags integration -count=1 -run Integration ./internal/store/s3/
+
 .PHONY: build
 build: ## Build pipberry and pipberry-verify into bin/
 	@$(GO) build -trimpath -ldflags '$(LDFLAGS)' -o bin/pipberry ./cmd/pipberry
@@ -66,7 +85,7 @@ build: ## Build pipberry and pipberry-verify into bin/
 
 ## ---- not built yet: these succeed so CI wiring can land first ------------------
 
-NOT_YET := test-int sim-smoke sim-nightly corpus verify-fixtures bench lab ts-check web
+NOT_YET := sim-smoke sim-nightly corpus verify-fixtures bench lab ts-check web
 .PHONY: $(NOT_YET)
 $(NOT_YET): ## Placeholder until the subsystem exists
 	@echo "make $@: not yet implemented"

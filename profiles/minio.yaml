@@ -1,7 +1,7 @@
 # Self-hosted MinIO, the store for CI, development and anything that runs
-# continuously. Pinned image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z.
+# continuously, started by make minio-up from deploy/docker-compose.yml.
 provider: minio
-endpoint: http://localhost:9000
+endpoint: http://localhost:19000
 bucket_class: standard
 suite_revision: TBD
 measured: TBD

@@ -1,0 +1,13 @@
+# Local and CI object store. Upstream MinIO images are no longer published,
+# so this pins a maintained community rebuild of MinIO.
+name: pipberry
+services:
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    command: server /data --address :9000 --console-address :9001
+    environment:
+      MINIO_ROOT_USER: pipberry
+      MINIO_ROOT_PASSWORD: pipberry-local-only
+    ports:
+      - "127.0.0.1:${PIPBERRY_MINIO_PORT:-19000}:9000"
+      - "127.0.0.1:${PIPBERRY_MINIO_CONSOLE_PORT:-19001}:9001"

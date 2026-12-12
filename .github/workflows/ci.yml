@@ -52,3 +52,18 @@ jobs:
           cache-dependency-path: "**/go.mod"
       - name: fuzz every target briefly
         run: make fuzz FUZZTIME=10s
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.mod"
+      - name: store conformance, chain and request counts on minio
+        run: make test-int
+      - name: minio logs
+        if: failure()
+        run: docker compose -f deploy/docker-compose.yml logs minio
