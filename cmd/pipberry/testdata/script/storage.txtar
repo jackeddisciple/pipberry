@@ -1,0 +1,37 @@
+# storage check passes a correct store and fails each broken profile.
+exec pipberry storage check --memory s3-strong
+stdout 'checking memory store, profile s3-strong'
+stdout '^  C1     pass  7/7$'
+stdout '^verdict: compatible$'
+
+exec pipberry storage check --memory list-lag
+stdout 'verdict: compatible, but LIST lags behind writes'
+
+! exec pipberry storage check --memory nonatomic-create
+stdout '^  C1     FAIL  5/7$'
+stdout 'authoritative mode is refused'
+
+! exec pipberry storage check --memory stale-get
+stdout 'verdict: incompatible: C2 failed'
+
+! exec pipberry storage check --memory quorum-skip --json
+stdout '"ok": false'
+
+# A config file names the store.
+exec pipberry storage check --config memory.yaml
+stdout 'verdict: compatible'
+
+# Anything that could be billed needs --allow-spend, and the dry run sends nothing.
+! exec pipberry storage check --config r2.yaml
+stderr 'may be billed, pass --allow-spend'
+exec pipberry storage check --config r2.yaml --dry-run
+stdout 'verdict: dry run, nothing sent'
+
+-- memory.yaml --
+storage:
+  provider: memory
+-- r2.yaml --
+storage:
+  endpoint: https://account.r2.cloudflarestorage.com
+  bucket: pipberry
+  profile: cloudflare-r2

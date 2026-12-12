@@ -1,0 +1,57 @@
+# The command tree, as help prints it.
+exec pipberry help
+cmp stdout help.golden
+
+# No command is a usage error.
+! exec pipberry
+stderr 'pipberry \[command\]'
+
+! exec pipberry frobnicate
+stderr 'unknown command "frobnicate"'
+
+# Commands still to come say so, with exit status 2.
+! exec pipberry sim run --scenario delayed-apply
+stderr 'pipberry sim: not yet implemented'
+! exec pipberry verify ./snap
+stderr 'pipberry verify: not yet implemented'
+
+-- help.golden --
+An object storage native distributed log
+
+Usage:
+  pipberry [flags]
+  pipberry [command]
+
+Run:
+  dev         Run a local single-agent cluster on an in-memory store or local MinIO
+  server      Run an agent
+  version     Print version information
+
+Data:
+  consume     Read records from one partition, in cached or fresh mode
+  partition   Inspect partitions
+  produce     Produce records from JSON lines: {"key": ..., "value": ..., "headers": {...}}
+  status      Agents, and the owner, epoch, head and offsets of every partition
+  topic       Create, describe, list and alter topics
+
+Operate:
+  bench       Run benchmarks
+  budget      Show and manage the request budget
+  debug       Inspect chains, segments and checkpoints
+  gc          Plan and run garbage collection
+  group       Commit and show consumer offsets
+  provider    Run the provider lab
+  sim         Run, replay, minimize and inspect simulations
+  storage     Check that a bucket gives Pipberry the guarantees it needs
+  verify      Audit a bucket or snapshot
+
+Additional Commands:
+  help        Help about any command
+
+Flags:
+  -h, --help            help for pipberry
+      --json            print machine-readable JSON
+      --server string   agent URL; or set PIPBERRY_SERVER (default "http://localhost:9090")
+      --token string    bearer token; or set PIPBERRY_TOKEN
+
+Use "pipberry [command] --help" for more information about a command.

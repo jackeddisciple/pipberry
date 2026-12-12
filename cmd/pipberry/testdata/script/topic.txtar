@@ -1,0 +1,52 @@
+freeport PORT
+env PIPBERRY_SERVER_LISTEN=127.0.0.1:$PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+exec pipberry dev &
+waitfor $PIPBERRY_SERVER/healthz
+
+exec pipberry topic list
+stdout '^no topics$'
+
+exec pipberry topic create orders --partitions 4 --retention 7d --max-record-bytes 64KiB
+cmp stdout created.golden
+exec pipberry topic create orders --partitions 4 --retention 168h --max-record-bytes 65536
+stdout 'already exists with this configuration'
+! exec pipberry topic create orders --partitions 8
+stderr 'topic exists with a different configuration'
+
+exec pipberry topic describe orders
+stdout '^topic:             orders$'
+stdout '^id:                [0-9A-HJKMNP-TV-Z]{26}$'
+stdout '^revision:          1$'
+stdout '^partitions:        4$'
+stdout '^retention:         7d$'
+stdout '^max record bytes:  64KiB$'
+stdout '^created:           \d{4}-\d\d-\d\dT'
+
+exec pipberry topic alter orders --partitions 6 --retention forever
+cmp stdout altered.golden
+exec pipberry topic alter orders --partitions 6
+stdout 'topic orders unchanged'
+! exec pipberry topic alter orders --partitions 2
+stderr 'invalid request'
+! exec pipberry topic alter orders
+stderr 'nothing to change'
+
+exec pipberry topic create audit
+exec pipberry topic list
+cmp stdout list.golden
+
+exec pipberry topic describe orders --json
+stdout '"revision": 2'
+stdout '"partitions": 6'
+! exec pipberry topic describe nope
+stderr 'topic not found'
+
+-- created.golden --
+created topic orders with 4 partitions
+-- altered.golden --
+altered topic orders: revision 2, 6 partitions
+-- list.golden --
+NAME    PARTITIONS  REVISION  RETENTION  MAX RECORD
+audit   1           1         forever    1MiB
+orders  6           2         forever    64KiB

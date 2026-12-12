@@ -1,0 +1,70 @@
+# Acceptance on MinIO: append, read, kill -9, restart, read, append again.
+runid RUN
+freeport PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+env PIPBERRY_STORAGE_ENDPOINT=$PIPBERRY_S3_ENDPOINT
+env PIPBERRY_STORAGE_PREFIX=acceptance/$RUN
+
+! exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT &agent&
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry topic create orders --partitions 4
+exec pipberry produce orders --file examples/orders.jsonl
+cmp stdout produce.golden
+exec pipberry consume orders --partition 0
+cmp stdout p0.golden
+
+# A hard kill: no shutdown, nothing flushed.
+kill -KILL agent
+wait agent
+! waitfor $PIPBERRY_SERVER/healthz
+
+# The next agent recovers every chain from the bucket.
+exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT &agent2&
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry consume orders --partition 0
+cmp stdout p0.golden
+exec pipberry topic describe orders
+stdout '^partitions:        4$'
+
+exec pipberry produce orders --file examples/orders.jsonl
+cmp stdout produce-again.golden
+exec pipberry consume orders --partition 0 --from 2 --fresh
+cmp stdout p0-after.golden
+exec pipberry partition describe orders 0
+stdout '^head generation:  3$'
+stdout '^next offset:      6$'
+
+# The chain in the bucket checks out link by link.
+exec pipberry debug chain orders.g0 --config pipberry.yaml
+stdout '^1\s+genesis\s+1\s+acceptance-1\s'
+stdout '^3\s+append\s+1\s+acceptance-1\s.*orders/0 offsets 3\.\.5 in 1 blocks$'
+stdout '^head 3, epoch 1, owner acceptance-1$'
+
+-- pipberry.yaml --
+cluster: acceptance
+storage:
+  bucket: pipberry-test
+  profile: minio
+server:
+  agent_id: acceptance-1
+-- produce.golden --
+produced 12 records to orders
+  partition 0: 3 records at offsets 0..2
+  partition 1: 4 records at offsets 0..3
+  partition 2: 2 records at offsets 0..1
+  partition 3: 3 records at offsets 0..2
+-- produce-again.golden --
+produced 12 records to orders
+  partition 0: 3 records at offsets 3..5
+  partition 1: 4 records at offsets 4..7
+  partition 2: 2 records at offsets 2..3
+  partition 3: 3 records at offsets 3..5
+-- p0.golden --
+0	order-2	{"id":2,"item":"pen","qty":10,"cents":150}
+1	order-6	{"id":6,"item":"chair","qty":1,"cents":18900}
+2	order-11	{"id":11,"item":"headset","qty":1,"cents":5900}
+-- p0-after.golden --
+2	order-11	{"id":11,"item":"headset","qty":1,"cents":5900}
+3	order-2	{"id":2,"item":"pen","qty":10,"cents":150}
+4	order-6	{"id":6,"item":"chair","qty":1,"cents":18900}
+5	order-11	{"id":11,"item":"headset","qty":1,"cents":5900}

@@ -385,7 +385,12 @@ func (a *Agent) Produce(ctx context.Context, p writer.Produce) (writer.Result, e
 	case err != nil:
 		return writer.Result{}, err
 	}
-	return out.(writer.Result), nil
+	res := out.(writer.Result)
+	if res.Code == core.Committed || res.Code == core.Duplicate && !res.OutOfWindow {
+		// Before the client hears back, so its next cached read sees it.
+		_, _ = g.reader.Call(ctx, reader.Acked{Ref: format.PartitionRef{Topic: p.Topic, Partition: p.Partition}, Next: res.Offsets.Last + 1})
+	}
+	return res, nil
 }
 
 func (a *Agent) Fetch(ctx context.Context, f reader.Fetch) (reader.Result, error) {

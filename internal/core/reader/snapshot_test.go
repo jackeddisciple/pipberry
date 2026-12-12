@@ -95,3 +95,32 @@ func TestStaleHeadNeverAnswersTopicNotFound(t *testing.T) {
 		t.Fatalf("a partition outside the group: %+v", got)
 	}
 }
+
+// A writer on the same agent says what it acknowledged; a cached fetch that
+// is behind that waits for a fresh head, so a client reads its own acks.
+func TestAcknowledgedOffsetsAreReadFromCache(t *testing.T) {
+	w, _ := memWorld(t, memory.Config{})
+	w.addWriter()
+	w.produce(2)
+	r := w.addReaderWith(Config{Cluster: "c1", RefreshInterval: time.Hour})
+	w.check(w.fetch(r, Fetch{Mode: Cached}), 0)
+	acked := w.produce(3)
+	if got := w.fetch(r, Fetch{Mode: Cached}); len(got.Records) != 2 {
+		t.Fatalf("without a hint the cached head may lag; got %d records", len(got.Records))
+	}
+	if got := w.await(w.d.Call(r, Acked{Ref: p0, Next: acked.Last + 1})); got != (AckedResult{}) {
+		t.Fatalf("ack answered %+v", got)
+	}
+	res := w.fetch(r, Fetch{Mode: Cached})
+	w.check(res, 0)
+	if res.HighWatermark != 5 || len(res.Records) != 5 {
+		t.Fatalf("cached fetch after the ack: hwm %d, %d records", res.HighWatermark, len(res.Records))
+	}
+	mark := len(w.d.Log())
+	w.fetch(r, Fetch{Mode: Cached})
+	for _, e := range w.d.Log()[mark:] {
+		if e.Node == r && len(all[core.StoreGet](e.Effects)) > 0 {
+			t.Fatalf("a caught-up cached fetch read the store: %+v", e.Effects)
+		}
+	}
+}

@@ -338,3 +338,21 @@ func TestCanceledCallIsNotAnAnswer(t *testing.T) {
 		t.Fatalf("canceled produce returned %v", err)
 	}
 }
+
+func TestCachedReadsSeeTheAgentsOwnAcks(t *testing.T) {
+	cfg := testAgentConfig(memory.New(memory.Config{}), "agent-a")
+	cfg.Reader.RefreshInterval = time.Hour
+	a, err := StartAgent(testCtx(t), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	mustCreate(t, a, "orders", 1)
+	for seq := range uint64(3) {
+		res := mustProduce(t, a, writer.Produce{Topic: "orders", Producer: producerA, Seq: seq, Records: recs("x", 2)}, core.Committed)
+		got, err := a.Fetch(testCtx(t), reader.Fetch{Topic: "orders", Mode: reader.Cached})
+		if err != nil || got.HighWatermark != res.Offsets.Last+1 || uint64(len(got.Records)) != res.Offsets.Last+1 {
+			t.Fatalf("batch %d acked up to %d, cached fetch saw %+v %v", seq, res.Offsets.Last, got, err)
+		}
+	}
+}

@@ -142,6 +142,16 @@ type Result struct {
 	Reason        string
 }
 
+// Acked tells the reader that a writer on the same agent acknowledged
+// offsets below Next. It only makes cached fetches that are behind it wait
+// for a fresh head; what is served still comes from the chain.
+type Acked struct {
+	Ref  format.PartitionRef
+	Next uint64
+}
+
+type AckedResult struct{}
+
 // Snapshot asks for the validated chain state as of a head confirmed after
 // the request arrived. Recovery hands it to a writer.
 type Snapshot struct{}
@@ -181,9 +191,11 @@ type Reader struct {
 	waiting []*fetch
 	polls   []*fetch
 	snaps   []snapshotReq
-	reads   map[blockKey]*blockRead
-	cache   *blockCache
-	ops     map[uint64]op
+	// acked is the next offset local writers acknowledged per partition.
+	acked map[format.PartitionRef]uint64
+	reads map[blockKey]*blockRead
+	cache *blockCache
+	ops   map[uint64]op
 
 	env env.Env
 	out []core.Effect
@@ -232,6 +244,7 @@ func New(cfg Config) (*Reader, error) {
 	return &Reader{
 		cfg: cfg, st: chain.New(cfg.Producers), index: map[format.PartitionRef]*partIndex{},
 		reads: map[blockKey]*blockRead{}, ops: map[uint64]op{}, cache: newBlockCache(max(cfg.CacheBytes, 0)),
+		acked: map[format.PartitionRef]uint64{},
 	}, nil
 }
 
@@ -247,6 +260,9 @@ func (r *Reader) Handle(ev core.Event, e env.Env) []core.Effect {
 			r.fetch(ev.From, b)
 		case Snapshot:
 			r.snapshot(ev.From)
+		case Acked:
+			r.acked[b.Ref] = max(r.acked[b.Ref], b.Next)
+			r.emit(core.Reply{To: ev.From, Body: AckedResult{}})
 		default:
 			r.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("reader takes Fetch or Snapshot, not %T", ev.Body)})
 		}
@@ -353,7 +369,11 @@ func (r *Reader) current(f *fetch) bool {
 	if r.confirmedSeq > f.arrived {
 		return true
 	}
-	return f.req.Mode == Cached && r.synced && r.env.Now()-r.confirmedAt <= r.cfg.RefreshInterval
+	if f.req.Mode != Cached || !r.synced || r.env.Now()-r.confirmedAt > r.cfg.RefreshInterval {
+		return false
+	}
+	p, _ := r.st.Partition(f.req.Ref())
+	return p.Next >= r.acked[f.req.Ref()]
 }
 
 // evaluate answers f as far as the reader's knowledge allows, or parks it

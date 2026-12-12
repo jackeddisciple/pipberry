@@ -1,0 +1,31 @@
+freeport PORT
+env PIPBERRY_SERVER_LISTEN=127.0.0.1:$PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+exec pipberry dev &
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry topic create orders --partitions 2
+exec pipberry produce orders --file examples/orders.jsonl --partition 1
+
+exec pipberry partition describe orders 1
+cmp stdout p1.golden
+exec pipberry partition describe orders 0 --json
+stdout '"head_generation": 1'
+stdout '"next_offset": 0'
+! exec pipberry partition describe orders 2
+stderr 'topic not found'
+
+exec pipberry status
+stdout '^orders  0          serving  dev    1      1     0            0$'
+stdout '^orders  1          serving  dev    1      2     12           0$'
+
+-- p1.golden --
+topic:            orders
+partition:        1
+commit group:     orders.g1
+state:            serving
+owner:            dev
+epoch:            1
+head generation:  2
+next offset:      12
+log start:        0
+sealed:           false

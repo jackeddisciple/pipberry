@@ -1,0 +1,16 @@
+# storage check passes on MinIO, from flags or a config file.
+runid RUN
+exec pipberry storage check --profile minio --endpoint $PIPBERRY_S3_ENDPOINT --bucket pipberry-test --prefix it-script/$RUN --path-style
+stdout '^verdict: compatible$'
+stdout 'quorum'
+
+env PIPBERRY_STORAGE_ENDPOINT=$PIPBERRY_S3_ENDPOINT
+env PIPBERRY_STORAGE_PREFIX=it-script/$RUN
+exec pipberry storage check --config pipberry.yaml --json
+stdout '"verdict": "compatible"'
+! stdout '"leftover_objects"'
+
+-- pipberry.yaml --
+storage:
+  bucket: pipberry-test
+  profile: minio

@@ -110,8 +110,12 @@ minio-down: ## Stop MinIO and drop its data
 	@$(COMPOSE) down -v
 
 .PHONY: test-int
-test-int: minio-up ## Store conformance, end to end reads and the API against MinIO
-	@PIPBERRY_S3_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) $(GO) test -tags integration -count=1 -run Integration ./internal/store/s3/ ./internal/e2e/ ./internal/server/ ./cmd/pipberry/
+test-int: minio-up ## Store conformance, end to end, the API, the SDK and CLI scripts against MinIO
+	@PIPBERRY_S3_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) $(GO) test -tags integration -count=1 -run Integration ./internal/store/s3/ ./internal/e2e/ ./internal/server/ ./sdk/go/ ./cmd/pipberry/
+
+.PHONY: acceptance
+acceptance: minio-up ## Append, read, kill -9, restart, read on MinIO through the CLI
+	@PIPBERRY_S3_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) $(GO) test -tags integration -count=1 -run 'TestIntegrationScripts/acceptance' ./cmd/pipberry/
 
 .PHONY: build
 build: ## Build pipberry and pipberry-verify into bin/

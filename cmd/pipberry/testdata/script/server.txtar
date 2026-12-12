@@ -1,0 +1,37 @@
+# server start runs from a config file; tokens guard the API.
+freeport PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT &agent&
+waitfor $PIPBERRY_SERVER/healthz
+
+! exec pipberry topic list
+stderr 'unauthenticated'
+
+env PIPBERRY_TOKEN=s3cret
+exec pipberry topic create orders --partitions 2
+stdout 'created topic orders with 2 partitions'
+exec pipberry status
+stdout '^api-1\s+test\s+0\.0\.\d+\s+single-agent'
+
+! exec pipberry --token wrong topic list
+stderr 'unauthenticated'
+
+# Paid endpoints are refused before any request.
+! exec pipberry server start --config r2.yaml
+stderr 'may be billed, pass --allow-spend'
+
+-- pipberry.yaml --
+cluster: test
+storage:
+  provider: memory
+server:
+  agent_id: api-1
+  tokens_file: tokens
+-- tokens --
+# one token per line
+s3cret
+-- r2.yaml --
+storage:
+  endpoint: https://account.r2.cloudflarestorage.com
+  bucket: pipberry
+  profile: cloudflare-r2

@@ -1,0 +1,20 @@
+# debug chain replays a group's records with the readers' checks.
+exec pipberry debug chain orders.g0 --dir $REPO/testdata/formats/snapshot
+cmp stdout chain.golden
+
+exec pipberry debug chain orders.g0 --dir $REPO/testdata/formats/snapshot --from 6 --json
+stdout -count=1 '"gen":6'
+stdout '"kind":"epoch_change"'
+
+! exec pipberry debug chain orders.g1 --dir $REPO/testdata/formats/snapshot
+stderr 'no commit records for orders.g1'
+
+-- chain.golden --
+GEN  KIND          EPOCH  WRITER   CREATED               DETAIL
+1    genesis       1      agent-a  2025-12-11T00:00:01Z  owner agent-a, partitions orders/0
+2    append        1      agent-a  2025-12-11T00:00:02Z  orders/0 offsets 0..1 in 1 blocks
+3    epoch_change  2      agent-b  2025-12-11T00:00:03Z  takeover by agent-b after epoch 1
+4    trim          2      agent-b  2025-12-11T00:00:04Z  orders/0 log start 1
+5    seal          2      agent-b  2025-12-11T00:00:05Z  sealed for agent-c
+6    epoch_change  3      agent-c  2025-12-11T00:00:06Z  handoff by agent-c after epoch 2
+head 6, epoch 3, owner agent-c

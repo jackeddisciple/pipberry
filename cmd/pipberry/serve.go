@@ -108,7 +108,7 @@ func (c *cli) devCmd() *cobra.Command {
 			return c.serve(cmd.Context(), opts)
 		},
 	}
-	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:9090", "address to serve on")
+	cmd.Flags().StringVar(&listen, "listen", c.getenv("PIPBERRY_SERVER_LISTEN", "127.0.0.1:9090"), "address to serve on; or set PIPBERRY_SERVER_LISTEN")
 	cmd.Flags().BoolVar(&useMinIO, "minio", false, "use MinIO from make minio-up instead of memory")
 	return cmd
 }

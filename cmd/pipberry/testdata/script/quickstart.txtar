@@ -1,0 +1,45 @@
+# The README quickstart, verbatim, on a free port. The sim and verify lines
+# answer "not yet implemented" until the simulator and verifier land.
+freeport PORT
+env PIPBERRY_SERVER_LISTEN=127.0.0.1:$PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+
+exec pipberry dev &
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry topic create orders --partitions 4
+cmp stdout create.golden
+exec pipberry produce orders --file examples/orders.jsonl
+cmp stdout produce.golden
+exec pipberry consume orders --partition 0 --from beginning
+cmp stdout consume.golden
+exec pipberry partition describe orders 0
+cmp stdout describe.golden
+
+! exec pipberry sim run --scenario delayed-apply --seed 42 --dump ./snap
+stderr 'not yet implemented'
+! exec pipberry verify ./snap --deep
+stderr 'not yet implemented'
+
+-- create.golden --
+created topic orders with 4 partitions
+-- produce.golden --
+produced 12 records to orders
+  partition 0: 3 records at offsets 0..2
+  partition 1: 4 records at offsets 0..3
+  partition 2: 2 records at offsets 0..1
+  partition 3: 3 records at offsets 0..2
+-- consume.golden --
+0	order-2	{"id":2,"item":"pen","qty":10,"cents":150}
+1	order-6	{"id":6,"item":"chair","qty":1,"cents":18900}
+2	order-11	{"id":11,"item":"headset","qty":1,"cents":5900}
+-- describe.golden --
+topic:            orders
+partition:        0
+commit group:     orders.g0
+state:            serving
+owner:            dev
+epoch:            1
+head generation:  2
+next offset:      3
+log start:        0
+sealed:           false

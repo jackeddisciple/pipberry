@@ -361,7 +361,8 @@ before anything is sent.`,
 			if err != nil {
 				return err
 			}
-			p := cl.Producer(a[0], pipberry.ProducerOptions{})
+			// Close flushes, so batches wait for it rather than a timer.
+			p := cl.Producer(a[0], pipberry.ProducerOptions{MaxBatchDelay: time.Minute})
 			results := make([]*pipberry.Result, len(recs))
 			for i, r := range recs {
 				switch {

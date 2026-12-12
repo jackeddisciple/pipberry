@@ -1,0 +1,50 @@
+freeport PORT
+env PIPBERRY_SERVER_LISTEN=127.0.0.1:$PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+exec pipberry dev &
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry topic create events --partitions 2
+
+exec pipberry produce events --file events.jsonl
+cmp stdout produced.golden
+
+exec pipberry consume events --partition 0
+cmp stdout p0.golden
+exec pipberry consume events --partition 1 --from 1 --fresh
+cmp stdout p1-from-1.golden
+exec pipberry consume events -p 1 --json --max 1
+stdout '^\{"offset":0,"timestamp":"\d{4}-[^"]+","key":"user-2","value":"\{\\"clicks\\":3\}","headers":\{"region":"eu"\}\}$'
+exec pipberry consume events -p 0 --from end
+! stdout .
+
+# stdin works, and --partition overrides the key.
+stdin more.jsonl
+exec pipberry produce events --partition 0
+stdout 'partition 0: 2 records at offsets 2\.\.3'
+
+# A bad line stops the whole file before anything is sent.
+! exec pipberry produce events --file bad.jsonl
+stderr 'bad.jsonl: line 2: value is required'
+exec pipberry consume events -p 0
+stdout -count=4 '^\d+\t'
+
+-- events.jsonl --
+{"key": "user-1", "value": "signup"}
+{"key": "user-2", "value": {"clicks": 3}, "headers": {"region": "eu"}}
+{"value": "unkeyed", "partition": 0}
+{"key": "user-4", "value": [1, 2, 3]}
+-- more.jsonl --
+{"key": "user-7", "value": "moved"}
+{"value": "also moved"}
+-- bad.jsonl --
+{"value": "fine"}
+{"key": "missing value"}
+-- produced.golden --
+produced 4 records to events
+  partition 0: 2 records at offsets 0..1
+  partition 1: 2 records at offsets 0..1
+-- p0.golden --
+0	user-1	signup
+1		unkeyed
+-- p1-from-1.golden --
+1	user-4	[1,2,3]

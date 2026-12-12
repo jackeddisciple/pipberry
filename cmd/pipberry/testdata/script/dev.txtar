@@ -1,0 +1,21 @@
+# dev serves an in-memory agent until interrupted.
+freeport PORT
+env PIPBERRY_SERVER_LISTEN=127.0.0.1:$PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+exec pipberry dev &dev&
+waitfor $PIPBERRY_SERVER/healthz
+
+exec pipberry status
+stdout '^dev\s+dev\s+0\.0\.\d+\s+single-agent\s+http://127\.0\.0\.1:\d+$'
+stdout '^no topics$'
+
+kill -INT dev
+wait dev
+stdout 'agent dev, cluster dev, serving http://127\.0\.0\.1:\d+ \(in-memory store, gone on exit\)'
+! waitfor $PIPBERRY_SERVER/healthz
+
+# A second dev on the same address fails cleanly.
+exec pipberry dev &first&
+waitfor $PIPBERRY_SERVER/healthz
+! exec pipberry dev
+stderr 'address already in use'
