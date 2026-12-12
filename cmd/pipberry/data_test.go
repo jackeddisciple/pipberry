@@ -168,7 +168,7 @@ func TestRetention(t *testing.T) {
 			t.Errorf("%s does not round trip through %q", in, formatRetention(got))
 		}
 	}
-	for _, bad := range []string{"", "-1d", "xd", "1us", "week"} {
+	for _, bad := range []string{"", "-1d", "xd", "1us", "1w"} {
 		if _, err := parseRetention(bad); err == nil {
 			t.Errorf("parsed %q", bad)
 		}

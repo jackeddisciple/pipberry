@@ -1,21 +1,33 @@
 # Progress
 
 ## Current
-Version: 0.0.3
+Version: 0.0.4
 Spend to date: $0
-Next: commit deadline and the Uncertain state, recovery from a checkpointless chain, then
-ownership changes and takeover.
+Next: commit deadline and the Uncertain state, then ownership changes, takeover and the
+simulator.
 
-## Fixes since 0.0.3 (2026-12-12)
-Fixed: a reader could halt on a valid chain when a listed record vanished during a multi-page
-cold start (two probes raced); a reader halt failed waiting fetches in map order.
-Added: owner hint on writer NOT_OWNER; command-level pipberrylint tests; a 300-seed cold-start
-property test with vanishing records.
-Numbers: every core map iteration rechecked, none left where order reaches an effect; full
-suite three times under -race and every fuzz target clean before the fixes.
+## 0.0.4 (2026-12-12)
+Shipped: Connect API in protobuf with Buf lint, format, drift and breaking checks; topic
+revision chain and catalog machine; cluster record; single-agent mode with lazy group open,
+geneses at topic creation and recovery of every chain on restart; Connect handlers over
+HTTP/1.1 and h2c with a bearer token stub; YAML config with env overrides; cobra CLI (dev,
+server start, topic, produce, consume, partition describe, status, storage check, debug
+chain); read-only directory store; Go SDK producer, consumer and admin; 17 conformance
+vectors; read-your-acks on the same agent. Also folds in the reader and writer fixes made
+after 0.0.3.
+Numbers: kill -9 acceptance on MinIO returns identical bytes and continues offsets; 600
+records across an agent restart, on memory and MinIO, each acknowledged record exactly once
+at its offset; coverage server 86%, topics 90%, reader 94%, writer 94%, config 90%, sdk 92%,
+cli 91%, profiles 100%; every mutation tried on SDK retries, hint routing and the ack hint
+caught.
 Requests used: MinIO only.
-Open issues: the producer window and expiry are fixed at their defaults until topic
-configuration records them; a seal's successor is not yet offered as an owner hint.
+Decisions: ADR-014 (Connect API now, Kafka wire protocol deferred); ADR-029 (topic revision
+chain); produce and fetch outcomes in the body, admin errors as Connect codes; the SDK reports
+a refusal after an ambiguous attempt as unknown rather than reusing the sequence.
+Open issues: a restart continues at the same epoch, so two agents started with one ID on one
+bucket cannot both commit but halt each other's writers (takeover with an epoch bump is next); `read.cache` is per group, not per agent; a producer
+caches the partition count for its lifetime; `sim` and `verify` answer "not yet implemented";
+the TypeScript SDK has generation configured but no runner for the conformance vectors.
 
 ## 0.0.3 (2026-12-12)
 Shipped: sans-I/O machine interface with closed event, effect and result code sets; scripted

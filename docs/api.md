@@ -1,0 +1,74 @@
+# API
+
+One Connect service, `pipberry.v1.LogService`, defined in
+[`api/proto/pipberry/v1/log.proto`](../api/proto/pipberry/v1/log.proto) and generated with Buf.
+Every agent serves it over HTTP/1.1 and cleartext HTTP/2, so the same endpoint speaks the
+Connect protocol, gRPC and gRPC-Web, in binary protobuf or JSON.
+
+| RPC | Does |
+|---|---|
+| `Produce` | Append one producer batch to one partition |
+| `Fetch` | Read a partition from an offset, cached or fresh, with optional long poll |
+| `CreateTopic`, `AlterTopic` | Write the next topic revision (repeating the same request is harmless) |
+| `DescribeTopic`, `ListTopics` | Read topic revisions |
+| `DescribePartition` | Owner, epoch, head generation, next offset, log start |
+| `DescribeAgent` | Agent ID, cluster, version, mode |
+
+`GET /healthz` answers `ok` without authentication.
+
+## Results
+
+`Produce` and `Fetch` always answer HTTP 200 and carry the outcome in `result`, with the same
+codes as the core: `COMMITTED`, `DUPLICATE`, `NOT_OWNER` (with `owner_hint`),
+`UNKNOWN_RESULT`, `UNAVAILABLE`, `OUT_OF_ORDER_SEQUENCE`, `UNKNOWN_PRODUCER`,
+`INVALID_REQUEST`, `TOPIC_NOT_FOUND`, `OK`, `OFFSET_OUT_OF_RANGE`. Admin calls use Connect
+error codes: `invalid_argument`, `already_exists`, `not_found`, `aborted` (a concurrent alter
+won), `unknown` (outcome not known yet, retry the same request) and `unavailable`.
+
+A client must treat `UNKNOWN_RESULT`, `UNAVAILABLE`, `NOT_OWNER`, timeouts and dropped
+connections as "maybe written" and resend the identical batch with the same producer ID and
+sequence. The agent answers `DUPLICATE` with the original offsets if it landed. A batch is
+never given a new sequence: see [the SDK rules](sdk.md).
+
+Every response, errors included, carries `Pipberry-Agent: <agent id>`, so a client can map a
+`NOT_OWNER` hint to an endpoint.
+
+## Authentication
+
+A stub: static bearer tokens from `server.tokens_file` (one per line) or
+`PIPBERRY_SERVER_TOKENS` (comma separated), compared in constant time. With no tokens the API
+is open, and the agent warns if it listens beyond loopback.
+
+## Plain JSON
+
+```sh
+curl -s localhost:9090/pipberry.v1.LogService/CreateTopic \
+  -H 'Content-Type: application/json' -d '{"name": "orders", "partitions": 4}'
+curl -s localhost:9090/pipberry.v1.LogService/Produce -H 'Content-Type: application/json' \
+  -d '{"topic": "orders", "producerId": "AZUAAAAAAAAAAAAAAAAACg==", "records": [{"value": "aGk="}]}'
+curl -s localhost:9090/pipberry.v1.LogService/Fetch -H 'Content-Type: application/json' \
+  -d '{"topic": "orders", "mode": "READ_MODE_FRESH"}'
+```
+
+Bytes fields are base64 and 64-bit integers are strings, as in the protobuf JSON mapping.
+
+## Single-agent mode
+
+The agent owns every group whose chain names it.
+
+- `CreateTopic` writes revision 1, then a genesis record per group. A group whose genesis is
+  missing (a crash between the two) is created on first use.
+- Groups open lazily: a reader replays the chain from the bucket, and a writer continues from
+  that validated state. Restarting with the same agent ID and bucket resumes every group,
+  producer dedup included.
+- Producer rules and the record limit come from the topic revision, so writers and readers
+  agree on them.
+- A writer's acknowledgement reaches the group's reader before the client hears it, so a
+  client's next cached read sees its own writes.
+
+## Breaking changes
+
+`make proto-check` runs `buf lint`, `buf format` and checks that the generated code is current.
+`make proto-breaking` compares against `main` with the `WIRE_JSON` rules, so neither the
+binary nor the JSON encoding may break. Both run in CI. TypeScript generation is configured in
+`buf.gen.ts.yaml` for the TypeScript SDK.

@@ -1,5 +1,5 @@
-# The README quickstart, verbatim, on a free port. The sim and verify lines
-# answer "not yet implemented" until the simulator and verifier land.
+# The README quickstart, verbatim, on a free port. The commands that come next,
+# sim and verify, answer "not yet implemented" until they land.
 freeport PORT
 env PIPBERRY_SERVER_LISTEN=127.0.0.1:$PORT
 env PIPBERRY_SERVER=http://127.0.0.1:$PORT

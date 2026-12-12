@@ -82,13 +82,13 @@ tools: ## Install pinned buf and protobuf generators into GOBIN
 proto: ## Regenerate api/gen from api/proto
 	@$(BUF) generate
 
-# Generates into bin/ (ignored by git); buf's clean option empties it first.
+# Generates into bin/_proto-check: ignored by git, and by go ./... for the underscore.
 .PHONY: proto-check
 proto-check: ## buf lint, buf format, and fail if api/gen is stale
 	@command -v $(BUF) >/dev/null || { echo "buf not found: make tools"; exit 1; }
 	@$(BUF) lint
 	@$(BUF) format --diff --exit-code
-	@$(BUF) generate -o bin/proto-check && diff -r bin/proto-check/api/gen api/gen || { echo "api/gen is stale: run make proto"; exit 1; }
+	@$(BUF) generate -o bin/_proto-check && diff -r bin/_proto-check/api/gen api/gen || { echo "api/gen is stale: run make proto"; exit 1; }
 
 .PHONY: proto-breaking
 proto-breaking: ## Fail on wire or JSON breaking changes against BASE (default main)

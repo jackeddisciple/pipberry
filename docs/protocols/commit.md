@@ -191,7 +191,9 @@ follows the resolution of the record that holds it.
 
 - The commit deadline, the Uncertain state and budget refusals are specified above but not yet
   implemented. Until then an ambiguous create is retried with capped backoff.
-- Recovery and takeover: the writer starts from genesis or from a chain handed to it.
+- Takeover. A single agent recovers its own groups by replaying each chain with a reader and
+  continuing the writer from that state at the same epoch; moving a group to another agent is
+  not implemented.
 - Inline commits for small flushes (records embedded in the commit, no segment).
 - Checkpoint, hint and consumer offset record schemas.
 - Multi-partition commit groups beyond `cg_size = 1`.

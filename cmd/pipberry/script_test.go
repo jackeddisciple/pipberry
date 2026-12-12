@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,4 +100,34 @@ func waitfor(ts *testscript.TestScript, neg bool, args []string) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	ts.Fatalf("%s did not %s in time", args[0], map[bool]string{false: "come up", true: "go away"}[neg])
+}
+
+// The quickstart script must run exactly the commands the README shows.
+func TestQuickstartMatchesREADME(t *testing.T) {
+	readme, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile("testdata/script/quickstart.txtar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, block, ok := strings.Cut(string(readme), "## Quickstart\n\n```sh\n")
+	block, _, _ = strings.Cut(block, "```")
+	var want []string
+	for line := range strings.Lines(block) {
+		line, _, _ = strings.Cut(line, "#")
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "pipberry ") {
+			want = append(want, strings.TrimSuffix(line, " &"))
+		}
+	}
+	var got []string
+	for line := range strings.Lines(string(script)) {
+		if cmd, ok := strings.CutPrefix(strings.TrimSpace(line), "exec "); ok {
+			got = append(got, strings.TrimSuffix(cmd, " &"))
+		}
+	}
+	if !ok || len(want) == 0 || !slices.Equal(got, want) {
+		t.Fatalf("quickstart.txtar runs\n  %s\nbut the README shows\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
 }

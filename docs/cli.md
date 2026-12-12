@@ -1,0 +1,51 @@
+# CLI
+
+```
+pipberry dev [--minio] [--listen 127.0.0.1:9090]     one-process agent, in memory or on local MinIO
+pipberry server start --config pipberry.yaml          run an agent
+pipberry topic create|describe|list|alter             manage topics
+pipberry produce <topic> --file events.jsonl          produce JSON lines
+pipberry consume <topic> --partition 0 --from beginning [--fresh] [--follow]
+pipberry partition describe <topic> <p>               owner, epoch, head, offsets
+pipberry status                                       agents and every partition
+pipberry storage check [--config f | --memory p]      probe C1 to C7 and print a verdict
+pipberry debug chain <cg> [--from g] [--config f | --dir d]
+pipberry version
+```
+
+Client commands find the agent through `--server` or `PIPBERRY_SERVER` (default
+`http://localhost:9090`; several URLs may be comma separated) and send `--token` or
+`PIPBERRY_TOKEN`. `--json` gives machine-readable output everywhere. Exit status is 0 on
+success, 1 on failure and 2 on a usage error.
+
+## Produce and consume
+
+`produce` reads one JSON object per line and checks every line before sending anything:
+
+```json
+{"key": "order-42", "value": {"qty": 1}, "headers": {"source": "web"}, "partition": 0}
+```
+
+A string value is sent as is, any other JSON as compact JSON. Keyed records go to
+`fnv1a32(key) % partitions`, unkeyed ones round robin, unless the line or `--partition` names
+one. `consume` prints `offset<TAB>key<TAB>value` per record (`--json` adds timestamps and
+headers) and stops at the end unless `--follow` is set.
+
+## Configuration
+
+`pipberry.yaml` ([example](../examples/pipberry.yaml)) sets the cluster, storage, server,
+write and read settings. Unknown keys are errors. Sizes are written `4MiB` or `1GB`,
+durations `50ms`. Any key can be overridden as `PIPBERRY_<SECTION>_<KEY>`, for example
+`PIPBERRY_WRITE_MAX_BATCH_DELAY=10ms`. Credentials come from `PIPBERRY_S3_ACCESS_KEY` and
+`PIPBERRY_S3_SECRET_KEY` or the AWS credential chain, never the file.
+
+`server start` and `debug chain` refuse a non-local endpoint unless `--allow-spend` is given,
+and a provider whose capability profile says unsupported unless `--allow-unsafe` is given.
+`storage.profile` names a built-in profile (`minio`, `cloudflare-r2`, `aws-s3`) or a file.
+
+## debug chain
+
+Reads a group's commit records straight from the bucket, replays them from generation 1 with
+the readers' checks and prints one line per record. A broken link stops the listing at the
+record that breaks it. `--dir` reads a snapshot directory, such as
+`testdata/formats/snapshot`.

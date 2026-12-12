@@ -6,7 +6,103 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-12
+
+Something you can run. An agent that serves a Connect API, a CLI with a one-command dev mode,
+and a Go SDK that keeps its promises when replies are lost or the agent dies mid-batch. Total
+spend: $0. Only MinIO and the in-memory store were touched.
+
+### Added
+
+**API (`api/proto`, `internal/server`)**
+- `pipberry.v1.LogService` in protobuf, generated with Buf: `Produce`, `Fetch`, `CreateTopic`,
+  `AlterTopic`, `DescribeTopic`, `ListTopics`, `DescribePartition`, `DescribeAgent`.
+  - TypeScript generation configured in `buf.gen.ts.yaml`.
+  - `make proto-check` runs `buf lint`, `buf format` and a generated code drift check.
+  - `make proto-breaking` runs `buf breaking` against `main` with `WIRE_JSON` rules.
+- Connect handlers served over HTTP/1.1 and cleartext HTTP/2, so Connect, gRPC and gRPC-Web
+  all work in binary or JSON.
+  - Produce and fetch outcomes go in a `result` field whose numbers match the core codes.
+  - Admin calls use Connect error codes.
+  - Every response carries `Pipberry-Agent`.
+  - `GET /healthz` answers without authentication.
+- Auth stub: static bearer tokens from a file or `PIPBERRY_SERVER_TOKENS`, compared in
+  constant time.
+
+**Topics (`internal/format`, `internal/core/topics`)**
+- A hash-linked revision chain at `topics/<topic>/rev-<rev:010>.json`, created once and never
+  modified.
+- Partitions only grow. The producer window and expiry are fixed in revision 1, because they
+  are chain rules.
+- A catalog machine creates, alters, describes and lists topics.
+  - Repeating a create with identical settings is harmless.
+  - Concurrent alters cannot both win.
+  - Ambiguous creates are retried with identical bytes and read back.
+- `cluster.json` is created once and checked at start, so an agent never writes under another
+  cluster's prefix.
+
+**Single-agent mode**
+- Creating a topic writes revision 1, then one genesis per group. A missing genesis is
+  created on first use.
+- Groups open lazily and are recovered on restart. A reader replays the chain from the
+  bucket, and the writer continues from that validated state, producer dedup included.
+- Writers enforce each topic's record limit and producer rules.
+- An acknowledgement reaches the group's reader before the client hears it, so cached reads
+  see the client's own writes.
+
+**CLI (`cmd/pipberry`)**
+- Built on cobra:
+  - `dev` (in memory, or `--minio`);
+  - `server start`;
+  - `topic create|describe|list|alter`, `produce`, `consume` (`--follow`, `--fresh`,
+    `--from`);
+  - `partition describe`, `status`;
+  - `storage check` (`--config` and built-in profiles);
+  - `debug chain` (bucket or `--dir`);
+  - `version`.
+- `--json` everywhere. Exit code 2 on a usage error.
+- `pipberry.yaml`:
+  - unknown keys are errors;
+  - sizes are written like `4MiB` and durations like `50ms`;
+  - any key can be overridden with `PIPBERRY_<SECTION>_<KEY>`;
+  - `examples/pipberry.yaml` is tested to match the defaults.
+- `server start` and `debug chain` refuse non-local endpoints without `--allow-spend`, and
+  unsupported providers without `--allow-unsafe`.
+- `profiles/` embeds the MinIO, R2 and AWS S3 capability profiles.
+- `internal/store/dir`: a read-only directory store for inspecting snapshots.
+
+**Go SDK (`sdk/go`)**
+- `Dial` takes several endpoints and learns agent IDs from `DescribeAgent` and the agent
+  header.
+- Producer:
+  - batches per partition by bytes and delay, with one batch in flight per partition;
+  - returns a future per record;
+  - routes keys with FNV-1a, unkeyed records round robin.
+- Producer retries:
+  - every ambiguous outcome resends identical bytes with the same sequence until
+    `RetryTimeout`;
+  - `NOT_OWNER` hints route to the owner's endpoint;
+  - a refusal after an ambiguous attempt reports `ErrUnknownResult` instead of reusing the
+    sequence.
+- Consumer: one partition from the beginning, an offset or the end, in cached or fresh mode,
+  with long poll and retries across endpoints.
+- Admin calls, `errors.Is` sentinels, and runnable examples in `examples/go`.
+
+**Conformance (`sdk/conformance`)**
+- 17 JSON vectors covering lost requests and replies, unknown results that did or did not
+  commit, unavailable, owner hints with and without a named owner, refusals before and after
+  an ambiguous attempt, refused sequences, unknown producers and retry timeouts.
+- A simulated agent that decides sequences with the engine's producer table. The Go SDK
+  passes all of them.
+
+**Docs**
+- `docs/api.md`, `docs/cli.md`, `docs/sdk.md`.
+- ADR-014 (Connect API now, Kafka wire protocol deferred) and ADR-029 (topic revision chain).
+- The read protocol describes the acknowledgement hint.
+
 ### Fixed
+- Reader: a cached fetch on a stale head could answer `TOPIC_NOT_FOUND` for a partition
+  created after that head. "Not found" now always waits for a current head.
 - Reader: during a cold start that took more than one LIST page, a listed record that a GET
   could not see led to two head probes racing, and the reader halted on a valid chain. Late
   pages of an abandoned listing are now ignored, only one probe is ever in flight, and records
@@ -14,21 +110,32 @@ All notable changes to this project are documented here. The format follows
 - Reader: a halt failed the waiting fetches in map order, so the same events could produce
   different effects. They now fail in sorted block order.
 
-### Added
-- `NOT_OWNER` from the writer names the owner the chain put in effect, so a client can retry
-  there with the same producer ID and sequence.
-- Tests that run the `pipberrylint` command itself: a clock read planted in the core or global
-  randomness in the reference model fails the run, and clean code passes.
-- A property test of 300 cold starts with shuffled completions, random page sizes and
-  parallelism, and records that vanish for one GET: the reader never halts and always serves
-  a correct prefix.
-
 ### Changed
+- `NOT_OWNER` from the writer names the owner the chain put in effect.
+- The writer exposes `Describe` (committed state) and the reader `Snapshot` (validated chain
+  state), which the agent uses to recover groups.
 - A reader that rejects a record on a producer rule says that the producer window and expiry
   may differ from the writers'. The commit and read protocols state that these are chain rules
   every writer, reader and verifier must share.
-- ADR-002 and `docs/core.md` explain why the runtime caps request bytes instead of bounding
-  an actor's inbox.
+- `pipberry` and `pipberry-verify` report version 0.0.4.
+- New dependencies: `connectrpc.com/connect` and `google.golang.org/protobuf` (the API),
+  `github.com/spf13/cobra` (the CLI) and `github.com/rogpeppe/go-internal` (testscript).
+- `make test-int` also runs the API, SDK and CLI suites on MinIO. `make acceptance` runs the
+  kill -9 acceptance script alone.
+
+### Testing
+- Testscript goldens for every command, including the README quickstart run verbatim.
+- Acceptance on MinIO through the CLI: create, produce 12 orders, consume, `kill -KILL` the
+  agent, restart, consume the same bytes, produce again with continued offsets, then check
+  the chain link by link.
+- SDK end to end: 600 records keep flowing while the agent restarts on the same address, on
+  memory and on MinIO. Every acknowledged record is in the log exactly once at its offset.
+- API integration on MinIO: concurrent producers, fetch, restart, fetch, with dedup across
+  the restart.
+- Mutation checks: dropping transport ambiguity, re-numbering on retry (fails 11 vectors),
+  ignoring owner hints and skipping the acknowledgement hint are each caught.
+- Command-level pipberrylint tests, and a 300-seed cold-start property test with records that
+  vanish for one GET.
 
 ## [0.0.3] - 2026-12-12
 
@@ -395,7 +502,8 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
-[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.0.3...HEAD
+[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.0.4...HEAD
+[0.0.4]: https://github.com/jackeddisciple/pipberry/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/jackeddisciple/pipberry/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/jackeddisciple/pipberry/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/jackeddisciple/pipberry/releases/tag/v0.0.1

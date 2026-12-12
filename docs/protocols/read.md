@@ -70,6 +70,11 @@ Committed records never change, so a fetch needs the head only when its answer d
 the chain ends: an empty answer, an unknown partition, or a run that reaches the known head. A
 run cut short by `max_bytes` is served at once in either mode.
 
+A writer on the same agent tells the reader the next offset it acknowledged per partition
+before the client hears the ack. A cached fetch on a partition whose known head is behind that
+offset waits for a fresh head, so a client always reads its own acknowledged writes, even in
+cached mode. The hint only decides when to look; what is served still comes from the chain.
+
 The reader orders fetch arrivals against probes with a logical clock. A refresh already in
 flight serves a fresh fetch only if its final probe was issued after the fetch arrived. A probe
 issued earlier may have run before an ack the client already saw.
