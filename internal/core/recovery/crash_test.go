@@ -133,7 +133,7 @@ func crashEverywhere(t *testing.T, seed uint64) int {
 			d.Advance(time.Duration(r.IntN(8)) * time.Millisecond)
 		}
 	}
-	if !d.RunUntilIdle(time.Minute) || d.Outstanding() != 0 {
+	if !d.RunUntilIdle(10*time.Minute) || d.Outstanding() != 0 {
 		t.Fatalf("seed %d: the workload did not finish", seed)
 	}
 	for i, c := range caps {
@@ -272,7 +272,7 @@ func retryAll(t *testing.T, d *coretest.Driver, cfg writer.Config, st *chain.Sta
 	for i, q := range reqs {
 		refs[i] = d.Call("w2", q.p)
 	}
-	if !d.RunUntilIdle(time.Minute) || d.Outstanding() != 0 {
+	if !d.RunUntilIdle(10*time.Minute) || d.Outstanding() != 0 {
 		t.Fatal("retries did not finish")
 	}
 	model, recs, err := coretest.Bucket(d.Store().(*memory.Store).Snapshot()).Replay(cg, producer.Config{})

@@ -16,6 +16,7 @@ import (
 
 	pipberryv1 "github.com/jackeddisciple/pipberry/api/gen/pipberry/v1"
 	"github.com/jackeddisciple/pipberry/api/gen/pipberry/v1/pipberryv1connect"
+	"github.com/jackeddisciple/pipberry/internal/config"
 )
 
 type syncBuffer struct {
@@ -221,5 +222,16 @@ func TestStorageCheckFromConfig(t *testing.T) {
 	}
 	if code, _, errOut := check(t, "--config", writeFile(t, "r.yaml", "cluster: a b\n")); code != 2 || !strings.Contains(errOut, "cluster") {
 		t.Fatalf("bad config: %d %q", code, errOut)
+	}
+}
+
+func TestTheCommitDeadlineReachesWritersAndTheCatalog(t *testing.T) {
+	cfg, err := config.Load("", []string{"PIPBERRY_STORAGE_COMMIT_DEADLINE=7s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ac := agentConfig(serveOptions{cfg: cfg}, nil)
+	if ac.Writer.CommitDeadline != 7*time.Second || ac.Catalog.Deadline != 7*time.Second {
+		t.Fatalf("writer %v, catalog %v", ac.Writer.CommitDeadline, ac.Catalog.Deadline)
 	}
 }

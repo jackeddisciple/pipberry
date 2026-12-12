@@ -20,6 +20,9 @@ const (
 	DefaultMaxRecordBytes = 1 << 20
 	DefaultRetryBase      = 20 * time.Millisecond
 	DefaultRetryMax       = 2 * time.Second
+	DefaultCommitDeadline = 60 * time.Second
+	DefaultRecheckBase    = time.Second
+	DefaultRecheckMax     = 30 * time.Second
 )
 
 type Config struct {
@@ -34,7 +37,15 @@ type Config struct {
 	// Retries of ambiguous requests back off exponentially from RetryBase
 	// to RetryMax with jitter.
 	RetryBase, RetryMax time.Duration
-	Producers           producer.Config
+	// CommitDeadline bounds how long a batch waits for a decided outcome.
+	// Past it, a batch whose commit was never sent fails with UNAVAILABLE,
+	// and one whose commit is still ambiguous gets UNKNOWN_RESULT while the
+	// writer turns Uncertain until the chain decides the slot.
+	CommitDeadline time.Duration
+	// An Uncertain writer re-reads its slot from RecheckBase, backing off
+	// to RecheckMax.
+	RecheckBase, RecheckMax time.Duration
+	Producers               producer.Config
 }
 
 func (c Config) withDefaults() Config {
@@ -52,6 +63,15 @@ func (c Config) withDefaults() Config {
 	}
 	if c.RetryMax < c.RetryBase {
 		c.RetryMax = max(DefaultRetryMax, c.RetryBase)
+	}
+	if c.CommitDeadline <= 0 {
+		c.CommitDeadline = DefaultCommitDeadline
+	}
+	if c.RecheckBase <= 0 {
+		c.RecheckBase = DefaultRecheckBase
+	}
+	if c.RecheckMax < c.RecheckBase {
+		c.RecheckMax = max(DefaultRecheckMax, c.RecheckBase)
 	}
 	c.Producers = c.Producers.WithDefaults()
 	return c
@@ -132,6 +152,9 @@ type phase uint8
 const (
 	bootstrapping phase = iota + 1
 	serving
+	// uncertain: a commit outlived its deadline undecided. The writer
+	// refuses work until the chain decides that slot.
+	uncertain
 	fenced
 	halted
 )
@@ -142,6 +165,8 @@ func (p phase) String() string {
 		return "bootstrapping"
 	case serving:
 		return "serving"
+	case uncertain:
+		return "uncertain"
 	case fenced:
 		return "fenced"
 	case halted:
@@ -181,11 +206,12 @@ type Writer struct {
 }
 
 type accepted struct {
-	from    core.ClientRef
-	req     Produce
-	key     producer.Key
-	joiners []core.ClientRef
-	offsets format.OffsetRange
+	from     core.ClientRef
+	req      Produce
+	key      producer.Key
+	joiners  []core.ClientRef
+	offsets  format.OffsetRange
+	answered bool
 }
 
 type batch struct {
@@ -213,6 +239,13 @@ type flush struct {
 	sum         [32]byte
 	maybeLanded bool
 	tries       int
+
+	// deadline is the live deadline timer: the seal's, then the commit's.
+	deadline uint64
+	// answered: the deadline already gave its clients UNKNOWN_RESULT.
+	answered bool
+	recheck  uint64
+	rechecks int
 }
 
 type opKind uint8
@@ -224,6 +257,8 @@ const (
 	opCommitRead // after a 412
 	opConflictRead
 	opDelay
+	opDeadline
+	opRecheck
 )
 
 type op struct {
@@ -269,7 +304,8 @@ func New(cfg Config, initial *chain.State) (*Writer, error) {
 // State returns a copy of the committed state.
 func (w *Writer) State() *chain.State { return w.st.Clone() }
 
-// Phase reports bootstrapping, serving, fenced or halted, with the reason.
+// Phase reports bootstrapping, serving, uncertain, fenced or halted, with
+// the reason.
 func (w *Writer) Phase() (string, string) { return w.phase.String(), w.why }
 
 func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
@@ -330,6 +366,10 @@ func (w *Writer) emit(eff core.Effect) { w.out = append(w.out, eff) }
 func (w *Writer) reply(to core.ClientRef, r Result) { w.emit(core.Reply{To: to, Body: r}) }
 
 func (w *Writer) answer(a *accepted, r Result) {
+	if a.answered {
+		return
+	}
+	a.answered = true
 	w.reply(a.from, r)
 	for _, j := range a.joiners {
 		if r.Code == core.Committed {
@@ -412,7 +452,7 @@ func (w *Writer) produce(from core.ClientRef, p Produce) {
 	case fenced:
 		w.reply(from, w.refusal(core.NotOwner))
 		return
-	case halted:
+	case halted, uncertain:
 		w.reply(from, Result{Code: core.Unavailable, Reason: w.why})
 		return
 	case bootstrapping, serving:
@@ -514,7 +554,16 @@ func (w *Writer) trySeal() {
 	f := &flush{gen: gen, createdMs: createdMs, reqs: reqs, segBody: body, segSum: format.SumSHA256(body), segIndex: index}
 	f.segKey = format.SegmentKey(createdMs, w.cfg.Agent, w.st.Epoch(), w.ulid(createdMs))
 	w.sealed = f
+	w.startDeadline(f)
 	w.putSegment(f)
+}
+
+// startDeadline restarts f's deadline. A batch gets one at sealing and a
+// fresh one when its commit is first sent.
+func (w *Writer) startDeadline(f *flush) {
+	f.deadline = w.ids.Next()
+	w.ops[f.deadline] = op{kind: opDeadline, f: f}
+	w.emit(core.SetTimer{ID: f.deadline, After: w.cfg.CommitDeadline})
 }
 
 // recheck replays the batch's sequences at its commit time on top of the
@@ -557,7 +606,7 @@ func (w *Writer) issue(kind opKind, f *flush) {
 		w.emit(core.StorePut{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw, Cond: store.IfAbsent(), SHA256: f.sum})
 	case opCommitRead, opConflictRead:
 		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen)})
-	case opDelay:
+	case opDelay, opDeadline, opRecheck:
 	}
 }
 
@@ -566,6 +615,10 @@ func (w *Writer) putSegment(f *flush) { w.issue(opSegmentPut, f) }
 // backoff waits before reissuing kind: exponential from RetryBase, capped at
 // RetryMax, with the upper half jittered.
 func (w *Writer) backoff(kind opKind, f *flush, tries *int) {
+	if w.phase == uncertain {
+		w.recheckLater(f)
+		return
+	}
 	d := w.cfg.RetryBase << min(*tries, 20)
 	if d <= 0 || d > w.cfg.RetryMax {
 		d = w.cfg.RetryMax
@@ -578,14 +631,22 @@ func (w *Writer) backoff(kind opKind, f *flush, tries *int) {
 }
 
 func (w *Writer) timer(id uint64, o op) {
-	if o.kind == opDelay {
+	switch {
+	case o.kind == opDelay:
 		if id == w.open.timer {
 			w.open.due = true
 			w.trySeal()
 		}
-		return
-	}
-	if o.retry && w.current(o.f) {
+	case o.kind == opDeadline:
+		if w.current(o.f) && o.f.deadline == id {
+			w.deadlinePassed(o.f)
+		}
+	case o.kind == opRecheck:
+		if w.phase == uncertain && w.inflight == o.f && o.f.recheck == id {
+			o.f.recheck = 0
+			w.recheckSlot(o.f)
+		}
+	case o.retry && w.current(o.f) && w.phase != uncertain:
 		w.issue(o.kind, o.f)
 	}
 }
@@ -604,7 +665,7 @@ func (w *Writer) storeResult(o op, r core.StoreResult) {
 		w.commitPut(f, r)
 	case opCommitRead, opConflictRead:
 		w.commitRead(f, r, o.kind == opConflictRead)
-	case opDelay:
+	case opDelay, opDeadline, opRecheck:
 	}
 }
 
@@ -656,6 +717,7 @@ func (w *Writer) bootstrap() {
 	}
 	f := &flush{gen: 1, createdMs: ms, genesis: true, commit: c, raw: raw, sum: format.SumSHA256(raw)}
 	w.inflight = f
+	w.startDeadline(f)
 	w.issue(opCommitPut, f)
 }
 
@@ -702,6 +764,7 @@ func (w *Writer) tryCommit() {
 	}
 	f.commit, f.raw, f.sum = c, raw, format.SumSHA256(raw)
 	w.inflight, w.sealed = f, nil
+	w.startDeadline(f)
 	w.issue(opCommitPut, f)
 	w.trySeal()
 }
@@ -784,8 +847,8 @@ func (w *Writer) resolved(f *flush) {
 		return
 	}
 	w.inflight = nil
-	if f.genesis && w.phase == bootstrapping {
-		w.phase = serving
+	if w.phase == bootstrapping || w.phase == uncertain {
+		w.phase, w.why = serving, ""
 	}
 	for _, a := range f.reqs {
 		w.unqueue(a)
@@ -837,6 +900,57 @@ func (w *Writer) halt(why string) {
 	w.failQueued(core.Unavailable)
 }
 
+// deadlinePassed answers a batch that outlived its deadline. One whose
+// commit was never sent was never committed. One whose commit is still
+// ambiguous may have been, so its clients hear UNKNOWN_RESULT and the
+// writer stops serving until the slot is decided.
+func (w *Writer) deadlinePassed(f *flush) {
+	if f == w.sealed {
+		w.sealed = nil
+		for _, a := range f.reqs {
+			w.unqueue(a)
+			w.answer(a, Result{Code: core.Unavailable, Reason: fmt.Sprintf("segment for slot %d not stored within %v", f.gen, w.cfg.CommitDeadline)})
+		}
+		w.trySeal()
+		return
+	}
+	if w.phase != serving && w.phase != bootstrapping {
+		return
+	}
+	why := fmt.Sprintf("commit at %d still ambiguous after %v", f.gen, w.cfg.CommitDeadline)
+	w.phase, w.why = uncertain, why
+	for _, a := range f.reqs {
+		w.unqueue(a)
+		w.answer(a, Result{Code: core.UnknownResult, Reason: why})
+	}
+	f.answered = true
+	w.failQueued(core.Unavailable)
+	w.emit(core.Alert{Code: core.AlertUncertain, Reason: w.cfg.CG + ": " + why, Objects: []core.Object{{Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw}}})
+	w.recheckLater(f)
+}
+
+// recheckLater schedules the next look at an uncertain slot, backing off
+// from RecheckBase to RecheckMax. One is pending at a time.
+func (w *Writer) recheckLater(f *flush) {
+	if f.recheck != 0 {
+		return
+	}
+	d := w.cfg.RecheckBase << min(f.rechecks, 20)
+	if d <= 0 || d > w.cfg.RecheckMax {
+		d = w.cfg.RecheckMax
+	}
+	f.rechecks++
+	f.recheck = w.ids.Next()
+	w.ops[f.recheck] = op{kind: opRecheck, f: f}
+	w.emit(core.SetTimer{ID: f.recheck, After: d/2 + time.Duration(w.env.Rand().Int64N(int64(d/2)+1))})
+}
+
+// recheckSlot sends the identical create again. Only those bytes may ever
+// fill the slot: anything else could race a delayed apply of them.
+func (w *Writer) recheckSlot(f *flush) {
+	w.issue(opCommitPut, f)
+}
+
 func (w *Writer) failQueued(code core.Code) {
 	var queued []*accepted
 	if w.sealed != nil {
@@ -849,7 +963,7 @@ func (w *Writer) failQueued(code core.Code) {
 		w.answer(a, w.refusal(code))
 	}
 	w.pending = map[producer.Key][]*accepted{}
-	if w.inflight != nil {
+	if w.inflight != nil && !w.inflight.answered {
 		for _, a := range w.inflight.reqs {
 			w.pending[a.key] = append(w.pending[a.key], a)
 		}

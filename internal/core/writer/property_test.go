@@ -116,7 +116,7 @@ func runStream(t *testing.T, seed uint64) {
 			c.d.Advance(time.Duration(r.IntN(15)) * time.Millisecond)
 		}
 	}
-	if !c.d.RunUntilIdle(time.Minute) || c.d.Outstanding() != 0 {
+	if !c.d.RunUntilIdle(10*time.Minute) || c.d.Outstanding() != 0 {
 		t.Errorf("seed %d: %d requests never answered", seed, c.d.Outstanding())
 		return
 	}

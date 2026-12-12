@@ -178,6 +178,17 @@ Only Serving and Committing accept or acknowledge writes.
   key is read back before any retry.
 - **Refusals.** A refused create (403, 400, missing bucket) answers `UNAVAILABLE` if no attempt
   could have landed, and `UNKNOWN_RESULT` otherwise. It also halts the writer.
+- **Deadline.** Every batch has a commit deadline (60 s, `storage.commit_deadline`), started
+  when it seals and again when its commit is first sent. A batch whose segment is not stored
+  by then fails with `UNAVAILABLE`: no commit was ever built for it. A commit still ambiguous
+  at its deadline turns the writer **Uncertain**.
+- **Uncertain.** The commit's clients hear `UNKNOWN_RESULT`, queued batches `UNAVAILABLE`, and
+  so does every new request. An `uncertain` alert carries the undecided record. The fast
+  retry loop stops; the writer rechecks the slot from 1 s, backing off to 30 s, and only ever
+  with the identical bytes, because any other content could race a delayed apply of them. A
+  200 or a read-back of our bytes applies the record and the writer serves again; a client
+  that retries its sequence then gets `DUPLICATE` with the original offsets. A higher epoch
+  fences it, an impossible record or a refusal halts it.
 - **Halt.** Halting fails everything queued with `UNAVAILABLE` and refuses new requests. The
   commit in flight still resolves and acknowledges.
 - **Fence.** A higher epoch in our slot fails the in-flight commit, every queued request and
@@ -190,8 +201,8 @@ follows the resolution of the record that holds it.
 
 ## Open items
 
-- The commit deadline, the Uncertain state and budget refusals are specified above but not yet
-  implemented. Until then an ambiguous create is retried with capped backoff.
+- Budget refusals are specified above but not implemented; there is no request budget guard
+  yet.
 - Takeover. A single agent recovers its own groups by replaying each chain with a reader and
   continuing the writer from that state at the same epoch; moving a group to another agent is
   not implemented.
