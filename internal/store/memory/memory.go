@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/store"
@@ -23,34 +24,58 @@ type Config struct {
 	Clock env.Clock
 	// Seed drives lag draws and fault randomness.
 	Seed uint64
+	// MaxLag bounds the delays drawn by list-lag and stale-get.
+	MaxLag time.Duration
+	// RaceWindow is how close together creates must be to race under
+	// nonatomic-create. With a manual clock, "concurrent" means same instant.
+	RaceWindow time.Duration
 }
+
+const (
+	DefaultMaxLag     = 2 * time.Second
+	DefaultRaceWindow = 10 * time.Millisecond
+)
 
 // Store is safe for concurrent use. Given the same Config and the same
 // sequence of calls it returns the same results.
 type Store struct {
-	mu      sync.Mutex
-	cfg     Config
-	clock   env.Clock
-	rand    *rand.Rand
-	entries map[string]*entry
-	index   []string
-	version uint64
-	usage   store.Counter
+	mu       sync.Mutex
+	cfg      Config
+	clock    env.Clock
+	rand     *rand.Rand
+	entries  map[string]*entry
+	index    []string
+	version  uint64
+	degraded bool
+	usage    store.Counter
 }
 
+// entry is a key in the index. A deleted key whose removal LIST has not
+// caught up with stays as a tombstone (obj == nil) until listUntil.
 type entry struct {
-	obj *object
+	obj       *object
+	listFrom  time.Duration
+	listUntil time.Duration
+	last      store.ObjectInfo
 }
 
 type object struct {
 	body    []byte
 	etag    string
 	version uint64
+	written time.Duration
+	visible time.Duration
 }
 
 var _ store.Store = (*Store)(nil)
 
 func New(cfg Config) *Store {
+	if cfg.MaxLag <= 0 {
+		cfg.MaxLag = DefaultMaxLag
+	}
+	if cfg.RaceWindow <= 0 {
+		cfg.RaceWindow = DefaultRaceWindow
+	}
 	clock := cfg.Clock
 	if clock == nil {
 		clock = env.NewSystem()
@@ -77,11 +102,11 @@ func (s *Store) Put(ctx context.Context, req store.PutRequest) store.Result {
 	damaged := req.SHA256 != [32]byte{} && sha256.Sum256(body) != req.SHA256
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.begin(store.OpPut)
+	now := s.begin(store.OpPut)
 	if damaged {
 		return failure(store.Transient, 400, "BadDigest", "sha256 does not match the body")
 	}
-	return s.put(req.Key, body, req.Cond)
+	return s.put(now, req.Key, body, req.Cond)
 }
 
 func (s *Store) Get(ctx context.Context, req store.GetRequest) store.Result {
@@ -93,8 +118,8 @@ func (s *Store) Get(ctx context.Context, req store.GetRequest) store.Result {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.begin(store.OpGet)
-	return s.get(req)
+	now := s.begin(store.OpGet)
+	return s.get(now, req)
 }
 
 func (s *Store) Head(ctx context.Context, key string) store.Result {
@@ -106,8 +131,8 @@ func (s *Store) Head(ctx context.Context, key string) store.Result {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.begin(store.OpHead)
-	obj := s.live(key)
+	now := s.begin(store.OpHead)
+	obj := s.readable(now, key)
 	if obj == nil {
 		return failure(store.NotFound, 404, "NotFound", "no such key")
 	}
@@ -123,8 +148,8 @@ func (s *Store) List(ctx context.Context, req store.ListRequest) store.Result {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.begin(store.OpList)
-	return s.list(req)
+	now := s.begin(store.OpList)
+	return s.list(now, req)
 }
 
 func (s *Store) Delete(ctx context.Context, key string) store.Result {
@@ -136,8 +161,8 @@ func (s *Store) Delete(ctx context.Context, key string) store.Result {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.begin(store.OpDelete)
-	return s.delete(key)
+	now := s.begin(store.OpDelete)
+	return s.delete(now, key)
 }
 
 // Usage counts every request that reached the store, faulted or not.
@@ -159,39 +184,76 @@ func (s *Store) Snapshot() map[string][]byte {
 // Len is the number of live objects.
 func (s *Store) Len() int { return len(s.Snapshot()) }
 
-func (s *Store) begin(op store.Op) {
-	s.usage.Add(op)
+func (s *Store) Profile() Profile { return s.cfg.Profile }
+
+// ConvergeAfter is how long every lagging view takes to catch up and every
+// race window to close. Advancing the clock by it settles the store.
+func (s *Store) ConvergeAfter() time.Duration { return s.cfg.MaxLag + s.cfg.RaceWindow }
+
+// SetDegraded simulates read-quorum loss. Only QuorumSkip misbehaves.
+func (s *Store) SetDegraded(on bool) {
+	s.mu.Lock()
+	s.degraded = on
+	s.mu.Unlock()
 }
 
-func (s *Store) put(key string, body []byte, cond store.Condition) store.Result {
+func (s *Store) begin(op store.Op) time.Duration {
+	s.usage.Add(op)
+	return s.clock.Now()
+}
+
+func (s *Store) lag() time.Duration {
+	return 1 + time.Duration(s.rand.Int64N(int64(s.cfg.MaxLag)))
+}
+
+func (s *Store) put(now time.Duration, key string, body []byte, cond store.Condition) store.Result {
 	e := s.entries[key]
 	var cur *object
 	if e != nil {
 		cur = e.obj
 	}
-	if etag, ok := cond.ETag(); ok {
-		if cur == nil {
-			return failure(store.NotFound, 404, "NoSuchKey", "if-match on an absent key")
-		}
-		if cur.etag != etag {
-			return preconditionFailed()
-		}
-	} else if cond.IsIfAbsent() && cur != nil {
-		return preconditionFailed()
+	if r, refused := s.precondition(now, cur, cond); refused {
+		return r
 	}
 	s.version++
-	obj := &object{body: body, etag: etagOf(body), version: s.version}
-	if e == nil {
-		e = &entry{}
+	obj := &object{body: body, etag: etagOf(body), version: s.version, written: now, visible: now}
+	if cur == nil && s.cfg.Profile == StaleGet {
+		obj.visible = now + s.lag()
+	}
+	switch {
+	case e == nil:
+		e = &entry{listFrom: now}
+		if s.cfg.Profile == ListLag {
+			e.listFrom = now + s.lag()
+		}
 		s.entries[key] = e
 		s.indexInsert(key)
+	case cur == nil:
+		e.listUntil = 0
 	}
 	e.obj = obj
 	return store.Result{Outcome: store.OK, Status: 200, ETag: obj.etag}
 }
 
-func (s *Store) get(req store.GetRequest) store.Result {
-	obj := s.live(req.Key)
+func (s *Store) precondition(now time.Duration, cur *object, cond store.Condition) (store.Result, bool) {
+	if s.degraded && s.cfg.Profile == QuorumSkip {
+		return store.Result{}, false
+	}
+	if etag, ok := cond.ETag(); ok {
+		if cur == nil {
+			return failure(store.NotFound, 404, "NoSuchKey", "if-match on an absent key"), true
+		}
+		return preconditionFailed(), cur.etag != etag
+	}
+	return preconditionFailed(), cond.IsIfAbsent() && cur != nil && !s.racing(now, cur)
+}
+
+func (s *Store) racing(now time.Duration, cur *object) bool {
+	return s.cfg.Profile == NonatomicCreate && now-cur.written < s.cfg.RaceWindow
+}
+
+func (s *Store) get(now time.Duration, req store.GetRequest) store.Result {
+	obj := s.readable(now, req.Key)
 	if obj == nil {
 		return failure(store.NotFound, 404, "NoSuchKey", "no such key")
 	}
@@ -206,7 +268,7 @@ func (s *Store) get(req store.GetRequest) store.Result {
 	return store.Result{Outcome: store.OK, Status: status, ETag: obj.etag, Body: bytes.Clone(body), Size: size}
 }
 
-func (s *Store) list(req store.ListRequest) store.Result {
+func (s *Store) list(now time.Duration, req store.ListRequest) store.Result {
 	start, _ := slices.BinarySearch(s.index, req.Prefix)
 	if req.StartAfter >= req.Prefix {
 		i, found := slices.BinarySearch(s.index, req.StartAfter)
@@ -217,33 +279,54 @@ func (s *Store) list(req store.ListRequest) store.Result {
 	}
 	limit := req.Limit()
 	r := store.Result{Outcome: store.OK, Status: 200}
+	var expired []string
 	for _, key := range s.index[start:] {
 		if !strings.HasPrefix(key, req.Prefix) {
 			break
 		}
-		obj := s.entries[key].obj
-		if obj == nil {
+		e := s.entries[key]
+		if e.obj == nil && now >= e.listUntil {
+			expired = append(expired, key)
+			continue
+		}
+		if now < e.listFrom {
 			continue
 		}
 		if len(r.Objects) == limit {
 			r.Truncated = true
 			break
 		}
-		r.Objects = append(r.Objects, store.ObjectInfo{Key: key, Size: int64(len(obj.body)), ETag: obj.etag})
+		info := e.last
+		if e.obj != nil {
+			info = store.ObjectInfo{Key: key, Size: int64(len(e.obj.body)), ETag: e.obj.etag}
+		}
+		r.Objects = append(r.Objects, info)
+	}
+	for _, key := range expired {
+		delete(s.entries, key)
+		s.indexRemove(key)
 	}
 	return r
 }
 
-func (s *Store) delete(key string) store.Result {
-	if e := s.entries[key]; e != nil && e.obj != nil {
+func (s *Store) delete(now time.Duration, key string) store.Result {
+	e := s.entries[key]
+	if e == nil || e.obj == nil {
+		return store.Result{Outcome: store.OK, Status: 204}
+	}
+	if s.cfg.Profile == ListLag && now >= e.listFrom {
+		e.last = store.ObjectInfo{Key: key, Size: int64(len(e.obj.body)), ETag: e.obj.etag}
+		e.obj, e.listUntil = nil, now+s.lag()
+	} else {
 		delete(s.entries, key)
 		s.indexRemove(key)
 	}
 	return store.Result{Outcome: store.OK, Status: 204}
 }
 
-func (s *Store) live(key string) *object {
-	if e := s.entries[key]; e != nil {
+// readable is what GET and HEAD see, which lags the truth under stale-get.
+func (s *Store) readable(now time.Duration, key string) *object {
+	if e := s.entries[key]; e != nil && e.obj != nil && now >= e.obj.visible {
 		return e.obj
 	}
 	return nil
