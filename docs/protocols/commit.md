@@ -87,7 +87,9 @@ Segment uploads for later batches may overlap it.
 
 Never treat a timeout as a failure, and never retry an ambiguous commit with different bytes or
 at a different generation. Retrying the identical record at the same slot is what makes every
-outcome decidable by a single read-back.
+outcome decidable by a single read-back. See [ADR-009](../adr/009-ambiguity-by-identical-retry.md). Each row
+has a test in `internal/core/writer/outcomes_test.go`, except the budget row: there is no
+request budget guard yet.
 
 ## Ownership and fencing
 
