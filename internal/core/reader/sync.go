@@ -1,12 +1,14 @@
 package reader
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/chain"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
@@ -204,7 +206,11 @@ func (r *Reader) apply(raw []byte) bool {
 	gen := r.st.Head() + 1
 	c, err := r.st.ApplyBytes(raw)
 	if err != nil {
-		r.halt(fmt.Sprintf("record %d breaks the chain: %v", gen, err))
+		why := fmt.Sprintf("record %d breaks the chain: %v", gen, err)
+		if errors.Is(err, chain.ErrUnknownProducer) || errors.Is(err, chain.ErrDuplicateSequence) || errors.Is(err, chain.ErrSequenceGap) {
+			why += "; check that the producer window and expiry match the writers'"
+		}
+		r.halt(why)
 		return false
 	}
 	if c.Gen == 1 && (c.Cluster != r.cfg.Cluster || c.CG != r.cfg.CG) {

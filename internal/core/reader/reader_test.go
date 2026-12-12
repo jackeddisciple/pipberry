@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
@@ -406,5 +407,21 @@ func TestRecordsFetchedBeforeAListingIsAbandonedAreNotReadAgain(t *testing.T) {
 	// head and nine blocks. Records 3 to 10 are applied from the first reads.
 	if used := s.Usage().Sub(before); used.Get != 10+2+9 {
 		t.Fatalf("used %v", used)
+	}
+}
+
+// TestAProducerRuleRejectionNamesTheSharedSettings: the dedup window and
+// expiry are chain rules, so a reader set up differently from the writers
+// rejects a valid chain. The halt must say why.
+func TestAProducerRuleRejectionNamesTheSharedSettings(t *testing.T) {
+	w, _ := memWorld(t, memory.Config{})
+	w.addWriter()
+	w.produce(1)
+	w.d.Advance(time.Second)
+	w.produce(1)
+	r := w.addReaderWith(Config{Cluster: "c1", Producers: producer.Config{ExpiryMs: 10}})
+	res := w.fetch(r, Fetch{})
+	if res.Code != core.Unavailable || !strings.Contains(res.Reason, "producer window and expiry") {
+		t.Fatalf("got %+v", res)
 	}
 }

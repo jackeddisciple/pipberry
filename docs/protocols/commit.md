@@ -125,6 +125,12 @@ start at 0. With `L` the last committed sequence:
 The table is rebuilt from the chain on recovery, so deduplication survives failover. Idle time
 is measured with commit timestamps, which are informational; expiry only bounds memory.
 
+Expiry is part of the chain rules: whether a sequence is valid depends on whether its producer's
+state had expired at that commit's time. The writer, every reader and the verifier must
+therefore use the same window and expiry, or a reader rejects a valid chain. Until topic
+configuration records them, they stay at the defaults (5 batches, 7 days). A reader that
+rejects a record on a producer rule says that these settings may differ.
+
 ## Writer states
 
 | State | Event | Action | Next |

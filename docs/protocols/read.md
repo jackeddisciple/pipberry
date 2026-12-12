@@ -25,7 +25,9 @@ data only through the block references in commit records.
 3. **Validate.** Every record goes through the same chain rules as the writer (hash link,
    generation, epoch, ownership, offsets, producer sequences). Record 1 must name the expected
    cluster and group. A record that breaks the chain halts the reader: every fetch answers
-   `UNAVAILABLE` and nothing past the break is ever served.
+   `UNAVAILABLE` and nothing past the break is ever served. Producer rules depend on the dedup
+   window and expiry, which must match the writers' (see the
+   [commit protocol](commit.md#idempotent-producers)).
 
 Transient errors are retried with capped jittered backoff. A refused call fails the fetches
 waiting on it, but not the reader. Results and retries from an abandoned refresh are dropped
