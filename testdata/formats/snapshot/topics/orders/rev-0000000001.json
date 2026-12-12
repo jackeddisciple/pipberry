@@ -1,0 +1,1 @@
+{"agent":"agent-a","cg_size":1,"cluster":"c-golden","created_ms":1765411199000,"format":1,"max_record_bytes":1048576,"partitions":1,"producers":{"expiry_ms":604800000,"window":5},"retention_bytes":0,"retention_ms":0,"rev":1,"topic":"orders","topic_id":"01KC5BA60RXR00000000000000"}

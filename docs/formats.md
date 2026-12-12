@@ -69,6 +69,55 @@ A block reference is `{segment, range: [offset, length], sha256, records, produc
 Each partition appears at most once per record, and the block record counts of an entry sum to
 `last - first + 1`. Chain rules are in the [commit protocol](protocols/commit.md).
 
+## Cluster record
+
+`cluster.json` is created once with `If-None-Match: *` and ties a prefix to one cluster. An
+agent reads it back at start and refuses a prefix that names another cluster.
+
+| Field | Type | Notes |
+|---|---|---|
+| `format` | int | `1` |
+| `cluster` | id | the `cluster` of every record under the prefix |
+| `created_ms` | int64 | informational |
+
+<!-- golden:cluster -->
+```json
+{"cluster":"c-golden","created_ms":1765411198000,"format":1}
+```
+
+## Topic revisions
+
+A topic's configuration is a short chain of revisions at `topics/<topic>/rev-<rev:010>.json`,
+each created once with `If-None-Match: *` and linked to the previous one by hash, like the
+commit chain.
+
+| Field | Type | Notes |
+|---|---|---|
+| `format` | int | `1` |
+| `cluster`, `topic`, `agent` | id | `agent` wrote the revision; topics are at most 242 bytes |
+| `topic_id` | ULID | drawn at revision 1 |
+| `rev` | uint64 | starts at 1 |
+| `prev` | `{rev, sha256}` | absent only at revision 1 |
+| `created_ms` | int64 | informational |
+| `partitions` | uint32 | 1 to 65536, never decreases |
+| `cg_size` | uint32 | partitions per commit group; `1` in v1 |
+| `retention_ms`, `retention_bytes` | int64 | `0` means no limit |
+| `max_record_bytes` | uint32 | 1 byte to 8 MiB |
+| `producers` | `{window, expiry_ms}` | dedup window and producer expiry |
+
+Rules for revision `n + 1`: `prev` names revision `n` and the SHA-256 of its stored bytes;
+`cluster`, `topic`, `topic_id`, `cg_size` and `producers` are unchanged; `partitions` does not
+decrease. Producer rules decide whether a sequence is valid when a group's chain is replayed,
+so they are fixed for the life of the topic. Partition `p` belongs to commit group
+`<topic>.g<p div cg_size>`.
+
+Revision 1 of the golden topic:
+
+<!-- golden:topic-rev -->
+```json
+{"agent":"agent-a","cg_size":1,"cluster":"c-golden","created_ms":1765411199000,"format":1,"max_record_bytes":1048576,"partitions":1,"producers":{"expiry_ms":604800000,"window":5},"retention_bytes":0,"retention_ms":0,"rev":1,"topic":"orders","topic_id":"01KC5BA60RXR00000000000000"}
+```
+
 ## Segment format v1
 
 A segment is an immutable object: a header, one or more blocks, and a footer. All integers are

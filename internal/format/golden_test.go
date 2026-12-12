@@ -79,6 +79,28 @@ func goldenSnapshot(t testing.TB) map[string][]byte {
 			return c
 		}(),
 	}
+	cluster, err := EncodeClusterInfo(&ClusterInfo{Format: ClusterFormat, Cluster: "c-golden", CreatedMs: goldenMs - 2000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files[ClusterKey()] = cluster
+	rev := &TopicRevision{
+		Format: TopicFormat, Cluster: "c-golden", Topic: "orders", TopicID: NewULID(uint64(goldenMs)-1000, [10]byte{0xee}), Rev: 1,
+		Agent: "agent-a", CreatedMs: goldenMs - 1000, Partitions: 1, CGSize: 1, MaxRecordBytes: 1 << 20,
+		Producers: ProducerRules{Window: 5, ExpiryMs: 7 * 24 * 3600 * 1000},
+	}
+	var prevRev []byte
+	for _, retention := range []int64{0, 7 * 24 * 3600 * 1000} {
+		if prevRev != nil {
+			rev.Rev, rev.Prev, rev.CreatedMs = rev.Rev+1, &RevLink{Rev: rev.Rev, SHA256: SumSHA256(prevRev)}, goldenMs+10_000
+		}
+		rev.RetentionMs = retention
+		if prevRev, err = EncodeTopicRevision(rev); err != nil {
+			t.Fatal(err)
+		}
+		files[TopicRevisionKey("orders", rev.Rev)] = prevRev
+	}
+
 	var prev []byte
 	for _, c := range chain {
 		if prev != nil {
@@ -143,9 +165,14 @@ func TestGoldenDecodes(t *testing.T) {
 	slices.Sort(keys)
 	for _, k := range keys {
 		var err error
-		if strings.HasSuffix(k, ".seg") {
+		switch {
+		case strings.HasSuffix(k, ".seg"):
 			_, err = DecodeSegment(files[k])
-		} else {
+		case k == ClusterKey():
+			_, err = DecodeClusterInfo(files[k])
+		case strings.HasPrefix(k, "topics/"):
+			_, err = DecodeTopicRevision(files[k])
+		default:
 			_, err = DecodeCommit(files[k])
 		}
 		if err != nil {
@@ -173,6 +200,8 @@ func TestGoldenMatchesDocs(t *testing.T) {
 		"segment-hex":   hexDump(segment),
 		"commit-append": string(files[LogKey(goldenCG, 2)]) + "\n",
 		"chain-hashes":  chainHashes(files),
+		"topic-rev":     string(files[TopicRevisionKey("orders", 1)]) + "\n",
+		"cluster":       string(files[ClusterKey()]) + "\n",
 	}
 	if *update {
 		doc = docBlock.ReplaceAllFunc(doc, func(m []byte) []byte {
