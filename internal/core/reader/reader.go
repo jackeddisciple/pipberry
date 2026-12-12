@@ -388,7 +388,8 @@ func (r *Reader) evaluate(f *fetch) {
 		return
 	}
 	switch {
-	case !r.current(f):
+	case !r.current(f), !ok && r.confirmedSeq <= f.arrived:
+		// "Not found" is definitive, so a stale head cannot give it.
 		r.wait(f)
 	case !ok:
 		r.finish(f, Result{Code: core.TopicNotFound, Reason: fmt.Sprintf("%s/%d is not in group %s", f.req.Topic, f.req.Partition, r.cfg.CG)})

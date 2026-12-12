@@ -2,6 +2,7 @@ package reader
 
 import (
 	"testing"
+	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/format"
@@ -71,5 +72,26 @@ func TestSnapshotFailsWhileTheStoreIsDown(t *testing.T) {
 	s.ClearFaults()
 	if got := w.snapshot(r); got.Code != core.OK || got.State.Head() != 2 {
 		t.Fatalf("snapshot after recovery %+v", got)
+	}
+}
+
+// A group opens by snapshotting its empty chain before the writer creates
+// genesis. A cached fetch inside the refresh window must not then call the
+// partition missing: only a head read after the fetch arrived can say so.
+func TestStaleHeadNeverAnswersTopicNotFound(t *testing.T) {
+	w, _ := memWorld(t, memory.Config{})
+	r := w.addReaderWith(Config{Cluster: "c1", RefreshInterval: time.Hour})
+	if got := w.snapshot(r); got.State.Head() != 0 {
+		t.Fatalf("snapshot %+v", got)
+	}
+	w.addWriter()
+	w.produce(2)
+	res := w.fetch(r, Fetch{Mode: Cached})
+	w.check(res, 0)
+	if len(res.Records) != 2 {
+		t.Fatalf("cached fetch after genesis: %+v", res)
+	}
+	if got := w.fetch(r, Fetch{Topic: "orders", Partition: 7, Mode: Cached}); got.Code != core.TopicNotFound {
+		t.Fatalf("a partition outside the group: %+v", got)
 	}
 }
