@@ -1,0 +1,25 @@
+package env
+
+import (
+	"math/rand/v2"
+	"time"
+)
+
+// Clock is node-local time. Now is monotonic and drives timers and leases.
+// Wall is informational only (commit timestamps, retention) and may jump.
+type Clock interface {
+	Now() time.Duration
+	Wall() time.Time
+}
+
+// Env is everything nondeterministic a state machine may observe. An Env
+// belongs to one actor: Rand is not safe for concurrent use.
+type Env interface {
+	Clock
+	Rand() *rand.Rand
+	Buggify(site string) bool
+}
+
+func newRand(seed uint64) *rand.Rand {
+	return rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+}
