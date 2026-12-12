@@ -374,3 +374,48 @@ func committedAt(recs []*format.Commit, seq uint64, off format.OffsetRange) bool
 	}
 	return false
 }
+
+// TestAnEarlierGenesisOfOursIsAdopted covers a genesis this agent wrote
+// with other bytes: an earlier writer, stopped while its create was
+// ambiguous, lands it after the new writer found the chain empty.
+func TestAnEarlierGenesisOfOursIsAdopted(t *testing.T) {
+	s := newStepper(t, testConfig())
+	delay := one[core.SetTimer](t, s.send(core.Request{From: 1, Body: produce(prodA, 0, 1)}))
+	put := one[core.StorePut](t, s.send(core.Start{}))
+	earlier, _ := New(testConfig(), nil)
+	theirs := one[core.StorePut](t, earlier.Handle(core.Start{}, s.env))
+	if bytes.Equal(theirs.Body, put.Body) {
+		t.Fatal("both genesis attempts have the same bytes")
+	}
+	get := one[core.StoreGet](t, s.result(put.ID, store.PreconditionFailed, nil))
+	if got := s.result(get.ID, store.OK, theirs.Body); len(all[core.Reply](got)) != 0 {
+		t.Fatalf("answered %#v", got)
+	}
+	wantPhase(t, s.w, "serving")
+	seg := one[core.StorePut](t, s.send(core.TimerFired{ID: delay.ID}))
+	commit := one[core.StorePut](t, s.result(seg.ID, store.OK, nil))
+	c, err := format.DecodeCommit(commit.Body)
+	if err != nil || c.Gen != 2 || c.Prev.SHA256 != format.SumSHA256(theirs.Body) {
+		t.Fatalf("commit %+v %v", c, err)
+	}
+	if r := replies(s.result(commit.ID, store.OK, nil)); r[1].Code != core.Committed {
+		t.Fatalf("got %+v", r)
+	}
+
+	s = newStepper(t, testConfig())
+	put = one[core.StorePut](t, s.send(core.Start{}))
+	wider := testConfig()
+	wider.Partitions = append(wider.Partitions, format.PartitionRef{Topic: "orders", Partition: 1})
+	earlier, _ = New(wider, nil)
+	theirs = one[core.StorePut](t, earlier.Handle(core.Start{}, s.env))
+	get = one[core.StoreGet](t, s.result(put.ID, store.PreconditionFailed, nil))
+	al := one[core.Alert](t, s.result(get.ID, store.OK, theirs.Body))
+	objs := map[string][]byte{}
+	for _, o := range al.Objects {
+		objs[o.Key] = o.Body
+	}
+	if al.Code != core.AlertImpossible || !bytes.Equal(objs[put.Key], theirs.Body) || !bytes.Equal(objs[attemptObject], put.Body) {
+		t.Fatalf("alert %s (%s) with %v", al.Code, al.Reason, keys(objs))
+	}
+	wantPhase(t, s.w, "halted")
+}

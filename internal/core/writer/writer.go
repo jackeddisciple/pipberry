@@ -339,8 +339,8 @@ func (w *Writer) adopt(st *chain.State) {
 // State returns a copy of the committed state.
 func (w *Writer) State() *chain.State { return w.st.Clone() }
 
-// Phase reports bootstrapping, serving, uncertain, fenced or halted, with
-// the reason.
+// Phase reports bootstrapping, recovering, serving, uncertain, fenced or
+// halted, with the reason.
 func (w *Writer) Phase() (string, string) { return w.phase.String(), w.why }
 
 func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
@@ -865,6 +865,8 @@ func (w *Writer) foreign(f *flush, body []byte) {
 	switch {
 	case err != nil:
 		w.failInflight(core.UnknownResult, core.AlertCorruptChain, fmt.Sprintf("slot %d holds an unreadable record: %v", f.gen, err), found, attempt(f))
+	case f.genesis && ownerOf(other) == w.cfg.Agent:
+		w.ownGenesis(f, other, found)
 	case f.genesis:
 		w.fence(f, "the group already exists, owned by "+ownerOf(other), ownerOf(other))
 	case other.Epoch > f.commit.Epoch:
@@ -872,6 +874,24 @@ func (w *Writer) foreign(f *flush, body []byte) {
 	default:
 		w.failInflight(core.UnknownResult, core.AlertImpossible, fmt.Sprintf("impossible: slot %d holds a %s at epoch %d by %s", f.gen, other.Kind, other.Epoch, other.Writer.Agent), found, attempt(f))
 	}
+}
+
+// ownGenesis adopts a genesis an earlier writer of this agent created: one
+// stopped while its create was ambiguous can land it after this writer
+// found the chain empty.
+func (w *Writer) ownGenesis(f *flush, g *format.Commit, found core.Object) {
+	st := chain.New(w.cfg.Producers)
+	err := st.Apply(g, found.Body)
+	if err == nil && (g.Cluster != w.cfg.Cluster || g.CG != w.cfg.CG || !slices.Equal(g.Genesis.Partitions, w.cfg.Partitions)) {
+		err = fmt.Errorf("it is for %s/%s with partitions %v", g.Cluster, g.CG, g.Genesis.Partitions)
+	}
+	if err != nil {
+		w.failInflight(core.UnknownResult, core.AlertImpossible, "slot 1 holds a genesis of ours that does not fit: "+err.Error(), found, attempt(f))
+		return
+	}
+	w.inflight = nil
+	w.adopt(st)
+	w.trySeal()
 }
 
 // ownerOf is the owner a record puts in effect. Every other kind is written
@@ -1013,19 +1033,30 @@ func (w *Writer) deadlinePassed(f *flush) {
 		w.trySeal()
 		return
 	}
-	if w.phase != serving && w.phase != bootstrapping {
+	why := fmt.Sprintf("commit at %d still ambiguous after %v", f.gen, w.cfg.CommitDeadline)
+	switch w.phase {
+	case serving, bootstrapping:
+	case halted:
+		// The halt stands and the commit keeps being retried, but its
+		// clients get their answer now.
+		w.unknown(f, why)
+		return
+	default:
 		return
 	}
-	why := fmt.Sprintf("commit at %d still ambiguous after %v", f.gen, w.cfg.CommitDeadline)
 	w.phase, w.why = uncertain, why
+	w.unknown(f, why)
+	w.failQueued(core.Unavailable)
+	w.alarm(core.AlertUncertain, why, core.Object{Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw})
+	w.recheckLater(f)
+}
+
+func (w *Writer) unknown(f *flush, why string) {
 	for _, a := range f.reqs {
 		w.unqueue(a)
 		w.answer(a, Result{Code: core.UnknownResult, Reason: why})
 	}
 	f.answered = true
-	w.failQueued(core.Unavailable)
-	w.alarm(core.AlertUncertain, why, core.Object{Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw})
-	w.recheckLater(f)
 }
 
 // recheckLater schedules the next look at an uncertain slot, backing off

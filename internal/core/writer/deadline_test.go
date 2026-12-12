@@ -310,6 +310,28 @@ func TestGenesisPastItsDeadlineIsUncertainUntilDecided(t *testing.T) {
 	}
 }
 
+// TestAHaltedWriterStillAnswersAtTheDeadline: a halt leaves the commit in
+// flight to be resolved, and if it is still ambiguous at the deadline its
+// clients hear UNKNOWN_RESULT instead of nothing. The halt stands.
+func TestAHaltedWriterStillAnswersAtTheDeadline(t *testing.T) {
+	s := newStepper(t, testConfig())
+	put := s.toCommit(produce(prodA, 0, 1))
+	one[core.SetTimer](t, s.result(put.ID, store.Ambiguous, nil))
+	delay := one[core.SetTimer](t, s.send(core.Request{From: 2, Body: produce(prodB, 0, 1)}))
+	seg := one[core.StorePut](t, s.send(core.TimerFired{ID: delay.ID}))
+	if r := replies(s.result(seg.ID, store.Fatal, nil)); r[2].Code != core.Unavailable {
+		t.Fatalf("got %+v", r)
+	}
+	wantPhase(t, s.w, "halted")
+	if r := replies(s.send(core.TimerFired{ID: deadlineTimer(t, s)})); r[1].Code != core.UnknownResult {
+		t.Fatalf("got %+v", r)
+	}
+	wantPhase(t, s.w, "halted")
+	if got := s.result(put.ID, store.OK, nil); len(all[core.Reply](got)) != 0 {
+		t.Fatalf("answered twice: %#v", got)
+	}
+}
+
 // deadlineTimer is the live deadline of the commit in flight.
 func deadlineTimer(t *testing.T, s *stepper) uint64 {
 	t.Helper()
