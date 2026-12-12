@@ -1,0 +1,20 @@
+# AWS S3 general purpose buckets. No free request allowance: any run needs an
+# explicit spend flag set by a human.
+provider: aws-s3
+bucket_class: standard
+suite_revision: TBD
+measured: TBD
+documented:
+  source: "AWS S3 user guide: strong consistency (Dec 2020), If-None-Match on PutObject (Aug 2024), If-Match (Nov 2024), SHA-256 additional checksums. Checked 2026-12-12."
+  create_if_absent: true
+  strong_read_after_write: true
+  strong_list: true
+  if_match: true
+  checksum_sha256: true
+  ranged_get: true
+observed:
+  create_if_absent: {trials: 0, writers: 0, multiple_winners: 0}
+  read_after_create: {trials: 0, stale_reads: 0}
+  ambiguous_resolution: {trials: 0, resolved_by_readback: 0}
+verdict:
+  authoritative_mode: not_tested

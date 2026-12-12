@@ -1,0 +1,25 @@
+# Cloudflare R2, used only for bounded runs inside the free tier.
+provider: cloudflare-r2
+endpoint: https://<account>.r2.cloudflarestorage.com
+bucket_class: standard
+suite_revision: TBD
+measured: TBD
+documented:
+  source: "Cloudflare R2 docs: conditional PutObject headers are evaluated atomically, at most one concurrent create succeeds. Checked 2026-12-09."
+  create_if_absent: true
+  strong_read_after_write: TBD
+  strong_list: TBD
+  if_match: true
+  checksum_sha256: TBD
+  ranged_get: true
+free_tier:
+  class_a_per_month: 1000000
+  class_b_per_month: 10000000
+  storage_gb_month: 10
+  source: "developers.cloudflare.com/r2/pricing, checked 2026-12-09"
+observed:
+  create_if_absent: {trials: 0, writers: 0, multiple_winners: 0}
+  read_after_create: {trials: 0, stale_reads: 0}
+  ambiguous_resolution: {trials: 0, resolved_by_readback: 0}
+verdict:
+  authoritative_mode: not_tested
