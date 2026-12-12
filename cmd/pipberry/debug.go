@@ -1,6 +1,8 @@
 package main
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -8,23 +10,73 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jackeddisciple/pipberry/internal/config"
+	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/chain"
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
+	"github.com/jackeddisciple/pipberry/internal/core/recovery"
 	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/runtime"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/dir"
 )
+
+// bucketFlags name the bucket a debug command reads.
+type bucketFlags struct {
+	path, root              string
+	allowSpend, allowUnsafe bool
+}
+
+func (b *bucketFlags) add(cmd *cobra.Command) {
+	f := cmd.Flags()
+	f.StringVar(&b.path, "config", "", "pipberry.yaml naming the bucket")
+	f.StringVar(&b.root, "dir", "", "read a snapshot directory instead of a bucket")
+	f.BoolVar(&b.allowSpend, "allow-spend", false, "allow a non-local endpoint, which the provider may bill")
+	f.BoolVar(&b.allowUnsafe, "allow-unsafe", false, "read a provider whose profile says unsupported")
+}
+
+// open returns the bucket and the cluster that owns it: the config's, or
+// for a directory the one its cluster record names.
+func (c *cli) openBucket(cmd *cobra.Command, b bucketFlags) (store.Store, string, error) {
+	if b.root == "" {
+		cfg, err := config.Load(b.path, c.environ)
+		if err != nil {
+			return nil, "", usageError{err}
+		}
+		if cfg.Storage.Provider == "memory" {
+			return nil, "", usagef("an in-memory store lives inside its agent; use --dir or an s3 config")
+		}
+		s, _, err := c.openStore(cmd.Context(), cfg.Storage, b.allowSpend, b.allowUnsafe)
+		return s, cfg.Cluster, err
+	}
+	if b.path != "" {
+		return nil, "", usagef("--dir and --config are exclusive")
+	}
+	d, err := dir.New(b.root)
+	if err != nil {
+		return nil, "", err
+	}
+	r := d.Get(cmd.Context(), store.GetRequest{Key: format.ClusterKey()})
+	if r.Outcome != store.OK {
+		return nil, "", fmt.Errorf("reading %s: %s", format.ClusterKey(), r.Outcome)
+	}
+	info, err := format.DecodeClusterInfo(r.Body)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", format.ClusterKey(), err)
+	}
+	return d, info.Cluster, nil
+}
 
 func (c *cli) debugCmd() *cobra.Command {
 	debug := &cobra.Command{
 		Use:   "debug",
 		Short: "Inspect chains, segments and checkpoints",
 		Args:  noArgs,
-		RunE:  func(*cobra.Command, []string) error { return usagef("Usage: pipberry debug chain <cg> [--from <gen>]") },
+		RunE: func(*cobra.Command, []string) error {
+			return usagef("Usage: pipberry debug chain <cg> [--from <gen>] | debug recover <cg>")
+		},
 	}
 	var from uint64
-	var path, root string
-	var allowSpend, allowUnsafe bool
+	var chainBucket bucketFlags
 	chainCmd := &cobra.Command{
 		Use:   "chain <cg>",
 		Short: "Print a group's commit records, checking every link",
@@ -38,39 +90,142 @@ link or an impossible record is reported where it is. The bucket comes from
 			if err := format.ValidateID(cg); err != nil {
 				return usageError{err}
 			}
-			var s store.Store
-			if root != "" {
-				if path != "" {
-					return usagef("--dir and --config are exclusive")
-				}
-				d, err := dir.New(root)
-				if err != nil {
-					return err
-				}
-				s = d
-			} else {
-				cfg, err := config.Load(path, c.environ)
-				if err != nil {
-					return usageError{err}
-				}
-				if cfg.Storage.Provider == "memory" {
-					return usagef("an in-memory store lives inside its agent; use --dir or an s3 config")
-				}
-				if s, _, err = c.openStore(cmd.Context(), cfg.Storage, allowSpend, allowUnsafe); err != nil {
-					return err
-				}
+			s, _, err := c.openBucket(cmd, chainBucket)
+			if err != nil {
+				return err
 			}
 			return c.printChain(cmd, s, cg, max(from, 1))
 		},
 	}
-	f := chainCmd.Flags()
-	f.Uint64Var(&from, "from", 1, "first generation to print")
-	f.StringVar(&path, "config", "", "pipberry.yaml naming the bucket")
-	f.StringVar(&root, "dir", "", "read a snapshot directory instead of a bucket")
-	f.BoolVar(&allowSpend, "allow-spend", false, "allow a non-local endpoint, which the provider may bill")
-	f.BoolVar(&allowUnsafe, "allow-unsafe", false, "read a provider whose profile says unsupported")
-	debug.AddCommand(chainCmd)
+	chainCmd.Flags().Uint64Var(&from, "from", 1, "first generation to print")
+	chainBucket.add(chainCmd)
+
+	var parallel int
+	var recoverBucket bucketFlags
+	recoverCmd := &cobra.Command{
+		Use:   "recover <cg>",
+		Short: "Run a group's recovery and report what it rebuilt and what it cost",
+		Long: `Run the recovery an agent runs before it serves a group: read the hint,
+find the head, fetch every record in parallel and replay it with the chain's
+checks. Prints the recovered head, epoch, owner and partitions, whether the
+hint was used, and the store requests it took. A record that breaks the
+chain halts recovery and is reported. Nothing is written.`,
+		Args: args(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, a []string) error {
+			cg := a[0]
+			if err := format.ValidateID(cg); err != nil {
+				return usageError{err}
+			}
+			s, cluster, err := c.openBucket(cmd, recoverBucket)
+			if err != nil {
+				return err
+			}
+			return c.recoverGroup(cmd, s, cluster, cg, parallel)
+		},
+	}
+	recoverCmd.Flags().IntVar(&parallel, "parallel", recovery.DefaultParallel, "record GETs in flight at once")
+	recoverBucket.add(recoverCmd)
+	debug.AddCommand(chainCmd, recoverCmd)
 	return debug
+}
+
+type recoveredPartition struct {
+	Topic     string `json:"topic"`
+	Partition uint32 `json:"partition"`
+	Next      uint64 `json:"next"`
+	LogStart  uint64 `json:"log_start"`
+}
+
+type recoveryReport struct {
+	CG         string               `json:"cg"`
+	Code       string               `json:"code"`
+	Reason     string               `json:"reason,omitempty"`
+	Head       uint64               `json:"head"`
+	Epoch      uint64               `json:"epoch"`
+	Owner      string               `json:"owner"`
+	Sealed     bool                 `json:"sealed"`
+	Partitions []recoveredPartition `json:"partitions"`
+	Hint       string               `json:"hint"`
+	HintHead   uint64               `json:"hint_head,omitempty"`
+	Checkpoint string               `json:"checkpoint,omitempty"`
+	Lists      int                  `json:"lists"`
+	Gets       int                  `json:"gets"`
+	Probes     int                  `json:"probes"`
+	Applied    int                  `json:"applied"`
+}
+
+// recoverGroup runs the recovery machine on the runtime, as an agent does,
+// and prints its result. A halt prints what was rebuilt before it.
+func (c *cli) recoverGroup(cmd *cobra.Command, s store.Store, cluster, cg string, parallel int) error {
+	rules, err := c.rulesFor(cmd, s, cg)
+	if err != nil {
+		return err
+	}
+	m, err := recovery.New(recovery.Config{Cluster: cluster, CG: cg, Parallel: parallel, Producers: rules})
+	if err != nil {
+		return usageError{err}
+	}
+	rt := runtime.New(runtime.Config{Store: s})
+	defer rt.Close()
+	a, err := rt.Spawn("recovery/"+cg, m)
+	if err != nil {
+		return err
+	}
+	out, err := a.Call(cmd.Context(), recovery.Recover{})
+	if err != nil {
+		return err
+	}
+	res := out.(recovery.Result)
+	if res.Code == core.OK && res.State.Head() == 0 {
+		return fmt.Errorf("no commit records for %s", cg)
+	}
+	rep := recoveryReport{
+		CG: cg, Code: res.Code.String(), Reason: res.Reason,
+		Head: res.State.Head(), Epoch: res.State.Epoch(), Owner: res.State.Owner(), Sealed: res.State.Sealed(),
+		Partitions: []recoveredPartition{},
+		Hint:       res.Report.Hint.String(), HintHead: res.Report.HintHead, Checkpoint: res.Report.Checkpoint,
+		Lists: res.Report.Lists, Gets: res.Report.Gets, Probes: res.Report.Probes, Applied: res.Report.Applied,
+	}
+	for _, ref := range res.State.Partitions() {
+		p, _ := res.State.Partition(ref)
+		rep.Partitions = append(rep.Partitions, recoveredPartition{Topic: ref.Topic, Partition: ref.Partition, Next: p.Next, LogStart: p.LogStart})
+	}
+	if err := c.printRecovery(rep); err != nil {
+		return err
+	}
+	if res.Code != core.OK {
+		return fmt.Errorf("recovery of %s halted: %s", cg, res.Reason)
+	}
+	return nil
+}
+
+func (c *cli) printRecovery(r recoveryReport) error {
+	if c.json {
+		b, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(c.stdout, "%s\n", b)
+		return nil
+	}
+	tw := c.table()
+	fmt.Fprintf(tw, "group\t%s\n", r.CG)
+	fmt.Fprintf(tw, "head\t%d\n", r.Head)
+	fmt.Fprintf(tw, "epoch\t%d\n", r.Epoch)
+	fmt.Fprintf(tw, "owner\t%s\n", r.Owner)
+	fmt.Fprintf(tw, "sealed\t%t\n", r.Sealed)
+	for _, p := range r.Partitions {
+		fmt.Fprintf(tw, "partition\t%s/%d next %d, log start %d\n", p.Topic, p.Partition, p.Next, p.LogStart)
+	}
+	hint := r.Hint
+	if r.Hint == recovery.HintUsed.String() {
+		hint += fmt.Sprintf(", head at least %d", r.HintHead)
+	}
+	fmt.Fprintf(tw, "hint\t%s\n", hint)
+	fmt.Fprintf(tw, "checkpoint\t%s\n", cmp.Or(r.Checkpoint, "none"))
+	fmt.Fprintf(tw, "requests\t%d lists, %d gets, %d probes\n", r.Lists, r.Gets, r.Probes)
+	fmt.Fprintf(tw, "applied\t%d records\n", r.Applied)
+	return tw.Flush()
 }
 
 // rulesFor reads the producer rules from the group's topic, which readers

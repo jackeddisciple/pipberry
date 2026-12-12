@@ -10,6 +10,7 @@ pipberry partition describe <topic> <p>               owner, epoch, head, offset
 pipberry status                                       agents and every partition
 pipberry storage check [--config f | --memory p]      probe C1 to C7 and print a verdict
 pipberry debug chain <cg> [--from g] [--config f | --dir d]
+pipberry debug recover <cg> [--parallel n] [--config f | --dir d]
 pipberry version
 ```
 
@@ -50,3 +51,26 @@ Reads a group's commit records straight from the bucket, replays them from gener
 the readers' checks and prints one line per record. A broken link stops the listing at the
 record that breaks it. `--dir` reads a snapshot directory, such as
 `testdata/formats/snapshot`.
+
+## debug recover
+
+Runs the [recovery](protocols/recovery.md) an agent runs before it serves a group and prints
+what it rebuilt: head, epoch, owner and each partition's next offset and log start. It also
+prints whether the hint was used and how many LISTs, GETs and probes it took, which is what
+a cold start costs. A record that breaks the chain halts it with exit status 1, after printing
+what was rebuilt before it. It writes nothing. `--parallel` caps record GETs in flight
+(default 32).
+
+```
+$ pipberry debug recover orders.g0 --dir testdata/formats/snapshot
+group       orders.g0
+head        6
+epoch       3
+owner       agent-c
+sealed      false
+partition   orders/0 next 2, log start 1
+hint        used, head at least 6
+checkpoint  none
+requests    1 lists, 7 gets, 1 probes
+applied     6 records
+```

@@ -1,0 +1,61 @@
+# debug recover runs the recovery machine on a bucket and reports what it
+# rebuilt and what it cost.
+exec pipberry debug recover orders.g0 --dir $REPO/testdata/formats/snapshot
+cmp stdout recover.golden
+
+exec pipberry debug recover orders.g0 --dir $REPO/testdata/formats/snapshot --json
+stdout '"head":6'
+stdout '"owner":"agent-c"'
+stdout '"hint":"used"'
+stdout '"applied":6'
+
+# Without a hint it lists the log instead.
+mkdir nohint/cg/orders.g0/log
+cp $REPO/testdata/formats/snapshot/cluster.json nohint/cluster.json
+cp $REPO/testdata/formats/snapshot/cg/orders.g0/log/00000000000000000001.json nohint/cg/orders.g0/log/00000000000000000001.json
+cp $REPO/testdata/formats/snapshot/cg/orders.g0/log/00000000000000000002.json nohint/cg/orders.g0/log/00000000000000000002.json
+exec pipberry debug recover orders.g0 --dir nohint
+cmp stdout nohint.golden
+
+# A record that breaks the chain halts recovery, which says where.
+mkdir broken/cg/orders.g0/log
+cp $REPO/testdata/formats/snapshot/cluster.json broken/cluster.json
+cp $REPO/testdata/formats/snapshot/cg/orders.g0/log/00000000000000000001.json broken/cg/orders.g0/log/00000000000000000001.json
+cp garbled.json broken/cg/orders.g0/log/00000000000000000002.json
+! exec pipberry debug recover orders.g0 --dir broken
+stdout 'head +1'
+stderr 'recovery of orders.g0 halted: .*record 2'
+
+! exec pipberry debug recover orders.g1 --dir $REPO/testdata/formats/snapshot
+stderr 'no commit records for orders.g1'
+
+! exec pipberry debug recover orders.g0 --dir nohint --config pipberry.yaml
+stderr '--dir and --config are exclusive'
+
+! exec pipberry debug recover not/a/group --dir nohint
+stderr 'invalid'
+
+-- recover.golden --
+group       orders.g0
+head        6
+epoch       3
+owner       agent-c
+sealed      false
+partition   orders/0 next 2, log start 1
+hint        used, head at least 6
+checkpoint  none
+requests    1 lists, 7 gets, 1 probes
+applied     6 records
+-- nohint.golden --
+group       orders.g0
+head        2
+epoch       1
+owner       agent-a
+sealed      false
+partition   orders/0 next 2, log start 0
+hint        missing
+checkpoint  none
+requests    2 lists, 3 gets, 1 probes
+applied     2 records
+-- garbled.json --
+{"format":1}
