@@ -10,7 +10,7 @@ pipberry partition describe <topic> <p>               owner, epoch, head, offset
 pipberry status                                       agents and every partition
 pipberry storage check [--config f | --memory p]      probe C1 to C7 and print a verdict
 pipberry debug chain <cg> [--from g] [--config f | --dir d]
-pipberry debug recover <cg> [--parallel n] [--config f | --dir d]
+pipberry debug recover <cg> [--parallel n] [--timeout d] [--config f | --dir d]
 pipberry version
 ```
 
@@ -59,7 +59,9 @@ what it rebuilt: head, epoch, owner and each partition's next offset and log sta
 prints whether the hint was used and how many LISTs, GETs and probes it took, which is what
 a cold start costs. A record that breaks the chain halts it with exit status 1, after printing
 what was rebuilt before it. It writes nothing. `--parallel` caps record GETs in flight
-(default 32).
+(default 32). Recovery retries a failing store for as long as it takes, so `--timeout`
+(default 1m) bounds the wait. With `--dir` the cluster ID comes from the snapshot's
+`cluster.json`.
 
 ```
 $ pipberry debug recover orders.g0 --dir testdata/formats/snapshot

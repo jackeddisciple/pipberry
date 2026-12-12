@@ -2,7 +2,9 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -34,8 +36,8 @@ func (b *bucketFlags) add(cmd *cobra.Command) {
 	f.BoolVar(&b.allowUnsafe, "allow-unsafe", false, "read a provider whose profile says unsupported")
 }
 
-// open returns the bucket and the cluster that owns it: the config's, or
-// for a directory the one its cluster record names.
+// openBucket returns the bucket, and the cluster that owns it when the
+// config names one; a snapshot directory names it only in cluster.json.
 func (c *cli) openBucket(cmd *cobra.Command, b bucketFlags) (store.Store, string, error) {
 	if b.root == "" {
 		cfg, err := config.Load(b.path, c.environ)
@@ -52,18 +54,20 @@ func (c *cli) openBucket(cmd *cobra.Command, b bucketFlags) (store.Store, string
 		return nil, "", usagef("--dir and --config are exclusive")
 	}
 	d, err := dir.New(b.root)
-	if err != nil {
-		return nil, "", err
-	}
-	r := d.Get(cmd.Context(), store.GetRequest{Key: format.ClusterKey()})
+	return d, "", err
+}
+
+// clusterOf reads the cluster ID from the bucket's cluster record.
+func clusterOf(cmd *cobra.Command, s store.Store) (string, error) {
+	r := s.Get(cmd.Context(), store.GetRequest{Key: format.ClusterKey()})
 	if r.Outcome != store.OK {
-		return nil, "", fmt.Errorf("reading %s: %s", format.ClusterKey(), r.Outcome)
+		return "", fmt.Errorf("reading %s: %s", format.ClusterKey(), r.Outcome)
 	}
 	info, err := format.DecodeClusterInfo(r.Body)
 	if err != nil {
-		return nil, "", fmt.Errorf("%s: %w", format.ClusterKey(), err)
+		return "", fmt.Errorf("%s: %w", format.ClusterKey(), err)
 	}
-	return d, info.Cluster, nil
+	return info.Cluster, nil
 }
 
 func (c *cli) debugCmd() *cobra.Command {
@@ -101,6 +105,7 @@ link or an impossible record is reported where it is. The bucket comes from
 	chainBucket.add(chainCmd)
 
 	var parallel int
+	var timeout time.Duration
 	var recoverBucket bucketFlags
 	recoverCmd := &cobra.Command{
 		Use:   "recover <cg>",
@@ -109,7 +114,8 @@ link or an impossible record is reported where it is. The bucket comes from
 find the head, fetch every record in parallel and replay it with the chain's
 checks. Prints the recovered head, epoch, owner and partitions, whether the
 hint was used, and the store requests it took. A record that breaks the
-chain halts recovery and is reported. Nothing is written.`,
+chain halts recovery and is reported. Recovery retries a failing store for
+as long as it takes, so --timeout bounds the wait. Nothing is written.`,
 		Args: args(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, a []string) error {
 			cg := a[0]
@@ -117,13 +123,17 @@ chain halts recovery and is reported. Nothing is written.`,
 				return usageError{err}
 			}
 			s, cluster, err := c.openBucket(cmd, recoverBucket)
+			if err == nil && cluster == "" {
+				cluster, err = clusterOf(cmd, s)
+			}
 			if err != nil {
 				return err
 			}
-			return c.recoverGroup(cmd, s, cluster, cg, parallel)
+			return c.recoverGroup(cmd, s, cluster, cg, parallel, timeout)
 		},
 	}
 	recoverCmd.Flags().IntVar(&parallel, "parallel", recovery.DefaultParallel, "record GETs in flight at once")
+	recoverCmd.Flags().DurationVar(&timeout, "timeout", time.Minute, "give up if recovery has not finished by then")
 	recoverBucket.add(recoverCmd)
 	debug.AddCommand(chainCmd, recoverCmd)
 	return debug
@@ -156,7 +166,10 @@ type recoveryReport struct {
 
 // recoverGroup runs the recovery machine on the runtime, as an agent does,
 // and prints its result. A halt prints what was rebuilt before it.
-func (c *cli) recoverGroup(cmd *cobra.Command, s store.Store, cluster, cg string, parallel int) error {
+func (c *cli) recoverGroup(cmd *cobra.Command, s store.Store, cluster, cg string, parallel int, timeout time.Duration) error {
+	if timeout <= 0 {
+		return usagef("--timeout must be positive")
+	}
 	rules, err := c.rulesFor(cmd, s, cg)
 	if err != nil {
 		return err
@@ -171,7 +184,12 @@ func (c *cli) recoverGroup(cmd *cobra.Command, s store.Store, cluster, cg string
 	if err != nil {
 		return err
 	}
-	out, err := a.Call(cmd.Context(), recovery.Recover{})
+	ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
+	defer cancel()
+	out, err := a.Call(ctx, recovery.Recover{})
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("recovery of %s did not finish within %v: the store kept failing or the chain is long; retry with a longer --timeout", cg, timeout)
+	}
 	if err != nil {
 		return err
 	}
