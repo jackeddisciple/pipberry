@@ -48,6 +48,10 @@ type Store struct {
 	version  uint64
 	degraded bool
 	usage    store.Counter
+	seq      uint64
+	rules    []*rule
+	hook     Hook
+	pending  []delayed
 }
 
 // entry is a key in the index. A deleted key whose removal LIST has not
@@ -102,11 +106,17 @@ func (s *Store) Put(ctx context.Context, req store.PutRequest) store.Result {
 	damaged := req.SHA256 != [32]byte{} && sha256.Sum256(body) != req.SHA256
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.begin(store.OpPut)
-	if damaged {
+	now, f := s.begin(store.OpPut, req.Key, req.Cond)
+	switch {
+	case f.Reject != 0:
+		return injected(f.Reject)
+	case f.Delay > 0:
+		s.hold(delayed{due: now + f.Delay, op: store.OpPut, key: req.Key, body: body, cond: req.Cond, damaged: damaged})
+		return injected(store.Ambiguous)
+	case damaged:
 		return failure(store.Transient, 400, "BadDigest", "sha256 does not match the body")
 	}
-	return s.put(now, req.Key, body, req.Cond)
+	return f.mask(s.put(now, req.Key, body, req.Cond))
 }
 
 func (s *Store) Get(ctx context.Context, req store.GetRequest) store.Result {
@@ -118,8 +128,16 @@ func (s *Store) Get(ctx context.Context, req store.GetRequest) store.Result {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.begin(store.OpGet)
-	return s.get(now, req)
+	now, f := s.begin(store.OpGet, req.Key, store.Condition{})
+	if r, ok := f.preempt(); ok {
+		return r
+	}
+	r := s.get(now, req)
+	if f.Corrupt && len(r.Body) > 0 {
+		i := s.rand.IntN(len(r.Body) * 8)
+		r.Body[i/8] ^= 1 << (i % 8)
+	}
+	return f.mask(r)
 }
 
 func (s *Store) Head(ctx context.Context, key string) store.Result {
@@ -131,12 +149,15 @@ func (s *Store) Head(ctx context.Context, key string) store.Result {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.begin(store.OpHead)
+	now, f := s.begin(store.OpHead, key, store.Condition{})
+	if r, ok := f.preempt(); ok {
+		return r
+	}
 	obj := s.readable(now, key)
 	if obj == nil {
-		return failure(store.NotFound, 404, "NotFound", "no such key")
+		return f.mask(failure(store.NotFound, 404, "NotFound", "no such key"))
 	}
-	return store.Result{Outcome: store.OK, Status: 200, ETag: obj.etag, Size: int64(len(obj.body))}
+	return f.mask(store.Result{Outcome: store.OK, Status: 200, ETag: obj.etag, Size: int64(len(obj.body))})
 }
 
 func (s *Store) List(ctx context.Context, req store.ListRequest) store.Result {
@@ -148,8 +169,11 @@ func (s *Store) List(ctx context.Context, req store.ListRequest) store.Result {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.begin(store.OpList)
-	return s.list(now, req)
+	now, f := s.begin(store.OpList, req.Prefix, store.Condition{})
+	if r, ok := f.preempt(); ok {
+		return r
+	}
+	return f.mask(s.list(now, req))
 }
 
 func (s *Store) Delete(ctx context.Context, key string) store.Result {
@@ -161,17 +185,26 @@ func (s *Store) Delete(ctx context.Context, key string) store.Result {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.begin(store.OpDelete)
-	return s.delete(now, key)
+	now, f := s.begin(store.OpDelete, key, store.Condition{})
+	switch {
+	case f.Reject != 0:
+		return injected(f.Reject)
+	case f.Delay > 0:
+		s.hold(delayed{due: now + f.Delay, op: store.OpDelete, key: key})
+		return injected(store.Ambiguous)
+	}
+	return f.mask(s.delete(now, key))
 }
 
 // Usage counts every request that reached the store, faulted or not.
 func (s *Store) Usage() store.Usage { return s.usage.Usage() }
 
-// Snapshot copies the true contents, ignoring any lagging views.
+// Snapshot copies the true contents, ignoring any lagging views. Delayed
+// writes that are due land first.
 func (s *Store) Snapshot() map[string][]byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.landDue(s.clock.Now())
 	out := make(map[string][]byte, len(s.entries))
 	for k, e := range s.entries {
 		if e.obj != nil {
@@ -197,9 +230,14 @@ func (s *Store) SetDegraded(on bool) {
 	s.mu.Unlock()
 }
 
-func (s *Store) begin(op store.Op) time.Duration {
+// begin counts the request, lands delayed writes that are due, and asks the
+// fault rules what happens to this call.
+func (s *Store) begin(op store.Op, key string, cond store.Condition) (time.Duration, Fault) {
 	s.usage.Add(op)
-	return s.clock.Now()
+	s.seq++
+	now := s.clock.Now()
+	s.landDue(now)
+	return now, s.fault(Call{Seq: s.seq, Op: op, Key: key, Cond: cond, At: now})
 }
 
 func (s *Store) lag() time.Duration {
