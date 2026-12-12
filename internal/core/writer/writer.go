@@ -318,7 +318,7 @@ func Recover(cfg Config) (*Writer, error) {
 	if err != nil {
 		return nil, err
 	}
-	w.phase, w.opening = recovering, true
+	w.phase, w.why, w.opening = recovering, "recovering "+cfg.CG, true
 	return w, nil
 }
 

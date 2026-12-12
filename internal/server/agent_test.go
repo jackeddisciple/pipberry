@@ -1,9 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -465,5 +468,111 @@ func TestNothingIsVisibleBeforeItsCommit(t *testing.T) {
 	}
 	if got := fetchAll(t, a, "orders", 0); len(got) != 3 {
 		t.Fatalf("after the commit: %d records", len(got))
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+// alerts returns the error lines the agent logged as alerts.
+func (l *lockedBuffer) alerts(t *testing.T) []map[string]any {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []map[string]any
+	for line := range strings.SplitSeq(strings.TrimSpace(l.b.String()), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		if m["msg"] == "alert" && m["level"] == "ERROR" {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func startLoggedAgent(t *testing.T, s store.Store, wc writer.Config) (*Agent, *lockedBuffer) {
+	t.Helper()
+	buf := &lockedBuffer{}
+	cfg := testAgentConfig(s, "agent-a")
+	cfg.Logger = slog.New(slog.NewJSONHandler(buf, nil))
+	cfg.Writer = wc
+	a, err := StartAgent(testCtx(t), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return a, buf
+}
+
+func TestACorruptChainAlertsRefusesWorkAndReopensOnceRepaired(t *testing.T) {
+	s := memory.New(memory.Config{})
+	a := startAgent(t, s, "agent-a")
+	mustCreate(t, a, "orders", 1)
+	for seq := range uint64(3) {
+		mustProduce(t, a, writer.Produce{Topic: "orders", Partition: 0, Producer: producerA, Seq: seq, Records: recs("x", 1)}, core.Committed)
+	}
+	a.Close()
+	key := format.LogKey("orders.g0", 3)
+	good := s.Get(context.Background(), store.GetRequest{Key: key}).Body
+	s.Put(context.Background(), store.PutRequest{Key: key, Body: []byte(`{"format":1}`), Cond: store.Unconditional()})
+
+	b, logs := startLoggedAgent(t, s, testAgentConfig(s, "").Writer)
+	res := mustProduce(t, b, writer.Produce{Topic: "orders", Partition: 0, Producer: producerA, Seq: 3, Records: recs("x", 1)}, core.Unavailable)
+	if !strings.Contains(res.Reason, "recovering orders.g0") {
+		t.Fatalf("reason %q", res.Reason)
+	}
+	alerts := logs.alerts(t)
+	if len(alerts) != 1 || alerts[0]["code"] != "corrupt_chain" || alerts[0]["actor"] != "writer/orders.g0" {
+		t.Fatalf("alerts %v", alerts)
+	}
+	obj, _ := alerts[0]["object0"].(map[string]any)
+	if obj["key"] != key || obj["body"] != `{"format":1}` || obj["bytes"] != float64(12) || obj["sha256"] == "" {
+		t.Fatalf("the alert must carry the record it rejected: %v", alerts[0])
+	}
+
+	s.Put(context.Background(), store.PutRequest{Key: key, Body: good, Cond: store.Unconditional()})
+	mustProduce(t, b, writer.Produce{Topic: "orders", Partition: 0, Producer: producerA, Seq: 3, Records: recs("x", 1)}, core.Committed)
+}
+
+func TestDescribeShowsAnUncertainGroupUntilItsSlotIsDecided(t *testing.T) {
+	s := memory.New(memory.Config{})
+	a, logs := startLoggedAgent(t, s, writer.Config{MaxBatchDelay: 2 * time.Millisecond, CommitDeadline: 150 * time.Millisecond, RecheckBase: 10 * time.Millisecond, RecheckMax: 40 * time.Millisecond})
+	mustCreate(t, a, "orders", 1)
+	mustProduce(t, a, writer.Produce{Topic: "orders", Partition: 0, Producer: producerA, Seq: 0, Records: recs("x", 1)}, core.Committed)
+	s.Inject(memory.Rule{Op: store.OpPut, Prefix: "cg/orders.g0/log/", Fault: memory.Fault{Reject: store.Transient}})
+	p := writer.Produce{Topic: "orders", Partition: 0, Producer: producerA, Seq: 1, Records: recs("y", 2)}
+	mustProduce(t, a, p, core.UnknownResult)
+	info, _, _ := a.DescribePartition(testCtx(t), "orders", 0)
+	if (info.State != "uncertain" && info.State != "recovering") || !strings.Contains(info.Reason, "still ambiguous") {
+		t.Fatalf("describe %+v", info)
+	}
+	if mustProduce(t, a, p, core.Unavailable); len(logs.alerts(t)) != 1 || logs.alerts(t)[0]["code"] != "uncertain" {
+		t.Fatalf("alerts %v", logs.alerts(t))
+	}
+
+	s.ClearFaults()
+	deadline := time.Now().Add(10 * time.Second)
+	for info.State != "serving" {
+		if time.Now().After(deadline) {
+			t.Fatalf("still %+v", info)
+		}
+		time.Sleep(5 * time.Millisecond)
+		info, _, _ = a.DescribePartition(testCtx(t), "orders", 0)
+	}
+	if dup := mustProduce(t, a, p, core.Duplicate); dup.Offsets != (format.OffsetRange{First: 1, Last: 2}) {
+		t.Fatalf("retry after the slot was decided: %+v", dup)
+	}
+	if st := replayGroup(t, s, "orders.g0"); st.Head != 3 || st.Partitions[0].NextOffset != 3 {
+		t.Fatalf("chain %+v", st)
 	}
 }

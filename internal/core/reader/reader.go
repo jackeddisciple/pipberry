@@ -152,22 +152,6 @@ type Acked struct {
 
 type AckedResult struct{}
 
-// Snapshot asks for the validated chain state as of a head confirmed after
-// the request arrived. Recovery hands it to a writer.
-type Snapshot struct{}
-
-// SnapshotResult answers Snapshot. State is the reader's own copy.
-type SnapshotResult struct {
-	Code   core.Code
-	State  *chain.State
-	Reason string
-}
-
-type snapshotReq struct {
-	from    core.ClientRef
-	arrived uint64
-}
-
 // Reader serves one commit group's committed records.
 type Reader struct {
 	cfg    Config
@@ -190,7 +174,6 @@ type Reader struct {
 
 	waiting []*fetch
 	polls   []*fetch
-	snaps   []snapshotReq
 	// acked is the next offset local writers acknowledged per partition.
 	acked map[format.PartitionRef]uint64
 	reads map[blockKey]*blockRead
@@ -258,13 +241,11 @@ func (r *Reader) Handle(ev core.Event, e env.Env) []core.Effect {
 		switch b := ev.Body.(type) {
 		case Fetch:
 			r.fetch(ev.From, b)
-		case Snapshot:
-			r.snapshot(ev.From)
 		case Acked:
 			r.acked[b.Ref] = max(r.acked[b.Ref], b.Next)
 			r.emit(core.Reply{To: ev.From, Body: AckedResult{}})
 		default:
-			r.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("reader takes Fetch or Snapshot, not %T", ev.Body)})
+			r.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("reader takes Fetch or Acked, not %T", ev.Body)})
 		}
 	case core.StoreResult:
 		if o, ok := r.ops[ev.ID]; ok && !o.timer {
@@ -327,40 +308,6 @@ func (r *Reader) fetch(from core.ClientRef, req Fetch) {
 	r.lastFetch = now
 	r.evaluate(&fetch{from: from, req: req, arrived: r.clock, deadline: now + req.MaxWait})
 	r.armRefresh()
-}
-
-func (r *Reader) snapshot(from core.ClientRef) {
-	if r.halted != "" {
-		r.emit(core.Reply{To: from, Body: SnapshotResult{Code: core.Unavailable, Reason: r.halted}})
-		return
-	}
-	r.clock++
-	r.snaps = append(r.snaps, snapshotReq{from: from, arrived: r.clock})
-	r.startSync()
-}
-
-// answerSnaps hands out the state to every snapshot a probe issued after
-// its arrival has confirmed, and keeps syncing for the rest.
-func (r *Reader) answerSnaps() {
-	var later []snapshotReq
-	for _, s := range r.snaps {
-		if r.confirmedSeq > s.arrived {
-			r.emit(core.Reply{To: s.from, Body: SnapshotResult{Code: core.OK, State: r.st.Clone()}})
-		} else {
-			later = append(later, s)
-		}
-	}
-	r.snaps = later
-	if len(later) > 0 {
-		r.startSync()
-	}
-}
-
-func (r *Reader) failSnaps(why string) {
-	for _, s := range r.snaps {
-		r.emit(core.Reply{To: s.from, Body: SnapshotResult{Code: core.Unavailable, Reason: why}})
-	}
-	r.snaps = nil
 }
 
 // current reports whether the known head may answer f. Committed records
@@ -474,7 +421,6 @@ func (r *Reader) refreshed() {
 	for _, f := range parked {
 		r.evaluate(f)
 	}
-	r.answerSnaps()
 }
 
 func (r *Reader) syncFailed(why string) {
@@ -483,7 +429,6 @@ func (r *Reader) syncFailed(why string) {
 	for _, f := range parked {
 		r.fail(f, why)
 	}
-	r.failSnaps(why)
 }
 
 func (r *Reader) halt(why string) {

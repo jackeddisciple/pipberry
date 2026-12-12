@@ -28,6 +28,7 @@ type Actor struct {
 	stopped bool
 
 	wake chan struct{}
+	quit chan struct{}
 	done chan struct{}
 }
 
@@ -135,10 +136,17 @@ func (a *Actor) run() {
 	for {
 		select {
 		case <-a.wake:
+		case <-a.quit:
+			return
 		case <-ctx.Done():
 			return
 		}
 		for ctx.Err() == nil {
+			select {
+			case <-a.quit:
+				return
+			default:
+			}
 			ev, ok := a.pop()
 			if !ok {
 				break

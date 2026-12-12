@@ -218,9 +218,9 @@ follows the resolution of the record that holds it.
 
 - Budget refusals are specified above but not implemented; there is no request budget guard
   yet.
-- Takeover. A single agent recovers its own groups by replaying each chain with a reader and
-  continuing the writer from that state at the same epoch; moving a group to another agent is
-  not implemented.
+- Takeover. A single agent recovers its own groups through the recovery machine and continues
+  each writer at the same epoch; moving a group to another agent, and a restart that fences
+  its previous incarnation with an epoch change, are not implemented.
 - Inline commits for small flushes (records embedded in the commit, no segment).
 - Checkpoint, hint and consumer offset record schemas.
 - Multi-partition commit groups beyond `cg_size = 1`.

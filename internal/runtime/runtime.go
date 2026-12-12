@@ -116,6 +116,7 @@ func (r *Runtime) Spawn(name string, m core.Machine) (*Actor, error) {
 		waiters: map[core.ClientRef]*pending{},
 		timers:  map[uint64]stopper{},
 		wake:    make(chan struct{}, 1),
+		quit:    make(chan struct{}),
 		done:    make(chan struct{}),
 	}
 	r.actors[name] = a
@@ -129,6 +130,21 @@ func (r *Runtime) Actor(name string) (*Actor, bool) {
 	defer r.mu.Unlock()
 	a, ok := r.actors[name]
 	return a, ok
+}
+
+// Stop ends one actor once its current event is handled and frees its
+// name. Its waiters get ErrClosed; its store calls in flight finish and
+// their results are dropped.
+func (r *Runtime) Stop(name string) {
+	r.mu.Lock()
+	a := r.actors[name]
+	delete(r.actors, name)
+	r.mu.Unlock()
+	if a == nil {
+		return
+	}
+	close(a.quit)
+	<-a.done
 }
 
 // Buffered is the request bytes held unanswered across all actors.

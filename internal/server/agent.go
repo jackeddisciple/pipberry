@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
@@ -26,6 +27,7 @@ const ModeSingle = "single-agent"
 const (
 	DefaultOpenTimeout  = time.Minute
 	DefaultOpenParallel = 16
+	maxLoggedBody       = 4 << 10
 )
 
 type AgentConfig struct {
@@ -46,9 +48,9 @@ type AgentConfig struct {
 	Logger                       *slog.Logger
 }
 
-// Agent runs single-agent mode. Groups open on first use: a reader replays
-// the chain from the store, and a writer continues from that state, or
-// creates genesis when the chain is empty.
+// Agent runs single-agent mode. Groups open on first use: the writer
+// recovers the chain from the store and continues from it, or creates
+// genesis when it is empty. A reader serves fetches on its own.
 type Agent struct {
 	cfg     AgentConfig
 	rt      *runtime.Runtime
@@ -110,7 +112,10 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	rt := runtime.New(runtime.Config{Store: cfg.Store, NewEnv: cfg.NewEnv, Workers: cfg.Workers, MaxGroupBytes: cfg.MaxGroupBytes, MaxAgentBytes: cfg.MaxAgentBytes})
+	rt := runtime.New(runtime.Config{
+		Store: cfg.Store, NewEnv: cfg.NewEnv, Workers: cfg.Workers, MaxGroupBytes: cfg.MaxGroupBytes, MaxAgentBytes: cfg.MaxAgentBytes,
+		OnAlert: func(actor string, al core.Alert) { logAlert(log, actor, al) },
+	})
 	a := &Agent{cfg: cfg, rt: rt, log: log, topics: map[string]*format.TopicRevision{}, groups: map[string]*group{}, readers: map[string]*runtime.Actor{}}
 	if a.catalog, err = rt.Spawn("catalog", cat); err != nil {
 		rt.Close()
@@ -288,8 +293,10 @@ func partitionsOf(rev *format.TopicRevision, p uint32) []format.PartitionRef {
 	return refs
 }
 
-// open recovers the group from its chain and starts its writer. A failure
-// removes the group so the next request tries again.
+// open starts the group's writer, which recovers the chain first. A writer
+// that halts while opening is stopped, so the next request tries again; one
+// still recovering at the open timeout keeps going and refuses work until
+// it is done.
 func (a *Agent) open(g *group, rev *format.TopicRevision, p uint32) {
 	cg := rev.Group(p)
 	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.OpenTimeout)
@@ -308,41 +315,35 @@ func (a *Agent) open(g *group, rev *format.TopicRevision, p uint32) {
 		fail(err.Error())
 		return
 	}
-	out, err := rd.Call(ctx, reader.Snapshot{})
-	if err != nil {
-		fail("recovering " + cg + ": " + err.Error())
-		return
-	}
-	snap := out.(reader.SnapshotResult)
-	if snap.Code != core.OK {
-		fail("recovering " + cg + ": " + snap.Reason)
-		return
-	}
 	wc := a.cfg.Writer
 	wc.Cluster, wc.CG, wc.Agent = a.cfg.Cluster, cg, a.cfg.Agent
 	wc.Partitions, wc.Producers = partitionsOf(rev, p), rules
 	wc.MaxRecordBytes = int(rev.MaxRecordBytes)
 	wc.MaxBatchBytes = max(wc.MaxBatchBytes, wc.MaxRecordBytes)
-	initial := snap.State
-	if initial.Head() == 0 {
-		initial = nil
-	}
-	w, err := writer.New(wc, initial)
+	w, err := writer.Recover(wc)
 	if err != nil {
 		fail(err.Error())
 		return
 	}
-	wa, err := a.rt.Spawn("writer/"+cg, w)
+	name := "writer/" + cg
+	wa, err := a.rt.Spawn(name, w)
 	if err != nil {
 		fail(err.Error())
 		return
 	}
-	g.reader, g.writer, g.limitsRev = rd, wa, rev.Rev
-	st, err := wa.Call(ctx, writer.Describe{})
-	if err == nil {
-		s := st.(writer.Status)
+	out, err := wa.Call(ctx, writer.Describe{})
+	switch {
+	case err != nil:
+		a.log.Warn("group still recovering", "cg", cg, "err", err)
+	case out.(writer.Status).Phase == "halted":
+		a.rt.Stop(name)
+		fail("recovering " + cg + ": " + out.(writer.Status).Reason)
+		return
+	default:
+		s := out.(writer.Status)
 		a.log.Info("group open", "cg", cg, "phase", s.Phase, "head", s.Head, "epoch", s.Epoch, "owner", s.Owner)
 	}
+	g.reader, g.writer, g.limitsRev = rd, wa, rev.Rev
 	close(g.ready)
 }
 
@@ -487,4 +488,18 @@ func runtimeRefusal(err error) (core.Code, string, bool) {
 		return core.Unavailable, "agent is shutting down", true
 	}
 	return 0, "", false
+}
+
+// logAlert reports what an operator must look at, with the objects
+// involved: short text inline, anything else by size and hash.
+func logAlert(log *slog.Logger, actor string, al core.Alert) {
+	attrs := []any{"actor", actor, "code", string(al.Code), "reason", al.Reason}
+	for i, o := range al.Objects {
+		obj := []any{"key", o.Key, "bytes", len(o.Body), "sha256", format.SumSHA256(o.Body).String()}
+		if len(o.Body) <= maxLoggedBody && utf8.Valid(o.Body) {
+			obj = append(obj, "body", string(o.Body))
+		}
+		attrs = append(attrs, slog.Group(fmt.Sprintf("object%d", i), obj...))
+	}
+	log.Error("alert", attrs...)
 }

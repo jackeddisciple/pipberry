@@ -44,7 +44,9 @@ an unknown client, or an effect it does not know.
 - Store effects run on fixed worker pools per operation class. A flood of segment uploads
   cannot starve commit creates.
 - Timers use `time.AfterFunc`. Replies go to the waiting caller. Alerts go to `OnAlert`, which
-  the agent logs at error level with the objects attached.
+  the agent logs at error level with the objects attached: short text inline, anything else
+  by size and SHA-256. `Stop` ends one actor and frees its name, so a group that halted while
+  opening can be opened again.
 - Backpressure is by bytes. A request that would push its group or the whole agent over its
   cap fails at once with `ErrUnavailable` and is never queued. Its reservation is held until
   the reply, even if the caller gave up.

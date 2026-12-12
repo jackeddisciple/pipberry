@@ -286,3 +286,53 @@ func TestABrokenChainFailsParkedPolls(t *testing.T) {
 		t.Fatalf("a halted reader served: %+v", res)
 	}
 }
+
+// A reader can see an empty chain before the writer creates genesis. A
+// cached fetch inside the refresh window must not then call the partition
+// missing: only a head read after the fetch arrived can say so.
+func TestStaleHeadNeverAnswersTopicNotFound(t *testing.T) {
+	w, _ := memWorld(t, memory.Config{})
+	r := w.addReaderWith(Config{Cluster: "c1", RefreshInterval: time.Hour})
+	if got := w.fetch(r, Fetch{Mode: Fresh}); got.Code != core.TopicNotFound {
+		t.Fatalf("fetch from an empty group: %+v", got)
+	}
+	w.addWriter()
+	w.produce(2)
+	res := w.fetch(r, Fetch{Mode: Cached})
+	w.check(res, 0)
+	if len(res.Records) != 2 {
+		t.Fatalf("cached fetch after genesis: %+v", res)
+	}
+	if got := w.fetch(r, Fetch{Topic: "orders", Partition: 7, Mode: Cached}); got.Code != core.TopicNotFound {
+		t.Fatalf("a partition outside the group: %+v", got)
+	}
+}
+
+// A writer on the same agent says what it acknowledged; a cached fetch that
+// is behind that waits for a fresh head, so a client reads its own acks.
+func TestAcknowledgedOffsetsAreReadFromCache(t *testing.T) {
+	w, _ := memWorld(t, memory.Config{})
+	w.addWriter()
+	w.produce(2)
+	r := w.addReaderWith(Config{Cluster: "c1", RefreshInterval: time.Hour})
+	w.check(w.fetch(r, Fetch{Mode: Cached}), 0)
+	acked := w.produce(3)
+	if got := w.fetch(r, Fetch{Mode: Cached}); len(got.Records) != 2 {
+		t.Fatalf("without a hint the cached head may lag; got %d records", len(got.Records))
+	}
+	if got := w.await(w.d.Call(r, Acked{Ref: p0, Next: acked.Last + 1})); got != (AckedResult{}) {
+		t.Fatalf("ack answered %+v", got)
+	}
+	res := w.fetch(r, Fetch{Mode: Cached})
+	w.check(res, 0)
+	if res.HighWatermark != 5 || len(res.Records) != 5 {
+		t.Fatalf("cached fetch after the ack: hwm %d, %d records", res.HighWatermark, len(res.Records))
+	}
+	mark := len(w.d.Log())
+	w.fetch(r, Fetch{Mode: Cached})
+	for _, e := range w.d.Log()[mark:] {
+		if e.Node == r && len(all[core.StoreGet](e.Effects)) > 0 {
+			t.Fatalf("a caught-up cached fetch read the store: %+v", e.Effects)
+		}
+	}
+}

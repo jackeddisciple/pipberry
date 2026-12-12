@@ -58,9 +58,13 @@ The agent owns every group whose chain names it.
 
 - `CreateTopic` writes revision 1, then a genesis record per group. A group whose genesis is
   missing (a crash between the two) is created on first use.
-- Groups open lazily: a reader replays the chain from the bucket, and a writer continues from
-  that validated state. Restarting with the same agent ID and bucket resumes every group,
-  producer dedup included.
+- Groups open lazily: the writer recovers the chain from the bucket
+  ([recovery](protocols/recovery.md)) and continues from that validated state. Restarting with
+  the same agent ID and bucket resumes every group, producer dedup included. A group whose
+  chain is corrupt or whose store refuses access answers `UNAVAILABLE` and is retried on the
+  next request; the agent logs an alert at error level with the records involved.
+- `DescribePartition` reports the writer's phase: `recovering`, `serving`, `uncertain` (a
+  commit outlived its deadline undecided), `fenced` or `halted`, with the reason.
 - Producer rules and the record limit come from the topic revision, so writers and readers
   agree on them. Altering the record limit applies to the next produce on every open group.
 - A writer's acknowledgement reaches the group's reader before the client hears it, so a

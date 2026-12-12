@@ -486,3 +486,44 @@ func TestAlertsReachOnAlertWithTheActorName(t *testing.T) {
 		return nil
 	})), nil)
 }
+
+func TestStopEndsOneActorAndFreesItsName(t *testing.T) {
+	r := newRuntime(t, Config{})
+	a := spawn(t, r, "a", holder())
+	b := spawn(t, r, "b", holder())
+	waiting := make(chan error, 1)
+	go func() {
+		_, err := a.Call(context.Background(), sized(10))
+		waiting <- err
+	}()
+	for r.Buffered() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	r.Stop("a")
+	if err := <-waiting; !errors.Is(err, ErrClosed) {
+		t.Fatalf("waiter got %v", err)
+	}
+	if r.Buffered() != 0 {
+		t.Fatalf("%d bytes still held by a stopped actor", r.Buffered())
+	}
+	if _, ok := r.Actor("a"); ok {
+		t.Fatal("a stopped actor is still listed")
+	}
+	if _, err := a.Call(context.Background(), 1); !errors.Is(err, ErrClosed) {
+		t.Fatalf("call after stop: %v", err)
+	}
+	again := spawn(t, r, "a", machineFunc(func(ev core.Event, _ env.Env) []core.Effect {
+		if req, ok := ev.(core.Request); ok {
+			return []core.Effect{core.Reply{To: req.From, Body: "again"}}
+		}
+		return nil
+	}))
+	if got := call(t, again, nil); got != "again" {
+		t.Fatalf("the new actor answered %v", got)
+	}
+	if _, ok := r.Actor("b"); !ok || b == nil {
+		t.Fatal("stopping a touched b")
+	}
+	r.Stop("a")
+	r.Stop("never spawned")
+}
