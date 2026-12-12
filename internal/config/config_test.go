@@ -1,0 +1,161 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+)
+
+func write(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "pipberry.yaml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestDefaultsMatchTheDocumentedFile(t *testing.T) {
+	got, err := Load("../../examples/pipberry.yaml", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(Defaults(), got); diff != "" {
+		t.Fatalf("examples/pipberry.yaml differs from the defaults (-defaults +file):\n%s", diff)
+	}
+	d := Defaults()
+	if d.Write.MaxBatchBytes != 4<<20 || d.Write.MaxBatchDelay.D() != 50*time.Millisecond || d.Read.Cache != 256<<20 || d.Storage.CommitDeadline.D() != time.Minute {
+		t.Fatalf("defaults %+v", d)
+	}
+}
+
+func TestNoFileMeansDefaults(t *testing.T) {
+	got, err := Load("", nil)
+	if err != nil || !cmp.Equal(got, Defaults()) {
+		t.Fatalf("got %+v %v", got, err)
+	}
+}
+
+func TestPartialFileKeepsOtherDefaults(t *testing.T) {
+	got, err := Load(write(t, "cluster: prod\nwrite:\n  max_batch_delay: 10ms\n  group_buffer: 128MiB\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Defaults()
+	want.Cluster, want.Write.MaxBatchDelay, want.Write.GroupBuffer = "prod", Duration(10*time.Millisecond), 128<<20
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatal(diff)
+	}
+}
+
+func TestFileErrors(t *testing.T) {
+	for name, body := range map[string]string{
+		"unknown key":       "write:\n  max_batch_bites: 1MiB\n",
+		"unknown section":   "writer: {}\n",
+		"bad size":          "write:\n  max_batch_bytes: lots\n",
+		"bad duration":      "read:\n  head_refresh: soon\n",
+		"wrong type":        "gc:\n  prune_chain: maybe\n",
+		"negative seed":     "simulation:\n  seed: -1\n",
+		"two documents":     "cluster: a\n---\ncluster: b\n",
+		"invalid cluster":   "cluster: a/b\n",
+		"no bucket":         "storage:\n  bucket: \"\"\n",
+		"bad provider":      "storage:\n  provider: gcs\n",
+		"inline commits":    "write:\n  inline_threshold: 64KiB\n",
+		"forwarding":        "server:\n  forward_to_owner: true\n",
+		"tiny buffer":       "write:\n  group_buffer: 1MiB\n",
+		"agent below group": "write:\n  agent_buffer: 32MiB\n",
+		"zero delay":        "write:\n  max_batch_delay: 0s\n",
+		"spend":             "budget:\n  max_spend_usd: -1\n",
+		"bad agent id":      "server:\n  agent_id: \"a b\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, err := Load(write(t, body), nil); err == nil {
+				t.Fatalf("loaded %+v", got)
+			}
+		})
+	}
+	if _, err := Load(filepath.Join(t.TempDir(), "missing.yaml"), nil); err == nil {
+		t.Fatal("loaded a missing file")
+	}
+	_, err := Load(write(t, "write:\n  max_batch_bites: 1MiB\n"), nil)
+	if !strings.Contains(err.Error(), "line 2") || !strings.Contains(err.Error(), "max_batch_bites") {
+		t.Fatalf("error does not point at the key: %v", err)
+	}
+}
+
+func TestMemoryProviderNeedsNoBucket(t *testing.T) {
+	if _, err := Load(write(t, "storage:\n  provider: memory\n  bucket: \"\"\n"), nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEnvironmentOverrides(t *testing.T) {
+	env := []string{
+		"PIPBERRY_WRITE_MAX_BATCH_DELAY=100ms",
+		"PIPBERRY_WRITE_MAX_BATCH_BYTES=1MiB",
+		"PIPBERRY_STORAGE_BUCKET=other",
+		"PIPBERRY_STORAGE_PATH_STYLE=false",
+		"PIPBERRY_CLUSTER=from-env",
+		"PIPBERRY_CHECKPOINT_EVERY_GENERATIONS=50",
+		"PIPBERRY_SIMULATION_SEED=42",
+		"PIPBERRY_BUDGET_MAX_SPEND_USD=0",
+		"PIPBERRY_SERVER=http://ignored:1",
+		"PIPBERRY_S3_ACCESS_KEY=ignored",
+		"HOME=/tmp",
+	}
+	got, err := Load(write(t, "cluster: from-file\nwrite:\n  max_batch_delay: 10ms\n"), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Defaults()
+	want.Cluster, want.Storage.Bucket, want.Storage.PathStyle = "from-env", "other", false
+	want.Write.MaxBatchDelay, want.Write.MaxBatchBytes = Duration(100*time.Millisecond), 1<<20
+	want.Checkpoint.EveryGenerations, want.Simulation.Seed = 50, 42
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatal(diff)
+	}
+	for _, bad := range []string{"PIPBERRY_WRITE_MAX_BATCH_DELAY=fast", "PIPBERRY_GC_PRUNE_CHAIN=perhaps", "PIPBERRY_SIMULATION_SEED=-3", "PIPBERRY_READ_CACHE=big"} {
+		if _, err := Load("", []string{bad}); err == nil || !strings.Contains(err.Error(), strings.SplitN(bad, "=", 2)[0]) {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+	if keys := EnvKeys(); !contains(keys, "PIPBERRY_WRITE_MAX_BATCH_DELAY") || !contains(keys, "PIPBERRY_CLUSTER") || len(keys) < 30 {
+		t.Fatalf("env keys %v", keys)
+	}
+}
+
+func contains(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
+}
+
+func TestSizes(t *testing.T) {
+	for in, want := range map[string]Size{
+		"0": 0, "512": 512, "4MiB": 4 << 20, "1KiB": 1 << 10, "2GiB": 2 << 30, "1TiB": 1 << 40,
+		"10B": 10, "1KB": 1000, "3MB": 3_000_000, "1GB": 1_000_000_000, "8 MiB": 8 << 20,
+	} {
+		var s Size
+		if err := s.UnmarshalText([]byte(in)); err != nil || s != want {
+			t.Errorf("%q: %d %v", in, s, err)
+		}
+	}
+	for _, bad := range []string{"", "-1", "1.5MiB", "MiB", "4mib", "1PiB0", "99999999999TiB"} {
+		var s Size
+		if err := s.UnmarshalText([]byte(bad)); err == nil {
+			t.Errorf("parsed %q as %d", bad, s)
+		}
+	}
+	for in, want := range map[Size]string{0: "0", 512: "512B", 4 << 20: "4MiB", 1536: "1536B", 1 << 30: "1GiB"} {
+		if got := in.String(); got != want {
+			t.Errorf("%d prints %q, want %q", in, got, want)
+		}
+	}
+}

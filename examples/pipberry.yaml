@@ -1,0 +1,47 @@
+# pipberry.yaml: every value shown is the default unless noted.
+# Credentials come from the AWS credential chain, never from this file.
+# Any key can be overridden by an environment variable, for example
+# PIPBERRY_WRITE_MAX_BATCH_DELAY=100ms or PIPBERRY_STORAGE_BUCKET=other.
+cluster: cluster-a
+storage:
+  provider: s3                     # s3 (any S3 API store) | memory
+  endpoint: http://localhost:19000 # MinIO from make minio-up
+  bucket: pipberry-dev             # required for s3
+  region: auto                     # MinIO and R2 accept "auto"
+  prefix: pipberry/cluster-a
+  profile: minio                   # capability profile: minio | cloudflare-r2 | aws-s3
+  path_style: true                 # MinIO needs path style addressing
+  request_timeout: 5s
+  commit_deadline: 60s
+budget:
+  enabled: true
+  per_month: from_profile
+  per_run_class_a: 100000
+  max_spend_usd: 0                 # any run that would cost money refuses to start
+server:
+  listen: 0.0.0.0:9090
+  agent_id: ""                     # the host name if empty; keep it stable across restarts
+  forward_to_owner: false
+  tokens_file: ""                  # one bearer token per line; empty means no auth
+write:
+  max_batch_bytes: 4MiB
+  max_batch_delay: 50ms
+  inline_threshold: 0
+  group_buffer: 64MiB
+  agent_buffer: 512MiB
+read:
+  cache: 256MiB
+  head_refresh: 100ms
+liveness:
+  heartbeat_interval: 2s
+  lease_timeout: 10s
+  min_dwell: 30s
+checkpoint:
+  every_generations: 1000
+  max_interval: 5m
+gc:
+  grace: 24h
+  prune_chain: false
+simulation:
+  seed: 0                          # 0 = random, printed at start
+  profile: s3-strong
