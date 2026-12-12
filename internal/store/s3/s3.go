@@ -1,0 +1,345 @@
+package s3
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/ratelimit"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
+
+	"github.com/jackeddisciple/pipberry/internal/store"
+)
+
+type Config struct {
+	// Endpoint is the provider URL, such as http://localhost:9000. Empty
+	// uses the AWS resolver for Region.
+	Endpoint string
+	// Region defaults to "auto", which MinIO and R2 accept.
+	Region string
+	Bucket string
+	// Prefix namespaces every key, such as pipberry/cluster-a.
+	Prefix string
+	// PathStyle addresses buckets in the path, as MinIO needs.
+	PathStyle bool
+	// AccessKey and SecretKey are static credentials. Empty means the
+	// standard AWS credential chain.
+	AccessKey, SecretKey string
+	// RequestTimeout bounds each call, retries included (default 5s).
+	RequestTimeout time.Duration
+	// ReadAttempts bounds SDK attempts for GET, HEAD and LIST (default 3).
+	// Writes always make exactly one attempt so the caller sees every outcome.
+	ReadAttempts int
+	// HTTPClient replaces the transport, for example to route through a
+	// fault proxy.
+	HTTPClient aws.HTTPClient
+}
+
+const (
+	DefaultRegion         = "auto"
+	DefaultRequestTimeout = 5 * time.Second
+	DefaultReadAttempts   = 3
+)
+
+// Store implements store.Store over the S3 API.
+type Store struct {
+	client  *s3.Client
+	bucket  string
+	prefix  string
+	timeout time.Duration
+	usage   *store.Counter
+}
+
+var _ store.Store = (*Store)(nil)
+
+func New(ctx context.Context, cfg Config) (*Store, error) {
+	if cfg.Bucket == "" {
+		return nil, errors.New("s3: bucket is required")
+	}
+	prefix := strings.Trim(cfg.Prefix, "/")
+	if prefix != "" {
+		if err := store.ValidateKey(prefix); err != nil {
+			return nil, fmt.Errorf("s3: prefix: %w", err)
+		}
+		prefix += "/"
+	}
+	if cfg.Region == "" {
+		cfg.Region = DefaultRegion
+	}
+	if cfg.RequestTimeout <= 0 {
+		cfg.RequestTimeout = DefaultRequestTimeout
+	}
+	if cfg.ReadAttempts <= 0 {
+		cfg.ReadAttempts = DefaultReadAttempts
+	}
+	if cfg.HTTPClient == nil {
+		cfg.HTTPClient = awshttp.NewBuildableClient()
+	}
+	st := &Store{bucket: cfg.Bucket, prefix: prefix, timeout: cfg.RequestTimeout, usage: &store.Counter{}}
+	opts := []func(*config.LoadOptions) error{
+		config.WithRegion(cfg.Region),
+		config.WithHTTPClient(countingClient{inner: cfg.HTTPClient, usage: st.usage}),
+		config.WithRetryer(func() aws.Retryer {
+			return retry.NewStandard(func(o *retry.StandardOptions) {
+				o.MaxAttempts = cfg.ReadAttempts
+				o.MaxBackoff = time.Second
+				o.RateLimiter = ratelimit.None
+			})
+		}),
+	}
+	if cfg.AccessKey != "" || cfg.SecretKey != "" {
+		opts = append(opts, config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(cfg.AccessKey, cfg.SecretKey, "")))
+	}
+	awsCfg, err := config.LoadDefaultConfig(ctx, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("s3: %w", err)
+	}
+	st.client = s3.NewFromConfig(awsCfg, func(o *s3.Options) {
+		if cfg.Endpoint != "" {
+			o.BaseEndpoint = aws.String(cfg.Endpoint)
+		}
+		o.UsePathStyle = cfg.PathStyle
+		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
+		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
+	})
+	return st, nil
+}
+
+// Usage counts every HTTP request sent, SDK retries included.
+func (s *Store) Usage() store.Usage { return s.usage.Usage() }
+
+// noRetries makes a write a single attempt: if the SDK retried a create
+// whose first attempt landed, the 412 would hide the ambiguity from us.
+func noRetries(o *s3.Options) { o.Retryer = aws.NopRetryer{} }
+
+func (s *Store) Put(ctx context.Context, req store.PutRequest) store.Result {
+	if err := req.Validate(); err != nil {
+		return store.Invalid(err)
+	}
+	sum := req.SHA256
+	if sum == [32]byte{} {
+		sum = sha256.Sum256(req.Body)
+	}
+	in := &s3.PutObjectInput{
+		Bucket:         aws.String(s.bucket),
+		Key:            aws.String(s.prefix + req.Key),
+		Body:           bytes.NewReader(req.Body),
+		ContentLength:  aws.Int64(int64(len(req.Body))),
+		ChecksumSHA256: aws.String(base64.StdEncoding.EncodeToString(sum[:])),
+	}
+	if etag, ok := req.Cond.ETag(); ok {
+		in.IfMatch = aws.String(etag)
+	} else if req.Cond.IsIfAbsent() {
+		in.IfNoneMatch = aws.String("*")
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	out, err := s.client.PutObject(ctx, in, noRetries)
+	if err != nil {
+		return classify(err)
+	}
+	return store.Result{Outcome: store.OK, Status: 200, ETag: aws.ToString(out.ETag)}
+}
+
+func (s *Store) Get(ctx context.Context, req store.GetRequest) store.Result {
+	if err := req.Validate(); err != nil {
+		return store.Invalid(err)
+	}
+	in := &s3.GetObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(s.prefix + req.Key)}
+	if req.Range != nil {
+		in.Range = aws.String(req.Range.Header())
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	out, err := s.client.GetObject(ctx, in)
+	if err != nil {
+		return classify(err)
+	}
+	defer out.Body.Close()
+	body, err := io.ReadAll(out.Body)
+	if err != nil {
+		return store.Result{Outcome: store.Ambiguous, Err: fmt.Errorf("s3: reading body: %w", err)}
+	}
+	if n := out.ContentLength; n != nil && *n != int64(len(body)) {
+		return store.Result{Outcome: store.Ambiguous, Err: fmt.Errorf("s3: body has %d bytes, content-length %d", len(body), *n)}
+	}
+	r := store.Result{Outcome: store.OK, Status: 200, ETag: aws.ToString(out.ETag), Body: body, Size: int64(len(body))}
+	if req.Range == nil {
+		return r
+	}
+	return ranged(r, *req.Range, aws.ToString(out.ContentRange))
+}
+
+// ranged checks that the provider honored the range, or applies it locally
+// when the provider ignored it and sent the whole object.
+func ranged(r store.Result, want store.ByteRange, contentRange string) store.Result {
+	if contentRange == "" {
+		if want.Off >= r.Size {
+			return store.Result{Outcome: store.Fatal, Status: 416, Code: "InvalidRange", Err: errors.New("s3: range starts past the end")}
+		}
+		r.Body = r.Body[want.Off:min(want.Off+want.Len, r.Size)]
+		return r
+	}
+	first, last, total, ok := parseContentRange(contentRange)
+	if !ok || first != want.Off || last < first || last > want.Off+want.Len-1 || last-first+1 != int64(len(r.Body)) || total <= last {
+		return store.Result{Outcome: store.Fatal, Code: "RangeMismatch", Err: fmt.Errorf("s3: asked for %s, got content-range %q with %d bytes", want.Header(), contentRange, len(r.Body))}
+	}
+	r.Status, r.Size = 206, total
+	return r
+}
+
+func parseContentRange(v string) (first, last, total int64, ok bool) {
+	rest, found := strings.CutPrefix(v, "bytes ")
+	if !found {
+		return 0, 0, 0, false
+	}
+	span, size, found := strings.Cut(rest, "/")
+	if !found {
+		return 0, 0, 0, false
+	}
+	a, b, found := strings.Cut(span, "-")
+	if !found {
+		return 0, 0, 0, false
+	}
+	var err1, err2, err3 error
+	first, err1 = strconv.ParseInt(a, 10, 64)
+	last, err2 = strconv.ParseInt(b, 10, 64)
+	total, err3 = strconv.ParseInt(size, 10, 64)
+	return first, last, total, err1 == nil && err2 == nil && err3 == nil
+}
+
+func (s *Store) Head(ctx context.Context, key string) store.Result {
+	if err := store.ValidateKey(key); err != nil {
+		return store.Invalid(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	out, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(s.prefix + key)})
+	if err != nil {
+		return classify(err)
+	}
+	return store.Result{Outcome: store.OK, Status: 200, ETag: aws.ToString(out.ETag), Size: aws.ToInt64(out.ContentLength)}
+}
+
+func (s *Store) List(ctx context.Context, req store.ListRequest) store.Result {
+	if err := req.Validate(); err != nil {
+		return store.Invalid(err)
+	}
+	in := &s3.ListObjectsV2Input{
+		Bucket:  aws.String(s.bucket),
+		Prefix:  aws.String(s.prefix + req.Prefix),
+		MaxKeys: aws.Int32(int32(req.Limit())),
+	}
+	if req.StartAfter != "" {
+		in.StartAfter = aws.String(s.prefix + req.StartAfter)
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	out, err := s.client.ListObjectsV2(ctx, in)
+	if err != nil {
+		return classify(err)
+	}
+	r := store.Result{Outcome: store.OK, Status: 200, Truncated: aws.ToBool(out.IsTruncated)}
+	for _, o := range out.Contents {
+		key, ok := strings.CutPrefix(aws.ToString(o.Key), s.prefix)
+		if !ok {
+			return store.Result{Outcome: store.Fatal, Code: "ListOutsidePrefix", Err: fmt.Errorf("s3: listed %q outside prefix %q", aws.ToString(o.Key), s.prefix)}
+		}
+		r.Objects = append(r.Objects, store.ObjectInfo{Key: key, Size: aws.ToInt64(o.Size), ETag: aws.ToString(o.ETag)})
+	}
+	return r
+}
+
+func (s *Store) Delete(ctx context.Context, key string) store.Result {
+	if err := store.ValidateKey(key); err != nil {
+		return store.Invalid(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(s.prefix + key)}, noRetries)
+	if err != nil {
+		if r := classify(err); r.Outcome != store.NotFound {
+			return r
+		}
+	}
+	return store.Result{Outcome: store.OK, Status: 204}
+}
+
+// classify turns an SDK error into a result. Without an HTTP response the
+// request may or may not have been applied, so it is Ambiguous. A 2xx that
+// still failed (a garbled body) is Ambiguous too, never OK.
+func classify(err error) store.Result {
+	var resp interface{ HTTPStatusCode() int }
+	if !errors.As(err, &resp) {
+		return store.Result{Outcome: store.Ambiguous, Err: err}
+	}
+	status, code := resp.HTTPStatusCode(), ""
+	var api smithy.APIError
+	if errors.As(err, &api) {
+		code = api.ErrorCode()
+	}
+	o := store.Classify(status, code)
+	if o == store.OK {
+		o = store.Ambiguous
+	}
+	return store.Result{Outcome: o, Status: status, Code: code, Err: err}
+}
+
+// countingClient counts each request as it is sent, so SDK retries and
+// failed attempts are billed exactly as the provider would bill them.
+type countingClient struct {
+	inner aws.HTTPClient
+	usage *store.Counter
+}
+
+func (c countingClient) Do(req *http.Request) (*http.Response, error) {
+	c.usage.Add(opOf(req))
+	return c.inner.Do(req)
+}
+
+func opOf(r *http.Request) store.Op {
+	switch r.Method {
+	case http.MethodGet:
+		if r.URL.Query().Has("list-type") {
+			return store.OpList
+		}
+		return store.OpGet
+	case http.MethodHead:
+		return store.OpHead
+	case http.MethodDelete:
+		return store.OpDelete
+	default:
+		return store.OpPut
+	}
+}
+
+// Local reports whether endpoint is on this machine. Anything else may be a
+// paid provider, so tests and tools refuse it without an explicit opt-in.
+func Local(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	host := u.Hostname()
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
