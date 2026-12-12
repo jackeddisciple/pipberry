@@ -1,0 +1,772 @@
+package writer
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/chain"
+	"github.com/jackeddisciple/pipberry/internal/core/producer"
+	"github.com/jackeddisciple/pipberry/internal/env"
+	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/store"
+)
+
+const (
+	DefaultMaxBatchBytes  = 4 << 20
+	DefaultMaxBatchDelay  = 50 * time.Millisecond
+	DefaultMaxRecordBytes = 1 << 20
+	DefaultRetryBase      = 20 * time.Millisecond
+	DefaultRetryMax       = 2 * time.Second
+)
+
+type Config struct {
+	Cluster, CG, Agent string
+	// Partitions go into genesis when the writer bootstraps a new group.
+	Partitions []format.PartitionRef
+	// A batch is sealed when it reaches MaxBatchBytes or MaxBatchDelay after
+	// its first request, whichever comes first.
+	MaxBatchBytes  int
+	MaxBatchDelay  time.Duration
+	MaxRecordBytes int
+	// Retries of ambiguous requests back off exponentially from RetryBase
+	// to RetryMax with jitter.
+	RetryBase, RetryMax time.Duration
+	Producers           producer.Config
+}
+
+func (c Config) withDefaults() Config {
+	if c.MaxBatchBytes <= 0 {
+		c.MaxBatchBytes = DefaultMaxBatchBytes
+	}
+	if c.MaxBatchDelay <= 0 {
+		c.MaxBatchDelay = DefaultMaxBatchDelay
+	}
+	if c.MaxRecordBytes <= 0 {
+		c.MaxRecordBytes = DefaultMaxRecordBytes
+	}
+	if c.RetryBase <= 0 {
+		c.RetryBase = DefaultRetryBase
+	}
+	if c.RetryMax < c.RetryBase {
+		c.RetryMax = max(DefaultRetryMax, c.RetryBase)
+	}
+	c.Producers = c.Producers.WithDefaults()
+	return c
+}
+
+// Produce appends one producer batch to one partition. Record timestamp
+// deltas are relative to the commit's created_ms.
+type Produce struct {
+	Topic     string
+	Partition uint32
+	Producer  format.UUID
+	Seq       uint64
+	Records   []format.Record
+}
+
+func (p Produce) Ref() format.PartitionRef {
+	return format.PartitionRef{Topic: p.Topic, Partition: p.Partition}
+}
+
+// Size approximates the bytes the batch adds to a segment.
+func (p Produce) Size() int {
+	n := 0
+	for i := range p.Records {
+		n += recordSize(&p.Records[i])
+	}
+	return n
+}
+
+func recordSize(r *format.Record) int {
+	n := 16 + len(r.Key) + len(r.Value)
+	for _, h := range r.Headers {
+		n += 4 + len(h.Key) + len(h.Value)
+	}
+	return n
+}
+
+// Result answers a Produce. Offsets are set for COMMITTED and for a
+// DUPLICATE inside the dedup window.
+type Result struct {
+	Code        core.Code
+	Offsets     format.OffsetRange
+	OutOfWindow bool
+	Reason      string
+}
+
+type phase uint8
+
+const (
+	bootstrapping phase = iota + 1
+	serving
+	fenced
+	halted
+)
+
+func (p phase) String() string {
+	switch p {
+	case bootstrapping:
+		return "bootstrapping"
+	case serving:
+		return "serving"
+	case fenced:
+		return "fenced"
+	case halted:
+		return "halted"
+	default:
+		return "invalid"
+	}
+}
+
+// Writer is the single owner's append path for one commit group: it batches
+// produces, uploads a segment naming its slot, creates the next generation
+// and acknowledges only what the chain proves is committed.
+type Writer struct {
+	cfg   Config
+	ids   core.IDs
+	phase phase
+	why   string
+	st    *chain.State
+	// lastMs keeps created_ms non-decreasing across this writer's records.
+	lastMs int64
+
+	open     batch
+	sealed   *flush // the next slot's batch: uploading, or uploaded and waiting
+	inflight *flush // its commit create is being resolved
+	pending  map[producer.Key][]*accepted
+	ops      map[uint64]op
+
+	env env.Env
+	out []core.Effect
+}
+
+type accepted struct {
+	from    core.ClientRef
+	req     Produce
+	key     producer.Key
+	joiners []core.ClientRef
+	offsets format.OffsetRange
+}
+
+type batch struct {
+	reqs  []*accepted
+	bytes int
+	timer uint64
+	due   bool
+}
+
+type flush struct {
+	gen       uint64
+	createdMs int64
+	reqs      []*accepted
+	genesis   bool
+
+	segKey   string
+	segBody  []byte
+	segSum   [32]byte
+	segIndex []format.BlockIndexEntry
+	segDone  bool
+	segTries int
+
+	commit      *format.Commit
+	raw         []byte
+	sum         [32]byte
+	maybeLanded bool
+	tries       int
+}
+
+type opKind uint8
+
+const (
+	opSegmentPut opKind = iota + 1
+	opSegmentRead
+	opCommitPut
+	opCommitRead // after a 412
+	opConflictRead
+	opDelay
+)
+
+type op struct {
+	kind  opKind
+	f     *flush
+	retry bool // a backoff timer that reissues kind
+}
+
+// New returns a writer that bootstraps the group with a genesis record when
+// initial is nil, and otherwise continues from the recovered state.
+func New(cfg Config, initial *chain.State) (*Writer, error) {
+	cfg = cfg.withDefaults()
+	for _, id := range []string{cfg.Cluster, cfg.CG, cfg.Agent} {
+		if err := format.ValidateID(id); err != nil {
+			return nil, fmt.Errorf("writer: %w", err)
+		}
+	}
+	w := &Writer{cfg: cfg, pending: map[producer.Key][]*accepted{}, ops: map[uint64]op{}}
+	if initial == nil {
+		g := &format.Genesis{Owner: cfg.Agent, Partitions: slices.Clone(cfg.Partitions)}
+		if err := (&format.Commit{Format: format.CommitFormat, Cluster: cfg.Cluster, CG: cfg.CG, Gen: 1, Kind: format.KindGenesis, Epoch: 1,
+			Writer: format.Writer{Agent: cfg.Agent, Attempt: format.NewULID(0, [10]byte{})}, Genesis: g}).Validate(); err != nil {
+			return nil, fmt.Errorf("writer: genesis: %w", err)
+		}
+		w.phase, w.st = bootstrapping, chain.New(cfg.Producers)
+		return w, nil
+	}
+	if initial.Cluster() != cfg.Cluster || initial.CG() != cfg.CG {
+		return nil, fmt.Errorf("writer: state is for %s/%s, not %s/%s", initial.Cluster(), initial.CG(), cfg.Cluster, cfg.CG)
+	}
+	w.st = initial.Clone()
+	switch {
+	case w.st.Owner() != cfg.Agent:
+		w.phase, w.why = fenced, "owner is "+w.st.Owner()
+	case w.st.Sealed():
+		w.phase, w.why = fenced, "this owner sealed the group"
+	default:
+		w.phase = serving
+	}
+	return w, nil
+}
+
+// State returns a copy of the committed state.
+func (w *Writer) State() *chain.State { return w.st.Clone() }
+
+// Phase reports bootstrapping, serving, fenced or halted, with the reason.
+func (w *Writer) Phase() (string, string) { return w.phase.String(), w.why }
+
+func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
+	w.env, w.out = e, nil
+	switch ev := ev.(type) {
+	case core.Start:
+		if w.phase == bootstrapping {
+			w.bootstrap()
+		}
+	case core.Request:
+		p, ok := ev.Body.(Produce)
+		if !ok {
+			w.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("writer takes Produce, not %T", ev.Body)})
+			break
+		}
+		w.produce(ev.From, p)
+	case core.StoreResult:
+		if o, ok := w.ops[ev.ID]; ok {
+			delete(w.ops, ev.ID)
+			w.storeResult(o, ev)
+		}
+	case core.TimerFired:
+		if o, ok := w.ops[ev.ID]; ok {
+			delete(w.ops, ev.ID)
+			w.timer(ev.ID, o)
+		}
+	}
+	out := w.out
+	w.env, w.out = nil, nil
+	return out
+}
+
+func (w *Writer) emit(eff core.Effect) { w.out = append(w.out, eff) }
+
+func (w *Writer) reply(to core.ClientRef, r Result) { w.emit(core.Reply{To: to, Body: r}) }
+
+func (w *Writer) answer(a *accepted, r Result) {
+	w.reply(a.from, r)
+	for _, j := range a.joiners {
+		if r.Code == core.Committed {
+			r.Code = core.Duplicate
+		}
+		w.reply(j, r)
+	}
+}
+
+func (w *Writer) nowMs() int64 { return max(w.env.Wall().UnixMilli(), w.lastMs) }
+
+func (w *Writer) ulid(ms int64) string {
+	r := w.env.Rand()
+	var entropy [10]byte
+	a, b := r.Uint64(), r.Uint64()
+	for i := range 8 {
+		entropy[i] = byte(a >> (8 * i))
+	}
+	entropy[8], entropy[9] = byte(b), byte(b>>8)
+	return format.NewULID(uint64(ms), entropy)
+}
+
+func (w *Writer) current(f *flush) bool { return f != nil && (f == w.inflight || f == w.sealed) }
+
+// ---- accept and batch ------------------------------------------------------
+
+func (w *Writer) knows(ref format.PartitionRef) bool {
+	if w.phase == bootstrapping {
+		return slices.Contains(w.cfg.Partitions, ref)
+	}
+	_, ok := w.st.Partition(ref)
+	return ok
+}
+
+func (w *Writer) validate(p *Produce) (core.Code, string) {
+	if format.ValidateID(p.Topic) != nil || p.Producer == (format.UUID{}) {
+		return core.InvalidRequest, "bad topic or nil producer id"
+	}
+	if !w.knows(p.Ref()) {
+		return core.TopicNotFound, fmt.Sprintf("%s/%d is not in group %s", p.Topic, p.Partition, w.cfg.CG)
+	}
+	if len(p.Records) == 0 {
+		return core.InvalidRequest, "empty batch"
+	}
+	for i := range p.Records {
+		if recordSize(&p.Records[i]) > w.cfg.MaxRecordBytes {
+			return core.InvalidRequest, fmt.Sprintf("record %d exceeds %d bytes", i, w.cfg.MaxRecordBytes)
+		}
+	}
+	if p.Size() > w.cfg.MaxBatchBytes {
+		return core.InvalidRequest, fmt.Sprintf("batch exceeds %d bytes", w.cfg.MaxBatchBytes)
+	}
+	return 0, ""
+}
+
+func verdictResult(d producer.Decision) Result {
+	switch d.Verdict {
+	case producer.Duplicate:
+		return Result{Code: core.Duplicate, Offsets: format.OffsetRange{First: d.Original.First, Last: d.Original.Last}}
+	case producer.DuplicateOutOfWindow:
+		return Result{Code: core.Duplicate, OutOfWindow: true, Reason: "out_of_window"}
+	case producer.UnknownProducer:
+		return Result{Code: core.UnknownProducer, Reason: "no live state for this producer; start at sequence 0"}
+	default:
+		return Result{Code: core.OutOfOrderSequence, Reason: "sequence is not the next one"}
+	}
+}
+
+func (w *Writer) produce(from core.ClientRef, p Produce) {
+	switch w.phase {
+	case fenced:
+		w.reply(from, Result{Code: core.NotOwner, Reason: w.why})
+		return
+	case halted:
+		w.reply(from, Result{Code: core.Unavailable, Reason: w.why})
+		return
+	case bootstrapping, serving:
+	}
+	if code, why := w.validate(&p); code != 0 {
+		w.reply(from, Result{Code: code, Reason: why})
+		return
+	}
+	k := producer.Key{Part: p.Ref(), ID: p.Producer}
+	if queued := w.pending[k]; len(queued) > 0 {
+		last := queued[len(queued)-1].req.Seq
+		switch {
+		case p.Seq == last+1 && last+1 != 0:
+			w.accept(from, p, k)
+		case p.Seq > last+1:
+			w.reply(from, verdictResult(producer.Decision{Verdict: producer.OutOfOrderSequence}))
+		default:
+			for _, a := range queued {
+				if a.req.Seq == p.Seq {
+					a.joiners = append(a.joiners, from)
+					return
+				}
+			}
+			d := w.st.Producers().Decide(k, p.Seq, w.nowMs())
+			if d.Verdict != producer.Duplicate && d.Verdict != producer.DuplicateOutOfWindow {
+				d.Verdict = producer.OutOfOrderSequence
+			}
+			w.reply(from, verdictResult(d))
+		}
+		return
+	}
+	if d := w.st.Producers().Decide(k, p.Seq, w.nowMs()); d.Verdict != producer.Accept {
+		w.reply(from, verdictResult(d))
+		return
+	}
+	w.accept(from, p, k)
+}
+
+func (w *Writer) accept(from core.ClientRef, p Produce, k producer.Key) {
+	a := &accepted{from: from, req: p, key: k}
+	w.pending[k] = append(w.pending[k], a)
+	if len(w.open.reqs) == 0 {
+		w.open.timer = w.ids.Next()
+		w.ops[w.open.timer] = op{kind: opDelay}
+		w.emit(core.SetTimer{ID: w.open.timer, After: w.cfg.MaxBatchDelay})
+	}
+	w.open.reqs = append(w.open.reqs, a)
+	w.open.bytes += p.Size()
+	if w.open.bytes >= w.cfg.MaxBatchBytes {
+		w.open.due = true
+	}
+	w.trySeal()
+}
+
+func (w *Writer) unqueue(a *accepted) {
+	q := w.pending[a.key]
+	if i := slices.Index(q, a); i >= 0 {
+		q = slices.Delete(q, i, i+1)
+	}
+	if len(q) == 0 {
+		delete(w.pending, a.key)
+	} else {
+		w.pending[a.key] = q
+	}
+}
+
+// trySeal turns the open batch into the next slot's segment once it is due
+// and the pipeline has room: at most one commit in flight plus one segment
+// uploaded ahead of it.
+func (w *Writer) trySeal() {
+	if w.phase != serving || !w.open.due || len(w.open.reqs) == 0 || w.sealed != nil {
+		return
+	}
+	gen := w.st.Head() + 1
+	if w.inflight != nil {
+		gen = w.inflight.gen + 1
+	}
+	createdMs := w.nowMs()
+	w.lastMs = createdMs
+	reqs := w.recheck(w.open.reqs, createdMs)
+	w.open = batch{}
+	if len(reqs) == 0 {
+		return
+	}
+	slices.SortStableFunc(reqs, func(a, b *accepted) int { return producer.ComparePartitions(a.key.Part, b.key.Part) })
+	blocks := make([]format.Block, len(reqs))
+	for i, a := range reqs {
+		blocks[i] = format.Block{Topic: a.req.Topic, Partition: a.req.Partition, Producer: a.req.Producer, Seq: a.req.Seq, Records: a.req.Records}
+	}
+	hdr := format.SegmentHeader{WriterEpoch: w.st.Epoch(), CreatedMs: createdMs, WriterAgent: w.cfg.Agent, Intents: []format.Intent{{CG: w.cfg.CG, Gen: gen}}}
+	body, index, err := format.EncodeSegment(hdr, blocks)
+	if err != nil {
+		for _, a := range reqs {
+			w.unqueue(a)
+			w.answer(a, Result{Code: core.InvalidRequest, Reason: err.Error()})
+		}
+		return
+	}
+	f := &flush{gen: gen, createdMs: createdMs, reqs: reqs, segBody: body, segSum: format.SumSHA256(body), segIndex: index}
+	f.segKey = format.SegmentKey(createdMs, w.cfg.Agent, w.st.Epoch(), w.ulid(createdMs))
+	w.sealed = f
+	w.putSegment(f)
+}
+
+// recheck replays the batch's sequences at its commit time on top of the
+// commit in flight. Expiry can only reject here, never accept.
+func (w *Writer) recheck(reqs []*accepted, createdMs int64) []*accepted {
+	table := w.st.Producers()
+	if f := w.inflight; f != nil && !f.genesis {
+		table = table.Clone()
+		s := table.Stage(f.createdMs)
+		for _, a := range f.reqs {
+			s.Commit(a.key, producer.Batch{Seq: a.req.Seq})
+		}
+		table.Merge(s)
+		table.Expire(f.createdMs)
+	}
+	s := table.Stage(createdMs)
+	kept := reqs[:0:0]
+	for _, a := range reqs {
+		if d := s.Commit(a.key, producer.Batch{Seq: a.req.Seq}); d.Verdict != producer.Accept {
+			w.unqueue(a)
+			w.answer(a, verdictResult(d))
+			continue
+		}
+		kept = append(kept, a)
+	}
+	return kept
+}
+
+// ---- store effects and retries ---------------------------------------------
+
+func (w *Writer) issue(kind opKind, f *flush) {
+	id := w.ids.Next()
+	w.ops[id] = op{kind: kind, f: f}
+	switch kind {
+	case opSegmentPut:
+		w.emit(core.StorePut{ID: id, Key: f.segKey, Body: f.segBody, Cond: store.IfAbsent(), SHA256: f.segSum})
+	case opSegmentRead:
+		w.emit(core.StoreGet{ID: id, Key: f.segKey})
+	case opCommitPut:
+		w.emit(core.StorePut{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw, Cond: store.IfAbsent(), SHA256: f.sum})
+	case opCommitRead, opConflictRead:
+		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen)})
+	case opDelay:
+	}
+}
+
+func (w *Writer) putSegment(f *flush) { w.issue(opSegmentPut, f) }
+
+// backoff waits before reissuing kind: exponential from RetryBase, capped at
+// RetryMax, with the upper half jittered.
+func (w *Writer) backoff(kind opKind, f *flush, tries *int) {
+	d := w.cfg.RetryBase << min(*tries, 20)
+	if d <= 0 || d > w.cfg.RetryMax {
+		d = w.cfg.RetryMax
+	}
+	*tries++
+	d = d/2 + time.Duration(w.env.Rand().Int64N(int64(d/2)+1))
+	id := w.ids.Next()
+	w.ops[id] = op{kind: kind, f: f, retry: true}
+	w.emit(core.SetTimer{ID: id, After: d})
+}
+
+func (w *Writer) timer(id uint64, o op) {
+	if o.kind == opDelay {
+		if id == w.open.timer {
+			w.open.due = true
+			w.trySeal()
+		}
+		return
+	}
+	if o.retry && w.current(o.f) {
+		w.issue(o.kind, o.f)
+	}
+}
+
+func (w *Writer) storeResult(o op, r core.StoreResult) {
+	f := o.f
+	if !w.current(f) {
+		return
+	}
+	switch o.kind {
+	case opSegmentPut:
+		w.segmentPut(f, r)
+	case opSegmentRead:
+		w.segmentRead(f, r)
+	case opCommitPut:
+		w.commitPut(f, r)
+	case opCommitRead, opConflictRead:
+		w.commitRead(f, r, o.kind == opConflictRead)
+	case opDelay:
+	}
+}
+
+func (w *Writer) segmentPut(f *flush, r core.StoreResult) {
+	switch {
+	case r.Outcome == store.OK:
+		f.segDone = true
+		w.tryCommit()
+	case r.Outcome == store.PreconditionFailed:
+		w.issue(opSegmentRead, f)
+	case r.Outcome.Retryable():
+		w.backoff(opSegmentPut, f, &f.segTries)
+	default:
+		w.halt(fmt.Sprintf("segment upload failed: %v", r.Outcome))
+	}
+}
+
+// segmentRead settles a 412 on our own segment key: an earlier attempt
+// landed, or (never in practice) the random key collided.
+func (w *Writer) segmentRead(f *flush, r core.StoreResult) {
+	switch {
+	case r.Outcome == store.OK && bytes.Equal(r.Body, f.segBody):
+		f.segDone = true
+		w.tryCommit()
+	case r.Outcome == store.OK:
+		f.segKey = format.SegmentKey(f.createdMs, w.cfg.Agent, w.st.Epoch(), w.ulid(f.createdMs))
+		w.putSegment(f)
+	case r.Outcome.Retryable():
+		w.backoff(opSegmentRead, f, &f.segTries)
+	default:
+		w.halt(fmt.Sprintf("segment read back after 412: %v", r.Outcome))
+	}
+}
+
+// ---- commit ----------------------------------------------------------------
+
+func (w *Writer) bootstrap() {
+	ms := w.nowMs()
+	w.lastMs = ms
+	c := &format.Commit{
+		Format: format.CommitFormat, Cluster: w.cfg.Cluster, CG: w.cfg.CG, Gen: 1, Kind: format.KindGenesis, Epoch: 1,
+		Writer: format.Writer{Agent: w.cfg.Agent, Attempt: w.ulid(ms)}, CreatedMs: ms,
+		Genesis: &format.Genesis{Owner: w.cfg.Agent, Partitions: slices.Clone(w.cfg.Partitions)},
+	}
+	raw, err := format.EncodeCommit(c)
+	if err != nil {
+		w.halt("genesis: " + err.Error())
+		return
+	}
+	f := &flush{gen: 1, createdMs: ms, genesis: true, commit: c, raw: raw, sum: format.SumSHA256(raw)}
+	w.inflight = f
+	w.issue(opCommitPut, f)
+}
+
+// tryCommit builds the next generation from the head once its segment is up
+// and no other commit is in flight. Offsets are assigned only here.
+func (w *Writer) tryCommit() {
+	f := w.sealed
+	if w.inflight != nil || f == nil || !f.segDone {
+		return
+	}
+	if f.gen != w.st.Head()+1 {
+		w.halt(fmt.Sprintf("bug: segment names slot %d, head is %d", f.gen, w.st.Head()))
+		return
+	}
+	c := &format.Commit{
+		Format: format.CommitFormat, Cluster: w.cfg.Cluster, CG: w.cfg.CG, Gen: f.gen, Kind: format.KindAppend, Epoch: w.st.Epoch(),
+		Writer:    format.Writer{Agent: w.cfg.Agent, Attempt: w.ulid(f.createdMs)},
+		Prev:      &format.PrevLink{Gen: w.st.Head(), SHA256: w.st.HeadHash()},
+		CreatedMs: f.createdMs,
+	}
+	next := map[format.PartitionRef]uint64{}
+	for i, a := range f.reqs {
+		ref := a.key.Part
+		if _, ok := next[ref]; !ok {
+			p, _ := w.st.Partition(ref)
+			next[ref] = p.Next
+			c.Entries = append(c.Entries, format.Entry{Topic: ref.Topic, Partition: ref.Partition, Offsets: format.OffsetRange{First: p.Next}})
+		}
+		n := uint64(len(a.req.Records))
+		a.offsets = format.OffsetRange{First: next[ref], Last: next[ref] + n - 1}
+		next[ref] += n
+		e := &c.Entries[len(c.Entries)-1]
+		e.Offsets.Last = a.offsets.Last
+		loc := f.segIndex[i]
+		e.Blocks = append(e.Blocks, format.BlockRef{
+			Segment: f.segKey, Range: format.ByteRange{Offset: loc.Offset, Length: loc.Length}, SHA256: loc.SHA256,
+			Records: uint32(n), Producer: format.ProducerSeq{ID: a.req.Producer, Seq: a.req.Seq},
+		})
+	}
+	raw, err := format.EncodeCommit(c)
+	if err != nil {
+		w.halt("bug: own commit record is invalid: " + err.Error())
+		return
+	}
+	f.commit, f.raw, f.sum = c, raw, format.SumSHA256(raw)
+	w.inflight, w.sealed = f, nil
+	w.issue(opCommitPut, f)
+	w.trySeal()
+}
+
+func (w *Writer) commitPut(f *flush, r core.StoreResult) {
+	switch r.Outcome {
+	case store.OK:
+		w.resolved(f)
+	case store.PreconditionFailed:
+		w.issue(opCommitRead, f)
+	case store.Conflict:
+		f.maybeLanded = true
+		w.issue(opConflictRead, f)
+	case store.Throttled, store.Transient, store.Ambiguous:
+		f.maybeLanded = true
+		w.backoff(opCommitPut, f, &f.tries)
+	case store.NotFound, store.Fatal:
+		if f.maybeLanded {
+			w.failInflight(core.UnknownResult, fmt.Sprintf("commit at %d got %v after an ambiguous attempt", f.gen, r.Outcome))
+		} else {
+			w.failInflight(core.Unavailable, fmt.Sprintf("commit at %d refused: %v", f.gen, r.Outcome))
+		}
+	}
+}
+
+// commitRead settles the slot by reading it back. The identical bytes mean
+// an earlier attempt of ours landed; anything else is decided by the chain.
+func (w *Writer) commitRead(f *flush, r core.StoreResult, afterConflict bool) {
+	switch {
+	case r.Outcome == store.OK && bytes.Equal(r.Body, f.raw):
+		w.resolved(f)
+	case r.Outcome == store.OK:
+		w.foreign(f, r.Body)
+	case r.Outcome == store.NotFound && afterConflict:
+		w.backoff(opCommitPut, f, &f.tries)
+	case r.Outcome == store.NotFound:
+		w.failInflight(core.UnknownResult, fmt.Sprintf("slot %d: 412 then 404, the store broke read-after-write (C2)", f.gen))
+	case r.Outcome.Retryable():
+		kind := opCommitRead
+		if afterConflict {
+			kind = opConflictRead
+		}
+		w.backoff(kind, f, &f.tries)
+	default:
+		w.failInflight(core.UnknownResult, fmt.Sprintf("slot %d read back: %v", f.gen, r.Outcome))
+	}
+}
+
+func (w *Writer) foreign(f *flush, body []byte) {
+	other, err := format.DecodeCommit(body)
+	switch {
+	case err != nil:
+		w.failInflight(core.UnknownResult, fmt.Sprintf("slot %d holds an unreadable record: %v", f.gen, err))
+	case f.genesis:
+		w.fence(f, "the group already exists, owned by "+genesisOwner(other))
+	case other.Epoch > f.commit.Epoch:
+		w.fence(f, fmt.Sprintf("slot %d holds epoch %d", f.gen, other.Epoch))
+	default:
+		w.failInflight(core.UnknownResult, fmt.Sprintf("impossible: slot %d holds a %s at epoch %d by %s", f.gen, other.Kind, other.Epoch, other.Writer.Agent))
+	}
+}
+
+func genesisOwner(c *format.Commit) string {
+	if c.Genesis != nil {
+		return c.Genesis.Owner
+	}
+	return c.Writer.Agent
+}
+
+// resolved applies a record the chain now holds and acknowledges it.
+func (w *Writer) resolved(f *flush) {
+	if err := w.st.Apply(f.commit, f.raw); err != nil {
+		w.failInflight(core.UnknownResult, "bug: own committed record rejected: "+err.Error())
+		return
+	}
+	w.inflight = nil
+	if f.genesis && w.phase == bootstrapping {
+		w.phase = serving
+	}
+	for _, a := range f.reqs {
+		w.unqueue(a)
+		w.answer(a, Result{Code: core.Committed, Offsets: a.offsets})
+	}
+	w.tryCommit()
+	w.trySeal()
+}
+
+// fence steps down: a higher epoch holds our slot, so nothing we sent can
+// ever be committed there.
+func (w *Writer) fence(f *flush, why string) {
+	w.inflight = nil
+	w.phase, w.why = fenced, why
+	for _, a := range f.reqs {
+		w.answer(a, Result{Code: core.NotOwner, Reason: why})
+	}
+	w.failQueued(core.NotOwner)
+}
+
+// failInflight gives up on deciding the commit in flight.
+func (w *Writer) failInflight(code core.Code, why string) {
+	f := w.inflight
+	w.inflight = nil
+	w.halt(why)
+	if f != nil {
+		for _, a := range f.reqs {
+			w.answer(a, Result{Code: code, Reason: why})
+		}
+	}
+}
+
+// halt stops accepting work and fails everything not yet sent in a commit.
+// A commit already in flight keeps being resolved.
+func (w *Writer) halt(why string) {
+	if w.phase != halted && w.phase != fenced {
+		w.phase, w.why = halted, why
+	}
+	w.failQueued(core.Unavailable)
+}
+
+func (w *Writer) failQueued(code core.Code) {
+	var queued []*accepted
+	if w.sealed != nil {
+		queued = append(queued, w.sealed.reqs...)
+		w.sealed = nil
+	}
+	queued = append(queued, w.open.reqs...)
+	w.open = batch{}
+	for _, a := range queued {
+		w.answer(a, Result{Code: code, Reason: w.why})
+	}
+	w.pending = map[producer.Key][]*accepted{}
+	if w.inflight != nil {
+		for _, a := range w.inflight.reqs {
+			w.pending[a.key] = append(w.pending[a.key], a)
+		}
+	}
+}
