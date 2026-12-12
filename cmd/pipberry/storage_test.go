@@ -86,7 +86,7 @@ func TestStorageCheckRefusesBadInvocations(t *testing.T) {
 		{[]string{"--bucket", "b"}, "refusing the AWS default endpoint"},
 		{[]string{"--bucket", "b", "--endpoint", "http://10.1.2.3:9000"}, "--allow-spend"},
 		{[]string{"--memory", "s3-strong", "extra"}, `unexpected argument "extra"`},
-		{[]string{"--nope"}, "flag provided but not defined"},
+		{[]string{"--nope"}, "unknown flag: --nope"},
 		{[]string{"--profile", "missing.yaml", "--bucket", "b"}, "missing.yaml"},
 	}
 	for _, c := range cases {
@@ -99,8 +99,8 @@ func TestStorageCheckRefusesBadInvocations(t *testing.T) {
 	if code := run([]string{"storage"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "Usage: pipberry storage check") {
 		t.Fatalf("bare storage: %d %q", code, stderr.String())
 	}
-	if code, _, errOut := check(t, "--help"); code != 0 || !strings.Contains(errOut, "-allow-spend") {
-		t.Fatalf("help: %d %q", code, errOut)
+	if code, out, _ := check(t, "--help"); code != 0 || !strings.Contains(out, "--allow-spend") || !strings.Contains(out, "--config") {
+		t.Fatalf("help: %d %q", code, out)
 	}
 }
 

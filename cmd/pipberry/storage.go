@@ -5,41 +5,51 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
+
+	"github.com/jackeddisciple/pipberry/internal/config"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
 	"github.com/jackeddisciple/pipberry/internal/store/s3"
 	"github.com/jackeddisciple/pipberry/internal/storetest"
+	"github.com/jackeddisciple/pipberry/profiles"
 )
 
-func runStorage(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "check" {
-		fmt.Fprintln(stderr, "Usage: pipberry storage check [flags]")
-		return 2
-	}
-	return runStorageCheck(args[1:], stdout, stderr)
-}
-
 type checkFlags struct {
-	memory, profile, endpoint, region, bucket, prefix string
-	pathStyle, allowSpend, allowUnsafe, dryRun, json  bool
-	seed                                              uint64
+	memory, profile, endpoint, region, bucket, prefix, config string
+	pathStyle, allowSpend, allowUnsafe, dryRun, json          bool
+	seed                                                      uint64
 }
 
-func parseCheckFlags(args []string, stderr io.Writer) (checkFlags, error) {
+func (c *cli) storageCmd() *cobra.Command {
+	storage := &cobra.Command{
+		Use:   "storage",
+		Short: "Check that a bucket gives Pipberry the guarantees it needs",
+		Args:  noArgs,
+		RunE: func(*cobra.Command, []string) error {
+			return usagef("Usage: pipberry storage check [flags]")
+		},
+	}
 	var f checkFlags
-	fs := flag.NewFlagSet("pipberry storage check", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	check := &cobra.Command{
+		Use:   "check",
+		Short: "Probe C1 to C7 against a bucket, print a verdict and the requests used",
+		Args:  noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			f.json = c.json
+			return c.storageCheck(cmd, f)
+		},
+	}
+	fs := check.Flags()
 	fs.StringVar(&f.memory, "memory", "", "check an in-memory store with this profile: "+strings.Join(memoryProfiles(), ", "))
-	fs.StringVar(&f.profile, "profile", "", "capability profile file; refuses providers marked unsupported")
+	fs.StringVar(&f.config, "config", "", "take the bucket, endpoint, prefix and profile from this pipberry.yaml")
+	fs.StringVar(&f.profile, "profile", "", "capability profile, built in ("+strings.Join(profiles.Names(), ", ")+") or a file; refuses providers marked unsupported")
 	fs.StringVar(&f.endpoint, "endpoint", "", "S3 endpoint URL (default: the profile's endpoint)")
 	fs.StringVar(&f.region, "region", s3.DefaultRegion, "S3 region")
 	fs.StringVar(&f.bucket, "bucket", "", "bucket to check")
@@ -48,15 +58,77 @@ func parseCheckFlags(args []string, stderr io.Writer) (checkFlags, error) {
 	fs.BoolVar(&f.allowSpend, "allow-spend", false, "allow requests to a non-local endpoint, which the provider may bill")
 	fs.BoolVar(&f.allowUnsafe, "allow-unsafe", false, "check a provider whose profile says unsupported")
 	fs.BoolVar(&f.dryRun, "dry-run", false, "print the projected requests and send nothing")
-	fs.BoolVar(&f.json, "json", false, "print the result as JSON")
 	fs.Uint64Var(&f.seed, "seed", 1, "seed for --memory")
-	if err := fs.Parse(args); err != nil {
-		return f, err
+	storage.AddCommand(check)
+	return storage
+}
+
+// fromConfig fills what the flags left unset from a config file.
+func (c *cli) fromConfig(cmd *cobra.Command, f checkFlags) (checkFlags, error) {
+	cfg, err := config.Load(f.config, c.environ)
+	if err != nil {
+		return f, usageError{err}
 	}
-	if fs.NArg() > 0 {
-		return f, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	set := cmd.Flags().Changed
+	if cfg.Storage.Provider == "memory" {
+		if !set("memory") {
+			f.memory = memory.S3Strong.String()
+		}
+		return f, nil
+	}
+	pick := func(flag string, dst *string, v string) {
+		if !set(flag) {
+			*dst = v
+		}
+	}
+	pick("endpoint", &f.endpoint, cfg.Storage.Endpoint)
+	pick("region", &f.region, cfg.Storage.Region)
+	pick("bucket", &f.bucket, cfg.Storage.Bucket)
+	pick("prefix", &f.prefix, cfg.Storage.Prefix)
+	pick("profile", &f.profile, cfg.Storage.Profile)
+	if !set("path-style") {
+		f.pathStyle = cfg.Storage.PathStyle
 	}
 	return f, nil
+}
+
+func (c *cli) storageCheck(cmd *cobra.Command, f checkFlags) error {
+	if f.config != "" {
+		var err error
+		if f, err = c.fromConfig(cmd, f); err != nil {
+			return err
+		}
+	}
+	tgt, notes, code := resolveTarget(f)
+	if code != 0 {
+		return exitError{code: code, msg: "pipberry storage check: " + strings.Join(notes, "; ")}
+	}
+	ctx := cmd.Context()
+	stdout, stderr := c.stdout, c.stderr
+
+	projected, _ := probe(ctx, shadow(tgt))
+	res := checkResult{Target: tgt.name, Projected: projected.usage, Notes: notes}
+	if f.dryRun {
+		res.Verdict = "dry run, nothing sent"
+		res.OK = true
+		return exitCode(res.print(f.json, stdout, stderr))
+	}
+	if !f.json {
+		fmt.Fprintf(stdout, "checking %s\nprojected requests: %v\n", tgt.name, projected.usage)
+	}
+	got, rep := probe(ctx, tgt)
+	res.fill(got, rep)
+	if ctx.Err() != nil {
+		res.OK, res.Verdict = false, "interrupted"
+	}
+	return exitCode(res.print(f.json, stdout, stderr))
+}
+
+func exitCode(code int) error {
+	if code == 0 {
+		return nil
+	}
+	return exitError{code: code}
 }
 
 func memoryProfiles() []string {
@@ -74,41 +146,6 @@ type target struct {
 	remote  bool
 }
 
-func runStorageCheck(args []string, stdout, stderr io.Writer) int {
-	f, err := parseCheckFlags(args, stderr)
-	if errors.Is(err, flag.ErrHelp) {
-		return 0
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "pipberry storage check: %v\n", err)
-		return 2
-	}
-	tgt, notes, code := resolveTarget(f)
-	if code != 0 {
-		fmt.Fprintf(stderr, "pipberry storage check: %s\n", strings.Join(notes, "; "))
-		return code
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-
-	projected, _ := probe(ctx, shadow(tgt))
-	res := checkResult{Target: tgt.name, Projected: projected.usage, Notes: notes}
-	if f.dryRun {
-		res.Verdict = "dry run, nothing sent"
-		res.OK = true
-		return res.print(f.json, stdout, stderr)
-	}
-	if !f.json {
-		fmt.Fprintf(stdout, "checking %s\nprojected requests: %v\n", tgt.name, projected.usage)
-	}
-	got, rep := probe(ctx, tgt)
-	res.fill(got, rep)
-	if ctx.Err() != nil {
-		res.OK, res.Verdict = false, "interrupted"
-	}
-	return res.print(f.json, stdout, stderr)
-}
-
 func resolveTarget(f checkFlags) (target, []string, int) {
 	var notes []string
 	if f.memory != "" {
@@ -123,7 +160,7 @@ func resolveTarget(f checkFlags) (target, []string, int) {
 	}
 	endpoint := f.endpoint
 	if f.profile != "" {
-		prof, err := store.LoadProfile(f.profile)
+		prof, err := profiles.Load(f.profile)
 		if err != nil {
 			return target{}, []string{err.Error()}, 2
 		}

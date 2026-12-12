@@ -2,56 +2,146 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime"
+	"strings"
+	"syscall"
+
+	"github.com/spf13/cobra"
 )
 
 var version = "0.0.3"
 
-var commands = []struct{ name, summary string }{
-	{"version", "Print version information"},
-	{"server", "Run an agent"},
-	{"dev", "Run a local single-agent cluster"},
-	{"storage", "Check that a bucket gives Pipberry the guarantees it needs"},
-	{"sim", "Run, replay, minimize and inspect simulations"},
-	{"verify", "Audit a bucket or snapshot"},
-	{"provider", "Run the provider lab"},
-	{"bench", "Run benchmarks"},
-	{"budget", "Show and manage the request budget"},
-	{"gc", "Plan and run garbage collection"},
-	{"debug", "Inspect chains, segments and checkpoints"},
-}
-
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := runContext(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		usage(stderr)
-		return 2
-	}
-	switch args[0] {
-	case "help", "-h", "--help":
-		usage(stdout)
+	return runContext(context.Background(), args, stdout, stderr)
+}
+
+// usageError exits 2; exitError exits with its code after the command has
+// already explained itself.
+type usageError struct{ error }
+
+type exitError struct {
+	code int
+	msg  string
+}
+
+func (e exitError) Error() string { return e.msg }
+
+func usagef(format string, args ...any) error { return usageError{fmt.Errorf(format, args...)} }
+
+type cli struct {
+	stdout, stderr io.Writer
+	json           bool
+	server, token  string
+	environ        []string
+}
+
+func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	c := &cli{stdout: stdout, stderr: stderr, environ: os.Environ()}
+	root := c.root()
+	root.SetArgs(args)
+	root.SetOut(stdout)
+	root.SetErr(stderr)
+	err := root.ExecuteContext(ctx)
+	var usage usageError
+	var exit exitError
+	switch {
+	case err == nil:
 		return 0
-	case "version":
-		return runVersion(args[1:], stdout, stderr)
-	case "storage":
-		return runStorage(args[1:], stdout, stderr)
+	case errors.As(err, &exit):
+		if exit.msg != "" {
+			fmt.Fprintln(stderr, exit.msg)
+		}
+		return exit.code
+	case errors.As(err, &usage), strings.HasPrefix(err.Error(), "unknown command"):
+		fmt.Fprintf(stderr, "pipberry: %v\nRun 'pipberry help' for usage.\n", err)
+		return 2
+	default:
+		fmt.Fprintf(stderr, "pipberry: %v\n", err)
+		return 1
 	}
-	for _, c := range commands {
-		if c.name == args[0] {
-			fmt.Fprintf(stderr, "pipberry %s: not yet implemented\n", c.name)
-			return 2
+}
+
+func (c *cli) root() *cobra.Command {
+	root := &cobra.Command{
+		Use:           "pipberry",
+		Short:         "An object storage native distributed log",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.SetOut(c.stderr)
+			_ = cmd.Usage()
+			return exitError{code: 2}
+		},
+	}
+	root.CompletionOptions.DisableDefaultCmd = true
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
+	pf := root.PersistentFlags()
+	pf.BoolVar(&c.json, "json", false, "print machine-readable JSON")
+	pf.StringVar(&c.server, "server", c.getenv("PIPBERRY_SERVER", "http://localhost:9090"), "agent URL; or set PIPBERRY_SERVER")
+	pf.StringVar(&c.token, "token", c.getenv("PIPBERRY_TOKEN", ""), "bearer token; or set PIPBERRY_TOKEN")
+
+	root.AddGroup(&cobra.Group{ID: "run", Title: "Run:"}, &cobra.Group{ID: "ops", Title: "Operate:"})
+	add := func(group string, cmds ...*cobra.Command) {
+		for _, cmd := range cmds {
+			cmd.GroupID = group
+			root.AddCommand(cmd)
 		}
 	}
-	fmt.Fprintf(stderr, "pipberry: unknown command %q\n\n", args[0])
-	usage(stderr)
-	return 2
+	add("run", c.devCmd(), c.serverCmd(), c.versionCmd())
+	add("ops", c.storageCmd())
+	for _, nyi := range []struct{ name, short string }{
+		{"group", "Commit and show consumer offsets"},
+		{"sim", "Run, replay, minimize and inspect simulations"},
+		{"verify", "Audit a bucket or snapshot"},
+		{"provider", "Run the provider lab"},
+		{"bench", "Run benchmarks"},
+		{"budget", "Show and manage the request budget"},
+		{"gc", "Plan and run garbage collection"},
+	} {
+		add("ops", &cobra.Command{
+			Use: nyi.name, Short: nyi.short, DisableFlagParsing: true,
+			RunE: func(*cobra.Command, []string) error {
+				return exitError{code: 2, msg: "pipberry " + nyi.name + ": not yet implemented"}
+			},
+		})
+	}
+	return root
+}
+
+func (c *cli) getenv(name, def string) string {
+	for _, kv := range c.environ {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == name && v != "" {
+			return v
+		}
+	}
+	return def
+}
+
+func noArgs(_ *cobra.Command, a []string) error {
+	if len(a) > 0 {
+		return usagef("unexpected argument %q", a[0])
+	}
+	return nil
+}
+
+func (c *cli) printJSON(v any) error {
+	enc := json.NewEncoder(c.stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
 }
 
 type versionInfo struct {
@@ -61,35 +151,18 @@ type versionInfo struct {
 	Arch    string `json:"arch"`
 }
 
-func runVersion(args []string, stdout, stderr io.Writer) int {
-	asJSON := false
-	for _, a := range args {
-		switch a {
-		case "--json":
-			asJSON = true
-		default:
-			fmt.Fprintf(stderr, "pipberry version: unknown flag %q\n", a)
-			return 2
-		}
-	}
-	info := versionInfo{Version: version, Go: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH}
-	if asJSON {
-		enc := json.NewEncoder(stdout)
-		if err := enc.Encode(info); err != nil {
-			fmt.Fprintf(stderr, "pipberry version: %v\n", err)
-			return 1
-		}
-		return 0
-	}
-	fmt.Fprintf(stdout, "pipberry %s (%s %s/%s)\n", info.Version, info.Go, info.OS, info.Arch)
-	return 0
-}
-
-func usage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: pipberry <command> [flags]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Commands:")
-	for _, c := range commands {
-		fmt.Fprintf(w, "  %-9s %s\n", c.name, c.summary)
+func (c *cli) versionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "Print version information",
+		Args:  noArgs,
+		RunE: func(*cobra.Command, []string) error {
+			info := versionInfo{Version: version, Go: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH}
+			if c.json {
+				return c.printJSON(info)
+			}
+			fmt.Fprintf(c.stdout, "pipberry %s (%s %s/%s)\n", info.Version, info.Go, info.OS, info.Arch)
+			return nil
+		},
 	}
 }

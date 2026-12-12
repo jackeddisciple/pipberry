@@ -16,13 +16,15 @@ func TestRun(t *testing.T) {
 		wantStdout string
 		wantStderr string
 	}{
-		{name: "no args prints usage", args: nil, wantCode: 2, wantStderr: "Usage: pipberry"},
-		{name: "help", args: []string{"help"}, wantCode: 0, wantStdout: "Commands:"},
-		{name: "help flag", args: []string{"--help"}, wantCode: 0, wantStdout: "Usage: pipberry"},
+		{name: "no args prints usage", args: nil, wantCode: 2, wantStderr: "pipberry [command]"},
+		{name: "help", args: []string{"help"}, wantCode: 0, wantStdout: "Run:"},
+		{name: "help flag", args: []string{"--help"}, wantCode: 0, wantStdout: "Usage:\n  pipberry [flags]"},
 		{name: "version", args: []string{"version"}, wantCode: 0, wantStdout: "pipberry " + version},
-		{name: "version bad flag", args: []string{"version", "--nope"}, wantCode: 2, wantStderr: "unknown flag"},
-		{name: "known but unimplemented", args: []string{"server"}, wantCode: 2, wantStderr: "not yet implemented"},
+		{name: "version bad flag", args: []string{"version", "--nope"}, wantCode: 2, wantStderr: "unknown flag: --nope"},
+		{name: "version extra arg", args: []string{"version", "now"}, wantCode: 2, wantStderr: `unexpected argument "now"`},
+		{name: "known but unimplemented", args: []string{"sim", "run", "--seed", "1"}, wantCode: 2, wantStderr: "pipberry sim: not yet implemented"},
 		{name: "unknown command", args: []string{"frobnicate"}, wantCode: 2, wantStderr: `unknown command "frobnicate"`},
+		{name: "bare server", args: []string{"server"}, wantCode: 2, wantStderr: "pipberry server start --config"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -59,9 +61,9 @@ func TestVersionJSON(t *testing.T) {
 func TestEveryCommandIsListed(t *testing.T) {
 	var stdout bytes.Buffer
 	run([]string{"help"}, &stdout, &bytes.Buffer{})
-	for _, c := range commands {
-		if !strings.Contains(stdout.String(), c.name) {
-			t.Errorf("usage does not list %q", c.name)
+	for _, name := range []string{"dev", "server", "version", "storage", "group", "sim", "verify", "provider", "bench", "budget", "gc"} {
+		if !strings.Contains(stdout.String(), "\n  "+name+" ") {
+			t.Errorf("usage does not list %q:\n%s", name, stdout.String())
 		}
 	}
 }
