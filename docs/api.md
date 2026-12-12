@@ -62,7 +62,7 @@ The agent owns every group whose chain names it.
   that validated state. Restarting with the same agent ID and bucket resumes every group,
   producer dedup included.
 - Producer rules and the record limit come from the topic revision, so writers and readers
-  agree on them.
+  agree on them. Altering the record limit applies to the next produce on every open group.
 - A writer's acknowledgement reaches the group's reader before the client hears it, so a
   client's next cached read sees its own writes.
 

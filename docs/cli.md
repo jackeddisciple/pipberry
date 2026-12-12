@@ -20,7 +20,8 @@ success, 1 on failure and 2 on a usage error.
 
 ## Produce and consume
 
-`produce` reads one JSON object per line and checks every line before sending anything:
+`produce` reads one JSON object per line and checks every line, including any partition it
+names against the topic, before sending anything:
 
 ```json
 {"key": "order-42", "value": {"qty": 1}, "headers": {"source": "web"}, "partition": 0}

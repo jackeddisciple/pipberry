@@ -161,8 +161,9 @@ Only Serving and Committing accept or acknowledge writes.
   names it as owner and the group is not sealed.
 - **Accept.** A request is checked against committed state plus every batch not yet resolved.
   The next sequence is accepted. A sequence still in flight joins it and gets `DUPLICATE` with
-  the same offsets once it commits. A gap gets `OUT_OF_ORDER_SEQUENCE`. Limits: 1 MiB per
-  record and `max_batch_bytes` per request.
+  the same offsets once it commits. A gap gets `OUT_OF_ORDER_SEQUENCE`. Limits: the topic's
+  record limit (1 MiB by default) and `max_batch_bytes` per request. A `Limits` request
+  carrying a newer topic revision changes the record limit for requests after it.
 - **Seal.** A batch seals at 4 MiB or 50 ms after its first request, whichever comes first.
   Requests are ordered stably by partition, so each partition's blocks keep arrival order. One
   segment per batch carries the single intent `(cg, gen)` and a key drawn from `env`.

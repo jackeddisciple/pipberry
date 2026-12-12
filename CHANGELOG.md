@@ -6,6 +6,41 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Altering a topic's record limit now applies to groups that are already open, from the next
+  produce on, instead of only after a restart. Writers take a `Limits` request carrying the
+  revision, and an older revision never undoes a newer one.
+- Go SDK: records that never left the producer, because an earlier batch broke their
+  partition, fail with the new `ErrNotSent` instead of `ErrUnknownResult`. Records queued
+  when `Close` gives up fail with `ErrClosed`, as documented. Only the batch in flight is
+  reported unknown.
+- Go SDK: a record over 8 MiB, which no topic accepts, fails at once with `ErrInvalid`.
+  Before, it went past the agent's request limit, was retried as ambiguous until the retry
+  timeout and broke the partition. Batches are capped at 8 MiB for the same reason.
+- Go SDK: `Result.Wait` returns a known outcome even when its own context has ended, so a
+  committed record is never reported as canceled.
+- CLI: `produce --partition` takes only partitions the topic has. Before, 4294967296 wrapped
+  around to partition 0 and -5 was silently ignored. A partition named on a line is checked
+  before anything is sent, so a bad line no longer leaves the lines around it written. A
+  missing topic is reported once, not once per line.
+- CLI: `--server` accepts spaces and a trailing comma in its list, and `consume --max` refuses
+  a negative count.
+- `debug chain` stops if it cannot read the topic's first revision instead of checking with
+  guessed producer rules, and says so when the revision is missing.
+- `partition describe` errors no longer repeat the result code in the message. The read-only
+  directory store answers a directory key as not found, as `Head` does.
+
+### Changed
+- Conformance: a `not_sent` error category, an `oversized-record` vector, and vector loading
+  rejects unknown categories. The simulated agent measures records as the engine does.
+  Vectors where a later record never left the client now expect `not_sent`.
+
+### Testing
+- API level: records are invisible to fresh and cached fetches, and the produce is
+  unanswered, while their commit is held, though the segment is already in the bucket.
+- Produces racing a series of alters never see an older record limit than the newest alter
+  that returned before they started.
+
 ## [0.0.4] - 2026-12-12
 
 Something you can run. An agent that serves a Connect API, a CLI with a one-command dev mode,

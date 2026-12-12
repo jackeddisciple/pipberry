@@ -6,6 +6,18 @@ Spend to date: $0
 Next: commit deadline and the Uncertain state, then ownership changes, takeover and the
 simulator.
 
+## Fixes since 0.0.4 (2026-12-12)
+Fixed: topic alters of the record limit reach open groups; the Go SDK reports never-sent
+records as not sent rather than unknown, refuses records over 8 MiB locally, caps batches at
+8 MiB and reports known outcomes after a context ends; the CLI checks partitions against the
+topic before sending (a wrapped --partition wrote to partition 0, a bad line left its
+neighbours written); debug chain no longer guesses producer rules on a read error.
+Added: not_sent conformance category and an oversized-record vector; API-level test that
+nothing is visible or acknowledged before its commit exists.
+Requests used: MinIO only.
+Open issues: a writer that halts (a refused store call, an impossible slot) stays halted
+until the agent restarts; reopening it safely needs the recovery and takeover work.
+
 ## 0.0.4 (2026-12-12)
 Shipped: Connect API in protobuf with Buf lint, format, drift and breaking checks; topic
 revision chain and catalog machine; cluster record; single-agent mode with lazy group open,
