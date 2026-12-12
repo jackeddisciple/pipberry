@@ -327,3 +327,41 @@ func TestAlertsAreKeptWithTheirNodeAndAskForNothing(t *testing.T) {
 		t.Fatalf("alerts (-want +got):\n%s", diff)
 	}
 }
+
+func TestACrashKeepsSentWritesAndDropsEverythingElse(t *testing.T) {
+	d := newDriver(1)
+	var seen []core.Event
+	d.Add("w", machineFunc(func(ev core.Event) []core.Effect {
+		seen = append(seen, ev)
+		if _, ok := ev.(core.Start); ok {
+			return []core.Effect{
+				core.StorePut{ID: 1, Key: "sent", Body: []byte("a"), Cond: store.IfAbsent()},
+				core.StorePut{ID: 2, Key: "unsent", Body: []byte("b"), Cond: store.IfAbsent()},
+				core.SetTimer{ID: 3, After: time.Second},
+			}
+		}
+		return nil
+	}), 1)
+	d.Start("w")
+	ref := d.Call("w", "hello")
+	lost := d.Crash("w", func(eff core.Effect) bool { return eff.(core.StorePut).Key == "sent" })
+	if diff := cmp.Diff([]core.ClientRef{ref}, lost); diff != "" {
+		t.Fatalf("lost calls:\n%s", diff)
+	}
+	if d.Outstanding() != 0 || d.Timers() != 0 {
+		t.Fatalf("%d calls open, %d timers left", d.Outstanding(), d.Timers())
+	}
+
+	var reborn []core.Event
+	d.Add("w", machineFunc(func(ev core.Event) []core.Effect { reborn = append(reborn, ev); return nil }), 2)
+	if !d.RunUntilIdle(time.Minute) {
+		t.Fatal("not idle")
+	}
+	snap := d.Store().(*memory.Store).Snapshot()
+	if string(snap["sent"]) != "a" || snap["unsent"] != nil {
+		t.Fatalf("store holds %v", snap)
+	}
+	if len(seen) != 2 || len(reborn) != 0 {
+		t.Fatalf("the dead machine saw %d events after Start and Request, the new one %d", len(seen), len(reborn))
+	}
+}

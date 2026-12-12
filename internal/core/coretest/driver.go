@@ -60,8 +60,11 @@ type node struct {
 	env env.Env
 }
 
+// queued keeps the node that issued it, so a crashed machine's requests
+// never answer a new machine under the same name.
 type queued struct {
 	node string
+	n    *node
 	eff  core.Effect
 }
 
@@ -132,7 +135,7 @@ func (d *Driver) Send(name string, ev core.Event) {
 	for _, eff := range effects {
 		switch e := eff.(type) {
 		case core.StorePut, core.StoreGet, core.StoreList:
-			d.queue = append(d.queue, queued{node: name, eff: e})
+			d.queue = append(d.queue, queued{node: name, n: n, eff: e})
 		case core.SetTimer:
 			if e.After < 0 {
 				panic(fmt.Sprintf("coretest: %s set a negative timer", name))
@@ -180,8 +183,33 @@ func (d *Driver) Step() bool {
 	}
 	q := d.queue[i]
 	d.queue = slices.Delete(d.queue, i, i+1)
-	d.Send(q.node, d.exec(q))
+	res := d.exec(q)
+	if d.nodes[q.node] == q.n {
+		d.Send(q.node, res)
+	}
 	return true
+}
+
+// Crash stops the named machine as its process dies. Of the store effects
+// it issued, those sent reaches the store anyway, with no one to read the
+// result; the rest are never sent. Its timers die and its clients never
+// hear back: their refs are returned. The name is free for a new machine.
+func (d *Driver) Crash(name string, sent func(core.Effect) bool) []core.ClientRef {
+	if _, ok := d.nodes[name]; !ok {
+		panic("coretest: no node " + name)
+	}
+	delete(d.nodes, name)
+	d.queue = slices.DeleteFunc(d.queue, func(q queued) bool { return q.node == name && !sent(q.eff) })
+	d.timers = slices.DeleteFunc(d.timers, func(t timer) bool { return t.node == name })
+	var lost []core.ClientRef
+	for ref, n := range d.open {
+		if n == name {
+			lost = append(lost, ref)
+			delete(d.open, ref)
+		}
+	}
+	slices.Sort(lost)
+	return lost
 }
 
 func (d *Driver) exec(q queued) core.StoreResult {
