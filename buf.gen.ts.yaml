@@ -1,0 +1,7 @@
+# TypeScript code for the sdk/ts client, from the same files as the Go code.
+# Not run yet: buf generate --template buf.gen.ts.yaml (needs protoc-gen-es).
+version: v2
+plugins:
+  - local: protoc-gen-es
+    out: sdk/ts/src/gen
+    opt: target=ts

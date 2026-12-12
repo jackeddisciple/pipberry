@@ -15,6 +15,7 @@ concurrency:
 
 env:
   GOLANGCI_LINT_VERSION: v2.16.0
+  BUF_VERSION: v1.76.0
 
 jobs:
   check:
@@ -22,6 +23,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -38,6 +41,15 @@ jobs:
         run: make pipberrylint
       - name: go mod tidy
         run: make tidy-check
+      - name: buf lint, format and generated code
+        run: |
+          curl -fsSL "https://github.com/bufbuild/buf/releases/download/${BUF_VERSION}/buf-Linux-x86_64" -o "$(go env GOPATH)/bin/buf"
+          chmod +x "$(go env GOPATH)/bin/buf"
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+          go install connectrpc.com/connect/cmd/protoc-gen-connect-go@v1.21.1
+          make proto-check
+      - name: buf breaking
+        run: make proto-breaking BASE=${{ github.event.pull_request.base.sha || github.event.before || 'HEAD~1' }}
       - name: tests
         run: make test
       - name: build

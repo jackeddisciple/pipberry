@@ -1,0 +1,10 @@
+# Go server and SDK code. Run make proto; CI fails if api/gen is stale.
+version: v2
+clean: true
+plugins:
+  - local: protoc-gen-go
+    out: api/gen
+    opt: paths=source_relative
+  - local: protoc-gen-connect-go
+    out: api/gen
+    opt: paths=source_relative

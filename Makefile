@@ -6,6 +6,11 @@ SHELL := bash
 
 GO            ?= go
 GOLANGCI_LINT ?= golangci-lint
+BUF           ?= buf
+BUF_VERSION   := v1.76.0
+PROTOC_GEN_GO := v1.36.12
+PROTOC_GEN_CONNECT_GO := v1.21.1
+BASE          ?= main
 MODULES       := . verifier
 FUZZTIME      ?= 1m
 MINIO_PORT    ?= 19000
@@ -20,7 +25,7 @@ help: ## Show this help
 ## ---- everyday ---------------------------------------------------------------
 
 .PHONY: check
-check: fmt-check vet lint pipberrylint tidy-check test ## Everything that must pass before a commit
+check: fmt-check vet lint pipberrylint tidy-check proto-check test ## Everything that must pass before a commit
 
 .PHONY: fmt
 fmt: ## Format all Go code
@@ -64,6 +69,32 @@ golden: ## Regenerate golden files (review the diff before committing)
 .PHONY: fuzz
 fuzz: ## Run every fuzz target for FUZZTIME each (default 1m)
 	@scripts/fuzz.sh $(FUZZTIME)
+
+## ---- api -----------------------------------------------------------------------
+
+.PHONY: tools
+tools: ## Install pinned buf and protobuf generators into GOBIN
+	@$(GO) install github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
+	@$(GO) install google.golang.org/protobuf/cmd/protoc-gen-go@$(PROTOC_GEN_GO)
+	@$(GO) install connectrpc.com/connect/cmd/protoc-gen-connect-go@$(PROTOC_GEN_CONNECT_GO)
+
+.PHONY: proto
+proto: ## Regenerate api/gen from api/proto
+	@$(BUF) generate
+
+# Generates into bin/ (ignored by git); buf's clean option empties it first.
+.PHONY: proto-check
+proto-check: ## buf lint, buf format, and fail if api/gen is stale
+	@command -v $(BUF) >/dev/null || { echo "buf not found: make tools"; exit 1; }
+	@$(BUF) lint
+	@$(BUF) format --diff --exit-code
+	@$(BUF) generate -o bin/proto-check && diff -r bin/proto-check/api/gen api/gen || { echo "api/gen is stale: run make proto"; exit 1; }
+
+.PHONY: proto-breaking
+proto-breaking: ## Fail on wire or JSON breaking changes against BASE (default main)
+	@if git cat-file -e $(BASE):api/proto/pipberry/v1/log.proto 2>/dev/null; then \
+		$(BUF) breaking --against ".git#ref=$(BASE)"; \
+	else echo "no api at $(BASE): nothing to compare"; fi
 
 ## ---- object store -----------------------------------------------------------
 
