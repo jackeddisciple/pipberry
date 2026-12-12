@@ -61,7 +61,7 @@ func TestVersionJSON(t *testing.T) {
 func TestEveryCommandIsListed(t *testing.T) {
 	var stdout bytes.Buffer
 	run([]string{"help"}, &stdout, &bytes.Buffer{})
-	for _, name := range []string{"dev", "server", "version", "storage", "group", "sim", "verify", "provider", "bench", "budget", "gc"} {
+	for _, name := range []string{"dev", "server", "version", "topic", "produce", "consume", "partition", "status", "storage", "debug", "group", "sim", "verify", "provider", "bench", "budget", "gc"} {
 		if !strings.Contains(stdout.String(), "\n  "+name+" ") {
 			t.Errorf("usage does not list %q:\n%s", name, stdout.String())
 		}
