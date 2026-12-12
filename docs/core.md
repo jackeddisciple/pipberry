@@ -34,8 +34,9 @@ It panics on a double reply, a reply to an unknown client, or an effect it does 
 
 **Runtime (`internal/runtime`)** is the production driver:
 
-- One actor per machine, with an unbounded inbox and one goroutine. Events for a machine are
-  handled one at a time, in arrival order.
+- One actor per machine, with one goroutine. Events for a machine are handled one at a time,
+  in arrival order. The inbox has no count limit, because store results and timers must never
+  be refused; requests are bounded by bytes instead (below and ADR-002).
 - Store effects run on fixed worker pools per operation class. A flood of segment uploads
   cannot starve commit creates.
 - Timers use `time.AfterFunc`. Replies go to the waiting caller.

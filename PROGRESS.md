@@ -6,6 +6,17 @@ Spend to date: $0
 Next: commit deadline and the Uncertain state, recovery from a checkpointless chain, then
 ownership changes and takeover.
 
+## Fixes since 0.0.3 (2026-12-12)
+Fixed: a reader could halt on a valid chain when a listed record vanished during a multi-page
+cold start (two probes raced); a reader halt failed waiting fetches in map order.
+Added: owner hint on writer NOT_OWNER; command-level pipberrylint tests; a 300-seed cold-start
+property test with vanishing records.
+Numbers: every core map iteration rechecked, none left where order reaches an effect; full
+suite three times under -race and every fuzz target clean before the fixes.
+Requests used: MinIO only.
+Open issues: the producer window and expiry are fixed at their defaults until topic
+configuration records them; a seal's successor is not yet offered as an owner hint.
+
 ## 0.0.3 (2026-12-12)
 Shipped: sans-I/O machine interface with closed event, effect and result code sets; scripted
 driver; production runtime (actors, executor pools per op class, timers, byte backpressure);

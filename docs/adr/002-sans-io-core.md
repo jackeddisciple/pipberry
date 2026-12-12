@@ -42,6 +42,12 @@ timer firing during a read-back.
   blocking style, but every intermediate state is visible and testable.
 - Retry policy, deadlines and backoff live in the core as timers, never inside the store
   adapter or the runtime.
+- The runtime bounds request bytes, not the length of an actor's inbox. Store results and
+  timer firings answer effects the machine already issued: refusing or dropping one would
+  lose an outcome the protocol has to see, and their number is already bounded by the effects
+  in flight. Client requests are the only events that can grow without limit, so they are
+  what is capped (64 MiB per group, 512 MiB per agent), failing fast with `UNAVAILABLE`
+  instead of queueing.
 
 ## Alternatives considered
 

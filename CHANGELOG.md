@@ -4,6 +4,32 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/). Everything before 1.0.0 is experimental.
 
+## [Unreleased]
+
+### Fixed
+- Reader: during a cold start that took more than one LIST page, a listed record that a GET
+  could not see led to two head probes racing, and the reader halted on a valid chain. Late
+  pages of an abandoned listing are now ignored, only one probe is ever in flight, and records
+  already fetched are applied instead of read again.
+- Reader: a halt failed the waiting fetches in map order, so the same events could produce
+  different effects. They now fail in sorted block order.
+
+### Added
+- `NOT_OWNER` from the writer names the owner the chain put in effect, so a client can retry
+  there with the same producer ID and sequence.
+- Tests that run the `pipberrylint` command itself: a clock read planted in the core or global
+  randomness in the reference model fails the run, and clean code passes.
+- A property test of 300 cold starts with shuffled completions, random page sizes and
+  parallelism, and records that vanish for one GET: the reader never halts and always serves
+  a correct prefix.
+
+### Changed
+- A reader that rejects a record on a producer rule says that the producer window and expiry
+  may differ from the writers'. The commit and read protocols state that these are chain rules
+  every writer, reader and verifier must share.
+- ADR-002 and `docs/core.md` explain why the runtime caps request bytes instead of bounding
+  an actor's inbox.
+
 ## [0.0.3] - 2026-12-12
 
 The first moving parts. A writer that commits batches to the chain and a reader that serves
@@ -369,6 +395,7 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
+[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.0.3...HEAD
 [0.0.3]: https://github.com/jackeddisciple/pipberry/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/jackeddisciple/pipberry/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/jackeddisciple/pipberry/releases/tag/v0.0.1
