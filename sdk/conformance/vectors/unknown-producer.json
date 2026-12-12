@@ -40,7 +40,7 @@
   "expect": {
     "results": [
       {
-        "error": "sequence"
+        "error": "unknown_producer"
       },
       {
         "error": "not_sent"

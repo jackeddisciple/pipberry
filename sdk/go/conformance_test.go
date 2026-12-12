@@ -13,8 +13,10 @@ func category(err error) string {
 	switch {
 	case errors.Is(err, ErrUnknownResult):
 		return conformance.ErrUnknownResult
-	case errors.Is(err, ErrSequence):
-		return conformance.ErrSequence
+	case errors.Is(err, ErrOutOfOrderSequence):
+		return conformance.ErrOutOfOrderSequence
+	case errors.Is(err, ErrUnknownProducer):
+		return conformance.ErrUnknownProducer
 	case errors.Is(err, ErrInvalid):
 		return conformance.ErrInvalid
 	case errors.Is(err, ErrTopicNotFound):

@@ -40,10 +40,11 @@ Runnable versions are in [`examples/go`](../examples/go).
   `ErrUnknownResult` and records still queued report `ErrClosed`.
 - `Wait` returns a record's outcome once known, even if its own context has ended.
 
-Errors match `errors.Is` against `ErrUnknownResult`, `ErrNotSent`, `ErrSequence`,
-`ErrInvalid`, `ErrTopicNotFound`, `ErrTopicExists`, `ErrConflict`, `ErrUnavailable`,
-`ErrClosed` and `ErrOffsetOutOfRange`. Only `ErrUnknownResult` means a record may have been
-written.
+Errors match `errors.Is` against `ErrUnknownResult`, `ErrNotSent`, `ErrSequence` (refined by
+`ErrOutOfOrderSequence` and `ErrUnknownProducer`), `ErrInvalid`, `ErrTopicNotFound`,
+`ErrTopicExists`, `ErrConflict`, `ErrUnavailable`, `ErrClosed` and `ErrOffsetOutOfRange`. Only
+`ErrUnknownResult` means a record may have been written; a sequence refused after an
+ambiguous attempt matches both it and the refusal.
 
 ## Consumer
 

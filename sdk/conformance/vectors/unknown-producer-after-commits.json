@@ -1,0 +1,85 @@
+{
+  "name": "unknown-producer-after-commits",
+  "description": "An agent that lost the producer's state (it expired after 7 idle days) answers UNKNOWN_PRODUCER to the next sequence. That is a refused sequence, distinct from an out of order one; the partition stops.",
+  "topic": {
+    "name": "orders",
+    "partitions": 1
+  },
+  "agents": [
+    {
+      "id": "agent-a",
+      "script": [
+        {
+          "action": "pass"
+        },
+        {
+          "action": "unknown_producer"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "b"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "c"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "offset": 0
+      },
+      {
+        "error": "unknown_producer"
+      },
+      {
+        "error": "not_sent"
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 1,
+        "records": 1
+      }
+    ],
+    "log": {
+      "0": [
+        "a"
+      ]
+    }
+  }
+}

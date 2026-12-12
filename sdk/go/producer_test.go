@@ -221,7 +221,7 @@ func TestSequenceRefusalBreaksOnlyThatPartition(t *testing.T) {
 		return forward()
 	})
 	p := c.Producer("orders", ProducerOptions{})
-	if _, err := p.SendTo(testCtx(t), 0, Record{Value: []byte("x")}).Wait(testCtx(t)); !errors.Is(err, ErrSequence) {
+	if _, err := p.SendTo(testCtx(t), 0, Record{Value: []byte("x")}).Wait(testCtx(t)); !errors.Is(err, ErrOutOfOrderSequence) || !errors.Is(err, ErrSequence) || errors.Is(err, ErrUnknownProducer) || errors.Is(err, ErrUnknownResult) {
 		t.Fatalf("got %v", err)
 	}
 	sent := len(f.seen())
@@ -398,5 +398,32 @@ func TestProducerIDsAreUUIDv7(t *testing.T) {
 	ms := int64(a[0])<<40 | int64(a[1])<<32 | int64(a[2])<<24 | int64(a[3])<<16 | int64(a[4])<<8 | int64(a[5])
 	if ms < before || ms > time.Now().UnixMilli() {
 		t.Fatalf("timestamp %d not in [%d, now]", ms, before)
+	}
+}
+
+func TestSequenceRefusalsKeepTheirKindAndRespectAmbiguity(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		answers   []pipberryv1.Result
+		want      error
+		ambiguous bool
+	}{
+		{"unknown producer", []pipberryv1.Result{pipberryv1.Result_RESULT_UNKNOWN_PRODUCER}, ErrUnknownProducer, false},
+		{"out of order after an unknown result", []pipberryv1.Result{pipberryv1.Result_RESULT_UNKNOWN_RESULT, pipberryv1.Result_RESULT_OUT_OF_ORDER_SEQUENCE}, ErrOutOfOrderSequence, true},
+		{"unknown producer after unavailable", []pipberryv1.Result{pipberryv1.Result_RESULT_UNAVAILABLE, pipberryv1.Result_RESULT_UNKNOWN_PRODUCER}, ErrUnknownProducer, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newAgent(t)
+			f := newFront(t, a.url, "agent-b")
+			c := dial(t, f.url)
+			createTopic(t, c, "orders", TopicSpec{Partitions: 1})
+			f.setProduce(func(i int, _ *pipberryv1.ProduceRequest, _ func() (*pipberryv1.ProduceResponse, error)) (*pipberryv1.ProduceResponse, error) {
+				return &pipberryv1.ProduceResponse{Result: tc.answers[min(i, len(tc.answers)-1)], Reason: "scripted"}, nil
+			})
+			_, err := c.Producer("orders", ProducerOptions{}).SendTo(testCtx(t), 0, Record{Value: []byte("x")}).Wait(testCtx(t))
+			if !errors.Is(err, tc.want) || !errors.Is(err, ErrSequence) || errors.Is(err, ErrUnknownResult) != tc.ambiguous {
+				t.Fatalf("got %v", err)
+			}
+		})
 	}
 }

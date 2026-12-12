@@ -32,9 +32,15 @@ var (
 	// broken: start a new Producer.
 	ErrUnknownResult = errors.New("pipberry: outcome unknown")
 	// ErrSequence means the agent refused the producer's sequence; the
-	// partition's producer state is broken.
+	// partition's producer state is broken. ErrOutOfOrderSequence and
+	// ErrUnknownProducer say why, and both match it.
 	ErrSequence = errors.New("pipberry: producer sequence refused")
-	ErrClosed   = errors.New("pipberry: producer closed")
+	// ErrOutOfOrderSequence: the agent expected a different sequence.
+	ErrOutOfOrderSequence = fmt.Errorf("%w: out of order", ErrSequence)
+	// ErrUnknownProducer: the agent has no state for this producer, which
+	// happens after 7 days without a write.
+	ErrUnknownProducer = fmt.Errorf("%w: unknown producer", ErrSequence)
+	ErrClosed          = errors.New("pipberry: producer closed")
 	// ErrNotSent means the record never left the producer: an earlier batch
 	// to the same partition broke the producer's state first. Sending it
 	// again with a new Producer cannot duplicate it.

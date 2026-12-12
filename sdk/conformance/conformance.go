@@ -32,15 +32,16 @@ const AgentHeader = "Pipberry-Agent"
 
 // Error categories an SDK maps its errors to.
 const (
-	ErrUnknownResult = "unknown_result"
-	ErrSequence      = "sequence"
-	ErrInvalid       = "invalid"
-	ErrTopicNotFound = "topic_not_found"
-	ErrClosed        = "closed"
-	ErrNotSent       = "not_sent"
+	ErrUnknownResult      = "unknown_result"
+	ErrOutOfOrderSequence = "out_of_order_sequence"
+	ErrUnknownProducer    = "unknown_producer"
+	ErrInvalid            = "invalid"
+	ErrTopicNotFound      = "topic_not_found"
+	ErrClosed             = "closed"
+	ErrNotSent            = "not_sent"
 )
 
-var categories = []string{ErrUnknownResult, ErrSequence, ErrInvalid, ErrTopicNotFound, ErrClosed, ErrNotSent}
+var categories = []string{ErrUnknownResult, ErrOutOfOrderSequence, ErrUnknownProducer, ErrInvalid, ErrTopicNotFound, ErrClosed, ErrNotSent}
 
 type Vector struct {
 	Name        string   `json:"name"`

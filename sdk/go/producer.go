@@ -389,7 +389,15 @@ func (p *Producer) produce(partition uint32, seq uint64, batch []*pending) (uint
 		case pipberryv1.Result_RESULT_TOPIC_NOT_FOUND:
 			return refuse(fmt.Errorf("%w: %s", ErrTopicNotFound, m.Reason))
 		case pipberryv1.Result_RESULT_OUT_OF_ORDER_SEQUENCE, pipberryv1.Result_RESULT_UNKNOWN_PRODUCER:
-			return 0, broken, fmt.Errorf("%w: %s partition %d sequence %d: %s %s", ErrSequence, p.topic, partition, seq, m.Result, m.Reason)
+			kind := ErrOutOfOrderSequence
+			if m.Result == pipberryv1.Result_RESULT_UNKNOWN_PRODUCER {
+				kind = ErrUnknownProducer
+			}
+			err := fmt.Errorf("%w: %s partition %d sequence %d: %s", kind, p.topic, partition, seq, m.Reason)
+			if ambiguous {
+				err = fmt.Errorf("%w: %w", ErrUnknownResult, err)
+			}
+			return 0, broken, err
 		default:
 			return 0, broken, fmt.Errorf("%w: unexpected answer %s", ErrUnknownResult, m.Result)
 		}

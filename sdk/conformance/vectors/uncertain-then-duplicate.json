@@ -1,0 +1,104 @@
+{
+  "name": "uncertain-then-duplicate",
+  "description": "A commit outlives its deadline: UNKNOWN_RESULT, then UNAVAILABLE while the agent is uncertain. The identical retry, once the slot is decided, answers DUPLICATE with the original offsets.",
+  "topic": {
+    "name": "orders",
+    "partitions": 1
+  },
+  "agents": [
+    {
+      "id": "agent-a",
+      "script": [
+        {
+          "action": "commit_then_unknown"
+        },
+        {
+          "action": "unavailable"
+        },
+        {
+          "action": "unavailable"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          },
+          {
+            "value": "b"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "c"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "offset": 0
+      },
+      {
+        "offset": 1
+      },
+      {
+        "offset": 2
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 2
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 2,
+        "same_as": 0
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 2,
+        "same_as": 0
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 2,
+        "same_as": 0
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 1,
+        "records": 1
+      }
+    ],
+    "log": {
+      "0": [
+        "a",
+        "b",
+        "c"
+      ]
+    }
+  }
+}

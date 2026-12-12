@@ -50,7 +50,7 @@
   "expect": {
     "results": [
       {
-        "error": "sequence"
+        "error": "out_of_order_sequence"
       },
       {
         "error": "not_sent"
