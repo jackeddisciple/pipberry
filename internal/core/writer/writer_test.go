@@ -11,7 +11,6 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
-	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
 
 func TestNewRejectsBadConfig(t *testing.T) {
@@ -215,7 +214,7 @@ func TestRequestValidation(t *testing.T) {
 }
 
 func TestProducerVerdicts(t *testing.T) {
-	c := newCluster(t, 1, memory.S3Strong)
+	c := newCluster(t, 1)
 	w := c.add("w", testConfig(), nil)
 	acked := map[uint64]format.OffsetRange{}
 	for seq := range uint64(7) {
@@ -267,7 +266,7 @@ func TestMultiPartitionEntriesSortedBlocksInArrivalOrder(t *testing.T) {
 	cfg := testConfig()
 	o1, a0 := format.PartitionRef{Topic: "orders", Partition: 1}, format.PartitionRef{Topic: "audit", Partition: 0}
 	cfg.Partitions = []format.PartitionRef{o1, p0, a0}
-	c := newCluster(t, 2, memory.S3Strong)
+	c := newCluster(t, 2)
 	c.add("w", cfg, nil)
 	c.d.RunUntilIdle(time.Second)
 	at := func(ref format.PartitionRef, id format.UUID, seq uint64, n int) Produce {
@@ -303,7 +302,7 @@ func TestMultiPartitionEntriesSortedBlocksInArrivalOrder(t *testing.T) {
 }
 
 func TestContinuesFromARecoveredChain(t *testing.T) {
-	c := newCluster(t, 3, memory.S3Strong)
+	c := newCluster(t, 3)
 	c.add("old", testConfig(), nil)
 	for seq := range uint64(3) {
 		c.produce("old", produce(prodA, seq, 2))
@@ -340,5 +339,33 @@ func TestContinuesFromARecoveredChain(t *testing.T) {
 	c.add("stranger", other, recover())
 	if r := c.produce("stranger", produce(prodB, 0, 1)); r.Code != core.NotOwner {
 		t.Fatalf("a non-owner accepted a write: %+v", r)
+	}
+}
+
+// TestExpiryIsRecheckedAtCommitTime accepts a sequence just before the
+// producer's state expires and seals it just after: the chain would reject
+// it, so the writer must too.
+func TestExpiryIsRecheckedAtCommitTime(t *testing.T) {
+	cfg := testConfig()
+	cfg.Producers.ExpiryMs = 1000
+	s := newStepper(t, cfg)
+	s.started()
+	seg := one[core.StorePut](t, s.send(core.TimerFired{ID: one[core.SetTimer](t, s.send(core.Request{From: 1, Body: produce(prodA, 0, 1)})).ID}))
+	commit := one[core.StorePut](t, s.send(core.StoreResult{ID: seg.ID, Outcome: store.OK}))
+	if r := replies(s.send(core.StoreResult{ID: commit.ID, Outcome: store.OK})); r[1].Code != core.Committed {
+		t.Fatal(r)
+	}
+	s.env.Advance(995 * time.Millisecond)
+	timer := one[core.SetTimer](t, s.send(core.Request{From: 2, Body: produce(prodA, 1, 1)}))
+	s.env.Advance(10 * time.Millisecond)
+	effects := s.send(core.TimerFired{ID: timer.ID})
+	if r := replies(effects); r[2].Code != core.UnknownProducer {
+		t.Fatalf("got %+v", r)
+	}
+	if len(all[core.StorePut](effects)) != 0 {
+		t.Fatal("an empty batch was uploaded")
+	}
+	if r := replies(s.send(core.Request{From: 3, Body: produce(prodA, 0, 1)})); len(r) != 0 {
+		t.Fatalf("an expired producer must be able to start over at 0: %+v", r)
 	}
 }

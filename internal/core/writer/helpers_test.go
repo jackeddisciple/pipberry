@@ -166,9 +166,9 @@ type cluster struct {
 	clock *env.Manual
 }
 
-func newCluster(t testing.TB, seed uint64, profile memory.Profile) *cluster {
+func newCluster(t testing.TB, seed uint64) *cluster {
 	clock := env.NewManual(seed)
-	s := memory.New(memory.Config{Clock: clock, Seed: seed, Profile: profile})
+	s := memory.New(memory.Config{Clock: clock, Seed: seed})
 	return &cluster{t: t, d: coretest.New(s, clock, seed), store: s, clock: clock}
 }
 
