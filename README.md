@@ -16,6 +16,13 @@ service.
 - Storage layer: an S3 adapter for MinIO, R2 and AWS S3; a deterministic in-memory store with
   broken-provider profiles and fault injection; and a 44-case conformance suite for
   capabilities C1 to C7.
+- Sans-I/O core: protocol logic as pure state machines, run by a scripted driver in tests and
+  a real runtime in production, with a linter that keeps clocks and randomness out.
+- Single writer: batching, segments with intents, pipelined commits, idempotent producers, and
+  identical retries with read-back for every ambiguous outcome. 10,000 random streams match
+  the reference model.
+- Reader: head discovery from the chain alone, hash-checked ranged reads, an LRU cache, cached
+  and fresh modes, and long poll. Tested end to end on memory and MinIO.
 
 ## Develop
 
@@ -23,8 +30,8 @@ Requires Go 1.27+ and [golangci-lint](https://golangci-lint.run) v2. Docker is n
 `make test-int`.
 
 ```sh
-make check      # gofmt, vet, lint, tidy, race tests
-make test-int   # conformance and commit chain on MinIO in Docker
+make check      # gofmt, vet, lint, pipberrylint, tidy, race tests
+make test-int   # conformance, commit chain and end to end reads on MinIO in Docker
 make fuzz       # every fuzz target, 1m each
 make build      # bin/pipberry and bin/pipberry-verify
 
@@ -34,6 +41,7 @@ bin/pipberry storage check --memory stale-get   # see a broken store get caught
 ## Docs
 
 [Correctness contract](docs/correctness.md) · [Commit protocol](docs/protocols/commit.md) ·
+[Read protocol](docs/protocols/read.md) · [Core and runtime](docs/core.md) ·
 [Formats](docs/formats.md) · [Storage](docs/storage.md) · [Decisions](docs/adr) ·
 [Changelog](CHANGELOG.md)
 

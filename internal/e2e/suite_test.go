@@ -296,8 +296,8 @@ func corruptBlock(t *testing.T, s store.Store) {
 	}
 }
 
-// coldReader starts a reader after hundreds of commits: it lists once,
-// fetches records in parallel and serves every offset.
+// coldReader starts a reader after 160 batches from four producers: it lists
+// once, fetches records in parallel and serves every offset.
 func coldReader(t *testing.T, s store.Store) {
 	h := start(t, s, 0)
 	l := newLedger()

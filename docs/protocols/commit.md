@@ -1,6 +1,6 @@
 # Commit protocol
 
-Version 0.1 (draft). The chain is the coordinator: appends, ownership changes and trims are all
+Version 0.2 (draft). The chain is the coordinator: appends, ownership changes and trims are all
 records in one chain per commit group, and each generation is created exactly once.
 
 ## Key layout
@@ -145,8 +145,45 @@ is measured with commit timestamps, which are informational; expiry only bounds 
 
 Only Serving and Committing accept or acknowledge writes.
 
+## Writer
+
+`internal/core/writer` implements the append path for one group with one owner.
+
+- **Start.** With no recovered chain it creates genesis and serves once that create resolves.
+  A 412 is read back: our bytes mean we created it, anything else means the group already
+  exists and the writer fences itself. Given a recovered chain, it serves only if the chain
+  names it as owner and the group is not sealed.
+- **Accept.** A request is checked against committed state plus every batch not yet resolved.
+  The next sequence is accepted. A sequence still in flight joins it and gets `DUPLICATE` with
+  the same offsets once it commits. A gap gets `OUT_OF_ORDER_SEQUENCE`. Limits: 1 MiB per
+  record and `max_batch_bytes` per request.
+- **Seal.** A batch seals at 4 MiB or 50 ms after its first request, whichever comes first.
+  Requests are ordered stably by partition, so each partition's blocks keep arrival order. One
+  segment per batch carries the single intent `(cg, gen)` and a key drawn from `env`.
+- **Pipeline.** While commit `g + 1` is outstanding, the next batch seals for slot `g + 2` and
+  uploads its segment. Its commit is built only once `g + 1` resolves, from the new head. At
+  sealing, sequences are checked again against the in-flight commit and commit-time expiry, so
+  the writer never builds a record the chain would reject.
+- **Segments.** A segment 412 is read back. Our bytes mean it landed. Other bytes mean a key
+  collision, and the same bytes move to a fresh key. A refused upload halts the writer.
+- **Retries.** Ambiguous outcomes back off from 20 ms, doubling to 2 s, jittered to between
+  half and all of each step. Every retry sends identical bytes to the same key. A 409 on a log
+  key is read back before any retry.
+- **Refusals.** A refused create (403, 400, missing bucket) answers `UNAVAILABLE` if no attempt
+  could have landed, and `UNKNOWN_RESULT` otherwise. It also halts the writer.
+- **Halt.** Halting fails everything queued with `UNAVAILABLE` and refuses new requests. The
+  commit in flight still resolves and acknowledges.
+- **Fence.** A higher epoch in our slot fails the in-flight commit, every queued request and
+  every later request with `NOT_OWNER`.
+
+Only commit records move the head, the producer table and offsets. An acknowledgement always
+follows the resolution of the record that holds it.
+
 ## Open items
 
+- The commit deadline, the Uncertain state and budget refusals are specified above but not yet
+  implemented. Until then an ambiguous create is retried with capped backoff.
+- Recovery and takeover: the writer starts from genesis or from a chain handed to it.
 - Inline commits for small flushes (records embedded in the commit, no segment).
 - Checkpoint, hint and consumer offset record schemas.
 - Multi-partition commit groups beyond `cg_size = 1`.

@@ -1,0 +1,109 @@
+# Read protocol
+
+Version 0.1 (draft). A reader learns what is committed from the commit chain alone, and reads
+data only through the block references in commit records.
+
+## Sources of truth
+
+- The chain `cg/<cg>/log/` is the only authority for offsets, and every record is validated
+  before it is used.
+- LIST is a hint for finding records faster. It never decides where the chain ends.
+- Readers never list `seg/` ([ADR-018](../adr/018-readers-never-list-segments.md)). A segment
+  that no commit references is invisible, even when its intents name a real slot.
+- Caches hold only immutable, hash-checked data. They are never consulted for metadata.
+
+## Finding the head
+
+1. **Cold start.** LIST `log/` once, following pages, and keep only the contiguous run of
+   generations after the head. A gap ends the run: anything past it was not created by the
+   protocol, or will be found by probing. Listed records are fetched with up to 32 GETs in
+   flight and applied strictly in generation order.
+2. **Probe.** GET `log/<head+1>` until it returns 404. Only that 404 proves the end of the
+   chain. A listed key that a GET cannot see stops trusting the listing, and probing takes over.
+3. **Validate.** Every record goes through the same chain rules as the writer (hash link,
+   generation, epoch, ownership, offsets, producer sequences). Record 1 must name the expected
+   cluster and group. A record that breaks the chain halts the reader: every fetch answers
+   `UNAVAILABLE` and nothing past the break is ever served.
+
+Transient errors are retried with capped jittered backoff. A refused call fails the fetches
+waiting on it, but not the reader. Results and retries from an abandoned refresh are dropped
+by run number.
+
+## Offset index
+
+Each `append` entry adds an extent to its partition: the offset range, the commit's
+`created_ms` and one slice per block (offsets, segment, byte range, SHA-256, producer and
+sequence). Extents are contiguous and found by binary search. A `trim` drops extents below the
+new log start.
+
+## Serving a fetch
+
+`Fetch(topic, partition, offset, max_bytes, mode, max_wait)` returns a contiguous run of
+committed records starting exactly at `offset`.
+
+1. Plan the blocks from the one holding `offset` forward, until `max_bytes` (default 1 MiB) of
+   block bytes. At least one block is always planned, so a large batch cannot stall a consumer.
+2. Each block is one ranged GET of exactly its range. A block already in the cache or already
+   being read is shared.
+3. Check the SHA-256 before decoding anything. Then check that the block's topic, partition,
+   producer, sequence and record count match its commit entry.
+4. A block that fails its hash is read twice more, to absorb a bit flip in transit, then the
+   fetch fails with `UNAVAILABLE` (`corrupt block`). A committed segment that is missing fails
+   with `UNAVAILABLE`. No fetch ever returns a prefix that silently ends early.
+5. Records before `offset` in the first block are skipped. Timestamps are the commit's
+   `created_ms` plus each record's delta.
+
+Decoded blocks go into an LRU cache charged by encoded size (default 256 MiB).
+
+## Freshness
+
+| Mode | May answer from the known head when | Guarantee |
+|---|---|---|
+| `cached` (default) | the head was confirmed within the refresh interval (100 ms) | staleness bounded by the interval |
+| `fresh` | a probe issued after the fetch arrived found the end of the chain | a fetch issued after an ack observes it |
+
+Committed records never change, so a fetch needs the head only when its answer depends on where
+the chain ends: an empty answer, an unknown partition, or a run that reaches the known head. A
+run cut short by `max_bytes` is served at once in either mode.
+
+The reader orders fetch arrivals against probes with a logical clock. A refresh already in
+flight serves a fresh fetch only if its final probe was issued after the fetch arrived. A probe
+issued earlier may have run before an ack the client already saw.
+
+While fetches keep arriving or waiting, the reader refreshes the head every 100 ms. After one
+idle second with nothing waiting, it stops sending requests.
+
+## Long poll
+
+A fetch at or past the head with `max_wait > 0` waits instead of answering empty. It is
+re-checked after every refresh and answered as soon as records commit, normally within one
+refresh interval. When its wait ends it answers empty with the current high watermark.
+`max_wait` is capped at 30 s.
+
+## Results
+
+| Code | When |
+|---|---|
+| `OK` | Records from `offset` on, possibly none. `high_watermark` is the next offset as of the head used |
+| `OFFSET_OUT_OF_RANGE` | `offset` is below the partition's log start |
+| `TOPIC_NOT_FOUND` | the partition is not in the group (checked against a current head) |
+| `UNAVAILABLE` | broken chain, corrupt or missing block, or a refused store call |
+| `INVALID_REQUEST` | bad topic, negative `max_bytes` or `max_wait`, unknown mode |
+
+## Defaults
+
+| Setting | Default |
+|---|---|
+| Cold-start GETs in flight | 32 |
+| Keys per LIST | 1000 |
+| Refresh interval | 100 ms |
+| Idle after | 1 s |
+| Maximum long poll | 30 s |
+| Block cache | 256 MiB |
+| Extra reads of a corrupt block | 2 |
+| Retry backoff | 20 ms doubling to 2 s, jittered |
+
+## Open items
+
+- Start from the newest checkpoint instead of genesis, once checkpoints exist.
+- Direct reads from object storage in the Go SDK, using the same index logic.

@@ -4,6 +4,154 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/). Everything before 1.0.0 is experimental.
 
+## [0.0.3] - 2026-12-12
+
+The first moving parts. A writer that commits batches to the chain and a reader that serves
+them, both written as sans-I/O state machines and run by a scripted driver in tests and a real
+runtime in production. Total spend: $0. Only MinIO and the in-memory store were touched.
+
+### Added
+
+**Core (`internal/core`)**
+- `Machine` interface: `Handle(event, env) []Effect`. No machine performs I/O, reads a clock or
+  draws global randomness.
+  - Events: `Start`, `Request`, `StoreResult`, `TimerFired`.
+  - Effects: `StorePut`, `StoreGet`, `StoreList`, `SetTimer`, `Reply`.
+  - Every store effect and timer carries an ID that comes back with its result. Completion
+    order is never assumed, and timers are never canceled.
+- Closed result codes (`OK`, `COMMITTED`, `DUPLICATE`, `NOT_OWNER`, `UNKNOWN_RESULT`,
+  `UNAVAILABLE`, `OUT_OF_ORDER_SEQUENCE`, `UNKNOWN_PRODUCER`, `INVALID_REQUEST`,
+  `TOPIC_NOT_FOUND`, `OFFSET_OUT_OF_RANGE`). The zero value is invalid.
+- Sorted-key helpers, so no output ever depends on map order.
+
+**Drivers**
+- Scripted driver (`internal/core/coretest`):
+  - runs many machines against one store on a manual clock;
+  - completes effects in FIFO or seeded random order;
+  - records every call, intercepts store effects and runs for virtual time;
+  - panics on double or unknown replies.
+- Runtime (`internal/runtime`):
+  - one actor per machine, handling events in arrival order;
+  - fixed worker pools per op class (segment PUT 8, PUT 16, GET 32, LIST 4);
+  - real timers;
+  - byte backpressure per group (64 MiB) and per agent (512 MiB) that fails fast with
+    `ErrUnavailable`;
+  - a trace hook.
+
+**pipberrylint v0 (`tools/pipberrylint`)**
+- A `go/analysis` checker for `internal/core/...` and `internal/check/refmodel`. It rejects
+  `time.Now`, `Sleep`, `After`, timers and tickers, package-level `math/rand` and `crypto/rand`
+  functions, and imports of `crypto/rand`.
+- Runs in `make check` (`make pipberrylint`) and CI.
+
+**Producer table (`internal/core/producer`)**
+- Sequence verdicts: accept, duplicate in window with offsets, duplicate out of window, out of
+  order, unknown producer.
+- A five-batch window and seven-day expiry measured in commit time.
+- Staged updates, so a whole commit applies or nothing does. Snapshots, clones and merges.
+
+**Chain state (`internal/core/chain`)**
+- The engine's own replay of every record kind: head and hash, epoch, owner, seal, partitions,
+  producers.
+- Rejects every rule break with the same errors as the reference model. A rejected record
+  leaves the state unchanged.
+
+**Writer (`internal/core/writer`)**
+- Bootstraps genesis, or continues from a chain that names it as owner.
+- Validates requests and answers producer verdicts against committed state plus everything in
+  flight. A retry of an in-flight sequence joins it and gets its offsets.
+- Batches until 4 MiB or 50 ms, orders blocks by partition, and uploads one segment per batch
+  whose single intent is `(cg, gen)`.
+- Pipelining: the next batch seals and uploads while a commit is outstanding. Its commit is
+  built from the head once that commit resolves. Expiry and sequences are rechecked at sealing.
+- Resolves every outcome:
+  - identical-byte retries with jittered backoff from 20 ms to 2 s;
+  - read-back on 412 and 409;
+  - step down with `NOT_OWNER` on a higher epoch;
+  - `UNKNOWN_RESULT` and halt on an impossible slot or a 412 followed by a 404;
+  - `UNAVAILABLE` or `UNKNOWN_RESULT` on refusal, depending on whether an attempt could have
+    landed.
+- Segment key collisions move the same bytes to a fresh key.
+- Acknowledges only after the commit that holds a request resolves.
+
+**Reader (`internal/core/reader`)**
+- Finds the head with one paged LIST on cold start (only the contiguous run after the head)
+  and up to 32 parallel GETs, then probes `log/<head+1>` until 404.
+- Validates every record with the chain rules and halts on a broken chain.
+- A per-partition offset index of extents and blocks, with trims applied.
+- Ranged block reads:
+  - SHA-256 checked before decoding, then metadata checked against the commit entry;
+  - a corrupt block is read two more times, then answers `UNAVAILABLE`;
+  - reads are shared between fetches and kept in a 256 MiB LRU cache.
+- Cached mode (default) answers from a head confirmed within 100 ms. Fresh mode needs a probe
+  issued after the fetch arrived, ordered by a logical clock.
+- Long poll up to 30 s, woken within one refresh interval of a new commit.
+- Refreshes every 100 ms while active and goes silent after one idle second.
+- `OFFSET_OUT_OF_RANGE` below the log start, `TOPIC_NOT_FOUND` for partitions not in the group.
+
+**End to end (`internal/e2e`)**
+- Writer and reader actors on the real runtime, against the memory store, the memory store with
+  scheduled faults, and MinIO (`make test-int`).
+
+**Docs**
+- `docs/core.md`: machines, drivers, runtime and the linter.
+- `docs/protocols/read.md`: the read protocol.
+- Commit protocol 0.2 adds the writer's behavior.
+- ADR-002 (sans-I/O core) accepted. ADR-018: readers never list segments (accepted).
+
+### Changed
+- `pipberry` and `pipberry-verify` report version 0.0.3.
+- New dependency: golang.org/x/tools (the `go/analysis` framework for pipberrylint).
+- `make check` runs pipberrylint. `make test-int` also runs the end to end suite.
+
+### Testing
+- A ledger machine that does writes, reads, lists and timers gives identical effect logs under
+  the scripted driver and the runtime.
+- Runtime tests: per-group ordering with interleaved senders, parallel groups, backpressure
+  per group and per agent, canceled callers, pool bounds and segment pool isolation, close.
+  All pass under `-race`.
+- pipberrylint catches planted clock and randomness calls, and a planted `time.Now` in the
+  core fails `make pipberrylint`.
+- The writer outcome table is covered row by row:
+  - lost replies, 500s before and after apply, 503, 409;
+  - read-back of our own bytes;
+  - higher epoch, same-epoch foreign record, 412 then 404, unreadable record;
+  - refusal before and after an ambiguous attempt;
+  - backoff bounds;
+  - segment collisions and refusals;
+  - genesis races;
+  - late results and timers.
+- Store faults at every put boundary never lose or duplicate a commit.
+- Property test: 10,000 random produce streams match the reference model exactly. The streams
+  mix accepts, duplicates, gaps, unknown producers and oversize batches, with random batching
+  and shuffled completions. Every record passes rule 4, the writer's state equals the model's,
+  and every answer matches the chain, record bytes included.
+- Mutation checks: breaking read-back, epoch comparison, 409 handling, pipelining, joiners,
+  partition order or sequence checks fails a test every time.
+- Reader tests:
+  - cold start request counts;
+  - LIST paging and lag;
+  - parallel bound and in-order apply;
+  - gaps never fetched;
+  - broken chain and foreign cluster halt;
+  - golden snapshot boundaries and trimmed offsets;
+  - bit flips retried, corrupt blocks never served, block metadata checks;
+  - shared reads and cache hits;
+  - read-your-acks with no time passing;
+  - cached staleness bound and idle refresh;
+  - a probe issued before a fresh fetch cannot answer it;
+  - long poll wake-up, timeout and cap;
+  - idle silence;
+  - stale results of abandoned refreshes ignored.
+- End to end, on memory, faulty memory and MinIO, all under `-race`:
+  - six concurrent producers confirm every ack with a fresh read while tailers long poll, and
+    every tailer sees the same gapless log, equal to what was acked;
+  - planted orphan segments naming real slots, and a detached record past the head, are never
+    served;
+  - offset boundaries;
+  - a corrupted block is rejected while other partitions serve;
+  - a cold reader catches up on 160 batches from four concurrent producers.
+
 ## [0.0.2] - 2026-12-12
 
 The storage layer: everything Pipberry asks of an object store, and the evidence that a given
@@ -221,5 +369,6 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
+[0.0.3]: https://github.com/jackeddisciple/pipberry/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/jackeddisciple/pipberry/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/jackeddisciple/pipberry/releases/tag/v0.0.1

@@ -1,10 +1,28 @@
 # Progress
 
 ## Current
-Version: 0.0.2
+Version: 0.0.3
 Spend to date: $0
-Next: sans-I/O core (events, effects, machine interface, scripted driver, runtime), then the
-single writer and reader.
+Next: commit deadline and the Uncertain state, recovery from a checkpointless chain, then
+ownership changes and takeover.
+
+## 0.0.3 (2026-12-12)
+Shipped: sans-I/O machine interface with closed event, effect and result code sets; scripted
+driver; production runtime (actors, executor pools per op class, timers, byte backpressure);
+pipberrylint v0 in make check and CI; producer table; engine chain state; single writer
+(batching, segments with intents, pipelined commits, identical retries and read-back); reader
+(cold-start LIST plus probes, offset index, hash-checked ranged reads, LRU cache, cached and
+fresh modes, long poll); end to end suite on memory, faulty memory and MinIO.
+Numbers: identical effect logs under both drivers; 10,000 random produce streams with shuffled
+completions match the reference model exactly (6 s, 36 s under -race); writer outcome table
+covered row by row and every mutation of a resolution path caught; chain state agrees with the
+reference model on every verdict across random rule breaks; coverage core 100%, chain 98%,
+runtime 96%, reader 94%, writer 93%; e2e passes repeatedly under -race on memory and MinIO.
+Requests used: MinIO only, locally and in CI. No paid provider touched.
+Decisions: ADR-002 (accepted), ADR-018 (accepted).
+Open issues: no commit deadline or Uncertain state yet, so an ambiguous create retries
+indefinitely; writers start from genesis or a chain handed to them (no recovery or takeover);
+cold readers replay from genesis until checkpoints exist.
 
 ## 0.0.2 (2026-12-12)
 Shipped: store interface, outcome taxonomy, billing classes and request counter; env package;
