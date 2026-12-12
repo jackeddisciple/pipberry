@@ -142,6 +142,22 @@ type Result struct {
 	Reason        string
 }
 
+// Snapshot asks for the validated chain state as of a head confirmed after
+// the request arrived. Recovery hands it to a writer.
+type Snapshot struct{}
+
+// SnapshotResult answers Snapshot. State is the reader's own copy.
+type SnapshotResult struct {
+	Code   core.Code
+	State  *chain.State
+	Reason string
+}
+
+type snapshotReq struct {
+	from    core.ClientRef
+	arrived uint64
+}
+
 // Reader serves one commit group's committed records.
 type Reader struct {
 	cfg    Config
@@ -164,6 +180,7 @@ type Reader struct {
 
 	waiting []*fetch
 	polls   []*fetch
+	snaps   []snapshotReq
 	reads   map[blockKey]*blockRead
 	cache   *blockCache
 	ops     map[uint64]op
@@ -225,12 +242,14 @@ func (r *Reader) Handle(ev core.Event, e env.Env) []core.Effect {
 	r.env, r.out = e, nil
 	switch ev := ev.(type) {
 	case core.Request:
-		req, ok := ev.Body.(Fetch)
-		if !ok {
-			r.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("reader takes Fetch, not %T", ev.Body)})
-			break
+		switch b := ev.Body.(type) {
+		case Fetch:
+			r.fetch(ev.From, b)
+		case Snapshot:
+			r.snapshot(ev.From)
+		default:
+			r.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("reader takes Fetch or Snapshot, not %T", ev.Body)})
 		}
-		r.fetch(ev.From, req)
 	case core.StoreResult:
 		if o, ok := r.ops[ev.ID]; ok && !o.timer {
 			delete(r.ops, ev.ID)
@@ -292,6 +311,40 @@ func (r *Reader) fetch(from core.ClientRef, req Fetch) {
 	r.lastFetch = now
 	r.evaluate(&fetch{from: from, req: req, arrived: r.clock, deadline: now + req.MaxWait})
 	r.armRefresh()
+}
+
+func (r *Reader) snapshot(from core.ClientRef) {
+	if r.halted != "" {
+		r.emit(core.Reply{To: from, Body: SnapshotResult{Code: core.Unavailable, Reason: r.halted}})
+		return
+	}
+	r.clock++
+	r.snaps = append(r.snaps, snapshotReq{from: from, arrived: r.clock})
+	r.startSync()
+}
+
+// answerSnaps hands out the state to every snapshot a probe issued after
+// its arrival has confirmed, and keeps syncing for the rest.
+func (r *Reader) answerSnaps() {
+	var later []snapshotReq
+	for _, s := range r.snaps {
+		if r.confirmedSeq > s.arrived {
+			r.emit(core.Reply{To: s.from, Body: SnapshotResult{Code: core.OK, State: r.st.Clone()}})
+		} else {
+			later = append(later, s)
+		}
+	}
+	r.snaps = later
+	if len(later) > 0 {
+		r.startSync()
+	}
+}
+
+func (r *Reader) failSnaps(why string) {
+	for _, s := range r.snaps {
+		r.emit(core.Reply{To: s.from, Body: SnapshotResult{Code: core.Unavailable, Reason: why}})
+	}
+	r.snaps = nil
 }
 
 // current reports whether the known head may answer f. Committed records
@@ -400,6 +453,7 @@ func (r *Reader) refreshed() {
 	for _, f := range parked {
 		r.evaluate(f)
 	}
+	r.answerSnaps()
 }
 
 func (r *Reader) syncFailed(why string) {
@@ -408,6 +462,7 @@ func (r *Reader) syncFailed(why string) {
 	for _, f := range parked {
 		r.fail(f, why)
 	}
+	r.failSnaps(why)
 }
 
 func (r *Reader) halt(why string) {

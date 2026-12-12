@@ -99,6 +99,24 @@ type Result struct {
 	Reason      string
 }
 
+// Describe asks for the writer's committed state. A writer still creating
+// genesis answers once that create resolves.
+type Describe struct{}
+
+// Status answers Describe. Owner is who the chain says owns the group.
+type Status struct {
+	Phase, Reason string
+	Owner         string
+	Epoch, Head   uint64
+	Sealed        bool
+	Partitions    []PartitionStatus
+}
+
+type PartitionStatus struct {
+	Ref            format.PartitionRef
+	Next, LogStart uint64
+}
+
 type phase uint8
 
 const (
@@ -142,6 +160,8 @@ type Writer struct {
 	inflight *flush // its commit create is being resolved
 	pending  map[producer.Key][]*accepted
 	ops      map[uint64]op
+	// describers wait for genesis to resolve.
+	describers []core.ClientRef
 
 	env env.Env
 	out []core.Effect
@@ -247,12 +267,14 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 			w.bootstrap()
 		}
 	case core.Request:
-		p, ok := ev.Body.(Produce)
-		if !ok {
-			w.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("writer takes Produce, not %T", ev.Body)})
-			break
+		switch b := ev.Body.(type) {
+		case Produce:
+			w.produce(ev.From, b)
+		case Describe:
+			w.describers = append(w.describers, ev.From)
+		default:
+			w.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("writer takes Produce or Describe, not %T", ev.Body)})
 		}
-		w.produce(ev.From, p)
 	case core.StoreResult:
 		if o, ok := w.ops[ev.ID]; ok {
 			delete(w.ops, ev.ID)
@@ -264,9 +286,27 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 			w.timer(ev.ID, o)
 		}
 	}
+	if w.phase != bootstrapping {
+		for _, to := range w.describers {
+			w.emit(core.Reply{To: to, Body: w.status()})
+		}
+		w.describers = nil
+	}
 	out := w.out
 	w.env, w.out = nil, nil
 	return out
+}
+
+func (w *Writer) status() Status {
+	st := Status{Phase: w.phase.String(), Reason: w.why, Owner: w.st.Owner(), Epoch: w.st.Epoch(), Head: w.st.Head(), Sealed: w.st.Sealed()}
+	if w.phase == fenced && w.owner != "" {
+		st.Owner = w.owner
+	}
+	for _, ref := range w.st.Partitions() {
+		p, _ := w.st.Partition(ref)
+		st.Partitions = append(st.Partitions, PartitionStatus{Ref: ref, Next: p.Next, LogStart: p.LogStart})
+	}
+	return st
 }
 
 func (w *Writer) emit(eff core.Effect) { w.out = append(w.out, eff) }
