@@ -6,6 +6,99 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-12
+
+Recovery and ambiguity. A group now opens by rebuilding its state from the bucket alone. Every
+ambiguous commit is either settled by its own bytes or reported as unknown by a deadline, and
+every writer halt raises an alert carrying the evidence. Total spend: $0. Only MinIO and the
+in-memory store were touched.
+
+### Added
+
+**Recovery (`internal/core/recovery`)**
+- Hint record `cg/<cg>/hint.json` in canonical JSON, with goldens, a fuzz target and
+  ADR-013. The hint only chooses what to read; it never supplies an epoch, an owner or an
+  offset.
+- A sans-I/O recovery run:
+  - reads the hint, lists the newest checkpoint, and discovers the head by LIST when the hint
+    is unusable;
+  - fetches up to 32 records in parallel, applies them in generation order, and probes until
+    a 404 confirms the head;
+  - replays every record through the chain rules.
+- Recovery halts instead of skipping anything:
+  - `corrupt_chain` on an unreadable record, a broken rule, a foreign record 1, or a hole
+    (found by reading a generation a LIST named past the probe's 404);
+  - `store_refused` on a refused GET.
+  - Timeouts, 5xx and throttling are retried with jittered backoff.
+- A `Machine` that answers `Recover` requests. A request never gets a head older than itself.
+- `docs/protocols/recovery.md` covers the steps, halting, request costs and equivalence.
+
+**Writer (`internal/core/writer`)**
+- `writer.Recover` opens a group through recovery. An empty chain gets a genesis; otherwise
+  the writer continues from the validated state, producer table included. `Describe` waits
+  until opening settles.
+- Commit deadline (`storage.commit_deadline`, default 60s):
+  - A sealed batch whose segment is not stored by the deadline answers `UNAVAILABLE`.
+  - A commit still ambiguous at the deadline answers `UNKNOWN_RESULT` to its requests and
+    joiners, and `UNAVAILABLE` to queued work. The writer then turns uncertain.
+- Uncertain state:
+  - Produces are refused with `UNAVAILABLE`.
+  - The chain is reread with a warm recovery run on a backoff from 1s to 30s.
+  - An empty slot gets the identical bytes again. A filled slot is adopted: ours means
+    serving, a higher epoch means fenced, anything else is a halt.
+  - A late 200, or a read-back that finds our bytes, settles it at once.
+- An `Alert` effect with a code, a reason and objects. Every halt raises one:
+  - codes `impossible`, `read_after_write`, `store_refused`, `corrupt_chain` and `uncertain`;
+  - the objects are the records involved, our own attempt (`writer/attempt`) and a JSON state
+    dump (`writer/state`).
+- Commits check the uploaded segment's intents. A commit at `(cg, gen)` is built only after
+  the segment header lists that slot; otherwise the requests get `UNAVAILABLE` and an
+  `impossible` alert carries the segment.
+- Producer window and expiry are decided again at the commit's created time. A sequence that
+  expires while its batch waits is refused, exactly as a replay of the chain decides.
+
+**Agent and runtime (`internal/server`, `internal/runtime`)**
+- Groups open through writer recovery, so a restarted agent continues every chain from the
+  bucket.
+- A group whose recovery halts is stopped and its requests fail with the reason. The next
+  request reopens it, so a repaired bucket is picked up without a restart.
+- Alerts are logged at error level. Each object is logged with its key, size and sha256, plus
+  its body when that is text under 4 KiB.
+- `DescribePartition` and `status` show a group that is uncertain or recovering until its
+  slot is decided.
+- `Runtime.Stop` ends one actor and frees its name, and an `OnAlert` hook receives alerts.
+
+**CLI (`cmd/pipberry`)**
+- `pipberry debug recover <cg>` runs a group's recovery on a bucket (`--config`) or a snapshot
+  directory (`--dir`). It prints:
+  - head, epoch, owner and seal status;
+  - each partition's next offset and log start;
+  - hint use, the checkpoint, and the LISTs, GETs and probes it took.
+  - A halt prints what was rebuilt before it and exits 1. Nothing is written.
+- `--dir` reads the cluster ID from the snapshot's `cluster.json`.
+
+**Go SDK and conformance**
+- `ErrOutOfOrderSequence` and `ErrUnknownProducer`, both wrapping `ErrSequence`. After an
+  ambiguous attempt either one also wraps `ErrUnknownResult`, since the first attempt may
+  have committed.
+- Vector categories `out_of_order_sequence` and `unknown_producer` replace `sequence`.
+- New vectors: `uncertain-then-duplicate`, `sequence-refused-after-ambiguity` and
+  `unknown-producer-after-commits`, for 21 in all.
+
+**Docs**
+- ADR-009 (ambiguity is resolved by identical retry), ADR-013 (the hint is advisory) and
+  ADR-017 (idempotent producers).
+- The commit protocol covers the deadline, the Uncertain state, alerts and intent checks, and
+  links each outcome row to its test. The correctness contract states the restart assumption.
+
+### Changed
+- Conformance: a `not_sent` error category, an `oversized-record` vector, and vector loading
+  rejects unknown categories. The simulated agent measures records as the engine does.
+  Vectors where a later record never left the client now expect `not_sent`.
+- Reader: the `Snapshot` request is gone. Agents open groups through writer recovery instead
+  of handing a reader's chain to the writer.
+- `debug chain` and `debug recover` share one set of bucket flags.
+
 ### Fixed
 - Altering a topic's record limit now applies to groups that are already open, from the next
   produce on, instead of only after a restart. Writers take a `Limits` request carrying the
@@ -30,12 +123,27 @@ All notable changes to this project are documented here. The format follows
 - `partition describe` errors no longer repeat the result code in the message. The read-only
   directory store answers a directory key as not found, as `Head` does.
 
-### Changed
-- Conformance: a `not_sent` error category, an `oversized-record` vector, and vector loading
-  rejects unknown categories. The simulated agent measures records as the engine does.
-  Vectors where a later record never left the client now expect `not_sent`.
-
 ### Testing
+- Commit outcome table: one test per row on the faulty memory store, 17 rows in all. Rows
+  cover 200, 412 (ours, higher epoch, same epoch), 412 then 404, 409, timeouts, resets, 5xx,
+  delayed applies before and after the retry, 403 before and after an ambiguous attempt, and
+  ambiguity past the deadline.
+- INV-06 over 10,000 random retry schedules (`PIPBERRY_RETRY_SCHEDULES`):
+  - faults at every put boundary, commit deadlines, and writer crashes recovered from the
+    bucket;
+  - every sequence commits at most once, and every retry learns the original offsets.
+- Recovery equals the reference model after a crash at every `Handle` call of 500 random
+  workloads, about 12,000 crash points, with missing, honest, stale and too-high hints and
+  lagging LISTs.
+- Producer window and expiry edges are tested through the chain, plus a property that
+  predicts every verdict from the reference model.
+- The scripted driver's `Crash` keeps writes already sent and drops everything else.
+- End to end on memory, faulty memory and MinIO:
+  - producers retry through repeated writer crashes, and each sequence lands once at its
+    acknowledged offsets;
+  - a commit held past its deadline is decided by its own bytes.
+- SDK producers ride out three agent restarts, also on a store that loses replies, fails
+  after applying and throttles.
 - API level: records are invisible to fresh and cached fetches, and the produce is
   unanswered, while their commit is held, though the segment is already in the bucket.
 - Produces racing a series of alters never see an older record limit than the newest alter
@@ -537,7 +645,8 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
-[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.0.4...HEAD
+[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.0.5...HEAD
+[0.0.5]: https://github.com/jackeddisciple/pipberry/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/jackeddisciple/pipberry/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/jackeddisciple/pipberry/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/jackeddisciple/pipberry/compare/v0.0.1...v0.0.2

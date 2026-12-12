@@ -37,11 +37,16 @@ offset, err := p.Send(ctx, pipberry.Record{Key: []byte("order-42"), Value: body}
 - Sans-I/O core: writer, reader and topic catalog as pure state machines, run by a scripted
   driver in tests and a real runtime in production.
 - Single writer per group: batching, pipelined commits, idempotent producers, identical retries
-  and read-back for every ambiguous outcome. 10,000 random streams match the reference model.
+  and read-back for every ambiguous outcome. A commit deadline answers unknown, and the slot
+  is then decided by the chain alone. Each sequence commits once over 10,000 random retry
+  schedules with crashes.
+- Recovery: a group's state is rebuilt from its chain alone, equal to the reference model
+  after a crash at any point. Every halt raises an alert with the evidence.
 - Reader: head discovery from the chain alone, hash-checked ranged reads, cached and fresh
   modes, long poll, and read-your-acks on the same agent.
 - Agent: a Connect API (Connect, gRPC, gRPC-Web, JSON) in single-agent mode. It recovers every
-  group from the bucket after a kill -9.
+  group from the bucket after a kill -9. `pipberry debug recover` shows what a cold start
+  rebuilds and what it costs.
 - CLI, and a Go SDK with batching, futures, same-sequence retries and owner routing, checked
   against shared conformance vectors.
 
@@ -61,7 +66,8 @@ make fuzz         # every fuzz target, 1m each
 
 [API](docs/api.md) · [CLI](docs/cli.md) · [Go SDK](docs/sdk.md) ·
 [Correctness contract](docs/correctness.md) · [Commit protocol](docs/protocols/commit.md) ·
-[Read protocol](docs/protocols/read.md) · [Core and runtime](docs/core.md) ·
+[Read protocol](docs/protocols/read.md) · [Recovery](docs/protocols/recovery.md) ·
+[Core and runtime](docs/core.md) ·
 [Formats](docs/formats.md) · [Storage](docs/storage.md) · [Decisions](docs/adr) ·
 [Changelog](CHANGELOG.md)
 

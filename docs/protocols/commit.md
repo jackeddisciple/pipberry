@@ -222,5 +222,5 @@ follows the resolution of the record that holds it.
   each writer at the same epoch; moving a group to another agent, and a restart that fences
   its previous incarnation with an epoch change, are not implemented.
 - Inline commits for small flushes (records embedded in the commit, no segment).
-- Checkpoint, hint and consumer offset record schemas.
+- Checkpoint and consumer offset record schemas.
 - Multi-partition commit groups beyond `cg_size = 1`.

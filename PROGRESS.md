@@ -1,22 +1,38 @@
 # Progress
 
 ## Current
-Version: 0.0.4
+Version: 0.0.5
 Spend to date: $0
-Next: commit deadline and the Uncertain state, then ownership changes, takeover and the
-simulator.
+Next: ownership changes and takeover with an epoch bump, checkpoints, then the simulator.
 
-## Fixes since 0.0.4 (2026-12-12)
-Fixed: topic alters of the record limit reach open groups; the Go SDK reports never-sent
-records as not sent rather than unknown, refuses records over 8 MiB locally, caps batches at
-8 MiB and reports known outcomes after a context ends; the CLI checks partitions against the
-topic before sending (a wrapped --partition wrote to partition 0, a bad line left its
-neighbours written); debug chain no longer guesses producer rules on a read error.
-Added: not_sent conformance category and an oversized-record vector; API-level test that
-nothing is visible or acknowledged before its commit exists.
+## 0.0.5 (2026-12-12)
+Shipped: hint record (ADR-013); recovery run and machine (hint, checkpoint list, LIST head
+discovery, 32 parallel GETs, probes, validated replay, halts on corruption, holes and
+refusals); writers open groups through recovery; commit deadline and the Uncertain state,
+settled by rereading the chain and resending identical bytes; an Alert effect with the records
+and a state dump on every halt, logged by the agent; segment intents checked before a commit
+is built; producer window and expiry decided again at commit time; the agent retries a group
+whose recovery halted; Runtime.Stop; `debug recover`; SDK out of order and unknown producer
+errors with 3 new conformance vectors (21 in all). Also folds in the fixes made after 0.0.4:
+record limit alters reach open groups, the SDK reports never-sent records as not sent and caps
+records and batches at 8 MiB, the CLI checks partitions against the topic, and debug chain no
+longer guesses producer rules.
+Numbers: recovery equals the reference model at about 12,000 crash points over 500 random
+workloads; INV-06 holds over 10,000 random retry schedules (5 s, 104,840 sequences, 7,428
+writer crashes, 2,467 uncertain episodes, no other alert); every row of the commit outcome
+table has its own test; all 10 mutations tried on resolution, producer rules and retries
+caught; end to end crash and retry on memory, faulty memory and MinIO; SDK producers through
+3 agent restarts on a faulty store; 9 fuzz targets clean; coverage recovery 98%, writer 95%,
+runtime 96%, reader 95%, format 96%, refmodel 100%, sdk 93%, cli 90%, server 86%.
 Requests used: MinIO only.
-Open issues: a writer that halts (a refused store call, an impossible slot) stays halted
-until the agent restarts; reopening it safely needs the recovery and takeover work.
+Decisions: ADR-009 (ambiguity by identical retry), ADR-013 (the hint is advisory), ADR-017
+(idempotent producers); the deadline answers UNKNOWN_RESULT but never gives up the slot, which
+is only decided by the chain.
+Open issues: a restart continues at the same epoch and assumes its previous incarnation's
+requests have settled (takeover is next); a writer that halts after it opened stays halted
+until the agent restarts; checkpoints are not written, so recovery replays from genesis;
+budget refusals are specified but not enforced; `sim` and `verify` answer "not yet
+implemented".
 
 ## 0.0.4 (2026-12-12)
 Shipped: Connect API in protobuf with Buf lint, format, drift and breaking checks; topic

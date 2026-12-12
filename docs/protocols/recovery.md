@@ -56,7 +56,8 @@ many times as it takes. A run either confirms a head with a 404 or stops on a fi
 | Continue from a known state | one probe per new record, plus one |
 
 Until checkpoints exist, `n` is every record in the chain. With them, recovery will start at
-the newest valid checkpoint and read at most about 1,000 records.
+the newest valid checkpoint and read at most about 1,000 records. `pipberry debug recover <cg>` runs
+recovery on a bucket or snapshot and prints these counts.
 
 ## Equivalence
 
