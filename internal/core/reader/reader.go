@@ -446,7 +446,7 @@ func (r *Reader) timerFired(o op) {
 	case opDeadline:
 		r.expire(o.fetch)
 	case opList:
-		if r.live(o) {
+		if r.live(o) && r.sync.listing {
 			r.list()
 		}
 	case opRecord:

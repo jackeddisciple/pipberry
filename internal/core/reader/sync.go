@@ -25,6 +25,7 @@ type syncRun struct {
 	listTries  int
 	tries      map[uint64]int
 	probeTries int
+	probing    bool
 	probeSeq   uint64
 	probeAt    time.Duration
 }
@@ -56,6 +57,11 @@ func (r *Reader) list() {
 
 func (r *Reader) listResult(res core.StoreResult) {
 	s := r.sync
+	if !s.listing {
+		// The listing was abandoned after a listed record could not be read;
+		// a late page must not add GETs behind the probe.
+		return
+	}
 	switch {
 	case res.Outcome == store.OK:
 		// Only a contiguous run after the head can be applied; anything past
@@ -105,8 +111,24 @@ func (r *Reader) pump() {
 		s.next++
 		s.inflight++
 	}
-	if !s.listing && s.inflight == 0 && s.next == len(s.listed) {
+	if !s.listing && !s.probing && s.inflight == 0 && s.next == len(s.listed) {
 		r.probe()
+	}
+}
+
+// drain applies every fetched record that continues the chain. It reports
+// false if a record halted the reader.
+func (r *Reader) drain() bool {
+	s := r.sync
+	for {
+		raw, ok := s.fetched[r.st.Head()+1]
+		if !ok {
+			return true
+		}
+		delete(s.fetched, r.st.Head()+1)
+		if !r.apply(raw) {
+			return false
+		}
 	}
 }
 
@@ -122,15 +144,8 @@ func (r *Reader) recordResult(gen uint64, res core.StoreResult) {
 	case res.Outcome == store.OK:
 		s.inflight--
 		s.fetched[gen] = res.Body
-		for {
-			raw, ok := s.fetched[r.st.Head()+1]
-			if !ok {
-				break
-			}
-			delete(s.fetched, r.st.Head()+1)
-			if !r.apply(raw) {
-				return
-			}
+		if !r.drain() {
+			return
 		}
 		r.pump()
 	case res.Outcome == store.NotFound:
@@ -152,6 +167,7 @@ func (r *Reader) recordResult(gen uint64, res core.StoreResult) {
 
 func (r *Reader) probe() {
 	s := r.sync
+	s.probing = true
 	r.clock++
 	s.probeSeq, s.probeAt = r.clock, r.env.Now()
 	id := r.ids.Next()
@@ -164,7 +180,9 @@ func (r *Reader) probeResult(res core.StoreResult) {
 	switch {
 	case res.Outcome == store.OK:
 		s.probeTries = 0
-		if r.apply(res.Body) {
+		// Records fetched before the listing was abandoned are applied
+		// rather than read again.
+		if r.apply(res.Body) && r.drain() {
 			r.probe()
 		}
 	case res.Outcome == store.NotFound:

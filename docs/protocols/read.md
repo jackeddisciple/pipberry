@@ -19,7 +19,9 @@ data only through the block references in commit records.
    protocol, or will be found by probing. Listed records are fetched with up to 32 GETs in
    flight and applied strictly in generation order.
 2. **Probe.** GET `log/<head+1>` until it returns 404. Only that 404 proves the end of the
-   chain. A listed key that a GET cannot see stops trusting the listing, and probing takes over.
+   chain. A listed key that a GET cannot see stops trusting the listing: later pages are
+   ignored and probing takes over. Records already fetched are applied without a second read,
+   and only one probe is ever in flight.
 3. **Validate.** Every record goes through the same chain rules as the writer (hash link,
    generation, epoch, ownership, offsets, producer sequences). Record 1 must name the expected
    cluster and group. A record that breaks the chain halts the reader: every fetch answers

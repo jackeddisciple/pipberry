@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -334,5 +335,76 @@ func TestAListedKeyThatAGetCannotSeeIsLeftToProbing(t *testing.T) {
 	w.check(res, 0)
 	if res.HighWatermark != 4 {
 		t.Fatalf("the next refresh must find the rest: %+v", res)
+	}
+}
+
+// TestAListedRecordThatVanishesMidListingDoesNotHalt: LIST shows a record a
+// GET then cannot see while later pages are still on their way. The reader
+// must fall back to probing without two probes ever racing.
+func TestAListedRecordThatVanishesMidListingDoesNotHalt(t *testing.T) {
+	w, s := memWorld(t, memory.Config{})
+	w.addWriter()
+	for range 9 {
+		w.produce(1)
+	}
+	s.Inject(memory.Rule{Op: store.OpGet, Key: format.LogKey(cg, 2), Times: 1, Fault: memory.Fault{Reject: store.NotFound}})
+	r := w.addReaderWith(Config{Cluster: "c1", ListPage: 3, Parallel: 1})
+	res := w.fetch(r, Fetch{})
+	w.check(res, 0)
+	if res.HighWatermark != 9 {
+		t.Fatalf("got %+v", res)
+	}
+}
+
+// TestColdStartsSurviveAnyCompletionOrder runs cold starts with random page
+// sizes, parallelism and completion order while records randomly vanish for
+// one GET. A vanished probe may shorten the first answer, but the reader must
+// never halt, must serve a correct prefix, and must see everything next time.
+func TestColdStartsSurviveAnyCompletionOrder(t *testing.T) {
+	for seed := range uint64(300) {
+		r := rand.New(rand.NewPCG(seed, 11))
+		w, s := memWorld(t, memory.Config{})
+		w.addWriter()
+		n := 1 + r.IntN(14)
+		for range n {
+			w.produce(1)
+		}
+		for range r.IntN(3) {
+			gen := 1 + uint64(r.IntN(n+1))
+			s.Inject(memory.Rule{Op: store.OpGet, Key: format.LogKey(cg, gen), Times: 1, Fault: memory.Fault{Reject: store.NotFound}})
+		}
+		w.d.Shuffle = true
+		rd := w.addReaderWith(Config{Cluster: "c1", ListPage: 1 + r.IntN(4), Parallel: 1 + r.IntN(4)})
+		// A vanished genesis looks like a group that does not exist yet.
+		res := w.fetch(rd, Fetch{Mode: Fresh})
+		switch {
+		case res.Code == core.TopicNotFound:
+		case res.Code != core.OK || len(res.Records) != int(res.HighWatermark):
+			t.Fatalf("seed %d: got %+v", seed, res)
+		default:
+			w.check(res, 0)
+		}
+		res = w.fetch(rd, Fetch{Mode: Fresh})
+		if res.Code != core.OK || res.HighWatermark != uint64(n) || len(res.Records) != n {
+			t.Fatalf("seed %d: %d records, second read got %+v", seed, n, res)
+		}
+		w.check(res, 0)
+	}
+}
+
+func TestRecordsFetchedBeforeAListingIsAbandonedAreNotReadAgain(t *testing.T) {
+	w, s := memWorld(t, memory.Config{})
+	w.addWriter()
+	for range 9 {
+		w.produce(1)
+	}
+	s.Inject(memory.Rule{Op: store.OpGet, Key: format.LogKey(cg, 2), Times: 1, Fault: memory.Fault{Reject: store.NotFound}})
+	before := s.Usage()
+	r := w.addReader("c1")
+	w.check(w.fetch(r, Fetch{}), 0)
+	// Ten listed records, a probe that finds record 2, a probe past the
+	// head and nine blocks. Records 3 to 10 are applied from the first reads.
+	if used := s.Usage().Sub(before); used.Get != 10+2+9 {
+		t.Fatalf("used %v", used)
 	}
 }
