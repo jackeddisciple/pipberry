@@ -28,7 +28,10 @@ its hint update.
 - A lost, stale or forged hint can never change what recovery returns. Tests plant honest,
   stale, too high, garbled and foreign hints and require identical state every time.
 - Writing the hint is housekeeping: it may fail, lag or be skipped without affecting any
-  acknowledged write. The writer that keeps it current with If-Match comes with checkpoints.
+  acknowledged write. The owner rewrites it every 64 commits, or 10 s after the first commit
+  since the last write, with If-Match on the ETag it last wrote or recovery read. A 412 is read
+  once: a hint naming a later head is left alone, an older one replaced. Any other failure
+  drops the write until the next one.
 - A missing record below `head_at_least` while a later one exists is a hole in an
   authoritative chain, so recovery halts there instead of trusting either side.
 

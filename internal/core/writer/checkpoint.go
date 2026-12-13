@@ -50,6 +50,7 @@ func (w *Writer) ckptRecovered(res *recovery.Result, cold bool) {
 	w.ck.delta = res.Delta.Clone()
 	w.ck.last = res.Checkpoint
 	w.ck.tried = w.ckGen()
+	w.hint.etag, w.hint.gen = res.HintETag, res.Report.HintHead
 }
 
 func (w *Writer) maybeCheckpoint() {

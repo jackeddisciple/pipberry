@@ -60,7 +60,12 @@ type Config struct {
 	// whichever comes first. Zero turns either off.
 	CheckpointEvery    uint64
 	CheckpointInterval time.Duration
-	Producers          producer.Config
+	// The owner rewrites hint.json after HintEvery commits, or
+	// HintInterval after the first commit since it last did. Zero turns
+	// either off.
+	HintEvery    uint64
+	HintInterval time.Duration
+	Producers    producer.Config
 }
 
 func (c Config) withDefaults() Config {
@@ -257,7 +262,8 @@ type Writer struct {
 	successor string
 	handoffs  []core.ClientRef
 
-	ck ckState
+	ck   ckState
+	hint hintState
 
 	open     batch
 	sealed   *flush // the next slot's batch: uploading, or uploaded and waiting
@@ -339,6 +345,9 @@ const (
 	opCkptPut
 	opCkptRead
 	opCkptTick
+	opHintPut
+	opHintRead
+	opHintTick
 )
 
 type op struct {
@@ -458,6 +467,9 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 		} else if o, ok := w.ops[ev.ID]; ok && o.ck != nil {
 			delete(w.ops, ev.ID)
 			w.ckptResult(o, ev)
+		} else if o, ok := w.ops[ev.ID]; ok && (o.kind == opHintPut || o.kind == opHintRead) {
+			delete(w.ops, ev.ID)
+			w.hintResult(o, ev)
 		} else if o, ok := w.ops[ev.ID]; ok {
 			delete(w.ops, ev.ID)
 			w.storeResult(o, ev)
@@ -478,6 +490,9 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 		} else if o, ok := w.ops[ev.ID]; ok && (o.ck != nil || o.kind == opCkptTick) {
 			delete(w.ops, ev.ID)
 			w.ckptTimer(ev.ID, o)
+		} else if o, ok := w.ops[ev.ID]; ok && o.kind == opHintTick {
+			delete(w.ops, ev.ID)
+			w.hintTick(ev.ID)
 		} else if o, ok := w.ops[ev.ID]; ok {
 			delete(w.ops, ev.ID)
 			w.timer(ev.ID, o)
@@ -492,6 +507,7 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 	w.sealIfDrained()
 	w.armProbe()
 	w.maybeCheckpoint()
+	w.maybeHint()
 	out := w.out
 	w.env, w.out = nil, nil
 	return out
@@ -763,7 +779,7 @@ func (w *Writer) issue(kind opKind, f *flush) {
 		w.emit(core.StorePut{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw, Cond: store.IfAbsent(), SHA256: f.sum})
 	case opCommitRead, opConflictRead:
 		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen)})
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick:
 	}
 }
 
@@ -822,7 +838,7 @@ func (w *Writer) storeResult(o op, r core.StoreResult) {
 		w.commitPut(f, r)
 	case opCommitRead, opConflictRead:
 		w.commitRead(f, r, o.kind == opConflictRead)
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick:
 	}
 }
 

@@ -118,6 +118,9 @@ type Result struct {
 	// Delta holds the appends replayed after the start: the checkpoint,
 	// genesis or the given state.
 	Delta chain.Delta
+	// HintETag is the stored hint's ETag, whatever it held, so the next
+	// owner can replace it with If-Match. Empty when there was none.
+	HintETag string
 }
 
 // CheckpointRef names a checkpoint: the next one links to it.
@@ -178,6 +181,7 @@ type Run struct {
 	// for both.
 	hintDone  bool
 	hintHead  uint64
+	hintETag  string
 	ckptOpen  bool
 	ckptAfter string
 	ckpt      *format.Checkpoint
@@ -326,6 +330,7 @@ func (r *Run) hintResult(res core.StoreResult) {
 	r.hintDone = true
 	switch res.Outcome {
 	case store.OK:
+		r.hintETag = res.ETag
 		h, err := format.DecodeHint(res.Body)
 		if err == nil && h.Cluster == r.cfg.Cluster && h.CG == r.cfg.CG {
 			r.report.Hint, r.report.HintHead = HintUsed, h.HeadAtLeast
@@ -677,7 +682,7 @@ func (r *Run) maybeFinish() {
 	if r.result != nil || r.planning || r.probing || r.inflight > 0 || r.ckptOpen || r.next <= r.planEnd {
 		return
 	}
-	r.result = &Result{Code: core.OK, State: r.st, Report: r.report, Watched: r.watched, Checkpoint: r.ckptRef, Delta: r.delta}
+	r.result = &Result{Code: core.OK, State: r.st, Report: r.report, Watched: r.watched, Checkpoint: r.ckptRef, Delta: r.delta, HintETag: r.hintETag}
 }
 
 // fail stops the run. Recovery never skips a record, so the group stays

@@ -252,6 +252,9 @@ Only Serving and Committing accept or acknowledge writes. The writer reports the
   given up with an alert when refused, never in the way of a commit. A record that reached
   the state some other way restarts the manifest without a link. See
   [ADR-012](../adr/012-checkpoints-are-derived.md).
+- **Hint.** With `HintEvery` (64) or `HintInterval` (10 s) the owner rewrites `hint.json` with
+  its head, newest checkpoint, epoch and itself, If-Match the ETag it knows, or if absent when
+  it knows none. See [ADR-013](../adr/013-hint-is-advisory.md).
 - **Linking.** The next record's prev hash seals in the bytes of the head. A head the writer
   read rather than wrote is read again before anything links to it; different bytes mean one
   read was damaged in transit, so the writer recovers the chain from the start and checks

@@ -67,6 +67,9 @@ func TestTheHintOnlyChangesWhichRequestsAreSent(t *testing.T) {
 			if rep.Hint != tc.use || rep.Lists != tc.lists || rep.Gets > tc.maxGets || rep.Probes > tc.maxProbes {
 				t.Fatalf("report %+v", rep)
 			}
+			if r.HintETag == "" {
+				t.Fatal("the stored hint's ETag is needed to replace it")
+			}
 		})
 	}
 }
