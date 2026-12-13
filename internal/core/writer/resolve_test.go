@@ -151,8 +151,8 @@ func TestAHigherEpochInOurSlotFencesTheWriter(t *testing.T) {
 	if r := replies(s.send(core.Request{From: 3, Body: produce(prodB, 1, 1)})); r[3].Code != core.NotOwner || r[3].Owner != "agent-b" {
 		t.Fatalf("a fenced writer accepted, or lost the owner: %+v", r)
 	}
-	if s.w.State().Head() != 1 {
-		t.Fatal("a fenced writer must not apply the other record as its own")
+	if st := s.w.State(); st.Head() != 2 || st.Epoch() != 2 || st.Owner() != "agent-b" {
+		t.Fatalf("the other record is the chain's, never ours: head %d, epoch %d, owner %s", st.Head(), st.Epoch(), st.Owner())
 	}
 }
 
@@ -375,10 +375,12 @@ func committedAt(recs []*format.Commit, seq uint64, off format.OffsetRange) bool
 	return false
 }
 
-// TestAnEarlierGenesisOfOursIsAdopted covers a genesis this agent wrote
+// TestAnEarlierGenesisOfOursIsTakenOver covers a genesis this agent wrote
 // with other bytes: an earlier writer, stopped while its create was
-// ambiguous, lands it after the new writer found the chain empty.
-func TestAnEarlierGenesisOfOursIsAdopted(t *testing.T) {
+// ambiguous, lands it after the new writer found the chain empty. It is an
+// earlier incarnation's, so the writer fences it with an epoch change
+// before serving.
+func TestAnEarlierGenesisOfOursIsTakenOver(t *testing.T) {
 	s := newStepper(t, testConfig())
 	delay := one[core.SetTimer](t, s.send(core.Request{From: 1, Body: produce(prodA, 0, 1)}))
 	put := one[core.StorePut](t, s.send(core.Start{}))
@@ -388,14 +390,22 @@ func TestAnEarlierGenesisOfOursIsAdopted(t *testing.T) {
 		t.Fatal("both genesis attempts have the same bytes")
 	}
 	get := one[core.StoreGet](t, s.result(put.ID, store.PreconditionFailed, nil))
-	if got := s.result(get.ID, store.OK, theirs.Body); len(all[core.Reply](got)) != 0 {
+	got := s.result(get.ID, store.OK, theirs.Body)
+	if len(all[core.Reply](got)) != 0 {
 		t.Fatalf("answered %#v", got)
 	}
+	wantPhase(t, s.w, "taking_over")
+	change := one[core.StorePut](t, got)
+	ec, err := format.DecodeCommit(change.Body)
+	if err != nil || ec.Gen != 2 || ec.Kind != format.KindEpochChange || ec.Epoch != 2 || ec.Change.Reason != format.ReasonTakeover || ec.Prev.SHA256 != format.SumSHA256(theirs.Body) {
+		t.Fatalf("epoch change %+v %v", ec, err)
+	}
+	s.result(change.ID, store.OK, nil)
 	wantPhase(t, s.w, "serving")
 	seg := one[core.StorePut](t, s.send(core.TimerFired{ID: delay.ID}))
 	commit := one[core.StorePut](t, s.result(seg.ID, store.OK, nil))
 	c, err := format.DecodeCommit(commit.Body)
-	if err != nil || c.Gen != 2 || c.Prev.SHA256 != format.SumSHA256(theirs.Body) {
+	if err != nil || c.Gen != 3 || c.Epoch != 2 || c.Prev.SHA256 != format.SumSHA256(change.Body) {
 		t.Fatalf("commit %+v %v", c, err)
 	}
 	if r := replies(s.result(commit.ID, store.OK, nil)); r[1].Code != core.Committed {

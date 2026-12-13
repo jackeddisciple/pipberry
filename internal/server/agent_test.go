@@ -192,7 +192,8 @@ func TestRestartRecoversEveryGroup(t *testing.T) {
 		t.Fatalf("offsets after restart start at %d", next.Offsets.First)
 	}
 	mustProduce(t, b, writer.Produce{Topic: "orders", Partition: 1, Producer: producerA, Records: recs("p1", 1)}, core.Committed)
-	if st := replayGroup(t, s, "orders.g0"); st.Head != 6 || st.Epoch != 1 || st.Partitions[0].NextOffset != 9 {
+	// The restart fences its earlier incarnation with an epoch change.
+	if st := replayGroup(t, s, "orders.g0"); st.Head != 7 || st.Epoch != 2 || st.Partitions[0].NextOffset != 9 {
 		t.Fatalf("chain %+v", st)
 	}
 }

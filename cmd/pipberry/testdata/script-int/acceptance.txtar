@@ -18,7 +18,8 @@ kill -KILL agent
 wait agent
 ! waitfor $PIPBERRY_SERVER/healthz
 
-# The next agent recovers every chain from the bucket.
+# The next agent recovers every chain from the bucket and fences its
+# earlier incarnation with an epoch change before serving.
 exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT &agent2&
 waitfor $PIPBERRY_SERVER/healthz
 exec pipberry consume orders --partition 0
@@ -31,14 +32,16 @@ cmp stdout produce-again.golden
 exec pipberry consume orders --partition 0 --from 2 --fresh
 cmp stdout p0-after.golden
 exec pipberry partition describe orders 0
-stdout '^head generation:  3$'
+stdout '^head generation:  4$'
+stdout '^epoch:            2$'
 stdout '^next offset:      6$'
 
 # The chain in the bucket checks out link by link.
 exec pipberry debug chain orders.g0 --config pipberry.yaml
 stdout '^1\s+genesis\s+1\s+acceptance-1\s'
-stdout '^3\s+append\s+1\s+acceptance-1\s.*orders/0 offsets 3\.\.5 in 1 blocks$'
-stdout '^head 3, epoch 1, owner acceptance-1$'
+stdout '^3\s+epoch_change\s+2\s+acceptance-1\s.*takeover by acceptance-1 after epoch 1$'
+stdout '^4\s+append\s+2\s+acceptance-1\s.*orders/0 offsets 3\.\.5 in 1 blocks$'
+stdout '^head 4, epoch 2, owner acceptance-1$'
 
 -- pipberry.yaml --
 cluster: acceptance

@@ -42,7 +42,7 @@ func TestOutcomeTable(t *testing.T) {
 	}{
 		{name: "200", code: core.Committed, phase: "serving", head: 2},
 		{name: "412 with our exact bytes", setup: faulty(once(memory.Fault{Mask: store.Ambiguous})), code: core.Committed, phase: "serving", readBack: true, head: 2},
-		{name: "412 with a higher epoch", setup: plantAtSlot(format.KindEpochChange, 2), code: core.NotOwner, phase: "fenced", readBack: true, head: 1},
+		{name: "412 with a higher epoch", setup: plantAtSlot(format.KindEpochChange, 2), code: core.NotOwner, phase: "fenced", readBack: true, head: 2},
 		{name: "412 at our epoch from another writer", setup: plantAtSlot(format.KindSeal, 1), code: core.UnknownResult, phase: "halted", alerts: []core.AlertCode{core.AlertImpossible}, readBack: true, head: 1},
 		{name: "412 then 404", setup: faulty(once(memory.Fault{Reject: store.PreconditionFailed})), code: core.UnknownResult, phase: "halted", alerts: []core.AlertCode{core.AlertReadAfterWrite}, readBack: true, head: 1},
 		{name: "409 before apply", setup: faulty(once(memory.Fault{Reject: store.Conflict})), code: core.Committed, phase: "serving", readBack: true, head: 2},

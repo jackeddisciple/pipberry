@@ -29,6 +29,9 @@ type Config struct {
 	// Producers must be the topic's producer rules: replay checks every
 	// sequence with them.
 	Producers producer.Config
+	// Watch asks for the stored bytes of this generation, if replay reaches
+	// it, so a writer can tell its own record from another's.
+	Watch uint64
 }
 
 func (c Config) withDefaults() Config {
@@ -102,6 +105,8 @@ type Result struct {
 	State  *chain.State
 	Reason string
 	Report Report
+	// Watched holds the bytes of Config.Watch when replay applied it.
+	Watched []byte
 }
 
 type opKind uint8
@@ -146,6 +151,7 @@ type Run struct {
 	tries    map[uint64]int
 	probing  bool
 	ckptOpen bool
+	watched  []byte
 	result   *Result
 }
 
@@ -475,6 +481,9 @@ func (r *Run) drain() bool {
 			return false
 		}
 		r.report.Applied++
+		if gen == r.cfg.Watch {
+			r.watched = raw
+		}
 	}
 }
 
@@ -484,7 +493,7 @@ func (r *Run) maybeFinish() {
 	if r.result != nil || r.planning || r.probing || r.inflight > 0 || r.ckptOpen || r.next <= r.planEnd {
 		return
 	}
-	r.result = &Result{Code: core.OK, State: r.st, Report: r.report}
+	r.result = &Result{Code: core.OK, State: r.st, Report: r.report, Watched: r.watched}
 }
 
 // fail stops the run. Recovery never skips a record, so the group stays

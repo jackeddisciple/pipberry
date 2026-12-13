@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/chain"
+	"github.com/jackeddisciple/pipberry/internal/core/ownership"
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/core/recovery"
 	"github.com/jackeddisciple/pipberry/internal/env"
@@ -162,6 +163,9 @@ const (
 	recovering
 	fenced
 	halted
+	// takingOver: an epoch change is in flight, or waiting to be retried
+	// after the owner wrote first. Produce requests wait for the outcome.
+	takingOver
 )
 
 func (p phase) String() string {
@@ -178,6 +182,8 @@ func (p phase) String() string {
 		return "fenced"
 	case halted:
 		return "halted"
+	case takingOver:
+		return "taking_over"
 	default:
 		return "invalid"
 	}
@@ -201,8 +207,20 @@ type Writer struct {
 	lastMs int64
 
 	// rec is the recovery run in progress. opening: it is the cold start.
-	rec     *recovery.Run
-	opening bool
+	// refreshing: it re-reads the chain past the head to decide ownership.
+	rec        *recovery.Run
+	opening    bool
+	refreshing bool
+
+	// own is the epoch of the genesis or epoch change this writer created.
+	// It serves only while that epoch is in effect (ownership.Decide).
+	own uint64
+	// claim: a TakeOver request wants the group even from a live owner.
+	claim     bool
+	claimers  []core.ClientRef
+	takeTries int
+	// held are produce requests waiting for a takeover to settle.
+	held []held
 
 	open     batch
 	sealed   *flush // the next slot's batch: uploading, or uploaded and waiting
@@ -225,6 +243,11 @@ type accepted struct {
 	answered bool
 }
 
+type held struct {
+	from core.ClientRef
+	req  Produce
+}
+
 type batch struct {
 	reqs  []*accepted
 	bytes int
@@ -233,10 +256,10 @@ type batch struct {
 }
 
 type flush struct {
+	kind      format.Kind
 	gen       uint64
 	createdMs int64
 	reqs      []*accepted
-	genesis   bool
 
 	segKey   string
 	segBody  []byte
@@ -270,6 +293,7 @@ const (
 	opDelay
 	opDeadline
 	opRecheck
+	opRetake
 )
 
 type op struct {
@@ -300,7 +324,16 @@ func New(cfg Config, initial *chain.State) (*Writer, error) {
 	if initial.Cluster() != cfg.Cluster || initial.CG() != cfg.CG {
 		return nil, fmt.Errorf("writer: state is for %s/%s, not %s/%s", initial.Cluster(), initial.CG(), cfg.Cluster, cfg.CG)
 	}
-	w.adopt(initial.Clone())
+	// The caller vouches that this state's epoch is this writer's own.
+	if initial.Owner() == cfg.Agent {
+		w.own = initial.Epoch()
+	}
+	w.st = initial.Clone()
+	if d := ownership.Decide(w.st, cfg.Agent, w.own, false); d.Action == ownership.Serve {
+		w.phase = serving
+	} else {
+		w.phase, w.why, w.owner = fenced, d.Why, d.Hint
+	}
 	return w, nil
 }
 
@@ -326,21 +359,14 @@ func Recover(cfg Config) (*Writer, error) {
 // writer may serve.
 func (w *Writer) adopt(st *chain.State) {
 	w.st = st
-	switch {
-	case w.st.Owner() != w.cfg.Agent:
-		w.phase, w.why, w.owner = fenced, "owner is "+w.st.Owner(), w.st.Owner()
-	case w.st.Sealed():
-		w.phase, w.why = fenced, "this owner sealed the group"
-	default:
-		w.phase, w.why = serving, ""
-	}
+	w.decide()
 }
 
 // State returns a copy of the committed state.
 func (w *Writer) State() *chain.State { return w.st.Clone() }
 
-// Phase reports bootstrapping, recovering, serving, uncertain, fenced or
-// halted, with the reason.
+// Phase reports bootstrapping, recovering, taking_over, serving, uncertain,
+// fenced or halted, with the reason.
 func (w *Writer) Phase() (string, string) { return w.phase.String(), w.why }
 
 func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
@@ -362,8 +388,10 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 		case Limits:
 			w.limits(b)
 			w.emit(core.Reply{To: ev.From, Body: LimitsResult{}})
+		case TakeOver:
+			w.takeOverRequest(ev.From)
 		default:
-			w.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("writer takes Produce, Describe or Limits, not %T", ev.Body)})
+			w.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("writer takes Produce, Describe, Limits or TakeOver, not %T", ev.Body)})
 		}
 	case core.StoreResult:
 		if w.rec != nil && w.rec.Owns(ev.ID) {
@@ -375,6 +403,9 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 	case core.TimerFired:
 		if w.rec != nil && w.rec.Owns(ev.ID) {
 			w.recovering(ev)
+		} else if o, ok := w.ops[ev.ID]; ok && o.kind == opRetake {
+			delete(w.ops, ev.ID)
+			w.refresh()
 		} else if o, ok := w.ops[ev.ID]; ok {
 			delete(w.ops, ev.ID)
 			w.timer(ev.ID, o)
@@ -493,6 +524,10 @@ func (w *Writer) produce(from core.ClientRef, p Produce) {
 	switch w.phase {
 	case fenced:
 		w.reply(from, w.refusal(core.NotOwner))
+		w.refresh()
+		return
+	case takingOver:
+		w.held = append(w.held, held{from: from, req: p})
 		return
 	case halted, uncertain, recovering:
 		w.reply(from, Result{Code: core.Unavailable, Reason: w.why})
@@ -612,7 +647,7 @@ func (w *Writer) startDeadline(f *flush) {
 // commit in flight. Expiry can only reject here, never accept.
 func (w *Writer) recheck(reqs []*accepted, createdMs int64) []*accepted {
 	table := w.st.Producers()
-	if f := w.inflight; f != nil && !f.genesis {
+	if f := w.inflight; f != nil && f.kind == format.KindAppend {
 		table = table.Clone()
 		s := table.Stage(f.createdMs)
 		for _, a := range f.reqs {
@@ -648,7 +683,7 @@ func (w *Writer) issue(kind opKind, f *flush) {
 		w.emit(core.StorePut{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw, Cond: store.IfAbsent(), SHA256: f.sum})
 	case opCommitRead, opConflictRead:
 		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen)})
-	case opDelay, opDeadline, opRecheck:
+	case opDelay, opDeadline, opRecheck, opRetake:
 	}
 }
 
@@ -707,7 +742,7 @@ func (w *Writer) storeResult(o op, r core.StoreResult) {
 		w.commitPut(f, r)
 	case opCommitRead, opConflictRead:
 		w.commitRead(f, r, o.kind == opConflictRead)
-	case opDelay, opDeadline, opRecheck:
+	case opDelay, opDeadline, opRecheck, opRetake:
 	}
 }
 
@@ -757,7 +792,7 @@ func (w *Writer) bootstrap() {
 		w.stop(core.AlertImpossible, "genesis: "+err.Error())
 		return
 	}
-	f := &flush{gen: 1, createdMs: ms, genesis: true, commit: c, raw: raw, sum: format.SumSHA256(raw)}
+	f := &flush{kind: format.KindGenesis, gen: 1, createdMs: ms, commit: c, raw: raw, sum: format.SumSHA256(raw)}
 	w.inflight = f
 	w.startDeadline(f)
 	w.issue(opCommitPut, f)
@@ -808,7 +843,7 @@ func (w *Writer) tryCommit() {
 		w.stop(core.AlertImpossible, "bug: own commit record is invalid: "+err.Error())
 		return
 	}
-	f.commit, f.raw, f.sum = c, raw, format.SumSHA256(raw)
+	f.kind, f.commit, f.raw, f.sum = format.KindAppend, c, raw, format.SumSHA256(raw)
 	w.inflight, w.sealed = f, nil
 	w.startDeadline(f)
 	w.issue(opCommitPut, f)
@@ -862,49 +897,65 @@ func (w *Writer) commitRead(f *flush, r core.StoreResult, afterConflict bool) {
 func (w *Writer) foreign(f *flush, body []byte) {
 	found := core.Object{Key: format.LogKey(w.cfg.CG, f.gen), Body: body}
 	other, err := format.DecodeCommit(body)
-	switch {
-	case err != nil:
+	if err != nil {
 		w.failInflight(core.UnknownResult, core.AlertCorruptChain, fmt.Sprintf("slot %d holds an unreadable record: %v", f.gen, err), found, attempt(f))
-	case f.genesis && ownerOf(other) == w.cfg.Agent:
-		w.ownGenesis(f, other, found)
-	case f.genesis:
-		w.fence(f, "the group already exists, owned by "+ownerOf(other), ownerOf(other))
-	case other.Epoch > f.commit.Epoch:
-		w.fence(f, fmt.Sprintf("slot %d holds epoch %d", f.gen, other.Epoch), ownerOf(other))
+		return
+	}
+	if f.kind == format.KindGenesis {
+		w.foreignGenesis(f, other, found)
+		return
+	}
+	next := w.st.Clone()
+	err = next.Apply(other, body)
+	switch {
+	case err == nil && other.Kind == format.KindEpochChange:
+		w.lost(f, other, next)
+	case err == nil && f.kind == format.KindEpochChange:
+		// The owner wrote first, so it is alive: look again after a pause.
+		w.inflight = nil
+		w.st = next
+		w.retakeLater()
 	default:
-		w.failInflight(core.UnknownResult, core.AlertImpossible, fmt.Sprintf("impossible: slot %d holds a %s at epoch %d by %s", f.gen, other.Kind, other.Epoch, other.Writer.Agent), found, attempt(f))
+		why := fmt.Sprintf("impossible: slot %d holds a %s at epoch %d by %s", f.gen, other.Kind, other.Epoch, other.Writer.Agent)
+		if err != nil {
+			why += ": " + err.Error()
+		}
+		w.failInflight(core.UnknownResult, core.AlertImpossible, why, found, attempt(f))
 	}
 }
 
-// ownGenesis adopts a genesis an earlier writer of this agent created: one
-// stopped while its create was ambiguous can land it after this writer
-// found the chain empty.
-func (w *Writer) ownGenesis(f *flush, g *format.Commit, found core.Object) {
+// foreignGenesis settles a genesis create that found slot 1 taken. A genesis
+// an earlier writer of this agent left is adopted like any other: it belongs
+// to an earlier incarnation, so this one takes over before serving.
+func (w *Writer) foreignGenesis(f *flush, g *format.Commit, found core.Object) {
 	st := chain.New(w.cfg.Producers)
 	err := st.Apply(g, found.Body)
-	if err == nil && (g.Cluster != w.cfg.Cluster || g.CG != w.cfg.CG || !slices.Equal(g.Genesis.Partitions, w.cfg.Partitions)) {
-		err = fmt.Errorf("it is for %s/%s with partitions %v", g.Cluster, g.CG, g.Genesis.Partitions)
+	switch {
+	case err != nil:
+	case g.Cluster != w.cfg.Cluster || g.CG != w.cfg.CG:
+		err = fmt.Errorf("it is for %s/%s", g.Cluster, g.CG)
+	case g.Genesis.Owner == w.cfg.Agent && !slices.Equal(g.Genesis.Partitions, w.cfg.Partitions):
+		err = fmt.Errorf("it is ours but for partitions %v", g.Genesis.Partitions)
 	}
 	if err != nil {
-		w.failInflight(core.UnknownResult, core.AlertImpossible, "slot 1 holds a genesis of ours that does not fit: "+err.Error(), found, attempt(f))
+		w.failInflight(core.UnknownResult, core.AlertImpossible, "slot 1 holds a genesis that does not fit: "+err.Error(), found, attempt(f))
 		return
 	}
 	w.inflight = nil
 	w.adopt(st)
-	w.trySeal()
 }
 
-// ownerOf is the owner a record puts in effect. Every other kind is written
-// by the owner in effect.
-func ownerOf(c *format.Commit) string {
-	switch {
-	case c.Genesis != nil:
-		return c.Genesis.Owner
-	case c.Change != nil:
-		return c.Change.Owner
-	default:
-		return c.Writer.Agent
+// lost steps down: an epoch change holds the slot we tried, so nothing we
+// sent can ever be committed there. A claim is given up, as the other agent
+// won the race.
+func (w *Writer) lost(f *flush, other *format.Commit, next *chain.State) {
+	w.inflight, w.rec, w.claim = nil, nil, false
+	w.phase, w.why, w.owner = fenced, fmt.Sprintf("slot %d holds epoch %d by %s", f.gen, other.Epoch, other.Change.Owner), other.Change.Owner
+	for _, a := range f.reqs {
+		w.answer(a, w.refusal(core.NotOwner))
 	}
+	w.failQueued(core.NotOwner)
+	w.adopt(next)
 }
 
 // resolved applies a record the chain now holds and acknowledges it.
@@ -914,7 +965,13 @@ func (w *Writer) resolved(f *flush) {
 		return
 	}
 	w.inflight, w.rec = nil, nil
-	if w.phase == bootstrapping || w.phase == uncertain || w.phase == recovering {
+	if f.kind != format.KindAppend {
+		w.owned(f)
+		w.decide()
+		w.trySeal()
+		return
+	}
+	if w.phase == uncertain || w.phase == recovering {
 		w.phase, w.why = serving, ""
 	}
 	for _, a := range f.reqs {
@@ -923,17 +980,6 @@ func (w *Writer) resolved(f *flush) {
 	}
 	w.tryCommit()
 	w.trySeal()
-}
-
-// fence steps down: a higher epoch holds our slot, so nothing we sent can
-// ever be committed there.
-func (w *Writer) fence(f *flush, why, owner string) {
-	w.inflight, w.rec = nil, nil
-	w.phase, w.why, w.owner = fenced, why, owner
-	for _, a := range f.reqs {
-		w.answer(a, w.refusal(core.NotOwner))
-	}
-	w.failQueued(core.NotOwner)
 }
 
 // refusal answers a request the writer will not serve, with the owner hint
@@ -1015,8 +1061,10 @@ func (w *Writer) halt(why string) {
 	if w.phase != halted && w.phase != fenced {
 		w.phase, w.why = halted, why
 	}
-	w.rec, w.opening = nil, false
+	w.rec, w.opening, w.refreshing = nil, false, false
 	w.failQueued(core.Unavailable)
+	w.release()
+	w.answerClaimers(core.Unavailable)
 }
 
 // deadlinePassed answers a batch that outlived its deadline. One whose
@@ -1035,7 +1083,7 @@ func (w *Writer) deadlinePassed(f *flush) {
 	}
 	why := fmt.Sprintf("commit at %d still ambiguous after %v", f.gen, w.cfg.CommitDeadline)
 	switch w.phase {
-	case serving, bootstrapping:
+	case serving, bootstrapping, takingOver:
 	case halted:
 		// The halt stands and the commit keeps being retried, but its
 		// clients get their answer now.
@@ -1047,6 +1095,7 @@ func (w *Writer) deadlinePassed(f *flush) {
 	w.phase, w.why = uncertain, why
 	w.unknown(f, why)
 	w.failQueued(core.Unavailable)
+	w.release()
 	w.alarm(core.AlertUncertain, why, core.Object{Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw})
 	w.recheckLater(f)
 }
@@ -1084,6 +1133,9 @@ func (w *Writer) recheckSlot(*flush) {
 
 func (w *Writer) recover(from *chain.State) {
 	cfg := recovery.Config{Cluster: w.cfg.Cluster, CG: w.cfg.CG, RetryBase: w.cfg.RetryBase, RetryMax: w.cfg.RetryMax, Producers: w.cfg.Producers}
+	if w.inflight != nil {
+		cfg.Watch = w.inflight.gen
+	}
 	run, effects := recovery.Start(cfg, from, &w.ids, w.env)
 	w.rec = run
 	w.out = append(w.out, effects...)
@@ -1104,12 +1156,14 @@ func (w *Writer) recovered() {
 	if !done {
 		return
 	}
-	w.rec = nil
+	w.rec, w.refreshing = nil, false
 	if res.Code != core.OK {
 		w.halt(res.Reason)
 		return
 	}
-	if w.opening {
+	f := w.inflight
+	switch {
+	case w.opening:
 		w.opening = false
 		if res.State.Head() == 0 {
 			w.phase = bootstrapping
@@ -1117,16 +1171,18 @@ func (w *Writer) recovered() {
 			return
 		}
 		w.adopt(res.State)
-		return
-	}
-	f := w.inflight
-	if res.State.Head() < f.gen {
+	case f == nil:
+		w.adopt(res.State)
+	case res.State.Head() < f.gen:
 		w.phase = uncertain
 		w.issue(opCommitPut, f)
-		return
+	default:
+		w.inflight = nil
+		if bytes.Equal(res.Watched, f.raw) {
+			w.owned(f)
+		}
+		w.adopt(res.State)
 	}
-	w.inflight = nil
-	w.adopt(res.State)
 }
 
 func (w *Writer) failQueued(code core.Code) {
