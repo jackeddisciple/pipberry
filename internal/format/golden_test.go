@@ -119,7 +119,36 @@ func goldenSnapshot(t testing.TB) map[string][]byte {
 		files[LogKey(goldenCG, c.Gen)] = b
 		prev = b
 	}
+	goldenCheckpoints(t, files, chain)
 	return files
+}
+
+// goldenCheckpoints adds checkpoints at gens 2 and 6 of the golden chain:
+// the first carries the append in its manifest, the second links to it.
+func goldenCheckpoints(t testing.TB, files map[string][]byte, chain []*Commit) {
+	t.Helper()
+	at := func(gen uint64, epoch uint64, owner string, logStart uint64) *Checkpoint {
+		return &Checkpoint{
+			Format: CheckpointFormat, Cluster: "c-golden", CG: goldenCG, Gen: gen, SHA256: SumSHA256(files[LogKey(goldenCG, gen)]),
+			CreatedMs: chain[gen-1].CreatedMs, Epoch: epoch, Owner: owner,
+			Partitions: []CheckpointPartition{{Topic: "orders", Partition: 0, Next: 2, LogStart: logStart, Producers: []ProducerState{{
+				ID: testProducer, LastSeq: 0, LastWriteMs: chain[1].CreatedMs, Recent: []ProducerBatch{{Seq: 0, First: 0, Last: 1}},
+			}}}},
+		}
+	}
+	first := at(2, 1, "agent-a", 0)
+	first.Manifest = Manifest{Commits: []ManifestCommit{{Gen: 2, Entries: chain[1].Entries}}}
+	b, err := EncodeCheckpoint(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files[CheckpointKey(goldenCG, 2)] = b
+	second := at(6, 3, "agent-c", 1)
+	second.Manifest, second.Prev = Manifest{From: 2}, &PrevLink{Gen: 2, SHA256: SumSHA256(b)}
+	if b, err = EncodeCheckpoint(second); err != nil {
+		t.Fatal(err)
+	}
+	files[CheckpointKey(goldenCG, 6)] = b
 }
 
 func TestGoldenSnapshot(t *testing.T) {
@@ -180,6 +209,8 @@ func TestGoldenDecodes(t *testing.T) {
 			_, err = DecodeTopicRevision(files[k])
 		case k == HintKey(goldenCG):
 			_, err = DecodeHint(files[k])
+		case strings.Contains(k, "/ckpt/"):
+			_, err = DecodeCheckpoint(files[k])
 		default:
 			_, err = DecodeCommit(files[k])
 		}
@@ -211,6 +242,7 @@ func TestGoldenMatchesDocs(t *testing.T) {
 		"topic-rev":     string(files[TopicRevisionKey("orders", 1)]) + "\n",
 		"cluster":       string(files[ClusterKey()]) + "\n",
 		"hint":          string(files[HintKey(goldenCG)]) + "\n",
+		"checkpoint":    string(files[CheckpointKey(goldenCG, 6)]) + "\n",
 	}
 	if *update {
 		doc = docBlock.ReplaceAllFunc(doc, func(m []byte) []byte {

@@ -43,7 +43,7 @@ owner       agent-c
 sealed      false
 partition   orders/0 next 2, log start 1
 hint        used, head at least 6
-checkpoint  none
+checkpoint  cg/orders.g0/ckpt/99999999999999999993.json
 requests    1 lists, 7 gets, 1 probes
 applied     6 records
 -- nohint.golden --
