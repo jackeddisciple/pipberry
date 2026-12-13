@@ -111,6 +111,22 @@ never whether a write is valid.
 Graceful handoff: the owner writes a `seal` and stops; the successor writes its epoch change at
 the next slot without waiting for a lease.
 
+`internal/core/ownership` decides from the recovered chain alone, given the agent's ID and the
+epoch of the genesis or epoch change this incarnation created (`own`):
+
+| Chain | Decision |
+|---|---|
+| Owner is this agent at `own`, not sealed | Serve |
+| Sealed, and a `TakeOver` was requested | Take over, reason `handoff` |
+| Sealed by this incarnation | Defer to the successor |
+| Sealed for nobody or for this agent | Take over, reason `handoff` |
+| Sealed for another agent | Defer to it |
+| Owner is this agent at an earlier incarnation's epoch | Take over, reason `takeover` |
+| Owner is another agent, and a `TakeOver` was requested | Take over, reason `takeover` |
+| Owner is another agent | Defer: `NOT_OWNER` names it |
+
+A restart is a new incarnation, so it always fences the previous one with an epoch change.
+
 ## Idempotent producers
 
 Producer IDs are client-generated UUIDv7 values; sequences are per `(producer, partition)` and
@@ -154,7 +170,9 @@ rejects a record on a producer rule says that these settings may differ.
 | Serving | Handoff requested, dwell met | Create seal | SteppingDown |
 | SteppingDown | Pending requests failed | Release buffers | Unowned |
 
-Only Serving and Committing accept or acknowledge writes.
+Only Serving and Committing accept or acknowledge writes. The writer reports these as phases:
+`recovering`, `taking_over`, `serving` (Serving and Committing), `sealing`, `uncertain`,
+`fenced` (Unowned after stepping down) and `halted`.
 
 ## Writer
 
@@ -209,7 +227,27 @@ Only Serving and Committing accept or acknowledge writes.
 - **Fence.** A higher epoch in our slot fails the in-flight commit, every queued request and
   every later request with `NOT_OWNER`. Each answer names the owner that record put in effect,
   so the client can retry there with the same producer ID and sequence. A writer started on a
-  chain owned by another agent names that agent the same way.
+  chain owned by another agent names that agent the same way. A fenced writer whose view is
+  older than `RetryMax` re-reads the chain before answering, so a redirect follows the owner
+  the chain names now, and a successor named by a seal takes over on its first request.
+- **Take over.** The epoch change is sent through the same create, retry, deadline and
+  read-back path as a commit. Produce requests that arrive meanwhile wait for its outcome. A
+  412 with another epoch change aborts and answers every waiting `TakeOver` with `NOT_OWNER`;
+  a 412 with an append or seal by the old owner backs off, re-reads the chain and decides
+  again at the next slot.
+- **Step down.** With `IdleProbe` set (2 s in an agent) a serving writer with nothing in flight
+  GETs `log/<head+1>`, at most once per interval after its last commit. A busy writer learns
+  the same from its own creates. An epoch change there steps it down; anything else in that
+  slot is impossible and halts it. An `Observe` notice from a reader that validated a higher
+  epoch probes at once.
+- **Hand off.** `HandOff{successor}` commits what was accepted before it, holds later requests
+  and then creates the seal. Requests held during the seal get `NOT_OWNER` naming the
+  successor. Without `Force` it is refused until the owner has served `MinDwell` (30 s in an
+  agent).
+- **Linking.** The next record's prev hash seals in the bytes of the head. A head the writer
+  read rather than wrote is read again before anything links to it; different bytes mean one
+  read was damaged in transit, so the writer recovers the chain from the start and checks
+  again, halting with `corrupt_chain` after 8 tries.
 
 Only commit records move the head, the producer table and offsets. An acknowledgement always
 follows the resolution of the record that holds it.
@@ -218,9 +256,8 @@ follows the resolution of the record that holds it.
 
 - Budget refusals are specified above but not implemented; there is no request budget guard
   yet.
-- Takeover. A single agent recovers its own groups through the recovery machine and continues
-  each writer at the same epoch; moving a group to another agent, and a restart that fences
-  its previous incarnation with an epoch change, are not implemented.
+- Automatic failover. Takeovers are requested by an operator or by a restart; heartbeats
+  and rendezvous assignment that would request them are not implemented.
 - Inline commits for small flushes (records embedded in the commit, no segment).
 - Checkpoint and consumer offset record schemas.
 - Multi-partition commit groups beyond `cg_size = 1`.

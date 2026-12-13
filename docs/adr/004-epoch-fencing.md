@@ -1,7 +1,7 @@
 # ADR-004: Fencing by epoch-change records; leases only for liveness
 
-- Status: Proposed (accepted once takeover is implemented and simulated)
-- Date: 2026-12-11
+- Status: Accepted
+- Date: 2026-12-11, accepted 2026-12-13
 
 ## Context
 
@@ -21,6 +21,19 @@ heartbeats only decide when to attempt a takeover.
 - A wrong liveness decision costs an extra epoch and a short stall, never correctness.
 - Every agent must step down on observing any higher epoch, through a 412, a probe or a read.
 - An idle owner learns about a takeover only by probing `log/<head+1>`, which costs requests.
+- A restart is a new incarnation: it fences the previous one with its own epoch change before
+  serving, even when the agent ID is the same.
+- The next record's prev hash seals in the bytes it links to, so a head the writer read rather
+  than wrote is read again, and must match, before anything links to it.
+
+## Evidence
+
+`TestFencingHoldsUnderEveryFault` runs three agents that take over, hand off, pause, crash
+and restart while clients produce, under each fault the memory store can inject (lost replies,
+500s, 503s, 409s, 403s, false 404s and 412s, delayed applies, bit flips on read) and all of
+them mixed. Every epoch's records come from its one owner, every `COMMITTED` is in the chain
+once and was written by the agent that answered it, and no writer serves an epoch it does not
+own. It found the head bit flip above, which the re-read now closes.
 
 ## Alternatives considered
 

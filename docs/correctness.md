@@ -10,7 +10,7 @@ Requirement keywords MUST, SHOULD and MAY follow RFC 2119.
 
 | Element | Assumption |
 |---|---|
-| Agents | Crash-stop or crash-recovery. May pause for arbitrary periods and resume with stale memory. Not Byzantine. Until takeover is implemented, a restarted agent continues its groups at the same epoch, which assumes its previous incarnation's requests have settled; each is bounded by `storage.request_timeout`. If one lands later anyway, the writer halts with an alert instead of acknowledging anything wrong. |
+| Agents | Crash-stop or crash-recovery. May pause for arbitrary periods and resume with stale memory. Not Byzantine. A restarted agent is a new incarnation: it fences the previous one with an epoch change before serving, so a request the old incarnation left in flight can only fail with 412. |
 | Network | Messages may be delayed, dropped, duplicated or reordered. A store request may apply while its response is lost, or apply after the client gave up. |
 | Clocks | Arbitrary skew, drift and jumps. Safety never depends on clocks; liveness assumes they eventually behave. |
 | Object store | A set of linearizable per-key registers for the operations below; keeps acknowledged writes durably. |

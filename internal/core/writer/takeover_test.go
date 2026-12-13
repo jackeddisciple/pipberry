@@ -380,3 +380,56 @@ func (c *cluster) appendBy(st *chain.State, id format.UUID, seq uint64) *format.
 		}}}},
 	}
 }
+
+// TestAHeadDamagedInTransitIsNeverLinked: the read recovery took the head
+// from was damaged yet still decodes. The next record must link to the
+// stored bytes, so the head is read again before anything links to it.
+func TestAHeadDamagedInTransitIsNeverLinked(t *testing.T) {
+	for _, damaged := range []int{1, 2, 3, 2*MaxRereads + 4} {
+		c := newCluster(t, 37)
+		c.add("a", testConfig(), nil)
+		c.produce("a", produce(prodA, 0, 1))
+		c.produce("a", produce(prodA, 1, 1))
+		c.d.RunUntilIdle(time.Minute)
+		head := format.LogKey("orders.g0", 3)
+		left := damaged
+		c.d.Intercept = func(node string, eff core.Effect) (store.Result, bool) {
+			g, ok := eff.(core.StoreGet)
+			if !ok || node != "b" || g.Key != head || left == 0 {
+				return store.Result{}, false
+			}
+			left--
+			rec := c.record(3)
+			rec.CreatedMs += int64(1 + left)
+			raw, err := format.EncodeCommit(rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return store.Result{Outcome: store.OK, Status: 200, Body: raw}, true
+		}
+		b := c.recoverWriter("b", agentConfig("agent-b"))
+		c.d.RunUntilIdle(time.Minute)
+		r := c.takeOver("b")
+		if damaged > MaxRereads {
+			if r.Code != core.Unavailable || len(c.d.Alerts()) != 1 || c.d.Alerts()[0].Code != core.AlertCorruptChain {
+				t.Fatalf("a head that never reads alike: %+v, alerts %+v", r, c.d.Alerts())
+			}
+			if final, _ := replay(t, c.bucket()); final.Head != 3 {
+				t.Fatalf("chain %+v", final)
+			}
+			continue
+		}
+		if r.Code != core.OK {
+			t.Fatalf("%d damaged reads: takeover %+v", damaged, r)
+		}
+		wantPhase(t, b, "serving")
+		if r := c.produce("b", produce(prodB, 0, 1)); r.Code != core.Committed {
+			t.Fatalf("%d damaged reads: %+v", damaged, r)
+		}
+		final, recs := replay(t, c.bucket())
+		epochWriters(t, recs)
+		if final.Head != 5 || final.Owner != "agent-b" {
+			t.Fatalf("%d damaged reads: chain %+v", damaged, final)
+		}
+	}
+}

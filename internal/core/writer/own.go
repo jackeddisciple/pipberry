@@ -33,6 +33,7 @@ func (w *Writer) decide() {
 		w.phase, w.why, w.owner, w.claim, w.takeTries = serving, "", "", false, 0
 		w.answerClaimers(core.OK)
 		w.release()
+		w.tryCommit()
 	case ownership.TakeOver:
 		w.takeOver(d.Reason, d.Why)
 	default:
@@ -71,6 +72,10 @@ func (w *Writer) control(c *format.Commit) {
 	}
 	f := &flush{kind: c.Kind, gen: c.Gen, createdMs: c.CreatedMs, commit: c, raw: raw, sum: format.SumSHA256(raw)}
 	w.inflight = f
+	if !w.linkable() {
+		f.parked = true
+		return
+	}
 	w.startDeadline(f)
 	w.issue(opCommitPut, f)
 }

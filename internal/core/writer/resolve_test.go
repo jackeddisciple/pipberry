@@ -395,7 +395,12 @@ func TestAnEarlierGenesisOfOursIsTakenOver(t *testing.T) {
 		t.Fatalf("answered %#v", got)
 	}
 	wantPhase(t, s.w, "taking_over")
-	change := one[core.StorePut](t, got)
+	// Slot 1 was read, not written, so it is read again before linking.
+	verify := one[core.StoreGet](t, got)
+	if verify.Key != get.Key {
+		t.Fatalf("verified %s", verify.Key)
+	}
+	change := one[core.StorePut](t, s.result(verify.ID, store.OK, theirs.Body))
 	ec, err := format.DecodeCommit(change.Body)
 	if err != nil || ec.Gen != 2 || ec.Kind != format.KindEpochChange || ec.Epoch != 2 || ec.Change.Reason != format.ReasonTakeover || ec.Prev.SHA256 != format.SumSHA256(theirs.Body) {
 		t.Fatalf("epoch change %+v %v", ec, err)

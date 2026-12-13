@@ -229,6 +229,13 @@ type Writer struct {
 	probeTimer uint64
 	probeOut   bool
 
+	// headOK: the head's bytes are this writer's own or were read twice
+	// alike, so the next record may link to them.
+	headOK      bool
+	verifyOut   bool
+	verifyTries int
+	rereads     int
+
 	// own is the epoch of the genesis or epoch change this writer created.
 	// It serves only while that epoch is in effect (ownership.Decide).
 	own uint64
@@ -301,6 +308,8 @@ type flush struct {
 	answered bool
 	recheck  uint64
 	rechecks int
+	// parked: built, but not sent until the head it links to is verified.
+	parked bool
 }
 
 type opKind uint8
@@ -317,6 +326,7 @@ const (
 	opRetake
 	opIdle
 	opProbe
+	opVerify
 )
 
 type op struct {
@@ -352,7 +362,7 @@ func New(cfg Config, initial *chain.State) (*Writer, error) {
 	if initial.Owner() == cfg.Agent {
 		w.own = initial.Epoch()
 	}
-	w.st = initial.Clone()
+	w.st, w.headOK = initial.Clone(), true
 	if d := ownership.Decide(w.st, cfg.Agent, w.own, false); d.Action == ownership.Serve {
 		w.phase = serving
 	} else {
@@ -380,9 +390,9 @@ func Recover(cfg Config) (*Writer, error) {
 }
 
 // adopt takes st as the committed state and decides from it whether this
-// writer may serve.
-func (w *Writer) adopt(st *chain.State) {
-	w.st = st
+// writer may serve. headOK says whether its head is known good.
+func (w *Writer) adopt(st *chain.State, headOK bool) {
+	w.st, w.headOK = st, headOK
 	w.decide()
 }
 
@@ -427,6 +437,9 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 		} else if o, ok := w.ops[ev.ID]; ok && o.kind == opProbe {
 			delete(w.ops, ev.ID)
 			w.probed(o.gen, ev)
+		} else if o, ok := w.ops[ev.ID]; ok && o.kind == opVerify {
+			delete(w.ops, ev.ID)
+			w.verified(o.gen, ev)
 		} else if o, ok := w.ops[ev.ID]; ok {
 			delete(w.ops, ev.ID)
 			w.storeResult(o, ev)
@@ -440,6 +453,10 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 		} else if o, ok := w.ops[ev.ID]; ok && o.kind == opIdle {
 			delete(w.ops, ev.ID)
 			w.idleTick(ev.ID)
+		} else if o, ok := w.ops[ev.ID]; ok && o.kind == opVerify {
+			delete(w.ops, ev.ID)
+			w.verifyOut = false
+			w.resume()
 		} else if o, ok := w.ops[ev.ID]; ok {
 			delete(w.ops, ev.ID)
 			w.timer(ev.ID, o)
@@ -724,7 +741,7 @@ func (w *Writer) issue(kind opKind, f *flush) {
 		w.emit(core.StorePut{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw, Cond: store.IfAbsent(), SHA256: f.sum})
 	case opCommitRead, opConflictRead:
 		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen)})
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify:
 	}
 }
 
@@ -783,7 +800,7 @@ func (w *Writer) storeResult(o op, r core.StoreResult) {
 		w.commitPut(f, r)
 	case opCommitRead, opConflictRead:
 		w.commitRead(f, r, o.kind == opConflictRead)
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify:
 	}
 }
 
@@ -843,7 +860,7 @@ func (w *Writer) bootstrap() {
 // and no other commit is in flight. Offsets are assigned only here.
 func (w *Writer) tryCommit() {
 	f := w.sealed
-	if w.inflight != nil || f == nil || !f.segDone {
+	if w.inflight != nil || f == nil || !f.segDone || !w.linkable() {
 		return
 	}
 	if f.gen != w.st.Head()+1 {
@@ -954,7 +971,7 @@ func (w *Writer) foreign(f *flush, body []byte) {
 	case err == nil && f.kind == format.KindEpochChange:
 		// The owner wrote first, so it is alive: look again after a pause.
 		w.inflight = nil
-		w.st = next
+		w.st, w.headOK = next, false
 		w.retakeLater()
 	default:
 		why := fmt.Sprintf("impossible: slot %d holds a %s at epoch %d by %s", f.gen, other.Kind, other.Epoch, other.Writer.Agent)
@@ -983,7 +1000,7 @@ func (w *Writer) foreignGenesis(f *flush, g *format.Commit, found core.Object) {
 		return
 	}
 	w.inflight = nil
-	w.adopt(st)
+	w.adopt(st, false)
 }
 
 // lost steps down: an epoch change holds the slot we tried, so nothing we
@@ -1004,7 +1021,7 @@ func (w *Writer) stepDown(gen uint64, other *format.Commit, next *chain.State, r
 	}
 	w.failQueued(core.NotOwner)
 	w.mark()
-	w.adopt(next)
+	w.adopt(next, false)
 }
 
 // resolved applies a record the chain now holds and acknowledges it.
@@ -1013,7 +1030,7 @@ func (w *Writer) resolved(f *flush) {
 		w.failInflight(core.UnknownResult, core.AlertImpossible, "bug: own committed record rejected: "+err.Error(), attempt(f))
 		return
 	}
-	w.inflight, w.rec = nil, nil
+	w.inflight, w.rec, w.headOK = nil, nil, true
 	w.mark()
 	if f.kind != format.KindAppend {
 		w.owned(f)
@@ -1219,6 +1236,8 @@ func (w *Writer) recovered() {
 	}
 	w.mark()
 	f := w.inflight
+	// A run from w.st reads nothing at or below its head.
+	same := res.State.Head() == w.st.Head() && w.headOK
 	switch {
 	case w.opening:
 		w.opening = false
@@ -1227,18 +1246,19 @@ func (w *Writer) recovered() {
 			w.bootstrap()
 			return
 		}
-		w.adopt(res.State)
+		w.adopt(res.State, false)
 	case f == nil:
-		w.adopt(res.State)
+		w.adopt(res.State, same)
 	case res.State.Head() < f.gen:
 		w.phase = uncertain
 		w.issue(opCommitPut, f)
 	default:
 		w.inflight = nil
-		if bytes.Equal(res.Watched, f.raw) {
+		ours := bytes.Equal(res.Watched, f.raw)
+		if ours {
 			w.owned(f)
 		}
-		w.adopt(res.State)
+		w.adopt(res.State, ours && res.State.Head() == f.gen)
 	}
 }
 
