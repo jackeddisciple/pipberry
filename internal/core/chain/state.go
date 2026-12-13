@@ -43,6 +43,8 @@ type State struct {
 	epoch       uint64
 	owner       string
 	sealed      bool
+	successor   string
+	headMs      int64
 	parts       map[format.PartitionRef]*Partition
 	producers   *producer.Table
 }
@@ -58,6 +60,12 @@ func (s *State) HeadHash() format.Hash { return s.headHash }
 func (s *State) Epoch() uint64         { return s.epoch }
 func (s *State) Owner() string         { return s.owner }
 func (s *State) Sealed() bool          { return s.sealed }
+
+// Successor is the agent a seal named to take over next, if any.
+func (s *State) Successor() string { return s.successor }
+
+// HeadMs is the head record's created_ms.
+func (s *State) HeadMs() int64 { return s.headMs }
 
 // Producers is the committed producer table. Callers must not change it.
 func (s *State) Producers() *producer.Table { return s.producers }
@@ -110,11 +118,11 @@ func (s *State) Apply(c *format.Commit, raw []byte) error {
 			return fail(c, ErrNoGenesis, "genesis after gen %d", s.head)
 		}
 		s.cluster, s.cg = c.Cluster, c.CG
-		s.head, s.epoch, s.owner, s.sealed = 1, 1, c.Genesis.Owner, false
+		s.head, s.epoch, s.owner, s.sealed, s.successor = 1, 1, c.Genesis.Owner, false, ""
 		for _, p := range c.Genesis.Partitions {
 			s.parts[p] = &Partition{}
 		}
-		s.headHash = format.SumSHA256(raw)
+		s.headHash, s.headMs = format.SumSHA256(raw), c.CreatedMs
 		return nil
 	}
 	if s.head == 0 {
@@ -129,12 +137,12 @@ func (s *State) Apply(c *format.Commit, raw []byte) error {
 		if c.Writer.Agent != c.Change.Owner {
 			return fail(c, ErrNotOwner, "epoch change naming %s written by %s", c.Change.Owner, c.Writer.Agent)
 		}
-		s.epoch, s.owner, s.sealed = c.Epoch, c.Change.Owner, false
+		s.epoch, s.owner, s.sealed, s.successor = c.Epoch, c.Change.Owner, false, ""
 	case format.KindAppend:
 		err = s.applyAppend(c)
 	case format.KindSeal:
 		if err = s.checkOwnerWrite(c); err == nil {
-			s.sealed = true
+			s.sealed, s.successor = true, c.Seal.Successor
 		}
 	default:
 		err = s.applyTrims(c)
@@ -143,7 +151,7 @@ func (s *State) Apply(c *format.Commit, raw []byte) error {
 		return err
 	}
 	s.producers.Expire(c.CreatedMs)
-	s.head, s.headHash = c.Gen, format.SumSHA256(raw)
+	s.head, s.headHash, s.headMs = c.Gen, format.SumSHA256(raw), c.CreatedMs
 	return nil
 }
 

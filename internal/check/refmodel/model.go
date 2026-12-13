@@ -66,6 +66,7 @@ type Model struct {
 	epoch       uint64
 	owner       string
 	sealed      bool
+	successor   string
 	partitions  map[format.PartitionRef]*partitionState
 	producers   producerTable
 }
@@ -121,7 +122,7 @@ func (m *Model) Apply(c *format.Commit) error {
 	case format.KindSeal:
 		err = m.checkOwnerWrite(c)
 		if err == nil {
-			m.sealed = true
+			m.sealed, m.successor = true, c.Seal.Successor
 		}
 	default:
 		err = m.applyTrims(c)
@@ -140,7 +141,7 @@ func (m *Model) fail(c *format.Commit, sentinel error, msg string, args ...any) 
 
 func (m *Model) applyGenesis(c *format.Commit) {
 	m.cluster, m.cg = c.Cluster, c.CG
-	m.head, m.epoch, m.owner, m.sealed = 1, 1, c.Genesis.Owner, false
+	m.head, m.epoch, m.owner, m.sealed, m.successor = 1, 1, c.Genesis.Owner, false, ""
 	for _, p := range c.Genesis.Partitions {
 		m.partitions[p] = &partitionState{}
 	}
@@ -181,7 +182,7 @@ func (m *Model) applyEpochChange(c *format.Commit) error {
 	if c.Writer.Agent != c.Change.Owner {
 		return m.fail(c, ErrNotOwner, "epoch change naming %s written by %s", c.Change.Owner, c.Writer.Agent)
 	}
-	m.epoch, m.owner, m.sealed = c.Epoch, c.Change.Owner, false
+	m.epoch, m.owner, m.sealed, m.successor = c.Epoch, c.Change.Owner, false, ""
 	return nil
 }
 
@@ -265,13 +266,15 @@ func (m *Model) applyTrims(c *format.Commit) error {
 
 // State is a deep, deterministically ordered snapshot of the model.
 type State struct {
-	Cluster    string
-	CG         string
-	Head       uint64
-	HeadHash   format.Hash
-	Epoch      uint64
-	Owner      string
-	Sealed     bool
+	Cluster  string
+	CG       string
+	Head     uint64
+	HeadHash format.Hash
+	Epoch    uint64
+	Owner    string
+	Sealed   bool
+	// Successor is the agent the seal in effect named, if any.
+	Successor  string
 	Partitions []PartitionState
 	Producers  []ProducerState
 }
@@ -286,7 +289,7 @@ type PartitionState struct {
 func (m *Model) State() State {
 	s := State{
 		Cluster: m.cluster, CG: m.cg, Head: m.head, HeadHash: m.headHash,
-		Epoch: m.epoch, Owner: m.owner, Sealed: m.sealed,
+		Epoch: m.epoch, Owner: m.owner, Sealed: m.sealed, Successor: m.successor,
 		Producers: m.producers.snapshot(),
 	}
 	for _, ref := range sortedRefs(m.partitions) {

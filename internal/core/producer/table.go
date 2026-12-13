@@ -3,6 +3,7 @@ package producer
 import (
 	"bytes"
 	"cmp"
+	"fmt"
 	"slices"
 
 	"github.com/jackeddisciple/pipberry/internal/format"
@@ -222,4 +223,27 @@ func (t *Table) Snapshot() []State {
 		out = append(out, State{Key: k, LastSeq: e.LastSeq, LastWriteMs: e.LastWriteMs, Recent: slices.Clone(e.Recent)})
 	}
 	return out
+}
+
+// Restore rebuilds a table from a snapshot taken at commit time nowMs. It
+// refuses a snapshot this configuration could not have produced: keys out
+// of order, more batches than the window, or state already expired.
+func Restore(cfg Config, states []State, nowMs int64) (*Table, error) {
+	t := NewTable(cfg)
+	for i, s := range states {
+		switch {
+		case i > 0 && CompareKeys(states[i-1].Key, s.Key) >= 0:
+			return nil, fmt.Errorf("producer: snapshot keys out of order at %d", i)
+		case len(s.Recent) == 0 || len(s.Recent) > t.cfg.Window:
+			return nil, fmt.Errorf("producer: %s has %d recent batches, window is %d", s.ID, len(s.Recent), t.cfg.Window)
+		case s.Recent[len(s.Recent)-1].Seq != s.LastSeq:
+			return nil, fmt.Errorf("producer: %s last batch is not last_seq %d", s.ID, s.LastSeq)
+		}
+		e := &Entry{LastSeq: s.LastSeq, LastWriteMs: s.LastWriteMs, Recent: slices.Clone(s.Recent)}
+		if e.expired(nowMs, t.cfg.ExpiryMs) {
+			return nil, fmt.Errorf("producer: %s expired before %d", s.ID, nowMs)
+		}
+		t.entries[s.Key] = e
+	}
+	return t, nil
 }

@@ -66,7 +66,7 @@ func (b Bucket) Model(cg string, rules producer.Config) (*refmodel.Model, []*for
 
 // ModelState is s in the reference model's terms, for direct comparison.
 func ModelState(s *chain.State) refmodel.State {
-	out := refmodel.State{Cluster: s.Cluster(), CG: s.CG(), Head: s.Head(), HeadHash: s.HeadHash(), Epoch: s.Epoch(), Owner: s.Owner(), Sealed: s.Sealed(), Producers: []refmodel.ProducerState{}}
+	out := refmodel.State{Cluster: s.Cluster(), CG: s.CG(), Head: s.Head(), HeadHash: s.HeadHash(), Epoch: s.Epoch(), Owner: s.Owner(), Sealed: s.Sealed(), Successor: s.Successor(), Producers: []refmodel.ProducerState{}}
 	for _, ref := range s.Partitions() {
 		p, _ := s.Partition(ref)
 		out.Partitions = append(out.Partitions, refmodel.PartitionState{Topic: ref.Topic, Partition: ref.Partition, NextOffset: p.Next, LogStart: p.LogStart})

@@ -180,3 +180,40 @@ func TestTableMatchesAShadowLedger(t *testing.T) {
 		}
 	})
 }
+
+func TestRestoreRebuildsASnapshot(t *testing.T) {
+	tab := NewTable(Config{Window: 2})
+	s := tab.Stage(100)
+	k1 := Key{Part: format.PartitionRef{Topic: "orders"}, ID: format.UUID{1}}
+	k2 := Key{Part: format.PartitionRef{Topic: "orders", Partition: 1}, ID: format.UUID{1}}
+	for seq := range uint64(3) {
+		s.Commit(k1, Batch{Seq: seq, First: seq * 2, Last: seq*2 + 1})
+	}
+	s.Commit(k2, Batch{Seq: 0, First: 0, Last: 0})
+	tab.Merge(s)
+	back, err := Restore(Config{Window: 2}, tab.Snapshot(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(back.Snapshot(), tab.Snapshot()); diff != "" {
+		t.Fatalf("restored:\n%s", diff)
+	}
+	if d := back.Decide(k1, 1, 100); d.Verdict != Duplicate || d.Original.First != 2 {
+		t.Fatalf("restored table decides %+v", d)
+	}
+	snap := tab.Snapshot()
+	if _, err := Restore(Config{Window: 1}, snap, 100); err == nil {
+		t.Fatal("a window smaller than the snapshot's must be refused")
+	}
+	if _, err := Restore(Config{Window: 2, ExpiryMs: 10}, snap, 200); err == nil {
+		t.Fatal("expired state must be refused")
+	}
+	if _, err := Restore(Config{Window: 2}, []State{snap[1], snap[0]}, 100); err == nil {
+		t.Fatal("keys out of order must be refused")
+	}
+	bad := snap[0]
+	bad.LastSeq = 7
+	if _, err := Restore(Config{Window: 2}, []State{bad}, 100); err == nil {
+		t.Fatal("a last sequence that is not the last batch must be refused")
+	}
+}

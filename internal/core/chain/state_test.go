@@ -21,7 +21,7 @@ import (
 func snapshot(s *State) refmodel.State {
 	out := refmodel.State{
 		Cluster: s.Cluster(), CG: s.CG(), Head: s.Head(), HeadHash: s.HeadHash(),
-		Epoch: s.Epoch(), Owner: s.Owner(), Sealed: s.Sealed(),
+		Epoch: s.Epoch(), Owner: s.Owner(), Sealed: s.Sealed(), Successor: s.Successor(),
 	}
 	for _, ref := range s.Partitions() {
 		p, _ := s.Partition(ref)
@@ -292,7 +292,7 @@ func (g *gen) next() *format.Commit {
 		return c
 	case format.KindSeal:
 		c := g.record(kind)
-		c.Seal = &format.Seal{}
+		c.Seal = &format.Seal{Successor: rapid.SampledFrom(append([]string{""}, agents...)).Draw(g.t, "successor")}
 		return c
 	default:
 		c := g.record(kind)
