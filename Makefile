@@ -66,6 +66,10 @@ cover: ## Test coverage report for the engine module
 golden: ## Regenerate golden files (review the diff before committing)
 	@$(GO) test ./internal/format/ -run Golden -update
 
+.PHONY: evidence
+evidence: ## Regenerate docs/evidence from the tests that hold it
+	@$(GO) test ./internal/core/writer/ -run TestBoundaryMatrixDocIsCurrent -update
+
 .PHONY: fuzz
 fuzz: ## Run every fuzz target for FUZZTIME each (default 1m)
 	@scripts/fuzz.sh $(FUZZTIME)

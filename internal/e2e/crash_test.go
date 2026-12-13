@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackeddisciple/pipberry/internal/check/refmodel"
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
@@ -194,65 +195,8 @@ func crashAndRetry(t *testing.T, s store.Store, scale int) {
 		t.Fatalf("alerts: %q", bad)
 	}
 
-	st := verifyChain(t, s)
-	seen := map[seqKey]format.OffsetRange{}
-	for gen := uint64(2); gen <= st.Head; gen++ {
-		c, err := format.DecodeCommit(get(t, s, format.LogKey(cg, gen)).Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, e := range c.Entries {
-			first := e.Offsets.First
-			for _, b := range e.Blocks {
-				k := seqKey{e.Ref(), b.Producer.ID, b.Producer.Seq}
-				if _, dup := seen[k]; dup {
-					t.Fatalf("%v committed twice", k)
-				}
-				seen[k] = format.OffsetRange{First: first, Last: first + uint64(b.Records) - 1}
-				first += uint64(b.Records)
-			}
-		}
-	}
-	n := 0
-	acked.Range(func(k, v any) bool {
-		n++
-		if seen[k.(seqKey)] != v.(format.OffsetRange) {
-			t.Errorf("%v acknowledged at %+v, committed at %+v", k, v, seen[k.(seqKey)])
-		}
-		return true
-	})
-	if n != len(seen) {
-		t.Fatalf("%d sequences acknowledged, %d committed", n, len(seen))
-	}
-
-	rd, err := reader.New(reader.Config{Cluster: cluster, CG: cg})
-	if err != nil {
-		t.Fatal(err)
-	}
-	late, err := cur.rt.Spawn("late", rd)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ref := range parts {
-		var got []reader.Record
-		for uint64(len(got)) < l.count(ref) {
-			out, err := late.Call(context.Background(), reader.Fetch{Topic: ref.Topic, Partition: ref.Partition, Offset: uint64(len(got)), MaxBytes: 64 << 10})
-			if err != nil {
-				t.Fatal(err)
-			}
-			res := out.(reader.Result)
-			if res.Code != core.OK || len(res.Records) == 0 {
-				t.Fatalf("partition %d stopped at %d of %d: %+v", ref.Partition, len(got), l.count(ref), res.Code)
-			}
-			got = append(got, res.Records...)
-		}
-		if err := errors.Join(contiguous(0, got), l.same(ref, got)); err != nil {
-			t.Fatal(err)
-		}
-		if nextOffset(st, ref) != l.count(ref) {
-			t.Fatalf("partition %d holds %d records, %d acknowledged", ref.Partition, nextOffset(st, ref), l.count(ref))
-		}
-	}
+	st, n := exactlyOnce(t, s, &acked)
+	coldRead(t, cur.rt, l, st)
 	t.Logf("%d crashes, %d sequences, head %d", crashes, n, st.Head)
 }
 
@@ -328,5 +272,76 @@ func uncertainCommit(t *testing.T, s store.Store) {
 	}
 	if bad := al.unexpected(); len(bad) > 0 || len(al.codes) != 1 {
 		t.Fatalf("alerts %q", al.codes)
+	}
+}
+
+// exactlyOnce checks the chain against the reference model and that every
+// acknowledged sequence is committed once, at the offsets it was acked at.
+func exactlyOnce(t *testing.T, s store.Store, acked *sync.Map) (refmodel.State, int) {
+	t.Helper()
+	st := verifyChain(t, s)
+	seen := map[seqKey]format.OffsetRange{}
+	for gen := uint64(2); gen <= st.Head; gen++ {
+		c, err := format.DecodeCommit(get(t, s, format.LogKey(cg, gen)).Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range c.Entries {
+			first := e.Offsets.First
+			for _, b := range e.Blocks {
+				k := seqKey{e.Ref(), b.Producer.ID, b.Producer.Seq}
+				if _, dup := seen[k]; dup {
+					t.Fatalf("%v committed twice", k)
+				}
+				seen[k] = format.OffsetRange{First: first, Last: first + uint64(b.Records) - 1}
+				first += uint64(b.Records)
+			}
+		}
+	}
+	n := 0
+	acked.Range(func(k, v any) bool {
+		n++
+		if seen[k.(seqKey)] != v.(format.OffsetRange) {
+			t.Errorf("%v acknowledged at %+v, committed at %+v", k, v, seen[k.(seqKey)])
+		}
+		return true
+	})
+	if n != len(seen) {
+		t.Fatalf("%d sequences acknowledged, %d committed", n, len(seen))
+	}
+	return st, n
+}
+
+// coldRead reads every partition from 0 with a new reader and compares it
+// with what was acknowledged.
+func coldRead(t *testing.T, rt *runtime.Runtime, l *ledger, st refmodel.State) {
+	t.Helper()
+	rd, err := reader.New(reader.Config{Cluster: cluster, CG: cg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	late, err := rt.Spawn("late", rd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range parts {
+		var got []reader.Record
+		for uint64(len(got)) < l.count(ref) {
+			out, err := late.Call(context.Background(), reader.Fetch{Topic: ref.Topic, Partition: ref.Partition, Offset: uint64(len(got)), MaxBytes: 64 << 10})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := out.(reader.Result)
+			if res.Code != core.OK || len(res.Records) == 0 {
+				t.Fatalf("partition %d stopped at %d of %d: %+v", ref.Partition, len(got), l.count(ref), res.Code)
+			}
+			got = append(got, res.Records...)
+		}
+		if err := errors.Join(contiguous(0, got), l.same(ref, got)); err != nil {
+			t.Fatal(err)
+		}
+		if nextOffset(st, ref) != l.count(ref) {
+			t.Fatalf("partition %d holds %d records, %d acknowledged", ref.Partition, nextOffset(st, ref), l.count(ref))
+		}
 	}
 }

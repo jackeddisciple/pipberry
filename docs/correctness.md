@@ -83,6 +83,9 @@ only when the environment eventually behaves:
 | Orphan segments are eventually collected | GC runs and every intent slot of the segment is filled |
 | Pending requests eventually complete | Faults stop for a quiet period |
 
+Every fault at a store boundary, and what the client sees for it, has a test listed in the
+[boundary fault matrix](evidence/boundary-matrix.md).
+
 ## What exactly-once means here
 
 - Produce: idempotent within the dedup window (G6). A property test checks it over 10,000

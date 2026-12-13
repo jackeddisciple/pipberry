@@ -13,9 +13,9 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
 
-func startTuned(t testing.TB, s store.Store, agent string, tune func(*AgentConfig)) *Agent {
+func startTuned(t testing.TB, s store.Store, tune func(*AgentConfig)) *Agent {
 	t.Helper()
-	cfg := testAgentConfig(s, agent)
+	cfg := testAgentConfig(s, "agent-a")
 	tune(&cfg)
 	a, err := StartAgent(testCtx(t), cfg)
 	if err != nil {
@@ -105,7 +105,7 @@ func TestTwoAgentsShareABucketAndMoveAGroupByTakeover(t *testing.T) {
 
 func TestAHandoffSealsForTheSuccessorWhichTakesOverOnFirstUse(t *testing.T) {
 	s := memory.New(memory.Config{})
-	a := startTuned(t, s, "agent-a", func(c *AgentConfig) { c.Writer.MinDwell = time.Hour })
+	a := startTuned(t, s, func(c *AgentConfig) { c.Writer.MinDwell = time.Hour })
 	b := startAgent(t, s, "agent-b")
 	mustCreate(t, a, "orders", 1)
 	mustProduce(t, a, writer.Produce{Topic: "orders", Partition: 0, Producer: producerA, Records: recs("a", 1)}, core.Committed)
@@ -162,7 +162,7 @@ func TestAReadThatSeesANewerEpochFencesTheStaleOwner(t *testing.T) {
 
 func TestAnIdleOwnerFindsATakeoverByProbing(t *testing.T) {
 	s := memory.New(memory.Config{})
-	a := startTuned(t, s, "agent-a", func(c *AgentConfig) { c.Writer.IdleProbe = 20 * time.Millisecond })
+	a := startTuned(t, s, func(c *AgentConfig) { c.Writer.IdleProbe = 20 * time.Millisecond })
 	b := startAgent(t, s, "agent-b")
 	mustCreate(t, a, "orders", 1)
 	if res, _, _ := b.TakeOver(testCtx(t), "orders", 0); res.Code != core.OK {
@@ -221,7 +221,7 @@ func TestWritesSurviveRepeatedMovesBetweenTwoAgents(t *testing.T) {
 
 func TestDescribeShowsTheCheckpointTheOwnerWrote(t *testing.T) {
 	s := memory.New(memory.Config{})
-	a := startTuned(t, s, "agent-a", func(c *AgentConfig) { c.Writer.CheckpointEvery = 3 })
+	a := startTuned(t, s, func(c *AgentConfig) { c.Writer.CheckpointEvery = 3 })
 	mustCreate(t, a, "orders", 1)
 	for seq := range uint64(4) {
 		mustProduce(t, a, writer.Produce{Topic: "orders", Partition: 0, Producer: producerA, Seq: seq, Records: recs("x", 1)}, core.Committed)

@@ -26,6 +26,7 @@ func suite(t *testing.T, newStore func(t *testing.T) store.Store, scale int) {
 	t.Run("ColdReaderCatchesUp", func(t *testing.T) { coldReader(t, newStore(t)) })
 	t.Run("CrashesAndRetriesCommitEachSequenceOnce", func(t *testing.T) { crashAndRetry(t, newStore(t), scale) })
 	t.Run("UncertainCommitIsDecidedByItsOwnBytes", func(t *testing.T) { uncertainCommit(t, newStore(t)) })
+	t.Run("OwnershipMovesUnderLoadWithoutLosingOrDuplicating", func(t *testing.T) { moveUnderLoad(t, newStore(t), scale) })
 }
 
 func batch(r *rand.Rand, producer, seq int) []format.Record {
