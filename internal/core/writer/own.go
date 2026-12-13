@@ -46,7 +46,7 @@ func (w *Writer) decide() {
 // owned records what this writer's own record, now in the chain, makes it.
 func (w *Writer) owned(f *flush) {
 	if f.kind == format.KindGenesis || f.kind == format.KindEpochChange {
-		w.own = f.commit.Epoch
+		w.own, w.since = f.commit.Epoch, w.env.Now()
 	}
 }
 
@@ -58,13 +58,18 @@ func (w *Writer) takeOver(reason format.ChangeReason, why string) {
 	ms := w.nowMs()
 	w.lastMs = ms
 	c := ownership.EpochChange(w.st, w.cfg.Agent, reason, w.ulid(ms), ms)
+	w.phase, w.why = takingOver, fmt.Sprintf("taking over at epoch %d: %s", c.Epoch, why)
+	w.control(c)
+}
+
+// control sends a record that carries no data: an epoch change or a seal.
+func (w *Writer) control(c *format.Commit) {
 	raw, err := format.EncodeCommit(c)
 	if err != nil {
-		w.stop(core.AlertImpossible, "bug: own epoch change is invalid: "+err.Error())
+		w.stop(core.AlertImpossible, fmt.Sprintf("bug: own %s is invalid: %v", c.Kind, err))
 		return
 	}
-	w.phase, w.why = takingOver, fmt.Sprintf("taking over at epoch %d: %s", c.Epoch, why)
-	f := &flush{kind: format.KindEpochChange, gen: c.Gen, createdMs: ms, commit: c, raw: raw, sum: format.SumSHA256(raw)}
+	f := &flush{kind: c.Kind, gen: c.Gen, createdMs: c.CreatedMs, commit: c, raw: raw, sum: format.SumSHA256(raw)}
 	w.inflight = f
 	w.startDeadline(f)
 	w.issue(opCommitPut, f)
@@ -95,7 +100,7 @@ func (w *Writer) refresh() bool {
 
 func (w *Writer) takeOverRequest(from core.ClientRef) {
 	switch w.phase {
-	case halted:
+	case halted, sealing:
 		w.emit(core.Reply{To: from, Body: w.ownership(core.Unavailable)})
 	case serving:
 		w.emit(core.Reply{To: from, Body: w.ownership(core.OK)})
@@ -159,8 +164,8 @@ func (w *Writer) observe(epoch uint64) {
 		w.probe()
 	case fenced:
 		w.refresh()
-	case bootstrapping, recovering, takingOver, uncertain, halted:
-		// Each already reads the chain, or has stopped.
+	case bootstrapping, recovering, takingOver, sealing, uncertain, halted:
+		// Each already writes or reads the chain, or has stopped.
 	}
 }
 
@@ -242,4 +247,61 @@ func (w *Writer) stranger(gen uint64, body []byte) {
 		return
 	}
 	w.stepDown(gen, other, next, nil)
+}
+
+// HandOff asks the owner to stop: it commits what it accepted, holds what
+// comes after and seals the group for Successor, or for any agent when
+// that is empty. Force skips MinDwell, for shutdown and operators.
+type HandOff struct {
+	Successor string
+	Force     bool
+}
+
+func (w *Writer) handOffRequest(from core.ClientRef, h HandOff) {
+	switch w.phase {
+	case serving:
+	case sealing:
+		w.handoffs = append(w.handoffs, from)
+		return
+	case fenced:
+		w.emit(core.Reply{To: from, Body: w.ownership(core.NotOwner)})
+		return
+	case bootstrapping, recovering, takingOver, uncertain, halted:
+		w.emit(core.Reply{To: from, Body: w.ownership(core.Unavailable)})
+		return
+	}
+	if h.Successor != "" && (h.Successor == w.cfg.Agent || format.ValidateID(h.Successor) != nil) {
+		w.emit(core.Reply{To: from, Body: OwnershipResult{Code: core.InvalidRequest, Owner: w.cfg.Agent, Epoch: w.st.Epoch(), Reason: fmt.Sprintf("successor %q is not another agent", h.Successor)}})
+		return
+	}
+	if dwelt := w.env.Now() - w.since; !h.Force && dwelt < w.cfg.MinDwell {
+		w.emit(core.Reply{To: from, Body: OwnershipResult{Code: core.Unavailable, Owner: w.cfg.Agent, Epoch: w.st.Epoch(), Reason: fmt.Sprintf("owner for %v of the %v minimum", dwelt, w.cfg.MinDwell)}})
+		return
+	}
+	w.phase, w.successor = sealing, h.Successor
+	w.why = "handing off to any agent"
+	if h.Successor != "" {
+		w.why = "handing off to " + h.Successor
+	}
+	w.handoffs = append(w.handoffs, from)
+	w.open.due = true
+	w.trySeal()
+}
+
+// sealIfDrained writes the seal once everything accepted before the
+// handoff is committed or answered.
+func (w *Writer) sealIfDrained() {
+	if w.phase != sealing || w.inflight != nil || w.sealed != nil || len(w.open.reqs) > 0 {
+		return
+	}
+	ms := w.nowMs()
+	w.lastMs = ms
+	w.control(ownership.Seal(w.st, w.cfg.Agent, w.successor, w.ulid(ms), ms))
+}
+
+func (w *Writer) answerHandoffs(r OwnershipResult) {
+	for _, to := range w.handoffs {
+		w.emit(core.Reply{To: to, Body: r})
+	}
+	w.handoffs = nil
 }

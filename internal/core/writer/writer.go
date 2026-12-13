@@ -52,6 +52,9 @@ type Config struct {
 	// the slot past its head that often, so a stale owner steps down
 	// before a client finds out. Zero turns probing off.
 	IdleProbe time.Duration
+	// MinDwell is how long an owner serves before it hands off on request,
+	// unless the request is forced.
+	MinDwell  time.Duration
 	Producers producer.Config
 }
 
@@ -146,6 +149,7 @@ type Status struct {
 	Owner         string
 	Epoch, Head   uint64
 	Sealed        bool
+	Successor     string
 	Partitions    []PartitionStatus
 }
 
@@ -170,6 +174,8 @@ const (
 	// takingOver: an epoch change is in flight, or waiting to be retried
 	// after the owner wrote first. Produce requests wait for the outcome.
 	takingOver
+	// sealing: a handoff commits what was accepted, then seals.
+	sealing
 )
 
 func (p phase) String() string {
@@ -188,6 +194,8 @@ func (p phase) String() string {
 		return "halted"
 	case takingOver:
 		return "taking_over"
+	case sealing:
+		return "sealing"
 	default:
 		return "invalid"
 	}
@@ -228,8 +236,12 @@ type Writer struct {
 	claim     bool
 	claimers  []core.ClientRef
 	takeTries int
-	// held are produce requests waiting for a takeover to settle.
+	// held are produce requests waiting for a takeover or seal to settle.
 	held []held
+	// since is when this writer's own epoch began.
+	since     time.Duration
+	successor string
+	handoffs  []core.ClientRef
 
 	open     batch
 	sealed   *flush // the next slot's batch: uploading, or uploaded and waiting
@@ -404,8 +416,10 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 			w.takeOverRequest(ev.From)
 		case Observe:
 			w.observe(b.Epoch)
+		case HandOff:
+			w.handOffRequest(ev.From, b)
 		default:
-			w.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("writer takes Produce, Describe, Limits or TakeOver, not %T", ev.Body)})
+			w.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("writer takes Produce, Describe, Limits, TakeOver, HandOff or Observe, not %T", ev.Body)})
 		}
 	case core.StoreResult:
 		if w.rec != nil && w.rec.Owns(ev.ID) {
@@ -437,6 +451,7 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 		}
 		w.describers = nil
 	}
+	w.sealIfDrained()
 	w.armProbe()
 	out := w.out
 	w.env, w.out = nil, nil
@@ -444,7 +459,7 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 }
 
 func (w *Writer) status() Status {
-	st := Status{Phase: w.phase.String(), Reason: w.why, Owner: w.st.Owner(), Epoch: w.st.Epoch(), Head: w.st.Head(), Sealed: w.st.Sealed()}
+	st := Status{Phase: w.phase.String(), Reason: w.why, Owner: w.st.Owner(), Epoch: w.st.Epoch(), Head: w.st.Head(), Sealed: w.st.Sealed(), Successor: w.st.Successor()}
 	if w.phase == fenced && w.owner != "" {
 		st.Owner = w.owner
 	}
@@ -552,7 +567,7 @@ func (w *Writer) produce(from core.ClientRef, p Produce) {
 			w.reply(from, w.refusal(core.NotOwner))
 		}
 		return
-	case takingOver:
+	case takingOver, sealing:
 		w.held = append(w.held, held{from: from, req: p})
 		return
 	case halted, uncertain, recovering:
@@ -626,7 +641,7 @@ func (w *Writer) unqueue(a *accepted) {
 // and the pipeline has room: at most one commit in flight plus one segment
 // uploaded ahead of it.
 func (w *Writer) trySeal() {
-	if w.phase != serving || !w.open.due || len(w.open.reqs) == 0 || w.sealed != nil {
+	if (w.phase != serving && w.phase != sealing) || !w.open.due || len(w.open.reqs) == 0 || w.sealed != nil {
 		return
 	}
 	gen := w.st.Head() + 1
@@ -983,6 +998,7 @@ func (w *Writer) lost(f *flush, other *format.Commit, next *chain.State) {
 func (w *Writer) stepDown(gen uint64, other *format.Commit, next *chain.State, reqs []*accepted) {
 	w.rec, w.claim = nil, false
 	w.phase, w.why, w.owner = fenced, fmt.Sprintf("slot %d holds epoch %d by %s", gen, other.Epoch, other.Change.Owner), other.Change.Owner
+	w.answerHandoffs(w.ownership(core.NotOwner))
 	for _, a := range reqs {
 		w.answer(a, w.refusal(core.NotOwner))
 	}
@@ -1001,6 +1017,9 @@ func (w *Writer) resolved(f *flush) {
 	w.mark()
 	if f.kind != format.KindAppend {
 		w.owned(f)
+		if f.kind == format.KindSeal {
+			w.answerHandoffs(OwnershipResult{Code: core.OK, Owner: w.st.Successor(), Epoch: w.st.Epoch()})
+		}
 		w.decide()
 		w.trySeal()
 		return
@@ -1099,6 +1118,7 @@ func (w *Writer) halt(why string) {
 	w.failQueued(core.Unavailable)
 	w.release()
 	w.answerClaimers(core.Unavailable)
+	w.answerHandoffs(w.ownership(core.Unavailable))
 }
 
 // deadlinePassed answers a batch that outlived its deadline. One whose
@@ -1117,7 +1137,7 @@ func (w *Writer) deadlinePassed(f *flush) {
 	}
 	why := fmt.Sprintf("commit at %d still ambiguous after %v", f.gen, w.cfg.CommitDeadline)
 	switch w.phase {
-	case serving, bootstrapping, takingOver:
+	case serving, bootstrapping, takingOver, sealing:
 	case halted:
 		// The halt stands and the commit keeps being retried, but its
 		// clients get their answer now.
@@ -1131,6 +1151,7 @@ func (w *Writer) deadlinePassed(f *flush) {
 	w.failQueued(core.Unavailable)
 	w.release()
 	w.answerClaimers(core.Unavailable)
+	w.answerHandoffs(w.ownership(core.Unavailable))
 	w.alarm(core.AlertUncertain, why, core.Object{Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw})
 	w.recheckLater(f)
 }
