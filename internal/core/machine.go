@@ -116,6 +116,9 @@ const (
 	AlertCorruptChain AlertCode = "corrupt_chain"
 	// AlertUncertain: a commit stayed ambiguous past its deadline.
 	AlertUncertain AlertCode = "uncertain"
+	// AlertCorruptCheckpoint: a checkpoint that fails its digest or does not
+	// match its record. Recovery falls back to an older one.
+	AlertCorruptCheckpoint AlertCode = "corrupt_checkpoint"
 )
 
 func (StorePut) isEffect()  {}

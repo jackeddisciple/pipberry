@@ -17,6 +17,9 @@ const (
 	DefaultParallel  = 32
 	DefaultRetryBase = 20 * time.Millisecond
 	DefaultRetryMax  = 2 * time.Second
+	// MaxFallbacks is how many checkpoints a run rejects before it replays
+	// from genesis.
+	MaxFallbacks = 3
 )
 
 type Config struct {
@@ -32,6 +35,8 @@ type Config struct {
 	// Watch asks for the stored bytes of this generation, if replay reaches
 	// it, so a writer can tell its own record from another's.
 	Watch uint64
+	// NoCheckpoints replays a cold run from genesis.
+	NoCheckpoints bool
 }
 
 func (c Config) withDefaults() Config {
@@ -89,13 +94,14 @@ func (h HintUse) String() string {
 type Report struct {
 	Hint     HintUse
 	HintHead uint64
-	// Checkpoint is the newest checkpoint key seen. Checkpoints are not
-	// trusted yet, so replay starts at genesis or the given state.
+	// Checkpoint is the key replay started after, empty for genesis.
 	Checkpoint string
-	Lists      int
-	Gets       int
-	Probes     int
-	Applied    int
+	// Rejected counts checkpoints that failed validation.
+	Rejected int
+	Lists    int
+	Gets     int
+	Probes   int
+	Applied  int
 }
 
 // Result is a finished run. State is the chain's state at the head the run
@@ -107,6 +113,18 @@ type Result struct {
 	Report Report
 	// Watched holds the bytes of Config.Watch when replay applied it.
 	Watched []byte
+	// Checkpoint is the one replay started after, if any.
+	Checkpoint *CheckpointRef
+	// Delta holds the appends replayed after the start: the checkpoint,
+	// genesis or the given state.
+	Delta chain.Delta
+}
+
+// CheckpointRef names a checkpoint: the next one links to it.
+type CheckpointRef struct {
+	Key    string
+	Gen    uint64
+	SHA256 format.Hash
 }
 
 type opKind uint8
@@ -114,6 +132,8 @@ type opKind uint8
 const (
 	opHint opKind = iota + 1
 	opCheckpoint
+	opCkptGet
+	opCkptRecord
 	opList
 	opRecord
 	opProbe
@@ -123,6 +143,7 @@ const (
 type op struct {
 	kind  opKind
 	gen   uint64
+	key   string
 	retry bool
 }
 
@@ -150,9 +171,20 @@ type Run struct {
 	fetched  map[uint64][]byte
 	tries    map[uint64]int
 	probing  bool
-	ckptOpen bool
 	watched  []byte
 	result   *Result
+
+	// The hint and the checkpoint are looked up together; the plan waits
+	// for both.
+	hintDone  bool
+	hintHead  uint64
+	ckptOpen  bool
+	ckptAfter string
+	ckpt      *format.Checkpoint
+	ckptRaw   []byte
+	ckptTries int
+	ckptRef   *CheckpointRef
+	delta     chain.Delta
 }
 
 // Start begins a run. With from nil it reads the hint, looks for a
@@ -167,14 +199,17 @@ func Start(cfg Config, from *chain.State, ids *core.IDs, e env.Env) (*Run, []cor
 		r.fail(core.AlertImpossible, cfg.validate().Error(), nil)
 	case from == nil:
 		r.next = 1
-		r.planning, r.ckptOpen = true, true
+		r.planning, r.ckptOpen = true, !cfg.NoCheckpoints
 		r.issue(op{kind: opHint})
-		r.issue(op{kind: opCheckpoint})
+		if r.ckptOpen {
+			r.issue(op{kind: opCheckpoint})
+		}
 	case from.Head() > 0 && (from.Cluster() != cfg.Cluster || from.CG() != cfg.CG):
 		r.fail(core.AlertImpossible, fmt.Sprintf("recovery: state is for %s/%s, not %s/%s", from.Cluster(), from.CG(), cfg.Cluster, cfg.CG), nil)
 	default:
 		r.st = from.Clone()
 		r.next = r.st.Head() + 1
+		r.delta.From = r.st.Head()
 		r.probe()
 	}
 	return r, r.flush()
@@ -231,7 +266,13 @@ func (r *Run) issue(o op) {
 		r.emit(core.StoreGet{ID: id, Key: format.HintKey(r.cfg.CG)})
 	case opCheckpoint:
 		r.report.Lists++
-		r.emit(core.StoreList{ID: id, Prefix: "cg/" + r.cfg.CG + "/ckpt/", Max: 1})
+		r.emit(core.StoreList{ID: id, Prefix: "cg/" + r.cfg.CG + "/ckpt/", StartAfter: r.ckptAfter, Max: 1})
+	case opCkptGet:
+		r.report.Gets++
+		r.emit(core.StoreGet{ID: id, Key: o.key})
+	case opCkptRecord:
+		r.report.Gets++
+		r.emit(core.StoreGet{ID: id, Key: format.LogKey(r.cfg.CG, o.gen)})
 	case opList:
 		r.report.Lists++
 		r.emit(core.StoreList{ID: id, Prefix: r.logPrefix(), StartAfter: r.listAfter, Max: r.cfg.ListPage})
@@ -263,7 +304,11 @@ func (r *Run) storeResult(o op, res core.StoreResult) {
 	case opHint:
 		r.hintResult(res)
 	case opCheckpoint:
-		r.checkpointResult(res)
+		r.checkpointListed(res)
+	case opCkptGet:
+		r.checkpointRead(o, res)
+	case opCkptRecord:
+		r.checkpointChecked(o, res)
 	case opList:
 		r.listResult(res)
 	case opRecord:
@@ -275,17 +320,17 @@ func (r *Run) storeResult(o op, res core.StoreResult) {
 	}
 }
 
-// hintResult plans GETs up to the hint's head. Anything wrong with the hint
-// only means listing instead; a retryable error is not worth a wait.
+// hintResult notes the hint's head. Anything wrong with the hint only
+// means listing instead; a retryable error is not worth a wait.
 func (r *Run) hintResult(res core.StoreResult) {
+	r.hintDone = true
 	switch res.Outcome {
 	case store.OK:
 		h, err := format.DecodeHint(res.Body)
 		if err == nil && h.Cluster == r.cfg.Cluster && h.CG == r.cfg.CG {
 			r.report.Hint, r.report.HintHead = HintUsed, h.HeadAtLeast
-			r.planning, r.planEnd = false, h.HeadAtLeast
-			r.pump()
-			return
+			r.hintHead = h.HeadAtLeast
+			break
 		}
 		r.report.Hint = HintIgnored
 	case store.NotFound:
@@ -293,22 +338,156 @@ func (r *Run) hintResult(res core.StoreResult) {
 	default:
 		r.report.Hint = HintIgnored
 	}
-	r.list()
+	r.plan()
 }
 
-// checkpointResult is a stub until checkpoints exist: the newest one is
-// reported and never trusted.
-func (r *Run) checkpointResult(res core.StoreResult) {
-	r.ckptOpen = false
-	if res.Outcome == store.OK {
+// plan starts reading records once the start and the hint are known: up to
+// the hint's head when it is usable, by listing otherwise.
+func (r *Run) plan() {
+	if !r.hintDone || r.ckptOpen || r.result != nil {
+		return
+	}
+	if r.report.Hint != HintUsed {
+		r.list()
+		return
+	}
+	r.planning, r.planEnd = false, max(r.hintHead, r.st.Head())
+	r.pump()
+}
+
+// checkpointListed takes the newest checkpoint after ckptAfter. Without one,
+// or when the store refuses, replay starts at genesis.
+func (r *Run) checkpointListed(res core.StoreResult) {
+	switch {
+	case res.Outcome == store.OK:
 		for _, key := range res.Keys {
-			if cg, _, err := format.ParseCheckpointKey(key); err == nil && cg == r.cfg.CG {
-				r.report.Checkpoint = key
-				break
+			if cg, _, err := format.ParseCheckpointKey(key); err == nil && cg == r.cfg.CG && key > r.ckptAfter {
+				r.issue(op{kind: opCkptGet, key: key})
+				return
 			}
 		}
+	case res.Outcome.Retryable():
+		r.backoff(op{kind: opCheckpoint}, &r.ckptTries)
+		return
 	}
-	r.maybeFinish()
+	r.startAt(nil)
+}
+
+func (r *Run) checkpointRead(o op, res core.StoreResult) {
+	switch {
+	case res.Outcome == store.OK:
+		ck, err := format.DecodeCheckpoint(res.Body)
+		if err == nil && (ck.Cluster != r.cfg.Cluster || ck.CG != r.cfg.CG) {
+			err = fmt.Errorf("it is for %s/%s", ck.Cluster, ck.CG)
+		}
+		if _, gen, kerr := format.ParseCheckpointKey(o.key); err == nil && (kerr != nil || gen != ck.Gen) {
+			err = fmt.Errorf("it describes generation %d", ck.Gen)
+		}
+		if err != nil {
+			r.reject(o.key, res.Body, err.Error())
+			return
+		}
+		r.ckpt, r.ckptRaw = ck, res.Body
+		r.issue(op{kind: opCkptRecord, gen: ck.Gen, key: o.key})
+	case res.Outcome == store.NotFound:
+		// Pruned since the listing: the next older one will do.
+		r.older(o.key)
+	case res.Outcome.Retryable():
+		r.backoff(o, &r.ckptTries)
+	default:
+		r.fail(core.AlertStoreRefused, fmt.Sprintf("reading checkpoint %s: %v", o.key, res.Outcome), nil)
+	}
+}
+
+// checkpointChecked compares the checkpoint with the record it describes.
+// The record's hash ties the checkpoint to this chain, so replay can go on
+// from it as if it had applied every record up to it.
+func (r *Run) checkpointChecked(o op, res core.StoreResult) {
+	ck := r.ckpt
+	switch {
+	case res.Outcome == store.OK:
+		err := r.matches(ck, res.Body)
+		var st *chain.State
+		if err == nil {
+			st, err = chain.FromCheckpoint(ck, r.cfg.Producers)
+		}
+		if err != nil {
+			r.reject(o.key, r.ckptRaw, err.Error())
+			return
+		}
+		r.ckptRef = &CheckpointRef{Key: o.key, Gen: ck.Gen, SHA256: format.SumSHA256(r.ckptRaw)}
+		r.report.Checkpoint = o.key
+		r.startAt(st)
+	case res.Outcome == store.NotFound:
+		r.reject(o.key, r.ckptRaw, fmt.Sprintf("record %d does not exist", ck.Gen))
+	case res.Outcome.Retryable():
+		r.backoff(o, &r.ckptTries)
+	default:
+		r.fail(core.AlertStoreRefused, fmt.Sprintf("reading record %d: %v", ck.Gen, res.Outcome), nil)
+	}
+}
+
+func (r *Run) matches(ck *format.Checkpoint, raw []byte) error {
+	if format.SumSHA256(raw) != ck.SHA256 {
+		return fmt.Errorf("record %d does not hash to %s", ck.Gen, ck.SHA256)
+	}
+	c, err := format.DecodeCommit(raw)
+	switch {
+	case err != nil:
+		return fmt.Errorf("record %d: %w", ck.Gen, err)
+	case c.Cluster != ck.Cluster || c.CG != ck.CG || c.Gen != ck.Gen:
+		return fmt.Errorf("record %d is %s/%s generation %d", ck.Gen, c.Cluster, c.CG, c.Gen)
+	case c.Epoch != ck.Epoch || c.CreatedMs != ck.CreatedMs:
+		return fmt.Errorf("record %d is at epoch %d, created %d", ck.Gen, c.Epoch, c.CreatedMs)
+	}
+	return nil
+}
+
+// reject alerts on a checkpoint that cannot be trusted and tries an older
+// one. It never fails the run: genesis is always there to replay from.
+func (r *Run) reject(key string, raw []byte, why string) {
+	r.report.Rejected++
+	r.emit(core.Alert{Code: core.AlertCorruptCheckpoint, Reason: fmt.Sprintf("recovery of %s: checkpoint %s rejected: %s", r.cfg.CG, key, why),
+		Objects: []core.Object{{Key: key, Body: raw}}})
+	if r.report.Rejected > MaxFallbacks {
+		r.startAt(nil)
+		return
+	}
+	r.older(key)
+}
+
+func (r *Run) older(key string) {
+	r.ckpt, r.ckptRaw, r.ckptAfter = nil, nil, key
+	r.issue(op{kind: opCheckpoint})
+}
+
+// distrust drops a checkpoint the records after it do not continue: the
+// checkpoint or the chain is wrong, and only a replay from genesis can
+// tell. Every request in flight is forgotten and the run starts over.
+func (r *Run) distrust(gen uint64, raw []byte, err error) {
+	ref := r.ckptRef
+	r.report.Rejected++
+	r.emit(core.Alert{Code: core.AlertCorruptCheckpoint,
+		Reason:  fmt.Sprintf("recovery of %s: record %d does not continue checkpoint %s: %v", r.cfg.CG, gen, ref.Key, err),
+		Objects: []core.Object{{Key: format.LogKey(r.cfg.CG, gen), Body: raw}}})
+	r.ops, r.fetched, r.tries = map[uint64]op{}, map[uint64][]byte{}, map[uint64]int{}
+	r.inflight, r.probing, r.beyond, r.listAfter, r.listTries = 0, false, 0, "", 0
+	r.planning, r.planEnd, r.next = true, 0, 1
+	r.st, r.delta, r.ckptRef, r.watched = chain.New(r.cfg.Producers), chain.Delta{}, nil, nil
+	r.report.Checkpoint = ""
+	r.plan()
+}
+
+// startAt fixes where replay begins: after a checkpoint's state, or at
+// genesis.
+func (r *Run) startAt(st *chain.State) {
+	r.ckptOpen, r.ckpt, r.ckptRaw = false, nil, nil
+	if st != nil {
+		r.st = st
+		r.next = st.Head() + 1
+		r.delta.From = st.Head()
+	}
+	r.plan()
 }
 
 func (r *Run) list() {
@@ -475,12 +654,17 @@ func (r *Run) drain() bool {
 		if err == nil && gen == 1 && (c.Cluster != r.cfg.Cluster || c.CG != r.cfg.CG) {
 			err = fmt.Errorf("record 1 is for %s/%s", c.Cluster, c.CG)
 		}
+		if err != nil && r.ckptRef != nil {
+			r.distrust(gen, raw, err)
+			return false
+		}
 		if err != nil {
 			r.fail(core.AlertCorruptChain, fmt.Sprintf("record %d breaks the chain: %v", gen, err),
 				[]core.Object{{Key: format.LogKey(r.cfg.CG, gen), Body: raw}})
 			return false
 		}
 		r.report.Applied++
+		r.delta.Add(c)
 		if gen == r.cfg.Watch {
 			r.watched = raw
 		}
@@ -493,7 +677,7 @@ func (r *Run) maybeFinish() {
 	if r.result != nil || r.planning || r.probing || r.inflight > 0 || r.ckptOpen || r.next <= r.planEnd {
 		return
 	}
-	r.result = &Result{Code: core.OK, State: r.st, Report: r.report, Watched: r.watched}
+	r.result = &Result{Code: core.OK, State: r.st, Report: r.report, Watched: r.watched, Checkpoint: r.ckptRef, Delta: r.delta}
 }
 
 // fail stops the run. Recovery never skips a record, so the group stays

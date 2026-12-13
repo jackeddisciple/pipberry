@@ -156,3 +156,36 @@ func ok(t testing.TB, r recovery.Result) {
 		t.Fatalf("recovery failed: %s", r.Reason)
 	}
 }
+
+// writeCheckpoints stores a checkpoint at each of gens, in increasing
+// order, each linked to the one before as a writer would.
+func writeCheckpoints(t testing.TB, s *memory.Store, gens ...uint64) map[uint64][]byte {
+	t.Helper()
+	b := coretest.Bucket(s.Snapshot())
+	st := chain.New(producer.Config{})
+	var d chain.Delta
+	var prev *format.PrevLink
+	out := map[uint64][]byte{}
+	for gen, i := uint64(1), 0; i < len(gens); gen++ {
+		c, err := st.ApplyBytes(b[format.LogKey(cg, gen)])
+		if err != nil {
+			t.Fatalf("record %d: %v", gen, err)
+		}
+		d.Add(c)
+		if gen != gens[i] {
+			continue
+		}
+		raw, err := format.EncodeCheckpoint(st.Checkpoint(d.Manifest(gen), prev))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := s.Put(context.Background(), store.PutRequest{Key: format.CheckpointKey(cg, gen), Body: raw, Cond: store.Unconditional()}); r.Outcome != store.OK {
+			t.Fatalf("put checkpoint %d: %v", gen, r.Outcome)
+		}
+		out[gen] = raw
+		prev = &format.PrevLink{Gen: gen, SHA256: format.SumSHA256(raw)}
+		d.Advance(gen)
+		i++
+	}
+	return out
+}

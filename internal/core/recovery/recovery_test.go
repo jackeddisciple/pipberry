@@ -84,20 +84,6 @@ func TestARetryableHintErrorFallsBackToListingAtOnce(t *testing.T) {
 	}
 }
 
-func TestACheckpointIsReportedButNeverTrusted(t *testing.T) {
-	w := newWorld(t, memory.Config{})
-	w.seed(12)
-	key := format.CheckpointKey(cg, 10)
-	w.put(key, []byte(`{"lies":true}`))
-	w.put(format.CheckpointKey(cg, 4), []byte(`{}`))
-	r := w.recover(config())
-	ok(t, r)
-	sameState(t, w.model(), r.State)
-	if r.Report.Checkpoint != key || r.Report.Applied != 13 {
-		t.Fatalf("report %+v", r.Report)
-	}
-}
-
 func TestLaggingListsAreCoveredByProbes(t *testing.T) {
 	w := newWorld(t, memory.Config{Profile: memory.ListLag})
 	w.seed(25)

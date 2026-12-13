@@ -106,16 +106,19 @@ link or an impossible record is reported where it is. The bucket comes from
 
 	var parallel int
 	var timeout time.Duration
+	var genesis bool
 	var recoverBucket bucketFlags
 	recoverCmd := &cobra.Command{
 		Use:   "recover <cg>",
 		Short: "Run a group's recovery and report what it rebuilt and what it cost",
 		Long: `Run the recovery an agent runs before it serves a group: read the hint,
-find the head, fetch every record in parallel and replay it with the chain's
-checks. Prints the recovered head, epoch, owner and partitions, whether the
-hint was used, and the store requests it took. A record that breaks the
-chain halts recovery and is reported. Recovery retries a failing store for
-as long as it takes, so --timeout bounds the wait. Nothing is written.`,
+start from the newest checkpoint that matches its record, find the head,
+fetch the records after it in parallel and replay them with the chain's
+checks. Prints the recovered head, epoch, owner and partitions, the hint and
+checkpoint used, and the store requests it took. A record that breaks the
+chain halts recovery and is reported. --from-genesis ignores checkpoints, to
+compare. Recovery retries a failing store for as long as it takes, so
+--timeout bounds the wait. Nothing is written.`,
 		Args: args(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, a []string) error {
 			cg := a[0]
@@ -129,11 +132,12 @@ as long as it takes, so --timeout bounds the wait. Nothing is written.`,
 			if err != nil {
 				return err
 			}
-			return c.recoverGroup(cmd, s, cluster, cg, parallel, timeout)
+			return c.recoverGroup(cmd, s, recovery.Config{Cluster: cluster, CG: cg, Parallel: parallel, NoCheckpoints: genesis}, timeout)
 		},
 	}
 	recoverCmd.Flags().IntVar(&parallel, "parallel", recovery.DefaultParallel, "record GETs in flight at once")
 	recoverCmd.Flags().DurationVar(&timeout, "timeout", time.Minute, "give up if recovery has not finished by then")
+	recoverCmd.Flags().BoolVar(&genesis, "from-genesis", false, "replay every record, ignoring checkpoints")
 	recoverBucket.add(recoverCmd)
 	debug.AddCommand(chainCmd, recoverCmd)
 	return debug
@@ -158,6 +162,7 @@ type recoveryReport struct {
 	Hint       string               `json:"hint"`
 	HintHead   uint64               `json:"hint_head,omitempty"`
 	Checkpoint string               `json:"checkpoint,omitempty"`
+	Rejected   int                  `json:"rejected_checkpoints,omitempty"`
 	Lists      int                  `json:"lists"`
 	Gets       int                  `json:"gets"`
 	Probes     int                  `json:"probes"`
@@ -166,15 +171,17 @@ type recoveryReport struct {
 
 // recoverGroup runs the recovery machine on the runtime, as an agent does,
 // and prints its result. A halt prints what was rebuilt before it.
-func (c *cli) recoverGroup(cmd *cobra.Command, s store.Store, cluster, cg string, parallel int, timeout time.Duration) error {
+func (c *cli) recoverGroup(cmd *cobra.Command, s store.Store, cfg recovery.Config, timeout time.Duration) error {
 	if timeout <= 0 {
 		return usagef("--timeout must be positive")
 	}
+	cg := cfg.CG
 	rules, err := c.rulesFor(cmd, s, cg)
 	if err != nil {
 		return err
 	}
-	m, err := recovery.New(recovery.Config{Cluster: cluster, CG: cg, Parallel: parallel, Producers: rules})
+	cfg.Producers = rules
+	m, err := recovery.New(cfg)
 	if err != nil {
 		return usageError{err}
 	}
@@ -201,7 +208,7 @@ func (c *cli) recoverGroup(cmd *cobra.Command, s store.Store, cluster, cg string
 		CG: cg, Code: res.Code.String(), Reason: res.Reason,
 		Head: res.State.Head(), Epoch: res.State.Epoch(), Owner: res.State.Owner(), Sealed: res.State.Sealed(),
 		Partitions: []recoveredPartition{},
-		Hint:       res.Report.Hint.String(), HintHead: res.Report.HintHead, Checkpoint: res.Report.Checkpoint,
+		Hint:       res.Report.Hint.String(), HintHead: res.Report.HintHead, Checkpoint: res.Report.Checkpoint, Rejected: res.Report.Rejected,
 		Lists: res.Report.Lists, Gets: res.Report.Gets, Probes: res.Report.Probes, Applied: res.Report.Applied,
 	}
 	for _, ref := range res.State.Partitions() {
@@ -240,7 +247,11 @@ func (c *cli) printRecovery(r recoveryReport) error {
 		hint += fmt.Sprintf(", head at least %d", r.HintHead)
 	}
 	fmt.Fprintf(tw, "hint\t%s\n", hint)
-	fmt.Fprintf(tw, "checkpoint\t%s\n", cmp.Or(r.Checkpoint, "none"))
+	ckpt := cmp.Or(r.Checkpoint, "none")
+	if r.Rejected > 0 {
+		ckpt += fmt.Sprintf(", %d rejected", r.Rejected)
+	}
+	fmt.Fprintf(tw, "checkpoint\t%s\n", ckpt)
 	fmt.Fprintf(tw, "requests\t%d lists, %d gets, %d probes\n", r.Lists, r.Gets, r.Probes)
 	fmt.Fprintf(tw, "applied\t%d records\n", r.Applied)
 	return tw.Flush()

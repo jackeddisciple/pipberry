@@ -173,6 +173,7 @@ func crashAt(t *testing.T, seed uint64, point int, c capture, cfg writer.Config,
 		}
 	}
 	plantHint(s, r)
+	plantCheckpoints(t, s, r)
 	d := coretest.New(s, clock, seed)
 	m, err := recovery.New(recovery.Config{Cluster: cluster, CG: cg})
 	if err != nil {
@@ -232,8 +233,35 @@ func plantHint(s *memory.Store, r *rand.Rand) {
 	s.Put(context.Background(), store.PutRequest{Key: format.HintKey(cg), Body: b, Cond: store.Unconditional()})
 }
 
+// plantCheckpoints leaves none, honest ones, or a damaged newest one over
+// honest older ones. None of them may change what recovery returns.
+func plantCheckpoints(t *testing.T, s *memory.Store, r *rand.Rand) {
+	head := uint64(0)
+	for s.Get(context.Background(), store.GetRequest{Key: format.LogKey(cg, head+1)}).Outcome == store.OK {
+		head++
+	}
+	if head < 2 || r.IntN(3) == 0 {
+		return
+	}
+	var gens []uint64
+	for gen := uint64(1); gen <= head; gen++ {
+		if r.IntN(int(head)) < 3 {
+			gens = append(gens, gen)
+		}
+	}
+	if len(gens) == 0 {
+		return
+	}
+	raws := writeCheckpoints(t, s, gens...)
+	if newest := gens[len(gens)-1]; r.IntN(3) == 0 {
+		bad := append([]byte(nil), raws[newest]...)
+		bad[r.IntN(len(bad))] ^= 1 << r.IntN(8)
+		s.Put(context.Background(), store.PutRequest{Key: format.CheckpointKey(cg, newest), Body: bad, Cond: store.Unconditional()})
+	}
+}
+
 // corruptHalts flips a bit in a record below the head, where the next
-// record's link must catch it, and requires recovery to halt.
+// record's link must catch it, and requires a replay from genesis to halt.
 func corruptHalts(t *testing.T, s *memory.Store, r *rand.Rand, head uint64) {
 	gen := 1 + r.Uint64N(head-1)
 	key := format.LogKey(cg, gen)
@@ -244,7 +272,7 @@ func corruptHalts(t *testing.T, s *memory.Store, r *rand.Rand, head uint64) {
 	s.Put(ctx, store.PutRequest{Key: key, Body: bad, Cond: store.Unconditional()})
 	clock := env.NewManual(1)
 	d := coretest.New(s, clock, 1)
-	m, _ := recovery.New(recovery.Config{Cluster: cluster, CG: cg})
+	m, _ := recovery.New(recovery.Config{Cluster: cluster, CG: cg, NoCheckpoints: true})
 	d.Add("recovery", m, 1)
 	ref := d.Call("recovery", recovery.Recover{})
 	d.RunUntilIdle(time.Minute)

@@ -11,11 +11,13 @@ and a standalone machine that answers `Recover` requests.
    `head_at_least` becomes the plan: GET records `1..head_at_least`. Anything else (missing,
    garbled, foreign, a retryable error) means listing instead. The hint never supplies an
    epoch, an owner or an offset ([ADR-013](../adr/013-hint-is-advisory.md)).
-2. **Checkpoint.** LIST `cg/<cg>/ckpt/` with `MaxKeys=1`, which returns the newest checkpoint
-   thanks to inverted keys. Checkpoints are not written yet, so the key is reported and replay
-   still starts at genesis.
-3. **Head discovery.** Without a usable hint, LIST `log/` page by page. Only the contiguous
-   run of generations after the head extends the plan; a gap ends it.
+2. **Checkpoint.** At the same time, LIST `cg/<cg>/ckpt/` with `MaxKeys=1`, which returns the
+   newest checkpoint thanks to inverted keys. GET it, check its digest and that it names this
+   cluster and group, then GET record `G` it describes: the record must hash to the
+   checkpoint's `sha256` and carry its generation, epoch and `created_ms`. Replay then starts
+   at `G + 1` from the checkpoint's state. Records are read only once the start is known.
+3. **Head discovery.** Without a usable hint, LIST `log/` page by page after the start. Only
+   the contiguous run of generations after it extends the plan; a gap ends it.
 4. **Parallel GETs.** Up to 32 record GETs are in flight. Records are applied strictly in
    generation order as they arrive.
 5. **Probes.** Once the plan is exhausted, GET `log/<head+1>` until a 404. A 404 inside the
@@ -26,7 +28,30 @@ and a standalone machine that answers `Recover` requests.
    record 1 must name this cluster and group.
 
 A run given a state it already validated skips steps 1 to 4 and probes from its head. A
-writer uses this to re-read its chain after an uncertain commit.
+writer uses this to re-read its chain after an uncertain commit, to refresh a stale view and
+to retry a takeover.
+
+## Checkpoint fallback
+
+A checkpoint is an optimisation, so a bad one never stops recovery. Each of these raises a
+`corrupt_checkpoint` alert with the checkpoint's bytes and moves on: LIST with
+`StartAfter=<its key>` and `MaxKeys=1` returns the next older one.
+
+| Finding | Next |
+|---|---|
+| Unparsable, fails its digest or a validity rule, or names another group | Older checkpoint |
+| Record `G` is missing, hashes differently or disagrees on generation, epoch or time | Older checkpoint |
+| A record after `G` does not continue the checkpoint's state | Replay from genesis |
+| More than 3 checkpoints rejected | Replay from genesis |
+| No checkpoint, or the LIST is refused | Replay from genesis, no alert |
+| A checkpoint deleted between the LIST and its GET | Older checkpoint, no alert |
+
+The last kind of finding cannot tell a wrong checkpoint from a wrong record, so the run forgets
+everything it read and replays from genesis, where the chain's own links decide. A record
+below `G` is never read, so a flipped bit there is caught only by a replay from genesis
+(`pipberry debug recover <cg> --from-genesis`). The result names the checkpoint the run started
+from and carries the appends replayed after it, which a writer turns into the next
+checkpoint's manifest.
 
 ## Halting
 
@@ -49,14 +74,14 @@ many times as it takes. A run either confirms a head with a 404 or stops on a fi
 
 | Start | Requests |
 |---|---|
-| Honest hint | 1 GET (hint), 1 LIST (checkpoint), `n` GETs, 1 probe |
+| Honest hint | 1 GET (hint), 1 LIST and 2 GETs (checkpoint and record `G`), `n` GETs, 1 probe |
 | No hint | 1 GET, 2 or more LISTs, `n` GETs, 1 probe |
 | Hint too high | at most 32 extra GETs that answer 404 |
 | Hint too low | one probe per record past it |
 | Continue from a known state | one probe per new record, plus one |
 
-Until checkpoints exist, `n` is every record in the chain. With them, recovery will start at
-the newest valid checkpoint and read at most about 1,000 records. `pipberry debug recover <cg>` runs
+`n` is the number of records after the checkpoint, at most about 1,000 when the owner writes
+one every 1,000 commits, or every record without one. `pipberry debug recover <cg>` runs
 recovery on a bucket or snapshot and prints these counts.
 
 ## Equivalence
@@ -66,7 +91,8 @@ test runs 500 random workloads under store faults, crashes the writer after ever
 call (about 12,000 crash points), lets each request it had outstanding land or vanish, plants
 no hint or an honest, stale or too high one, and recovers on a strong or lagging-LIST store.
 Every crash point must give the reference model's state with every acknowledged record at its
-offsets. A record below the head with one flipped bit must halt recovery. Then every request
+offsets. Random checkpoints are planted too: none, honest ones, or a damaged newest one over
+honest older ones. A record below the head with one flipped bit must halt a replay from genesis. Then every request
 is sent again with the same producer and sequence to a writer continuing from the recovered
 state, and each must be committed exactly once (INV-06) with answers that agree with the
 chain. `PIPBERRY_CRASH_WORKLOADS` changes the number of workloads.

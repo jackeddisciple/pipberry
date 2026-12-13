@@ -59,7 +59,7 @@ func (m *Machine) advance(e env.Env) []core.Effect {
 			}
 			for _, to := range m.serving {
 				r := *res
-				r.State = res.State.Clone()
+				r.State, r.Delta = res.State.Clone(), res.Delta.Clone()
 				out = append(out, core.Reply{To: to, Body: r})
 			}
 			m.run, m.serving = nil, nil
