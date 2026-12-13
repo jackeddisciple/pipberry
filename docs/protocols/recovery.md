@@ -10,7 +10,8 @@ and a standalone machine that answers `Recover` requests.
 1. **Hint.** GET `cg/<cg>/hint.json`. If it decodes and names this cluster and group, its
    `head_at_least` becomes the plan: GET records `1..head_at_least`. Anything else (missing,
    garbled, foreign, a retryable error) means listing instead. The hint never supplies an
-   epoch, an owner or an offset ([ADR-013](../adr/013-hint-is-advisory.md)).
+   epoch, an owner or an offset ([ADR-013](../adr/013-hint-is-advisory.md)). Whatever it
+   held, its ETag is reported so the next owner can replace it with If-Match.
 2. **Checkpoint.** At the same time, LIST `cg/<cg>/ckpt/` with `MaxKeys=1`, which returns the
    newest checkpoint thanks to inverted keys. GET it, check its digest and that it names this
    cluster and group, then GET record `G` it describes: the record must hash to the

@@ -1,9 +1,37 @@
 # Progress
 
 ## Current
-Version: 0.0.6
+Version: 0.0.7
 Spend to date: $0
-Next: ownership changes and takeover with an epoch bump, checkpoints, then the simulator.
+Next: the deterministic simulator (scheduler, virtual time, entropy), then automatic failover.
+
+## 0.0.7 (2026-12-13)
+Shipped: ownership package and decision table; restart fences the earlier incarnation with an
+epoch change; takeover with dueling claims settled by create-if-absent; step-down on any
+higher epoch via 412, idle probes and reads; graceful handoff with seal and min dwell; head
+reread before linking; stale owners confirm sequence refusals against the chain; multi-agent
+mode with TakeOverPartition and HandOffPartition RPCs, SDK calls and `partition
+takeover|handoff`; checkpoint format v1 (ADR-012), background checkpoint writer, recovery from
+the newest matching checkpoint with fallback and distrust; hint writer with If-Match; request
+budget guard with a reserve for deciding reads (ADR-027 accepted); boundary fault matrix with
+generated evidence; slot-filled GC rule; ADR-004 accepted.
+Numbers: the fencing property holds under 15 kinds of store fault at 10,000 seeds per kind
+(150,000 runs of three agents); cold recovery of a 1,251-record chain with a checkpoint at
+1,000 reads the checkpoint and the 251 records after it (1 LIST, 203 GETs, 52 probes);
+recovery equal with and without checkpoints; INV-12 through crashes; all 15 boundary rows
+green; two agents moving a group under load on memory, faulty memory and MinIO, each
+acknowledged sequence once at its offsets; 10 fuzz targets clean for 1m each (32.5M
+executions); coverage writer 94%, recovery 97%, ownership 100%, chain 98%, gc 100%, store 95%,
+format 97%, server 86%, sdk 92%, cli 91%.
+Requests used: MinIO only.
+Decisions: ADR-004 accepted (epoch fencing); ADR-012 (checkpoints are derived); ADR-027
+accepted (zero required spend); core knobs are off at zero and turned on by the agent; a
+fenced writer refreshes on demand rather than probing; describe from a fenced agent shows its
+last view of the chain.
+Open issues: no heartbeats or rendezvous assignment, so ownership moves only on a restart, a
+takeover or a handoff; an agent does not hand off its groups when it shuts down; the GC
+planner and executor beyond the slot-filled rule; budgets are per run, not per month; `sim`
+and `verify` answer "not yet implemented".
 
 ## 0.0.6 (2026-12-12)
 Shipped: bug fixes and improvements. A writer adopts its own earlier genesis instead of fencing

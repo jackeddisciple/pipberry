@@ -11,7 +11,8 @@ while read -r pkg; do
 		[[ "$target" == Fuzz* ]] || continue
 		found=$((found + 1))
 		echo "==> $pkg $target ($fuzztime)"
-		go test "$pkg" -run '^$' -fuzz "^${target}\$" -fuzztime "$fuzztime"
+		# The default 60s spent minimizing one new input can eat a whole short run.
+		go test "$pkg" -run '^$' -fuzz "^${target}\$" -fuzztime "$fuzztime" -fuzzminimizetime 5s
 	done < <(go test "$pkg" -list '^Fuzz' 2>/dev/null)
 done < <(go list ./...)
 

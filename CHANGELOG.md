@@ -6,6 +6,85 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.0.7] - 2026-12-13
+
+Ownership, checkpoints and the boundary fault matrix. Agents can now share a bucket, ownership
+moves by restart, takeover or handoff, and an owner that lost its group always finds out.
+Recovery starts from a checkpoint. Every fault at a store boundary has its own test. Total
+spend: $0. Only MinIO and the in-memory store were touched.
+
+### Added
+
+**Ownership and fencing**
+- `internal/core/ownership`: one decision table for serve, take over or defer, plus the epoch
+  change and seal records. A writer serves only the epoch it created.
+- A restarted agent fences its earlier incarnation with an epoch change, so the two can never
+  commit at the same epoch.
+- Takeover: `TakeOver` claims a group from a live or dead owner. Dueling claims are settled by
+  create-if-absent; a claim that loses its slot reads what won and tries again or defers.
+- Step down on any higher epoch, found by a 412 on the next commit, an idle probe of the slot
+  past the head every 2 s, or a read through any agent that saw the newer epoch.
+- Graceful handoff: the owner commits what it accepted, holds what comes after and seals the
+  group for a successor, which takes over on its next request. Inside the 30 s minimum dwell
+  it needs `force`.
+- A writer reads a head it did not write a second time, and the two reads must agree before
+  anything links to it.
+- A serving writer checks the slot past its head before refusing a sequence. A client that
+  moved its sequence on at a new owner hears `NOT_OWNER`, never `OUT_OF_ORDER_SEQUENCE`.
+- Multi-agent mode:
+  - `TakeOverPartition` and `HandOffPartition` RPCs;
+  - `DescribePartition` reports the successor and the newest checkpoint;
+  - Go SDK `TakeOverPartition`, `HandOffPartition`, `Ownership` and `ErrNotOwner`;
+  - CLI `partition takeover` and `partition handoff`.
+- ADR-004 (epoch fencing) accepted, with a fencing property under 15 kinds of store fault.
+
+**Checkpoints and hint**
+- Checkpoint format v1 with inverted keys, a manifest delta, the producer table and a self
+  digest. It has goldens, a fuzz target and ADR-012.
+- The owner writes checkpoints in the background every 1,000 commits or 5 minutes, and they
+  never hold up a commit. A checkpoint key that is already taken is read back and linked only
+  if it describes the same state.
+- Recovery starts from the newest checkpoint whose record `G` hashes as the checkpoint says.
+  It falls back to up to 3 older ones, then to genesis, and raises `corrupt_checkpoint`. A
+  checkpoint that the next record does not continue is distrusted, and recovery replays from
+  genesis.
+- `debug recover` starts from a checkpoint and reports rejected ones. `--from-genesis` replays
+  everything.
+- The owner rewrites `hint.json` with If-Match every 64 commits or 10 s. A 412 is read once:
+  the newer hint is left alone and an older one is replaced. A failed hint write is only
+  dropped.
+
+**Request budget**
+- `store.Limit` caps class A and class B requests per run, and keeps a reserve for reads that
+  decide a write already sent. Refusals use a new `budget_exhausted` outcome and alert.
+- A refused commit retry is read back from the reserve, and the group stops taking new work.
+  A refused first attempt answers `UNAVAILABLE`.
+- `server start` applies `budget.per_run_class_a` and the new `per_run_class_b` to real stores.
+- ADR-027 (zero required spend) accepted.
+
+**Boundary fault matrix**
+- One test per fault point at a store boundary, 15 in all, from a crash before the segment
+  PUT to GC racing an open intent slot.
+- `docs/evidence/boundary-matrix.md` is generated from the tests by `make evidence`, and
+  `make check` fails when it is stale.
+- `gc.SlotsFilled`: the rule that keeps an unreferenced segment while any of its intent slots
+  is open.
+- End to end: two agents move a group back and forth under producer load. This runs on
+  memory, faulty memory and MinIO, and a CLI script runs two agent processes on MinIO.
+
+### Changed
+- `DescribeAgent` reports mode `multi-agent`. It was `single-agent`.
+- After a restart the chain shows an `epoch_change` before the next append.
+- `partition describe` prints `checkpoint`, and `successor` once the group is sealed.
+- A fenced writer refreshes its view on a produce once that view is older than the base
+  retry delay (20 ms), not 2 s, so a handoff redirect settles at once.
+- `make fuzz` caps minimizing each new input at 5 s. With Go's 60 s default, a one-minute run
+  could spend most of its time minimizing one input.
+
+### Fixed
+- A writer could link its next record to a head whose bytes were damaged on the way back from
+  the store, which broke the chain. The fencing property found it under bit flips on read.
+
 ## [0.0.6] - 2026-12-12
 
 Bug fixes and improvements to group recovery, the commit deadline and the debug tools. Each fix
@@ -678,7 +757,8 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
-[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.0.6...HEAD
+[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.0.7...HEAD
+[0.0.7]: https://github.com/jackeddisciple/pipberry/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/jackeddisciple/pipberry/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/jackeddisciple/pipberry/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/jackeddisciple/pipberry/compare/v0.0.3...v0.0.4

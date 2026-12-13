@@ -271,3 +271,36 @@ func TestServerSpeaksH2CAndHTTP1(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnershipCallsCarryTheirOutcomeInTheBody(t *testing.T) {
+	sv := serve(t, memory.New(memory.Config{}), HTTPConfig{})
+	ctx := testCtx(t)
+	c := sv.client()
+	if _, err := c.CreateTopic(ctx, connect.NewRequest(&pipberryv1.CreateTopicRequest{Name: "orders", Partitions: 1})); err != nil {
+		t.Fatal(err)
+	}
+	take, err := c.TakeOverPartition(ctx, connect.NewRequest(&pipberryv1.TakeOverPartitionRequest{Topic: "orders"}))
+	if err != nil || take.Msg.Result != pipberryv1.Result_RESULT_OK || take.Msg.Owner != "agent-a" || take.Msg.Epoch != 1 || take.Msg.CommitGroup != "orders.g0" {
+		t.Fatalf("takeover %+v %v", take.Msg, err)
+	}
+	bad, err := c.HandOffPartition(ctx, connect.NewRequest(&pipberryv1.HandOffPartitionRequest{Topic: "orders", Successor: "a/b", Force: true}))
+	if err != nil || bad.Msg.Result != pipberryv1.Result_RESULT_INVALID_REQUEST || bad.Msg.Reason == "" {
+		t.Fatalf("bad successor %+v %v", bad.Msg, err)
+	}
+	hand, err := c.HandOffPartition(ctx, connect.NewRequest(&pipberryv1.HandOffPartitionRequest{Topic: "orders", Successor: "agent-b", Force: true}))
+	if err != nil || hand.Msg.Result != pipberryv1.Result_RESULT_OK || hand.Msg.Owner != "agent-b" || hand.Msg.Epoch != 1 {
+		t.Fatalf("handoff %+v %v", hand.Msg, err)
+	}
+	desc, err := c.DescribePartition(ctx, connect.NewRequest(&pipberryv1.DescribePartitionRequest{Topic: "orders"}))
+	if err != nil || !desc.Msg.Sealed || desc.Msg.Successor != "agent-b" || desc.Msg.HeadGeneration != 2 {
+		t.Fatalf("describe %+v %v", desc.Msg, err)
+	}
+	missing, err := c.TakeOverPartition(ctx, connect.NewRequest(&pipberryv1.TakeOverPartitionRequest{Topic: "nope"}))
+	if err != nil || missing.Msg.Result != pipberryv1.Result_RESULT_TOPIC_NOT_FOUND {
+		t.Fatalf("missing topic %+v %v", missing.Msg, err)
+	}
+	again, err := c.HandOffPartition(ctx, connect.NewRequest(&pipberryv1.HandOffPartitionRequest{Topic: "orders", Successor: "agent-b"}))
+	if err != nil || again.Msg.Result != pipberryv1.Result_RESULT_NOT_OWNER || again.Msg.Owner != "agent-b" {
+		t.Fatalf("handoff after the seal %+v %v", again.Msg, err)
+	}
+}

@@ -40,13 +40,19 @@ offset, err := p.Send(ctx, pipberry.Record{Key: []byte("order-42"), Value: body}
   and read-back for every ambiguous outcome. A commit deadline answers unknown, and the slot
   is then decided by the chain alone. Each sequence commits once over 10,000 random retry
   schedules with crashes.
-- Recovery: a group's state is rebuilt from its chain alone, equal to the reference model
-  after a crash at any point. Every halt raises an alert with the evidence.
+- Recovery: a group's state is rebuilt from its newest checkpoint plus at most 1,000 records,
+  equal to the reference model after a crash at any point. A bad checkpoint falls back to an
+  older one or genesis. Every halt raises an alert with the evidence.
+- Ownership: agents share a bucket. Ownership moves by restart, takeover or handoff, fenced by
+  epoch changes in the chain, and a stale owner always steps down. No two agents commit at
+  one epoch, checked under 15 kinds of store fault.
 - Reader: head discovery from the chain alone, hash-checked ranged reads, cached and fresh
   modes, long poll, and read-your-acks on the same agent.
-- Agent: a Connect API (Connect, gRPC, gRPC-Web, JSON) in single-agent mode. It recovers every
-  group from the bucket after a kill -9. `pipberry debug recover` shows what a cold start
-  rebuilds and what it costs.
+- Agent: a Connect API (Connect, gRPC, gRPC-Web, JSON) in multi-agent mode. It recovers every
+  group from the bucket after a kill -9, writes checkpoints and the hint in the background,
+  and stays inside a per-run request budget.
+- Evidence: every fault at a store boundary has a test, listed in the
+  [boundary matrix](docs/evidence/boundary-matrix.md).
 - CLI, and a Go SDK with batching, futures, same-sequence retries and owner routing, checked
   against shared conformance vectors.
 
@@ -59,6 +65,7 @@ Docker is needed only for MinIO.
 make check        # gofmt, vet, lint, pipberrylint, buf, tidy, race tests
 make test-int     # storage, end to end, API, SDK and CLI suites on MinIO in Docker
 make acceptance   # append, read, kill -9, restart, read through the CLI on MinIO
+make evidence     # regenerate docs/evidence from the tests
 make fuzz         # every fuzz target, 1m each
 ```
 

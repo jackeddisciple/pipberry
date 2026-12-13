@@ -20,8 +20,13 @@ type Machine interface {
   complete in any order.
 - Timers are never canceled. A machine ignores an ID it no longer waits for.
 - `Alert` reports what an operator must see: an impossible record, a read-after-write
-  violation, a refused store call, a corrupt chain, a commit left uncertain. It carries the
-  stored bytes involved so the verifier can look at them. Nothing comes back from it.
+  violation, a refused store call, an exhausted request budget, a corrupt chain or
+  checkpoint, a commit left uncertain. It carries the stored bytes involved so the verifier
+  can look at them. Nothing comes back from it.
+- A `Request` with `From` 0 is a notice and gets no reply: the agent tells a writer that a
+  read saw a newer epoch (`writer.Observe`).
+- `StoreGet.Reserved` marks a read that decides a write already sent. A request budget lets
+  it spend the reserve that every other request is refused.
 - Time, randomness and buggify come only from `env`. Attempt IDs and segment keys are drawn
   from `env.Rand()`, so a seed reproduces them.
 - Result codes are closed: `OK`, `COMMITTED`, `DUPLICATE`, `NOT_OWNER`, `UNKNOWN_RESULT`,
@@ -32,7 +37,8 @@ type Machine interface {
 
 **Scripted (`internal/core/coretest`)** runs any number of machines against one store on a
 manual clock, one effect at a time. Completion order is FIFO or a seeded shuffle. It can record
-every `Handle` call, intercept store effects, and run until idle or for a span of virtual time.
+every `Handle` call, intercept store effects, pause and resume a machine as a stopped process,
+crash one with or without its queued writes, and run until idle or for a span of virtual time.
 It keeps every alert with the node that raised it, and panics on a double reply, a reply to
 an unknown client, or an effect it does not know.
 
@@ -60,6 +66,17 @@ an unknown client, or an effect it does not know.
 | Buffered bytes per group | 64 MiB |
 | Buffered bytes per agent | 512 MiB |
 | Overhead charged per request | 64 bytes |
+
+## Writer housekeeping
+
+Each knob is off at zero in the core, so scripted tests stay idle; the agent turns them on.
+
+| Setting | Agent default | Does |
+|---|---|---|
+| `IdleProbe` | 2 s | An idle owner reads the slot past its head to notice a takeover |
+| `MinDwell` | 30 s | A handoff inside it needs `Force` |
+| `CheckpointEvery`, `CheckpointInterval` | 1,000 commits, 5 min | Background checkpoint writes |
+| `HintEvery`, `HintInterval` | 64 commits, 10 s | `hint.json` rewrites with If-Match |
 
 A test runs the same machine under both drivers and requires identical effect logs.
 
