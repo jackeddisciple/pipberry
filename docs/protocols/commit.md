@@ -244,6 +244,14 @@ Only Serving and Committing accept or acknowledge writes. The writer reports the
   and then creates the seal. Requests held during the seal get `NOT_OWNER` naming the
   successor. Without `Force` it is refused until the owner has served `MinDwell` (30 s in an
   agent).
+- **Checkpoints.** With `CheckpointEvery` (1,000 in an agent) the owner writes a checkpoint at
+  its head after that many commits, and with `CheckpointInterval` (5 min) that long after the
+  first commit since the last one. It is built from the committed state and the appends
+  since the previous checkpoint, which the writer keeps from recovery and its own commits,
+  and created if absent in the background: retried with the same bytes when ambiguous,
+  given up with an alert when refused, never in the way of a commit. A record that reached
+  the state some other way restarts the manifest without a link. See
+  [ADR-012](../adr/012-checkpoints-are-derived.md).
 - **Linking.** The next record's prev hash seals in the bytes of the head. A head the writer
   read rather than wrote is read again before anything links to it; different bytes mean one
   read was damaged in transit, so the writer recovers the chain from the start and checks

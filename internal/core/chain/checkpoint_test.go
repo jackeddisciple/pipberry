@@ -209,3 +209,29 @@ func TestDeltaForgetsTheOldestPastItsLimit(t *testing.T) {
 		t.Fatal("clone shares commits")
 	}
 }
+
+func TestDeltaRestartsAfterAGapAndExtendsWhereItEnds(t *testing.T) {
+	entry := []format.Entry{{Topic: "orders"}}
+	d := NewDelta(10)
+	d.Add(&format.Commit{Gen: 11, Kind: format.KindAppend, Entries: entry})
+	d.Add(&format.Commit{Gen: 12, Kind: format.KindEpochChange})
+	if d.From != 10 || d.Through != 12 || len(d.Commits) != 1 {
+		t.Fatalf("delta %+v", d)
+	}
+	d.Add(&format.Commit{Gen: 15, Kind: format.KindAppend, Entries: entry})
+	if d.From != 14 || d.Through != 15 || len(d.Commits) != 1 || d.Commits[0].Gen != 15 {
+		t.Fatalf("after a gap %+v", d)
+	}
+	more := NewDelta(15)
+	more.Add(&format.Commit{Gen: 16, Kind: format.KindAppend, Entries: entry})
+	d.Extend(more)
+	if d.From != 14 || d.Through != 16 || len(d.Commits) != 2 {
+		t.Fatalf("extended %+v", d)
+	}
+	other := NewDelta(40)
+	other.Add(&format.Commit{Gen: 41, Kind: format.KindAppend, Entries: entry})
+	d.Extend(other)
+	if d.From != 40 || d.Through != 41 || len(d.Commits) != 1 {
+		t.Fatalf("a delta that does not continue replaces: %+v", d)
+	}
+}

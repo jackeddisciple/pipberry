@@ -54,8 +54,13 @@ type Config struct {
 	IdleProbe time.Duration
 	// MinDwell is how long an owner serves before it hands off on request,
 	// unless the request is forced.
-	MinDwell  time.Duration
-	Producers producer.Config
+	MinDwell time.Duration
+	// The owner writes a checkpoint after CheckpointEvery commits, or
+	// CheckpointInterval after the first commit since the last one,
+	// whichever comes first. Zero turns either off.
+	CheckpointEvery    uint64
+	CheckpointInterval time.Duration
+	Producers          producer.Config
 }
 
 func (c Config) withDefaults() Config {
@@ -150,7 +155,9 @@ type Status struct {
 	Epoch, Head   uint64
 	Sealed        bool
 	Successor     string
-	Partitions    []PartitionStatus
+	// Checkpoint is the newest checkpoint generation the writer knows of.
+	Checkpoint uint64
+	Partitions []PartitionStatus
 }
 
 type PartitionStatus struct {
@@ -250,6 +257,8 @@ type Writer struct {
 	successor string
 	handoffs  []core.ClientRef
 
+	ck ckState
+
 	open     batch
 	sealed   *flush // the next slot's batch: uploading, or uploaded and waiting
 	inflight *flush // its commit create is being resolved
@@ -327,11 +336,15 @@ const (
 	opIdle
 	opProbe
 	opVerify
+	opCkptPut
+	opCkptRead
+	opCkptTick
 )
 
 type op struct {
 	kind  opKind
 	f     *flush
+	ck    *ckWrite
 	gen   uint64
 	retry bool // a backoff timer that reissues kind
 }
@@ -353,6 +366,7 @@ func New(cfg Config, initial *chain.State) (*Writer, error) {
 			return nil, fmt.Errorf("writer: genesis: %w", err)
 		}
 		w.phase, w.st = bootstrapping, chain.New(cfg.Producers)
+		w.ck.delta = chain.Delta{}
 		return w, nil
 	}
 	if initial.Cluster() != cfg.Cluster || initial.CG() != cfg.CG {
@@ -363,6 +377,7 @@ func New(cfg Config, initial *chain.State) (*Writer, error) {
 		w.own = initial.Epoch()
 	}
 	w.st, w.headOK = initial.Clone(), true
+	w.ck.delta = chain.NewDelta(initial.Head())
 	if d := ownership.Decide(w.st, cfg.Agent, w.own, false); d.Action == ownership.Serve {
 		w.phase = serving
 	} else {
@@ -440,6 +455,9 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 		} else if o, ok := w.ops[ev.ID]; ok && o.kind == opVerify {
 			delete(w.ops, ev.ID)
 			w.verified(o.gen, ev)
+		} else if o, ok := w.ops[ev.ID]; ok && o.ck != nil {
+			delete(w.ops, ev.ID)
+			w.ckptResult(o, ev)
 		} else if o, ok := w.ops[ev.ID]; ok {
 			delete(w.ops, ev.ID)
 			w.storeResult(o, ev)
@@ -457,6 +475,9 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 			delete(w.ops, ev.ID)
 			w.verifyOut = false
 			w.resume()
+		} else if o, ok := w.ops[ev.ID]; ok && (o.ck != nil || o.kind == opCkptTick) {
+			delete(w.ops, ev.ID)
+			w.ckptTimer(ev.ID, o)
 		} else if o, ok := w.ops[ev.ID]; ok {
 			delete(w.ops, ev.ID)
 			w.timer(ev.ID, o)
@@ -470,13 +491,14 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 	}
 	w.sealIfDrained()
 	w.armProbe()
+	w.maybeCheckpoint()
 	out := w.out
 	w.env, w.out = nil, nil
 	return out
 }
 
 func (w *Writer) status() Status {
-	st := Status{Phase: w.phase.String(), Reason: w.why, Owner: w.st.Owner(), Epoch: w.st.Epoch(), Head: w.st.Head(), Sealed: w.st.Sealed(), Successor: w.st.Successor()}
+	st := Status{Phase: w.phase.String(), Reason: w.why, Owner: w.st.Owner(), Epoch: w.st.Epoch(), Head: w.st.Head(), Sealed: w.st.Sealed(), Successor: w.st.Successor(), Checkpoint: w.ckGen()}
 	if w.phase == fenced && w.owner != "" {
 		st.Owner = w.owner
 	}
@@ -741,7 +763,7 @@ func (w *Writer) issue(kind opKind, f *flush) {
 		w.emit(core.StorePut{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw, Cond: store.IfAbsent(), SHA256: f.sum})
 	case opCommitRead, opConflictRead:
 		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen)})
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick:
 	}
 }
 
@@ -800,7 +822,7 @@ func (w *Writer) storeResult(o op, r core.StoreResult) {
 		w.commitPut(f, r)
 	case opCommitRead, opConflictRead:
 		w.commitRead(f, r, o.kind == opConflictRead)
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick:
 	}
 }
 
@@ -972,6 +994,7 @@ func (w *Writer) foreign(f *flush, body []byte) {
 		// The owner wrote first, so it is alive: look again after a pause.
 		w.inflight = nil
 		w.st, w.headOK = next, false
+		w.ck.delta.Add(other)
 		w.retakeLater()
 	default:
 		why := fmt.Sprintf("impossible: slot %d holds a %s at epoch %d by %s", f.gen, other.Kind, other.Epoch, other.Writer.Agent)
@@ -1000,6 +1023,8 @@ func (w *Writer) foreignGenesis(f *flush, g *format.Commit, found core.Object) {
 		return
 	}
 	w.inflight = nil
+	w.ck.delta = chain.Delta{}
+	w.ck.delta.Add(g)
 	w.adopt(st, false)
 }
 
@@ -1021,6 +1046,7 @@ func (w *Writer) stepDown(gen uint64, other *format.Commit, next *chain.State, r
 	}
 	w.failQueued(core.NotOwner)
 	w.mark()
+	w.ck.delta.Add(other)
 	w.adopt(next, false)
 }
 
@@ -1031,6 +1057,7 @@ func (w *Writer) resolved(f *flush) {
 		return
 	}
 	w.inflight, w.rec, w.headOK = nil, nil, true
+	w.ck.delta.Add(f.commit)
 	w.mark()
 	if f.kind != format.KindAppend {
 		w.owned(f)
@@ -1238,6 +1265,7 @@ func (w *Writer) recovered() {
 	f := w.inflight
 	// A run from w.st reads nothing at or below its head.
 	same := res.State.Head() == w.st.Head() && w.headOK
+	w.ckptRecovered(res, w.opening)
 	switch {
 	case w.opening:
 		w.opening = false

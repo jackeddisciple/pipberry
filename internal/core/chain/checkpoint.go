@@ -72,10 +72,13 @@ func FromCheckpoint(ck *format.Checkpoint, cfg producer.Config) (*State, error) 
 }
 
 // Delta collects the appends after a checkpoint for the next one's
-// manifest. Past Limit commits it forgets the oldest, and the manifest then
-// starts later, without a link to the previous checkpoint.
+// manifest, which covers (From, Through]. Past Limit commits it forgets the
+// oldest, and the manifest then starts later, without a link to the
+// previous checkpoint.
 type Delta struct {
-	From    uint64
+	From uint64
+	// Through is the last generation offered to Add.
+	Through uint64
 	Commits []format.ManifestCommit
 	Limit   int
 }
@@ -83,12 +86,40 @@ type Delta struct {
 // DefaultDeltaLimit keeps a few checkpoint intervals of appends in memory.
 const DefaultDeltaLimit = 4096
 
-// Add records c if it is an append after From.
+// NewDelta starts a delta after generation from.
+func NewDelta(from uint64) Delta { return Delta{From: from, Through: from} }
+
+// Add takes the record at the next generation and keeps it if it is an
+// append. After a gap nothing before c is known, so the manifest restarts.
 func (d *Delta) Add(c *format.Commit) {
-	if c.Kind != format.KindAppend || c.Gen <= d.From {
+	switch {
+	case c.Gen <= d.Through:
+		return
+	case c.Gen != d.Through+1:
+		d.From, d.Commits = c.Gen-1, nil
+	}
+	d.Through = c.Gen
+	if c.Kind == format.KindAppend {
+		d.Commits = append(d.Commits, format.ManifestCommit{Gen: c.Gen, Entries: c.Entries})
+		d.trim()
+	}
+}
+
+// Extend appends o, a delta that starts where d ends. Any other o replaces d.
+func (d *Delta) Extend(o Delta) {
+	if o.From != d.Through {
+		limit := d.Limit
+		*d = o.Clone()
+		d.Limit = limit
+		d.trim()
 		return
 	}
-	d.Commits = append(d.Commits, format.ManifestCommit{Gen: c.Gen, Entries: c.Entries})
+	d.Commits = append(d.Commits, o.Commits...)
+	d.Through = max(d.Through, o.Through)
+	d.trim()
+}
+
+func (d *Delta) trim() {
 	limit := d.Limit
 	if limit <= 0 {
 		limit = DefaultDeltaLimit
@@ -115,10 +146,10 @@ func (d *Delta) Advance(gen uint64) {
 	if gen <= d.From {
 		return
 	}
-	d.From = gen
+	d.From, d.Through = gen, max(d.Through, gen)
 	d.Commits = slices.DeleteFunc(d.Commits, func(c format.ManifestCommit) bool { return c.Gen <= gen })
 }
 
 func (d *Delta) Clone() Delta {
-	return Delta{From: d.From, Commits: slices.Clone(d.Commits), Limit: d.Limit}
+	return Delta{From: d.From, Through: d.Through, Commits: slices.Clone(d.Commits), Limit: d.Limit}
 }

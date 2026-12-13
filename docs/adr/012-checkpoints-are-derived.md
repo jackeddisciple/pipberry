@@ -20,14 +20,16 @@ agent rebuild the wrong offsets, owner or producer table.
   and log start, the producer table, a manifest of every append since the previous
   checkpoint, and a link to that checkpoint. `created_ms` is record `G`'s, not the writer's
   clock. Two agents that checkpoint the same `G` from the same previous checkpoint write the
-  same bytes, so a 412 on a checkpoint is settled by comparing bytes.
+  same bytes, so a 412 on a checkpoint is settled by comparing bytes. Other bytes that decode
+  and describe the same record are as good, and the next checkpoint links to them; anything
+  else is reported and never linked to.
 - It carries a `digest` over its own canonical bytes, so a flipped bit fails decoding even
   when the JSON stays valid.
 - Recovery trusts a checkpoint only after reading record `G` and checking that its hash is
-  `sha256`, and that the record agrees with the checkpoint's epoch, owner, seal and the next
-  offsets of the partitions it appended to. Anything else raises a `corrupt_checkpoint`
-  alert and recovery falls back to the previous checkpoint, then to genesis. It never skips
-  records after `G`.
+  `sha256` and that the record agrees with its generation, epoch and `created_ms`. Anything
+  else raises a `corrupt_checkpoint` alert and recovery falls back to the previous
+  checkpoint, then to genesis. It never skips records after `G`, and a record after `G` that
+  does not continue the checkpoint's state sends recovery back to genesis.
 - The owner writes one every 1,000 generations, or 5 minutes after the previous one when new
   records exist. Writing it never blocks or fails an append.
 
@@ -37,8 +39,9 @@ agent rebuild the wrong offsets, owner or producer table.
 - INV-12 is checkable: every checkpoint must equal the reference model's state after
   replaying the chain to `G`, and its manifest must equal the chain's appends since `from`.
   A property test checks every checkpoint written in random workloads with crashes.
-- A wrong checkpoint whose record hash still matches is not caught by recovery's checks
-  alone; that is the verifier's job, which re-derives every checkpoint from the chain.
+- A wrong checkpoint whose record hash still matches is caught by the first record after it
+  that it does not explain. One at the head is not caught by recovery; that is the verifier's
+  job, which re-derives every checkpoint from the chain.
 - The manifest makes a checkpoint grow with the appends since the previous one, about
   200 KB per 1,000 single-block commits.
 

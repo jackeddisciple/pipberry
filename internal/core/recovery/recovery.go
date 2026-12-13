@@ -209,7 +209,7 @@ func Start(cfg Config, from *chain.State, ids *core.IDs, e env.Env) (*Run, []cor
 	default:
 		r.st = from.Clone()
 		r.next = r.st.Head() + 1
-		r.delta.From = r.st.Head()
+		r.delta = chain.NewDelta(r.st.Head())
 		r.probe()
 	}
 	return r, r.flush()
@@ -485,7 +485,7 @@ func (r *Run) startAt(st *chain.State) {
 	if st != nil {
 		r.st = st
 		r.next = st.Head() + 1
-		r.delta.From = st.Head()
+		r.delta = chain.NewDelta(st.Head())
 	}
 	r.plan()
 }

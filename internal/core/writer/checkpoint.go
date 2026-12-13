@@ -1,0 +1,175 @@
+package writer
+
+import (
+	"bytes"
+	"fmt"
+	"time"
+
+	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/chain"
+	"github.com/jackeddisciple/pipberry/internal/core/recovery"
+	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/store"
+)
+
+// ckState is the owner's checkpointing. A checkpoint is derived from the
+// chain, so writing one never blocks or changes a commit: it is created if
+// absent, retried with the same bytes, and given up when refused.
+type ckState struct {
+	delta chain.Delta
+	// last is the newest checkpoint known to be stored; tried is the
+	// newest attempted, so a refusal waits for the next interval.
+	last  *recovery.CheckpointRef
+	tried uint64
+	due   bool
+	timer uint64
+	out   *ckWrite
+}
+
+type ckWrite struct {
+	gen   uint64
+	key   string
+	raw   []byte
+	sum   format.Hash
+	tries int
+}
+
+func (w *Writer) ckGen() uint64 {
+	if w.ck.last == nil {
+		return 0
+	}
+	return w.ck.last.Gen
+}
+
+// ckptRecovered takes the checkpoint and the appends a recovery run found.
+func (w *Writer) ckptRecovered(res *recovery.Result, cold bool) {
+	if !cold {
+		w.ck.delta.Extend(res.Delta)
+		return
+	}
+	w.ck.delta = res.Delta.Clone()
+	w.ck.last = res.Checkpoint
+	w.ck.tried = w.ckGen()
+}
+
+func (w *Writer) maybeCheckpoint() {
+	if w.phase != serving || !w.headOK || w.ck.out != nil {
+		return
+	}
+	head := w.st.Head()
+	since := max(w.ckGen(), w.ck.tried)
+	if head <= since {
+		return
+	}
+	if w.cfg.CheckpointInterval > 0 && w.ck.timer == 0 && !w.ck.due {
+		w.ck.timer = w.ids.Next()
+		w.ops[w.ck.timer] = op{kind: opCkptTick}
+		w.emit(core.SetTimer{ID: w.ck.timer, After: w.cfg.CheckpointInterval})
+	}
+	if w.ck.due || (w.cfg.CheckpointEvery > 0 && head-since >= w.cfg.CheckpointEvery) {
+		w.writeCheckpoint()
+	}
+}
+
+func (w *Writer) writeCheckpoint() {
+	gen := w.st.Head()
+	d := &w.ck.delta
+	if d.Through != gen {
+		// A record reached the state without passing the delta: the
+		// manifest restarts here.
+		*d = chain.NewDelta(gen)
+	}
+	if d.From >= gen {
+		return
+	}
+	var prev *format.PrevLink
+	if l := w.ck.last; l != nil && l.Gen == d.From {
+		prev = &format.PrevLink{Gen: l.Gen, SHA256: l.SHA256}
+	}
+	raw, err := format.EncodeCheckpoint(w.st.Checkpoint(d.Manifest(gen), prev))
+	if err != nil {
+		w.ck.tried, w.ck.due = gen, false
+		w.alarm(core.AlertImpossible, fmt.Sprintf("bug: own checkpoint at %d is invalid: %v", gen, err))
+		return
+	}
+	c := &ckWrite{gen: gen, key: format.CheckpointKey(w.cfg.CG, gen), raw: raw, sum: format.SumSHA256(raw)}
+	w.ck.out, w.ck.tried, w.ck.due = c, gen, false
+	w.ckIssue(opCkptPut, c)
+}
+
+func (w *Writer) ckIssue(kind opKind, c *ckWrite) {
+	id := w.ids.Next()
+	w.ops[id] = op{kind: kind, ck: c}
+	if kind == opCkptPut {
+		w.emit(core.StorePut{ID: id, Key: c.key, Body: c.raw, Cond: store.IfAbsent(), SHA256: c.sum})
+	} else {
+		w.emit(core.StoreGet{ID: id, Key: c.key})
+	}
+}
+
+func (w *Writer) ckptTimer(id uint64, o op) {
+	switch {
+	case o.kind == opCkptTick:
+		if id == w.ck.timer {
+			w.ck.timer, w.ck.due = 0, true
+		}
+	case o.retry && o.ck == w.ck.out:
+		w.ckIssue(o.kind, o.ck)
+	}
+}
+
+func (w *Writer) ckptResult(o op, r core.StoreResult) {
+	c := o.ck
+	if c != w.ck.out {
+		return
+	}
+	switch {
+	case r.Outcome == store.OK && o.kind == opCkptPut:
+		w.stored(c, c.sum)
+	case r.Outcome == store.OK:
+		w.found(c, r.Body)
+	case r.Outcome == store.PreconditionFailed && o.kind == opCkptPut:
+		w.ckIssue(opCkptRead, c)
+	case r.Outcome.Retryable():
+		d := w.cfg.RetryBase << min(c.tries, 20)
+		if d <= 0 || d > w.cfg.RetryMax {
+			d = w.cfg.RetryMax
+		}
+		c.tries++
+		id := w.ids.Next()
+		w.ops[id] = op{kind: o.kind, ck: c, retry: true}
+		w.emit(core.SetTimer{ID: id, After: d/2 + time.Duration(w.env.Rand().Int64N(int64(d/2)+1))})
+	case r.Outcome == store.NotFound && o.kind == opCkptRead:
+		w.ck.out = nil
+		w.alarm(core.AlertReadAfterWrite, fmt.Sprintf("checkpoint %d: 412 then 404 (C2)", c.gen))
+	default:
+		w.ck.out = nil
+		w.alarm(core.AlertStoreRefused, fmt.Sprintf("checkpoint %d refused: %v", c.gen, r.Outcome))
+	}
+}
+
+// found settles a 412 on a checkpoint. A checkpoint is derived, so another
+// writer's for the same record is as good as ours, and the next one links
+// to it. Anything else there is damage nobody may overwrite.
+func (w *Writer) found(c *ckWrite, body []byte) {
+	if bytes.Equal(body, c.raw) {
+		w.stored(c, c.sum)
+		return
+	}
+	ours, _ := format.DecodeCheckpoint(c.raw)
+	theirs, err := format.DecodeCheckpoint(body)
+	if err == nil && theirs.Gen == ours.Gen && theirs.SHA256 == ours.SHA256 && theirs.Cluster == ours.Cluster && theirs.CG == ours.CG {
+		w.stored(c, format.SumSHA256(body))
+		return
+	}
+	w.ck.out = nil
+	w.ck.delta.Advance(c.gen)
+	w.alarm(core.AlertCorruptCheckpoint, fmt.Sprintf("checkpoint %d holds other bytes that do not describe record %d", c.gen, c.gen),
+		core.Object{Key: c.key, Body: body})
+}
+
+func (w *Writer) stored(c *ckWrite, sum format.Hash) {
+	w.ck.out = nil
+	w.ck.last = &recovery.CheckpointRef{Key: c.key, Gen: c.gen, SHA256: sum}
+	w.ck.delta.Advance(c.gen)
+}
