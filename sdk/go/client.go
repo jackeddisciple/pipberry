@@ -27,6 +27,9 @@ var (
 	ErrInvalid       = errors.New("pipberry: invalid request")
 	ErrUnavailable   = errors.New("pipberry: unavailable")
 	ErrConflict      = errors.New("pipberry: concurrent change, read and retry")
+	// ErrNotOwner: the agent asked does not own the partition. The error
+	// names the owner the chain shows.
+	ErrNotOwner = errors.New("pipberry: not the owner")
 	// ErrUnknownResult means a write may or may not have been committed and
 	// retries stopped before finding out. The partition's producer state is
 	// broken: start a new Producer.

@@ -64,7 +64,7 @@ func TestAdmin(t *testing.T) {
 		t.Fatalf("missing partition: %v", err)
 	}
 	agents, err := c.Agents(ctx)
-	if err != nil || len(agents) != 1 || agents[0] != (AgentInfo{ID: "agent-b", Cluster: "c1", Version: "test", Mode: "single-agent", URL: a.url}) {
+	if err != nil || len(agents) != 1 || agents[0] != (AgentInfo{ID: "agent-b", Cluster: "c1", Version: "test", Mode: "multi-agent", URL: a.url}) {
 		t.Fatalf("agents %+v %v", agents, err)
 	}
 }

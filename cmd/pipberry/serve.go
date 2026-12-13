@@ -235,7 +235,12 @@ func agentConfig(o serveOptions, log *slog.Logger) server.AgentConfig {
 	cfg := o.cfg
 	return server.AgentConfig{
 		Cluster: cfg.Cluster, Agent: o.agent, Store: o.store, Version: version, Logger: log,
-		Writer:        writer.Config{MaxBatchBytes: int(cfg.Write.MaxBatchBytes), MaxBatchDelay: cfg.Write.MaxBatchDelay.D(), CommitDeadline: cfg.Storage.CommitDeadline.D()},
+		Writer: writer.Config{
+			MaxBatchBytes: int(cfg.Write.MaxBatchBytes), MaxBatchDelay: cfg.Write.MaxBatchDelay.D(), CommitDeadline: cfg.Storage.CommitDeadline.D(),
+			IdleProbe: server.DefaultIdleProbe, MinDwell: cfg.Liveness.MinDwell.D(),
+			CheckpointEvery: uint64(cfg.Checkpoint.EveryGenerations), CheckpointInterval: cfg.Checkpoint.MaxInterval.D(),
+			HintEvery: server.DefaultHintEvery, HintInterval: server.DefaultHintInterval,
+		},
 		Reader:        reader.Config{CacheBytes: int64(cfg.Read.Cache), RefreshInterval: cfg.Read.HeadRefresh.D()},
 		Catalog:       topics.Config{Deadline: cfg.Storage.CommitDeadline.D()},
 		MaxGroupBytes: int64(cfg.Write.GroupBuffer), MaxAgentBytes: int64(cfg.Write.AgentBuffer),

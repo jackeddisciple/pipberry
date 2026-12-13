@@ -11,14 +11,17 @@ Connect protocol, gRPC and gRPC-Web, in binary protobuf or JSON.
 | `Fetch` | Read a partition from an offset, cached or fresh, with optional long poll |
 | `CreateTopic`, `AlterTopic` | Write the next topic revision (repeating the same request is harmless) |
 | `DescribeTopic`, `ListTopics` | Read topic revisions |
-| `DescribePartition` | Owner, epoch, head generation, next offset, log start |
+| `DescribePartition` | Owner, epoch, head generation, next offset, log start, successor, newest checkpoint |
 | `DescribeAgent` | Agent ID, cluster, version, mode |
+| `TakeOverPartition` | The receiving agent claims the partition's group with an epoch change |
+| `HandOffPartition` | The owner commits what it accepted and seals the group for a successor |
 
 `GET /healthz` answers `ok` without authentication.
 
 ## Results
 
-`Produce` and `Fetch` always answer HTTP 200 and carry the outcome in `result`, with the same
+`Produce`, `Fetch`, `TakeOverPartition` and `HandOffPartition` always answer HTTP 200 and
+carry the outcome in `result`, with the same
 codes as the core: `COMMITTED`, `DUPLICATE`, `NOT_OWNER` (with `owner_hint`),
 `UNKNOWN_RESULT`, `UNAVAILABLE`, `OUT_OF_ORDER_SEQUENCE`, `UNKNOWN_PRODUCER`,
 `INVALID_REQUEST`, `TOPIC_NOT_FOUND`, `OK`, `OFFSET_OUT_OF_RANGE`. Admin calls use Connect
@@ -52,9 +55,10 @@ curl -s localhost:9090/pipberry.v1.LogService/Fetch -H 'Content-Type: applicatio
 
 Bytes fields are base64 and 64-bit integers are strings, as in the protobuf JSON mapping.
 
-## Single-agent mode
+## Multi-agent mode
 
-The agent owns every group whose chain names it.
+Any number of agents may share a bucket. Each serves the groups whose chain names it and
+answers `NOT_OWNER` with the owner for the rest; reads are served by any agent.
 
 - `CreateTopic` writes revision 1, then a genesis record per group. A group whose genesis is
   missing (a crash between the two) is created on first use.
@@ -63,8 +67,19 @@ The agent owns every group whose chain names it.
   the same agent ID and bucket resumes every group, producer dedup included. A group whose
   chain is corrupt or whose store refuses access answers `UNAVAILABLE` and is retried on the
   next request; the agent logs an alert at error level with the records involved.
-- `DescribePartition` reports the writer's phase: `recovering`, `serving`, `uncertain` (a
-  commit outlived its deadline undecided), `fenced` or `halted`, with the reason.
+- `DescribePartition` reports the writer's phase: `recovering`, `serving`, `taking_over`,
+  `sealing`, `uncertain` (a commit outlived its deadline undecided), `fenced` or `halted`, with
+  the reason. A fenced agent describes the chain as it last read it.
+- Ownership moves three ways. A restarted agent fences its earlier incarnation. `TakeOverPartition`
+  claims a group from a live or dead owner; the old owner learns from its next commit, an idle
+  probe every 2 s or a read that sees the newer epoch. `HandOffPartition` drains the owner and
+  writes a seal; the successor takes over on its next request. Within 30 s of becoming owner a
+  handoff needs `force`.
+- A stale owner never refuses a sequence from memory: it reads the slot past its head first,
+  so a client that moved on at the new owner is redirected rather than told its sequence is
+  out of order.
+- The owner writes a checkpoint every 1,000 commits or 5 minutes, and `hint.json` every 64
+  commits or 10 s.
 - Producer rules and the record limit come from the topic revision, so writers and readers
   agree on them. Altering the record limit applies to the next produce on every open group.
 - A writer's acknowledgement reaches the group's reader before the client hears it, so a

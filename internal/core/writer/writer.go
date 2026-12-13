@@ -257,6 +257,10 @@ type Writer struct {
 	takeTries int
 	// held are produce requests waiting for a takeover or seal to settle.
 	held []held
+	// doubts are sequence refusals waiting for a read of the slot past the
+	// head; covered are those the read in flight, doubtOut, answers.
+	doubts, covered []doubt
+	doubtOut        uint64
 	// since is when this writer's own epoch began.
 	since     time.Duration
 	successor string
@@ -289,6 +293,12 @@ type accepted struct {
 type held struct {
 	from core.ClientRef
 	req  Produce
+}
+
+// doubt is a sequence refusal decided on arrival, sent once confirmed.
+type doubt struct {
+	held
+	d producer.Decision
 }
 
 type batch struct {
@@ -349,6 +359,7 @@ const (
 	opHintPut
 	opHintRead
 	opHintTick
+	opDoubt
 )
 
 type op struct {
@@ -465,6 +476,9 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 		} else if o, ok := w.ops[ev.ID]; ok && o.kind == opVerify {
 			delete(w.ops, ev.ID)
 			w.verified(o.gen, ev)
+		} else if o, ok := w.ops[ev.ID]; ok && o.kind == opDoubt {
+			delete(w.ops, ev.ID)
+			w.doubted(ev.ID, o.gen, ev)
 		} else if o, ok := w.ops[ev.ID]; ok && o.ck != nil {
 			delete(w.ops, ev.ID)
 			w.ckptResult(o, ev)
@@ -506,6 +520,7 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 		w.describers = nil
 	}
 	w.sealIfDrained()
+	w.checkDoubts()
 	w.armProbe()
 	w.maybeCheckpoint()
 	w.maybeHint()
@@ -617,7 +632,7 @@ func (w *Writer) produce(from core.ClientRef, p Produce) {
 	case fenced:
 		// A stale view refreshes first, so a successor takes over and a
 		// client is redirected to the owner the chain names now.
-		if w.rec != nil || (w.stale(w.cfg.RetryMax) && w.refresh()) {
+		if w.rec != nil || (w.stale(w.cfg.RetryBase) && w.refresh()) {
 			w.held = append(w.held, held{from: from, req: p})
 		} else {
 			w.reply(from, w.refusal(core.NotOwner))
@@ -659,6 +674,10 @@ func (w *Writer) produce(from core.ClientRef, p Produce) {
 		return
 	}
 	if d := w.st.Producers().Decide(k, p.Seq, w.nowMs()); d.Verdict != producer.Accept {
+		if d.Verdict == producer.OutOfOrderSequence || d.Verdict == producer.UnknownProducer {
+			w.doubts = append(w.doubts, doubt{held{from: from, req: p}, d})
+			return
+		}
 		w.reply(from, verdictResult(d))
 		return
 	}
@@ -780,7 +799,7 @@ func (w *Writer) issue(kind opKind, f *flush) {
 		w.emit(core.StorePut{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw, Cond: store.IfAbsent(), SHA256: f.sum})
 	case opCommitRead, opConflictRead, opBudgetRead:
 		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Reserved: true})
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick, opDoubt:
 	}
 }
 
@@ -841,7 +860,7 @@ func (w *Writer) storeResult(o op, r core.StoreResult) {
 		w.commitRead(f, r, o.kind == opConflictRead)
 	case opBudgetRead:
 		w.budgetRead(f, r)
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick, opDoubt:
 	}
 }
 

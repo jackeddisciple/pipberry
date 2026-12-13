@@ -26,6 +26,14 @@ service LogService {
   rpc DescribeAgent(DescribeAgentRequest) returns (DescribeAgentResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // TakeOverPartition makes the receiving agent claim the partition's
+  // commit group with an epoch change. OK once it serves.
+  rpc TakeOverPartition(TakeOverPartitionRequest) returns (TakeOverPartitionResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // HandOffPartition asks the owner to commit what it accepted, then seal
+  // the group for a successor. OK once the seal is in the chain.
+  rpc HandOffPartition(HandOffPartitionRequest) returns (HandOffPartitionResponse);
 }
 
 // Result is the client-visible outcome of a request (docs/correctness.md).
@@ -199,6 +207,10 @@ message DescribePartitionResponse {
   // bootstrapping, recovering, serving, uncertain, fenced or halted.
   string state = 10;
   string reason = 11;
+  // Set once sealed: the agent the seal names.
+  string successor = 12;
+  // The newest checkpoint generation the owner knows of, 0 if none.
+  uint64 checkpoint_generation = 13;
 }
 
 message DescribeAgentRequest {}
@@ -208,4 +220,38 @@ message DescribeAgentResponse {
   string cluster = 2;
   string version = 3;
   string mode = 4;
+}
+
+message TakeOverPartitionRequest {
+  string topic = 1;
+  uint32 partition = 2;
+}
+
+// OK with the new owner and epoch; NOT_OWNER when another agent won the
+// slot, with owner as a hint; UNAVAILABLE or INVALID_REQUEST with a reason.
+message TakeOverPartitionResponse {
+  Result result = 1;
+  string owner = 2;
+  uint64 epoch = 3;
+  string commit_group = 4;
+  string reason = 5;
+}
+
+message HandOffPartitionRequest {
+  string topic = 1;
+  uint32 partition = 2;
+  // The agent that may take over next.
+  string successor = 3;
+  // Hand off inside the minimum ownership dwell.
+  bool force = 4;
+}
+
+// OK with the successor as owner and the sealed epoch; NOT_OWNER when the
+// receiving agent is not the owner, with owner as a hint.
+message HandOffPartitionResponse {
+  Result result = 1;
+  string owner = 2;
+  uint64 epoch = 3;
+  string commit_group = 4;
+  string reason = 5;
 }

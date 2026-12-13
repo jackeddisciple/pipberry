@@ -164,7 +164,7 @@ func (f *front) CreateTopic(ctx context.Context, req *connect.Request[pipberryv1
 }
 
 func (f *front) DescribeAgent(context.Context, *connect.Request[pipberryv1.DescribeAgentRequest]) (*connect.Response[pipberryv1.DescribeAgentResponse], error) {
-	return connect.NewResponse(&pipberryv1.DescribeAgentResponse{AgentId: "front", Cluster: "c1", Mode: server.ModeSingle}), nil
+	return connect.NewResponse(&pipberryv1.DescribeAgentResponse{AgentId: "front", Cluster: "c1", Mode: server.Mode}), nil
 }
 
 // fetchAll reads a partition from the agent directly, bypassing the SDK.

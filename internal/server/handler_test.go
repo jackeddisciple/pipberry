@@ -177,7 +177,7 @@ func TestAdminErrorsUseConnectCodes(t *testing.T) {
 		t.Fatalf("short producer id: %+v %v", res, err)
 	}
 	ag, err := c.DescribeAgent(ctx, connect.NewRequest(&pipberryv1.DescribeAgentRequest{}))
-	if err != nil || ag.Msg.AgentId != "agent-a" || ag.Msg.Mode != ModeSingle || ag.Msg.Cluster != "c1" {
+	if err != nil || ag.Msg.AgentId != "agent-a" || ag.Msg.Mode != Mode || ag.Msg.Cluster != "c1" {
 		t.Fatalf("agent %+v %v", ag, err)
 	}
 }

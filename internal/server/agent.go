@@ -20,14 +20,23 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
 
-// ModeSingle is the only mode so far: one agent owns every group whose chain
-// names it.
-const ModeSingle = "single-agent"
+// Mode: any number of agents share a bucket. Each serves the groups whose
+// chain names it and redirects the rest; ownership moves on a restart, a
+// takeover or a handoff.
+const Mode = "multi-agent"
 
 const (
 	DefaultOpenTimeout  = time.Minute
 	DefaultOpenParallel = 16
 	maxLoggedBody       = 4 << 10
+)
+
+// Owner housekeeping defaults: an idle owner looks for a takeover every
+// 2 s, and keeps hint.json within 64 commits or 10 s of the head.
+const (
+	DefaultIdleProbe    = 2 * time.Second
+	DefaultHintEvery    = 64
+	DefaultHintInterval = 10 * time.Second
 )
 
 type AgentConfig struct {
@@ -48,9 +57,10 @@ type AgentConfig struct {
 	Logger                       *slog.Logger
 }
 
-// Agent runs single-agent mode. Groups open on first use: the writer
-// recovers the chain from the store and continues from it, or creates
-// genesis when it is empty. A reader serves fetches on its own.
+// Agent serves groups. Groups open on first use: the writer recovers the
+// chain and serves it if the chain names this agent, creating genesis when
+// it is empty, or redirects to the owner. A reader serves fetches on its
+// own, from any agent.
 type Agent struct {
 	cfg     AgentConfig
 	rt      *runtime.Runtime
@@ -64,6 +74,7 @@ type Agent struct {
 }
 
 type group struct {
+	cg     string
 	ready  chan struct{}
 	fail   string
 	writer *runtime.Actor
@@ -82,6 +93,8 @@ type PartitionInfo struct {
 	Next        uint64
 	LogStart    uint64
 	Sealed      bool
+	Successor   string
+	Checkpoint  uint64
 	State       string
 	Reason      string
 }
@@ -129,7 +142,7 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 		rt.Close()
 		return nil, err
 	}
-	log.Info("agent ready", "agent", cfg.Agent, "cluster", cfg.Cluster, "mode", ModeSingle)
+	log.Info("agent ready", "agent", cfg.Agent, "cluster", cfg.Cluster, "mode", Mode)
 	return a, nil
 }
 
@@ -238,7 +251,7 @@ func (a *Agent) group(ctx context.Context, topic string, p uint32) (*group, erro
 		g := a.groups[cg]
 		mine := g == nil
 		if mine {
-			g = &group{ready: make(chan struct{})}
+			g = &group{cg: cg, ready: make(chan struct{})}
 			a.groups[cg] = g
 		}
 		a.mu.Unlock()
@@ -459,7 +472,43 @@ func (a *Agent) Fetch(ctx context.Context, f reader.Fetch) (reader.Result, error
 	if err != nil {
 		return reader.Result{}, err
 	}
-	return out.(reader.Result), nil
+	res := out.(reader.Result)
+	if res.Epoch > 0 {
+		// A read that saw a newer epoch tells a stale owner at once.
+		_ = g.writer.Send(core.Request{Body: writer.Observe{Epoch: res.Epoch}})
+	}
+	return res, nil
+}
+
+// TakeOver makes this agent claim the group holding (topic, p).
+func (a *Agent) TakeOver(ctx context.Context, topic string, p uint32) (writer.OwnershipResult, string, error) {
+	return a.ownership(ctx, topic, p, writer.TakeOver{})
+}
+
+// HandOff asks this agent, as owner, to seal the group for successor.
+func (a *Agent) HandOff(ctx context.Context, topic string, p uint32, successor string, force bool) (writer.OwnershipResult, string, error) {
+	return a.ownership(ctx, topic, p, writer.HandOff{Successor: successor, Force: force})
+}
+
+func (a *Agent) ownership(ctx context.Context, topic string, p uint32, body any) (writer.OwnershipResult, string, error) {
+	g, err := a.group(ctx, topic, p)
+	if r, ok := asRefusal(err); ok {
+		return writer.OwnershipResult{Code: r.Code, Reason: r.Reason}, "", nil
+	}
+	if err != nil {
+		return writer.OwnershipResult{}, "", err
+	}
+	cg := g.cg
+	out, err := g.writer.Call(ctx, body)
+	if code, why, ok := runtimeRefusal(err); ok {
+		return writer.OwnershipResult{Code: code, Reason: why}, cg, nil
+	}
+	if err != nil {
+		return writer.OwnershipResult{}, cg, err
+	}
+	res := out.(writer.OwnershipResult)
+	a.log.Info("ownership", "cg", cg, "request", fmt.Sprintf("%T", body), "code", res.Code.String(), "owner", res.Owner, "epoch", res.Epoch, "reason", res.Reason)
+	return res, cg, nil
 }
 
 func (a *Agent) DescribePartition(ctx context.Context, topic string, p uint32) (PartitionInfo, *Refusal, error) {
@@ -478,7 +527,10 @@ func (a *Agent) DescribePartition(ctx context.Context, topic string, p uint32) (
 		return PartitionInfo{}, nil, err
 	}
 	st := out.(writer.Status)
-	info := PartitionInfo{Topic: topic, Partition: p, Owner: st.Owner, Epoch: st.Epoch, Head: st.Head, Sealed: st.Sealed, State: st.Phase, Reason: st.Reason}
+	info := PartitionInfo{
+		Topic: topic, Partition: p, Owner: st.Owner, Epoch: st.Epoch, Head: st.Head, Sealed: st.Sealed,
+		Successor: st.Successor, Checkpoint: st.Checkpoint, State: st.Phase, Reason: st.Reason,
+	}
 	ref := format.PartitionRef{Topic: topic, Partition: p}
 	for _, ps := range st.Partitions {
 		if ps.Ref == ref {

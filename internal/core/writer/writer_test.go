@@ -204,7 +204,6 @@ func TestRequestValidation(t *testing.T) {
 		"oversized record":  {big, core.InvalidRequest},
 		"nil producer":      {nilID, core.InvalidRequest},
 		"wrong body":        {"hello", core.InvalidRequest},
-		"producer not at 0": {produce(prodA, 3, 1), core.UnknownProducer},
 	} {
 		r := replies(s.send(core.Request{From: 9, Body: tc.body}))
 		if r[9].Code != tc.want {
@@ -367,5 +366,54 @@ func TestExpiryIsRecheckedAtCommitTime(t *testing.T) {
 	}
 	if r := replies(s.send(core.Request{From: 3, Body: produce(prodA, 0, 1)})); len(r) != 0 {
 		t.Fatalf("an expired producer must be able to start over at 0: %+v", r)
+	}
+}
+
+// A sequence refusal rests on the writer's view of the producer table, so
+// the slot past the head is read before the client hears it.
+func TestASequenceRefusalIsConfirmedAgainstTheChainFirst(t *testing.T) {
+	for _, tc := range []struct {
+		probe store.Outcome
+		want  core.Code
+	}{
+		{store.NotFound, core.UnknownProducer},
+		{store.Transient, core.Unavailable},
+	} {
+		s := newStepper(t, testConfig())
+		s.started()
+		effects := s.send(core.Request{From: 9, Body: produce(prodA, 3, 1)})
+		get := one[core.StoreGet](t, effects)
+		if get.Key != format.LogKey("orders.g0", 2) || len(all[core.Reply](effects)) != 0 {
+			t.Fatalf("effects %#v", effects)
+		}
+		if r := replies(s.result(get.ID, tc.probe, nil)); r[9].Code != tc.want {
+			t.Fatalf("%v: %+v, want %v", tc.probe, r[9], tc.want)
+		}
+	}
+}
+
+// After a takeover the client moves its sequence on at the new owner. The
+// old owner, still serving, must redirect it rather than call it a gap.
+func TestAStaleOwnerRedirectsASequenceItHasNotSeen(t *testing.T) {
+	c := newCluster(t, 57)
+	c.add("a", testConfig(), nil)
+	c.produce("a", produce(prodA, 0, 1))
+	c.recoverWriter("b", agentConfig("agent-b"))
+	c.d.RunUntilIdle(time.Minute)
+	if r := c.takeOver("b"); r.Code != core.OK {
+		t.Fatalf("takeover: %+v", r)
+	}
+	if r := c.produce("b", produce(prodA, 1, 1)); r.Code != core.Committed {
+		t.Fatalf("got %+v", r)
+	}
+	for _, seq := range []uint64{2, 5} {
+		if r := c.produce("a", produce(prodA, seq, 1)); r.Code != core.NotOwner || r.Owner != "agent-b" {
+			t.Fatalf("seq %d at the old owner: %+v", seq, r)
+		}
+	}
+	other := produce(prodA, 3, 1)
+	other.Producer = format.UUID{0x01, 0x93, 15: 0xb}
+	if r := c.produce("b", other); r.Code != core.UnknownProducer {
+		t.Fatalf("a real gap at the owner: %+v", r)
 	}
 }

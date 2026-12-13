@@ -52,6 +52,12 @@ const (
 	// LogServiceDescribeAgentProcedure is the fully-qualified name of the LogService's DescribeAgent
 	// RPC.
 	LogServiceDescribeAgentProcedure = "/pipberry.v1.LogService/DescribeAgent"
+	// LogServiceTakeOverPartitionProcedure is the fully-qualified name of the LogService's
+	// TakeOverPartition RPC.
+	LogServiceTakeOverPartitionProcedure = "/pipberry.v1.LogService/TakeOverPartition"
+	// LogServiceHandOffPartitionProcedure is the fully-qualified name of the LogService's
+	// HandOffPartition RPC.
+	LogServiceHandOffPartitionProcedure = "/pipberry.v1.LogService/HandOffPartition"
 )
 
 // LogServiceClient is a client for the pipberry.v1.LogService service.
@@ -64,6 +70,12 @@ type LogServiceClient interface {
 	ListTopics(context.Context, *connect.Request[v1.ListTopicsRequest]) (*connect.Response[v1.ListTopicsResponse], error)
 	DescribePartition(context.Context, *connect.Request[v1.DescribePartitionRequest]) (*connect.Response[v1.DescribePartitionResponse], error)
 	DescribeAgent(context.Context, *connect.Request[v1.DescribeAgentRequest]) (*connect.Response[v1.DescribeAgentResponse], error)
+	// TakeOverPartition makes the receiving agent claim the partition's
+	// commit group with an epoch change. OK once it serves.
+	TakeOverPartition(context.Context, *connect.Request[v1.TakeOverPartitionRequest]) (*connect.Response[v1.TakeOverPartitionResponse], error)
+	// HandOffPartition asks the owner to commit what it accepted, then seal
+	// the group for a successor. OK once the seal is in the chain.
+	HandOffPartition(context.Context, *connect.Request[v1.HandOffPartitionRequest]) (*connect.Response[v1.HandOffPartitionResponse], error)
 }
 
 // NewLogServiceClient constructs a client for the pipberry.v1.LogService service. By default, it
@@ -130,6 +142,19 @@ func NewLogServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		takeOverPartition: connect.NewClient[v1.TakeOverPartitionRequest, v1.TakeOverPartitionResponse](
+			httpClient,
+			baseURL+LogServiceTakeOverPartitionProcedure,
+			connect.WithSchema(logServiceMethods.ByName("TakeOverPartition")),
+			connect.WithIdempotency(connect.IdempotencyIdempotent),
+			connect.WithClientOptions(opts...),
+		),
+		handOffPartition: connect.NewClient[v1.HandOffPartitionRequest, v1.HandOffPartitionResponse](
+			httpClient,
+			baseURL+LogServiceHandOffPartitionProcedure,
+			connect.WithSchema(logServiceMethods.ByName("HandOffPartition")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -143,6 +168,8 @@ type logServiceClient struct {
 	listTopics        *connect.Client[v1.ListTopicsRequest, v1.ListTopicsResponse]
 	describePartition *connect.Client[v1.DescribePartitionRequest, v1.DescribePartitionResponse]
 	describeAgent     *connect.Client[v1.DescribeAgentRequest, v1.DescribeAgentResponse]
+	takeOverPartition *connect.Client[v1.TakeOverPartitionRequest, v1.TakeOverPartitionResponse]
+	handOffPartition  *connect.Client[v1.HandOffPartitionRequest, v1.HandOffPartitionResponse]
 }
 
 // Produce calls pipberry.v1.LogService.Produce.
@@ -185,6 +212,16 @@ func (c *logServiceClient) DescribeAgent(ctx context.Context, req *connect.Reque
 	return c.describeAgent.CallUnary(ctx, req)
 }
 
+// TakeOverPartition calls pipberry.v1.LogService.TakeOverPartition.
+func (c *logServiceClient) TakeOverPartition(ctx context.Context, req *connect.Request[v1.TakeOverPartitionRequest]) (*connect.Response[v1.TakeOverPartitionResponse], error) {
+	return c.takeOverPartition.CallUnary(ctx, req)
+}
+
+// HandOffPartition calls pipberry.v1.LogService.HandOffPartition.
+func (c *logServiceClient) HandOffPartition(ctx context.Context, req *connect.Request[v1.HandOffPartitionRequest]) (*connect.Response[v1.HandOffPartitionResponse], error) {
+	return c.handOffPartition.CallUnary(ctx, req)
+}
+
 // LogServiceHandler is an implementation of the pipberry.v1.LogService service.
 type LogServiceHandler interface {
 	Produce(context.Context, *connect.Request[v1.ProduceRequest]) (*connect.Response[v1.ProduceResponse], error)
@@ -195,6 +232,12 @@ type LogServiceHandler interface {
 	ListTopics(context.Context, *connect.Request[v1.ListTopicsRequest]) (*connect.Response[v1.ListTopicsResponse], error)
 	DescribePartition(context.Context, *connect.Request[v1.DescribePartitionRequest]) (*connect.Response[v1.DescribePartitionResponse], error)
 	DescribeAgent(context.Context, *connect.Request[v1.DescribeAgentRequest]) (*connect.Response[v1.DescribeAgentResponse], error)
+	// TakeOverPartition makes the receiving agent claim the partition's
+	// commit group with an epoch change. OK once it serves.
+	TakeOverPartition(context.Context, *connect.Request[v1.TakeOverPartitionRequest]) (*connect.Response[v1.TakeOverPartitionResponse], error)
+	// HandOffPartition asks the owner to commit what it accepted, then seal
+	// the group for a successor. OK once the seal is in the chain.
+	HandOffPartition(context.Context, *connect.Request[v1.HandOffPartitionRequest]) (*connect.Response[v1.HandOffPartitionResponse], error)
 }
 
 // NewLogServiceHandler builds an HTTP handler from the service implementation. It returns the path
@@ -257,6 +300,19 @@ func NewLogServiceHandler(svc LogServiceHandler, opts ...connect.HandlerOption) 
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	logServiceTakeOverPartitionHandler := connect.NewUnaryHandler(
+		LogServiceTakeOverPartitionProcedure,
+		svc.TakeOverPartition,
+		connect.WithSchema(logServiceMethods.ByName("TakeOverPartition")),
+		connect.WithIdempotency(connect.IdempotencyIdempotent),
+		connect.WithHandlerOptions(opts...),
+	)
+	logServiceHandOffPartitionHandler := connect.NewUnaryHandler(
+		LogServiceHandOffPartitionProcedure,
+		svc.HandOffPartition,
+		connect.WithSchema(logServiceMethods.ByName("HandOffPartition")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/pipberry.v1.LogService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case LogServiceProduceProcedure:
@@ -275,6 +331,10 @@ func NewLogServiceHandler(svc LogServiceHandler, opts ...connect.HandlerOption) 
 			logServiceDescribePartitionHandler.ServeHTTP(w, r)
 		case LogServiceDescribeAgentProcedure:
 			logServiceDescribeAgentHandler.ServeHTTP(w, r)
+		case LogServiceTakeOverPartitionProcedure:
+			logServiceTakeOverPartitionHandler.ServeHTTP(w, r)
+		case LogServiceHandOffPartitionProcedure:
+			logServiceHandOffPartitionHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -314,4 +374,12 @@ func (UnimplementedLogServiceHandler) DescribePartition(context.Context, *connec
 
 func (UnimplementedLogServiceHandler) DescribeAgent(context.Context, *connect.Request[v1.DescribeAgentRequest]) (*connect.Response[v1.DescribeAgentResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pipberry.v1.LogService.DescribeAgent is not implemented"))
+}
+
+func (UnimplementedLogServiceHandler) TakeOverPartition(context.Context, *connect.Request[v1.TakeOverPartitionRequest]) (*connect.Response[v1.TakeOverPartitionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pipberry.v1.LogService.TakeOverPartition is not implemented"))
+}
+
+func (UnimplementedLogServiceHandler) HandOffPartition(context.Context, *connect.Request[v1.HandOffPartitionRequest]) (*connect.Response[v1.HandOffPartitionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pipberry.v1.LogService.HandOffPartition is not implemented"))
 }

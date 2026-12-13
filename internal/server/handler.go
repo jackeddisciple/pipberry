@@ -122,11 +122,29 @@ func (s service) DescribePartition(ctx context.Context, req *connect.Request[pip
 	return connect.NewResponse(&pipberryv1.DescribePartitionResponse{
 		Topic: info.Topic, Partition: info.Partition, CommitGroup: info.CG, Owner: info.Owner, Epoch: info.Epoch,
 		HeadGeneration: info.Head, NextOffset: info.Next, LogStart: info.LogStart, Sealed: info.Sealed, State: info.State, Reason: info.Reason,
+		Successor: info.Successor, CheckpointGeneration: info.Checkpoint,
 	}), nil
 }
 
+func (s service) TakeOverPartition(ctx context.Context, req *connect.Request[pipberryv1.TakeOverPartitionRequest]) (*connect.Response[pipberryv1.TakeOverPartitionResponse], error) {
+	res, cg, err := s.a.TakeOver(ctx, req.Msg.Topic, req.Msg.Partition)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&pipberryv1.TakeOverPartitionResponse{Result: ResultOf(res.Code), Owner: res.Owner, Epoch: res.Epoch, CommitGroup: cg, Reason: res.Reason}), nil
+}
+
+func (s service) HandOffPartition(ctx context.Context, req *connect.Request[pipberryv1.HandOffPartitionRequest]) (*connect.Response[pipberryv1.HandOffPartitionResponse], error) {
+	m := req.Msg
+	res, cg, err := s.a.HandOff(ctx, m.Topic, m.Partition, m.Successor, m.Force)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&pipberryv1.HandOffPartitionResponse{Result: ResultOf(res.Code), Owner: res.Owner, Epoch: res.Epoch, CommitGroup: cg, Reason: res.Reason}), nil
+}
+
 func (s service) DescribeAgent(context.Context, *connect.Request[pipberryv1.DescribeAgentRequest]) (*connect.Response[pipberryv1.DescribeAgentResponse], error) {
-	return connect.NewResponse(&pipberryv1.DescribeAgentResponse{AgentId: s.a.ID(), Cluster: s.a.Cluster(), Version: s.a.Version(), Mode: ModeSingle}), nil
+	return connect.NewResponse(&pipberryv1.DescribeAgentResponse{AgentId: s.a.ID(), Cluster: s.a.Cluster(), Version: s.a.Version(), Mode: Mode}), nil
 }
 
 func topicError(res topics.Result, err error) error {

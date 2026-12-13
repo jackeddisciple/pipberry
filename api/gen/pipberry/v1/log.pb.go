@@ -1284,10 +1284,14 @@ type DescribePartitionResponse struct {
 	LogStart       uint64                 `protobuf:"varint,8,opt,name=log_start,json=logStart,proto3" json:"log_start,omitempty"`
 	Sealed         bool                   `protobuf:"varint,9,opt,name=sealed,proto3" json:"sealed,omitempty"`
 	// bootstrapping, recovering, serving, uncertain, fenced or halted.
-	State         string `protobuf:"bytes,10,opt,name=state,proto3" json:"state,omitempty"`
-	Reason        string `protobuf:"bytes,11,opt,name=reason,proto3" json:"reason,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	State  string `protobuf:"bytes,10,opt,name=state,proto3" json:"state,omitempty"`
+	Reason string `protobuf:"bytes,11,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Set once sealed: the agent the seal names.
+	Successor string `protobuf:"bytes,12,opt,name=successor,proto3" json:"successor,omitempty"`
+	// The newest checkpoint generation the owner knows of, 0 if none.
+	CheckpointGeneration uint64 `protobuf:"varint,13,opt,name=checkpoint_generation,json=checkpointGeneration,proto3" json:"checkpoint_generation,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *DescribePartitionResponse) Reset() {
@@ -1397,6 +1401,20 @@ func (x *DescribePartitionResponse) GetReason() string {
 	return ""
 }
 
+func (x *DescribePartitionResponse) GetSuccessor() string {
+	if x != nil {
+		return x.Successor
+	}
+	return ""
+}
+
+func (x *DescribePartitionResponse) GetCheckpointGeneration() uint64 {
+	if x != nil {
+		return x.CheckpointGeneration
+	}
+	return 0
+}
+
 type DescribeAgentRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1501,6 +1519,284 @@ func (x *DescribeAgentResponse) GetMode() string {
 	return ""
 }
 
+type TakeOverPartitionRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Topic         string                 `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
+	Partition     uint32                 `protobuf:"varint,2,opt,name=partition,proto3" json:"partition,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TakeOverPartitionRequest) Reset() {
+	*x = TakeOverPartitionRequest{}
+	mi := &file_pipberry_v1_log_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TakeOverPartitionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TakeOverPartitionRequest) ProtoMessage() {}
+
+func (x *TakeOverPartitionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pipberry_v1_log_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TakeOverPartitionRequest.ProtoReflect.Descriptor instead.
+func (*TakeOverPartitionRequest) Descriptor() ([]byte, []int) {
+	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *TakeOverPartitionRequest) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *TakeOverPartitionRequest) GetPartition() uint32 {
+	if x != nil {
+		return x.Partition
+	}
+	return 0
+}
+
+// OK with the new owner and epoch; NOT_OWNER when another agent won the
+// slot, with owner as a hint; UNAVAILABLE or INVALID_REQUEST with a reason.
+type TakeOverPartitionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Result        Result                 `protobuf:"varint,1,opt,name=result,proto3,enum=pipberry.v1.Result" json:"result,omitempty"`
+	Owner         string                 `protobuf:"bytes,2,opt,name=owner,proto3" json:"owner,omitempty"`
+	Epoch         uint64                 `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	CommitGroup   string                 `protobuf:"bytes,4,opt,name=commit_group,json=commitGroup,proto3" json:"commit_group,omitempty"`
+	Reason        string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TakeOverPartitionResponse) Reset() {
+	*x = TakeOverPartitionResponse{}
+	mi := &file_pipberry_v1_log_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TakeOverPartitionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TakeOverPartitionResponse) ProtoMessage() {}
+
+func (x *TakeOverPartitionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_pipberry_v1_log_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TakeOverPartitionResponse.ProtoReflect.Descriptor instead.
+func (*TakeOverPartitionResponse) Descriptor() ([]byte, []int) {
+	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *TakeOverPartitionResponse) GetResult() Result {
+	if x != nil {
+		return x.Result
+	}
+	return Result_RESULT_UNSPECIFIED
+}
+
+func (x *TakeOverPartitionResponse) GetOwner() string {
+	if x != nil {
+		return x.Owner
+	}
+	return ""
+}
+
+func (x *TakeOverPartitionResponse) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *TakeOverPartitionResponse) GetCommitGroup() string {
+	if x != nil {
+		return x.CommitGroup
+	}
+	return ""
+}
+
+func (x *TakeOverPartitionResponse) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type HandOffPartitionRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Topic     string                 `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
+	Partition uint32                 `protobuf:"varint,2,opt,name=partition,proto3" json:"partition,omitempty"`
+	// The agent that may take over next.
+	Successor string `protobuf:"bytes,3,opt,name=successor,proto3" json:"successor,omitempty"`
+	// Hand off inside the minimum ownership dwell.
+	Force         bool `protobuf:"varint,4,opt,name=force,proto3" json:"force,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HandOffPartitionRequest) Reset() {
+	*x = HandOffPartitionRequest{}
+	mi := &file_pipberry_v1_log_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HandOffPartitionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HandOffPartitionRequest) ProtoMessage() {}
+
+func (x *HandOffPartitionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pipberry_v1_log_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HandOffPartitionRequest.ProtoReflect.Descriptor instead.
+func (*HandOffPartitionRequest) Descriptor() ([]byte, []int) {
+	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *HandOffPartitionRequest) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *HandOffPartitionRequest) GetPartition() uint32 {
+	if x != nil {
+		return x.Partition
+	}
+	return 0
+}
+
+func (x *HandOffPartitionRequest) GetSuccessor() string {
+	if x != nil {
+		return x.Successor
+	}
+	return ""
+}
+
+func (x *HandOffPartitionRequest) GetForce() bool {
+	if x != nil {
+		return x.Force
+	}
+	return false
+}
+
+// OK with the successor as owner and the sealed epoch; NOT_OWNER when the
+// receiving agent is not the owner, with owner as a hint.
+type HandOffPartitionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Result        Result                 `protobuf:"varint,1,opt,name=result,proto3,enum=pipberry.v1.Result" json:"result,omitempty"`
+	Owner         string                 `protobuf:"bytes,2,opt,name=owner,proto3" json:"owner,omitempty"`
+	Epoch         uint64                 `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	CommitGroup   string                 `protobuf:"bytes,4,opt,name=commit_group,json=commitGroup,proto3" json:"commit_group,omitempty"`
+	Reason        string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HandOffPartitionResponse) Reset() {
+	*x = HandOffPartitionResponse{}
+	mi := &file_pipberry_v1_log_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HandOffPartitionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HandOffPartitionResponse) ProtoMessage() {}
+
+func (x *HandOffPartitionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_pipberry_v1_log_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HandOffPartitionResponse.ProtoReflect.Descriptor instead.
+func (*HandOffPartitionResponse) Descriptor() ([]byte, []int) {
+	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *HandOffPartitionResponse) GetResult() Result {
+	if x != nil {
+		return x.Result
+	}
+	return Result_RESULT_UNSPECIFIED
+}
+
+func (x *HandOffPartitionResponse) GetOwner() string {
+	if x != nil {
+		return x.Owner
+	}
+	return ""
+}
+
+func (x *HandOffPartitionResponse) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *HandOffPartitionResponse) GetCommitGroup() string {
+	if x != nil {
+		return x.CommitGroup
+	}
+	return ""
+}
+
+func (x *HandOffPartitionResponse) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 var File_pipberry_v1_log_proto protoreflect.FileDescriptor
 
 const file_pipberry_v1_log_proto_rawDesc = "" +
@@ -1599,7 +1895,7 @@ const file_pipberry_v1_log_proto_rawDesc = "" +
 	"\x06topics\x18\x01 \x03(\v2\x18.pipberry.v1.TopicConfigR\x06topics\"N\n" +
 	"\x18DescribePartitionRequest\x12\x14\n" +
 	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\x1c\n" +
-	"\tpartition\x18\x02 \x01(\rR\tpartition\"\xcb\x02\n" +
+	"\tpartition\x18\x02 \x01(\rR\tpartition\"\x9e\x03\n" +
 	"\x19DescribePartitionResponse\x12\x14\n" +
 	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\x1c\n" +
 	"\tpartition\x18\x02 \x01(\rR\tpartition\x12!\n" +
@@ -1613,13 +1909,35 @@ const file_pipberry_v1_log_proto_rawDesc = "" +
 	"\x06sealed\x18\t \x01(\bR\x06sealed\x12\x14\n" +
 	"\x05state\x18\n" +
 	" \x01(\tR\x05state\x12\x16\n" +
-	"\x06reason\x18\v \x01(\tR\x06reason\"\x16\n" +
+	"\x06reason\x18\v \x01(\tR\x06reason\x12\x1c\n" +
+	"\tsuccessor\x18\f \x01(\tR\tsuccessor\x123\n" +
+	"\x15checkpoint_generation\x18\r \x01(\x04R\x14checkpointGeneration\"\x16\n" +
 	"\x14DescribeAgentRequest\"z\n" +
 	"\x15DescribeAgentResponse\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x18\n" +
 	"\acluster\x18\x02 \x01(\tR\acluster\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x12\n" +
-	"\x04mode\x18\x04 \x01(\tR\x04mode*\xbb\x02\n" +
+	"\x04mode\x18\x04 \x01(\tR\x04mode\"N\n" +
+	"\x18TakeOverPartitionRequest\x12\x14\n" +
+	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\x1c\n" +
+	"\tpartition\x18\x02 \x01(\rR\tpartition\"\xaf\x01\n" +
+	"\x19TakeOverPartitionResponse\x12+\n" +
+	"\x06result\x18\x01 \x01(\x0e2\x13.pipberry.v1.ResultR\x06result\x12\x14\n" +
+	"\x05owner\x18\x02 \x01(\tR\x05owner\x12\x14\n" +
+	"\x05epoch\x18\x03 \x01(\x04R\x05epoch\x12!\n" +
+	"\fcommit_group\x18\x04 \x01(\tR\vcommitGroup\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\"\x81\x01\n" +
+	"\x17HandOffPartitionRequest\x12\x14\n" +
+	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\x1c\n" +
+	"\tpartition\x18\x02 \x01(\rR\tpartition\x12\x1c\n" +
+	"\tsuccessor\x18\x03 \x01(\tR\tsuccessor\x12\x14\n" +
+	"\x05force\x18\x04 \x01(\bR\x05force\"\xae\x01\n" +
+	"\x18HandOffPartitionResponse\x12+\n" +
+	"\x06result\x18\x01 \x01(\x0e2\x13.pipberry.v1.ResultR\x06result\x12\x14\n" +
+	"\x05owner\x18\x02 \x01(\tR\x05owner\x12\x14\n" +
+	"\x05epoch\x18\x03 \x01(\x04R\x05epoch\x12!\n" +
+	"\fcommit_group\x18\x04 \x01(\tR\vcommitGroup\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason*\xbb\x02\n" +
 	"\x06Result\x12\x16\n" +
 	"\x12RESULT_UNSPECIFIED\x10\x00\x12\r\n" +
 	"\tRESULT_OK\x10\x01\x12\x14\n" +
@@ -1637,7 +1955,7 @@ const file_pipberry_v1_log_proto_rawDesc = "" +
 	"\bReadMode\x12\x19\n" +
 	"\x15READ_MODE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10READ_MODE_CACHED\x10\x01\x12\x13\n" +
-	"\x0fREAD_MODE_FRESH\x10\x022\xaf\x05\n" +
+	"\x0fREAD_MODE_FRESH\x10\x022\xf9\x06\n" +
 	"\n" +
 	"LogService\x12D\n" +
 	"\aProduce\x12\x1b.pipberry.v1.ProduceRequest\x1a\x1c.pipberry.v1.ProduceResponse\x12C\n" +
@@ -1649,7 +1967,9 @@ const file_pipberry_v1_log_proto_rawDesc = "" +
 	"\n" +
 	"ListTopics\x12\x1e.pipberry.v1.ListTopicsRequest\x1a\x1f.pipberry.v1.ListTopicsResponse\"\x03\x90\x02\x01\x12g\n" +
 	"\x11DescribePartition\x12%.pipberry.v1.DescribePartitionRequest\x1a&.pipberry.v1.DescribePartitionResponse\"\x03\x90\x02\x01\x12[\n" +
-	"\rDescribeAgent\x12!.pipberry.v1.DescribeAgentRequest\x1a\".pipberry.v1.DescribeAgentResponse\"\x03\x90\x02\x01BCZAgithub.com/jackeddisciple/pipberry/api/gen/pipberry/v1;pipberryv1b\x06proto3"
+	"\rDescribeAgent\x12!.pipberry.v1.DescribeAgentRequest\x1a\".pipberry.v1.DescribeAgentResponse\"\x03\x90\x02\x01\x12g\n" +
+	"\x11TakeOverPartition\x12%.pipberry.v1.TakeOverPartitionRequest\x1a&.pipberry.v1.TakeOverPartitionResponse\"\x03\x90\x02\x02\x12_\n" +
+	"\x10HandOffPartition\x12$.pipberry.v1.HandOffPartitionRequest\x1a%.pipberry.v1.HandOffPartitionResponseBCZAgithub.com/jackeddisciple/pipberry/api/gen/pipberry/v1;pipberryv1b\x06proto3"
 
 var (
 	file_pipberry_v1_log_proto_rawDescOnce sync.Once
@@ -1664,7 +1984,7 @@ func file_pipberry_v1_log_proto_rawDescGZIP() []byte {
 }
 
 var file_pipberry_v1_log_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_pipberry_v1_log_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_pipberry_v1_log_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_pipberry_v1_log_proto_goTypes = []any{
 	(Result)(0),                       // 0: pipberry.v1.Result
 	(ReadMode)(0),                     // 1: pipberry.v1.ReadMode
@@ -1688,6 +2008,10 @@ var file_pipberry_v1_log_proto_goTypes = []any{
 	(*DescribePartitionResponse)(nil), // 19: pipberry.v1.DescribePartitionResponse
 	(*DescribeAgentRequest)(nil),      // 20: pipberry.v1.DescribeAgentRequest
 	(*DescribeAgentResponse)(nil),     // 21: pipberry.v1.DescribeAgentResponse
+	(*TakeOverPartitionRequest)(nil),  // 22: pipberry.v1.TakeOverPartitionRequest
+	(*TakeOverPartitionResponse)(nil), // 23: pipberry.v1.TakeOverPartitionResponse
+	(*HandOffPartitionRequest)(nil),   // 24: pipberry.v1.HandOffPartitionRequest
+	(*HandOffPartitionResponse)(nil),  // 25: pipberry.v1.HandOffPartitionResponse
 }
 var file_pipberry_v1_log_proto_depIdxs = []int32{
 	2,  // 0: pipberry.v1.Record.headers:type_name -> pipberry.v1.Header
@@ -1701,27 +2025,33 @@ var file_pipberry_v1_log_proto_depIdxs = []int32{
 	9,  // 8: pipberry.v1.AlterTopicResponse.topic:type_name -> pipberry.v1.TopicConfig
 	9,  // 9: pipberry.v1.DescribeTopicResponse.topic:type_name -> pipberry.v1.TopicConfig
 	9,  // 10: pipberry.v1.ListTopicsResponse.topics:type_name -> pipberry.v1.TopicConfig
-	4,  // 11: pipberry.v1.LogService.Produce:input_type -> pipberry.v1.ProduceRequest
-	6,  // 12: pipberry.v1.LogService.Fetch:input_type -> pipberry.v1.FetchRequest
-	10, // 13: pipberry.v1.LogService.CreateTopic:input_type -> pipberry.v1.CreateTopicRequest
-	12, // 14: pipberry.v1.LogService.AlterTopic:input_type -> pipberry.v1.AlterTopicRequest
-	14, // 15: pipberry.v1.LogService.DescribeTopic:input_type -> pipberry.v1.DescribeTopicRequest
-	16, // 16: pipberry.v1.LogService.ListTopics:input_type -> pipberry.v1.ListTopicsRequest
-	18, // 17: pipberry.v1.LogService.DescribePartition:input_type -> pipberry.v1.DescribePartitionRequest
-	20, // 18: pipberry.v1.LogService.DescribeAgent:input_type -> pipberry.v1.DescribeAgentRequest
-	5,  // 19: pipberry.v1.LogService.Produce:output_type -> pipberry.v1.ProduceResponse
-	8,  // 20: pipberry.v1.LogService.Fetch:output_type -> pipberry.v1.FetchResponse
-	11, // 21: pipberry.v1.LogService.CreateTopic:output_type -> pipberry.v1.CreateTopicResponse
-	13, // 22: pipberry.v1.LogService.AlterTopic:output_type -> pipberry.v1.AlterTopicResponse
-	15, // 23: pipberry.v1.LogService.DescribeTopic:output_type -> pipberry.v1.DescribeTopicResponse
-	17, // 24: pipberry.v1.LogService.ListTopics:output_type -> pipberry.v1.ListTopicsResponse
-	19, // 25: pipberry.v1.LogService.DescribePartition:output_type -> pipberry.v1.DescribePartitionResponse
-	21, // 26: pipberry.v1.LogService.DescribeAgent:output_type -> pipberry.v1.DescribeAgentResponse
-	19, // [19:27] is the sub-list for method output_type
-	11, // [11:19] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	0,  // 11: pipberry.v1.TakeOverPartitionResponse.result:type_name -> pipberry.v1.Result
+	0,  // 12: pipberry.v1.HandOffPartitionResponse.result:type_name -> pipberry.v1.Result
+	4,  // 13: pipberry.v1.LogService.Produce:input_type -> pipberry.v1.ProduceRequest
+	6,  // 14: pipberry.v1.LogService.Fetch:input_type -> pipberry.v1.FetchRequest
+	10, // 15: pipberry.v1.LogService.CreateTopic:input_type -> pipberry.v1.CreateTopicRequest
+	12, // 16: pipberry.v1.LogService.AlterTopic:input_type -> pipberry.v1.AlterTopicRequest
+	14, // 17: pipberry.v1.LogService.DescribeTopic:input_type -> pipberry.v1.DescribeTopicRequest
+	16, // 18: pipberry.v1.LogService.ListTopics:input_type -> pipberry.v1.ListTopicsRequest
+	18, // 19: pipberry.v1.LogService.DescribePartition:input_type -> pipberry.v1.DescribePartitionRequest
+	20, // 20: pipberry.v1.LogService.DescribeAgent:input_type -> pipberry.v1.DescribeAgentRequest
+	22, // 21: pipberry.v1.LogService.TakeOverPartition:input_type -> pipberry.v1.TakeOverPartitionRequest
+	24, // 22: pipberry.v1.LogService.HandOffPartition:input_type -> pipberry.v1.HandOffPartitionRequest
+	5,  // 23: pipberry.v1.LogService.Produce:output_type -> pipberry.v1.ProduceResponse
+	8,  // 24: pipberry.v1.LogService.Fetch:output_type -> pipberry.v1.FetchResponse
+	11, // 25: pipberry.v1.LogService.CreateTopic:output_type -> pipberry.v1.CreateTopicResponse
+	13, // 26: pipberry.v1.LogService.AlterTopic:output_type -> pipberry.v1.AlterTopicResponse
+	15, // 27: pipberry.v1.LogService.DescribeTopic:output_type -> pipberry.v1.DescribeTopicResponse
+	17, // 28: pipberry.v1.LogService.ListTopics:output_type -> pipberry.v1.ListTopicsResponse
+	19, // 29: pipberry.v1.LogService.DescribePartition:output_type -> pipberry.v1.DescribePartitionResponse
+	21, // 30: pipberry.v1.LogService.DescribeAgent:output_type -> pipberry.v1.DescribeAgentResponse
+	23, // 31: pipberry.v1.LogService.TakeOverPartition:output_type -> pipberry.v1.TakeOverPartitionResponse
+	25, // 32: pipberry.v1.LogService.HandOffPartition:output_type -> pipberry.v1.HandOffPartitionResponse
+	23, // [23:33] is the sub-list for method output_type
+	13, // [13:23] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_pipberry_v1_log_proto_init() }
@@ -1738,7 +2068,7 @@ func file_pipberry_v1_log_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pipberry_v1_log_proto_rawDesc), len(file_pipberry_v1_log_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   20,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

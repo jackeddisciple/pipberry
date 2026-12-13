@@ -2,6 +2,7 @@ package writer
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
@@ -85,4 +86,55 @@ func (w *Writer) reread() {
 	w.answerHandoffs(OwnershipResult{Code: core.Unavailable, Owner: w.cfg.Agent, Epoch: w.st.Epoch(), Reason: "the head read differently twice"})
 	w.phase, w.why, w.opening = recovering, "the head read differently twice", true
 	w.recover(nil)
+}
+
+// checkDoubts confirms the refusals the producer table gives. They rest on
+// this writer's view, which a takeover may have passed: a client that
+// moved its sequence on at the new owner must hear NOT_OWNER here, never
+// OUT_OF_ORDER_SEQUENCE. So the slot past the head is read first, after
+// they arrived. A writer that leaves serving answers them as produces.
+func (w *Writer) checkDoubts() {
+	if w.phase != serving && w.phase != bootstrapping {
+		ds := slices.Concat(w.covered, w.doubts)
+		w.covered, w.doubts, w.doubtOut = nil, nil, 0
+		for _, d := range ds {
+			w.produce(d.from, d.req)
+		}
+		return
+	}
+	if w.phase != serving || w.doubtOut != 0 || len(w.doubts) == 0 || w.inflight != nil {
+		return
+	}
+	gen := w.st.Head() + 1
+	w.doubtOut = w.ids.Next()
+	w.ops[w.doubtOut] = op{kind: opDoubt, gen: gen}
+	w.covered, w.doubts = w.doubts, nil
+	w.emit(core.StoreGet{ID: w.doubtOut, Key: format.LogKey(w.cfg.CG, gen)})
+}
+
+func (w *Writer) doubted(id, gen uint64, r core.StoreResult) {
+	if id != w.doubtOut {
+		return
+	}
+	covered := w.covered
+	w.covered, w.doubtOut = nil, 0
+	switch {
+	case w.phase != serving || gen != w.st.Head()+1:
+		w.doubts = append(covered, w.doubts...)
+	case r.Outcome == store.NotFound:
+		w.mark()
+		for _, d := range covered {
+			w.reply(d.from, verdictResult(d.d))
+		}
+	case r.Outcome == store.OK && w.inflight != nil:
+		// Our commit, or one it will lose to: its resolution decides.
+		w.doubts = append(covered, w.doubts...)
+	case r.Outcome == store.OK:
+		w.doubts = append(covered, w.doubts...)
+		w.stranger(gen, r.Body)
+	default:
+		for _, d := range covered {
+			w.reply(d.from, Result{Code: core.Unavailable, Reason: fmt.Sprintf("confirming producer state: %v", r.Outcome)})
+		}
+	}
 }

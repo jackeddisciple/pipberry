@@ -51,8 +51,18 @@ type PartitionInfo struct {
 	NextOffset  uint64 `json:"next_offset"`
 	LogStart    uint64 `json:"log_start"`
 	Sealed      bool   `json:"sealed"`
+	Successor   string `json:"successor,omitempty"`
+	Checkpoint  uint64 `json:"checkpoint_generation,omitempty"`
 	State       string `json:"state"`
 	Reason      string `json:"reason,omitempty"`
+}
+
+// Ownership answers a takeover or handoff: the agent that owns the commit
+// group, or for a handoff the successor that may take it, and the epoch.
+type Ownership struct {
+	CommitGroup string `json:"commit_group"`
+	Owner       string `json:"owner"`
+	Epoch       uint64 `json:"epoch"`
 }
 
 type AgentInfo struct {
@@ -189,7 +199,82 @@ func (c *Client) DescribePartition(ctx context.Context, topic string, partition 
 	return PartitionInfo{
 		Topic: msg.Topic, Partition: msg.Partition, CommitGroup: msg.CommitGroup, Owner: msg.Owner, Epoch: msg.Epoch,
 		Head: msg.HeadGeneration, NextOffset: msg.NextOffset, LogStart: msg.LogStart, Sealed: msg.Sealed, State: msg.State, Reason: msg.Reason,
+		Successor: msg.Successor, Checkpoint: msg.CheckpointGeneration,
 	}, nil
+}
+
+// TakeOverPartition makes agent claim the partition's commit group with an
+// epoch change; it serves when this returns. agent is the ID of one of the
+// client's endpoints, or empty for the first. A takeover that loses its
+// slot to another agent returns ErrNotOwner naming the winner.
+func (c *Client) TakeOverPartition(ctx context.Context, agent, topic string, partition uint32) (Ownership, error) {
+	ep, err := c.endpointOf(ctx, agent)
+	if err != nil {
+		return Ownership{}, err
+	}
+	res, err := ep.api.TakeOverPartition(ctx, connect.NewRequest(&pipberryv1.TakeOverPartitionRequest{Topic: topic, Partition: partition}))
+	if err != nil {
+		return Ownership{}, adminError(err)
+	}
+	m := res.Msg
+	return ownership(m.Result, m.CommitGroup, m.Owner, m.Epoch, m.Reason)
+}
+
+// HandOffPartition asks the owner to commit what it accepted and seal the
+// commit group for successor, following NOT_OWNER answers to the owner
+// among the client's endpoints. force skips the minimum ownership dwell.
+// It is sent once per agent: a seal that may have landed is never resent.
+func (c *Client) HandOffPartition(ctx context.Context, topic string, partition uint32, successor string, force bool) (Ownership, error) {
+	k := partKey{topic, partition}
+	req := &pipberryv1.HandOffPartitionRequest{Topic: topic, Partition: partition, Successor: successor, Force: force}
+	asked := map[*endpoint]bool{}
+	for {
+		ep := c.route(k)
+		asked[ep] = true
+		res, err := ep.api.HandOffPartition(ctx, connect.NewRequest(req))
+		if err != nil {
+			return Ownership{}, adminError(err)
+		}
+		m := res.Msg
+		if m.Result != pipberryv1.Result_RESULT_NOT_OWNER || m.Owner == "" {
+			return ownership(m.Result, m.CommitGroup, m.Owner, m.Epoch, m.Reason)
+		}
+		c.redirect(ctx, k, m.Owner, ep)
+		if asked[c.route(k)] {
+			return ownership(m.Result, m.CommitGroup, m.Owner, m.Epoch, m.Reason)
+		}
+	}
+}
+
+func (c *Client) endpointOf(ctx context.Context, agent string) (*endpoint, error) {
+	if agent == "" {
+		return c.eps[0], nil
+	}
+	for _, ep := range c.eps {
+		if ep.agentID() == "" {
+			_ = c.identify(ctx, ep)
+		}
+		if ep.agentID() == agent {
+			return ep, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: no endpoint serves agent %q", ErrInvalid, agent)
+}
+
+func ownership(r pipberryv1.Result, cg, owner string, epoch uint64, reason string) (Ownership, error) {
+	o := Ownership{CommitGroup: cg, Owner: owner, Epoch: epoch}
+	switch r {
+	case pipberryv1.Result_RESULT_OK:
+		return o, nil
+	case pipberryv1.Result_RESULT_NOT_OWNER:
+		return o, fmt.Errorf("%w: owner is %s", ErrNotOwner, owner)
+	case pipberryv1.Result_RESULT_TOPIC_NOT_FOUND:
+		return o, fmt.Errorf("%w: %s", ErrTopicNotFound, reason)
+	case pipberryv1.Result_RESULT_INVALID_REQUEST:
+		return o, fmt.Errorf("%w: %s", ErrInvalid, reason)
+	default:
+		return o, fmt.Errorf("%w: %s", ErrUnavailable, reason)
+	}
 }
 
 // Agents describes every endpoint; unreachable ones carry no ID.
