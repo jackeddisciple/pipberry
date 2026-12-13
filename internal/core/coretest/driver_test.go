@@ -22,6 +22,7 @@ func newDriver(seed uint64) *Driver {
 // relay writes toy/1..n one after another, reading each back and pausing
 // 10ms between them, then answers every request that waited.
 type relay struct {
+	prefix  string
 	ids     core.IDs
 	n, at   int
 	pending map[uint64]string
@@ -33,7 +34,7 @@ func (r *relay) put() []core.Effect {
 	r.at++
 	id := r.ids.Next()
 	r.pending[id] = "put"
-	return []core.Effect{core.StorePut{ID: id, Key: fmt.Sprintf("toy/%d", r.at), Body: fmt.Appendf(nil, "v%d", r.at)}}
+	return []core.Effect{core.StorePut{ID: id, Key: fmt.Sprintf("%stoy/%d", r.prefix, r.at), Body: fmt.Appendf(nil, "v%d", r.at)}}
 }
 
 func (r *relay) Handle(ev core.Event, _ env.Env) []core.Effect {
@@ -52,7 +53,7 @@ func (r *relay) Handle(ev core.Event, _ env.Env) []core.Effect {
 		case kind == "put" && ev.Outcome == store.OK:
 			id := r.ids.Next()
 			r.pending[id] = "get"
-			return []core.Effect{core.StoreGet{ID: id, Key: fmt.Sprintf("toy/%d", r.at)}}
+			return []core.Effect{core.StoreGet{ID: id, Key: fmt.Sprintf("%stoy/%d", r.prefix, r.at)}}
 		case kind == "get" && ev.Outcome == store.OK:
 			id := r.ids.Next()
 			r.pending[id] = "timer"
@@ -363,5 +364,50 @@ func TestACrashKeepsSentWritesAndDropsEverythingElse(t *testing.T) {
 	}
 	if len(seen) != 2 || len(reborn) != 0 {
 		t.Fatalf("the dead machine saw %d events after Start and Request, the new one %d", len(seen), len(reborn))
+	}
+}
+
+// A paused machine sends nothing, hears nothing and fires no timer until it
+// resumes, while others keep running; its overdue timers then fire late.
+func TestPauseFreezesOneMachine(t *testing.T) {
+	d := newDriver(5)
+	frozen, running := &relay{prefix: "f/", n: 3, pending: map[uint64]string{}}, &relay{prefix: "r/", n: 3, pending: map[uint64]string{}}
+	d.Add("frozen", frozen, 1)
+	d.Add("running", running, 2)
+	d.Pause("frozen")
+	d.Start("frozen")
+	d.Start("running")
+	ref := d.Call("frozen", "wait")
+	if !d.Paused("frozen") || frozen.at != 0 {
+		t.Fatalf("a paused machine handled events: at %d", frozen.at)
+	}
+	d.Advance(time.Second)
+	if !running.done || frozen.at != 0 {
+		t.Fatalf("running done %v, frozen at %d", running.done, frozen.at)
+	}
+	d.Resume("frozen")
+	d.Step()
+	d.Step()
+	d.Pause("frozen")
+	d.Advance(time.Second)
+	if frozen.done || len(frozen.pending) != 1 || d.Timers() != 1 {
+		t.Fatalf("frozen relay moved while paused: %+v", frozen)
+	}
+	before := d.Clock().Now()
+	d.Resume("frozen")
+	d.Resume("frozen")
+	if !d.RunUntilIdle(time.Minute) || !frozen.done {
+		t.Fatalf("resumed relay did not finish: %+v", frozen)
+	}
+	if got, ok := d.Reply(ref); !ok || got != 3 {
+		t.Fatalf("reply %v %v", got, ok)
+	}
+	if d.Clock().Now()-before != 20*time.Millisecond {
+		t.Fatalf("an overdue timer must fire at once on resume: took %v", d.Clock().Now()-before)
+	}
+	d.Pause("frozen")
+	d.Crash("frozen", func(core.Effect) bool { return false })
+	if d.Paused("frozen") {
+		t.Fatal("a crashed machine stays paused")
 	}
 }

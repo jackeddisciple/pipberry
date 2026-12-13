@@ -47,6 +47,9 @@ type Driver struct {
 	replies map[core.ClientRef]any
 	log     []Entry
 	alerts  []NodeAlert
+	// paused nodes keep their queued effects and timers, and the events
+	// sent to them, until Resume.
+	paused map[string][]core.Event
 }
 
 // NodeAlert is an Alert and the machine that raised it.
@@ -79,6 +82,7 @@ func New(s store.Store, clock *env.Manual, seed uint64) *Driver {
 	return &Driver{
 		store: s, clock: clock, rand: env.NewManual(seed).Rand(),
 		nodes: map[string]*node{}, open: map[core.ClientRef]string{}, replies: map[core.ClientRef]any{},
+		paused: map[string][]core.Event{},
 	}
 }
 
@@ -128,6 +132,10 @@ func (d *Driver) Send(name string, ev core.Event) {
 	if !ok {
 		panic("coretest: no node " + name)
 	}
+	if inbox, frozen := d.paused[name]; frozen {
+		d.paused[name] = append(inbox, ev)
+		return
+	}
 	effects := n.m.Handle(ev, n.env)
 	if d.Record {
 		d.log = append(d.log, Entry{Node: name, Event: ev, Effects: effects})
@@ -172,14 +180,51 @@ func (d *Driver) Reply(ref core.ClientRef) (any, bool) {
 	return r, ok
 }
 
-// Step runs one queued store effect and delivers its result.
+// Pause freezes the named machine as a stopped process: the store effects
+// it queued are not sent, its timers do not fire and events sent to it wait.
+// Resume delivers them in order; timers that came due meanwhile fire late.
+func (d *Driver) Pause(name string) {
+	if _, ok := d.nodes[name]; !ok {
+		panic("coretest: no node " + name)
+	}
+	if _, frozen := d.paused[name]; !frozen {
+		d.paused[name] = []core.Event{}
+	}
+}
+
+func (d *Driver) Resume(name string) {
+	inbox, frozen := d.paused[name]
+	if !frozen {
+		return
+	}
+	delete(d.paused, name)
+	for _, ev := range inbox {
+		if _, ok := d.nodes[name]; ok {
+			d.Send(name, ev)
+		}
+	}
+}
+
+func (d *Driver) Paused(name string) bool {
+	_, frozen := d.paused[name]
+	return frozen
+}
+
+// Step runs one queued store effect of a running machine and delivers its
+// result.
 func (d *Driver) Step() bool {
-	if len(d.queue) == 0 {
+	var ready []int
+	for i, q := range d.queue {
+		if _, frozen := d.paused[q.node]; !frozen {
+			ready = append(ready, i)
+		}
+	}
+	if len(ready) == 0 {
 		return false
 	}
-	i := 0
+	i := ready[0]
 	if d.Shuffle {
-		i = d.rand.IntN(len(d.queue))
+		i = ready[d.rand.IntN(len(ready))]
 	}
 	q := d.queue[i]
 	d.queue = slices.Delete(d.queue, i, i+1)
@@ -199,6 +244,7 @@ func (d *Driver) Crash(name string, sent func(core.Effect) bool) []core.ClientRe
 		panic("coretest: no node " + name)
 	}
 	delete(d.nodes, name)
+	delete(d.paused, name)
 	d.queue = slices.DeleteFunc(d.queue, func(q queued) bool { return q.node == name && !sent(q.eff) })
 	d.timers = slices.DeleteFunc(d.timers, func(t timer) bool { return t.node == name })
 	var lost []core.ClientRef
@@ -249,18 +295,16 @@ func (d *Driver) Settle() {
 // fireNext moves the clock to the earliest timer due by limit and fires every
 // timer due at that instant.
 func (d *Driver) fireNext(limit time.Duration) bool {
-	if len(d.timers) == 0 {
-		return false
-	}
 	slices.SortFunc(d.timers, func(a, b timer) int { return cmp.Or(cmp.Compare(a.at, b.at), cmp.Compare(a.seq, b.seq)) })
-	t := d.timers[0]
-	if t.at > limit {
+	i := slices.IndexFunc(d.timers, func(t timer) bool { return !d.Paused(t.node) })
+	if i < 0 || d.timers[i].at > limit {
 		return false
 	}
+	t := d.timers[i]
 	if now := d.clock.Now(); t.at > now {
 		d.clock.Advance(t.at - now)
 	}
-	d.timers = d.timers[1:]
+	d.timers = slices.Delete(d.timers, i, i+1)
 	d.Send(t.node, core.TimerFired{ID: t.id})
 	return true
 }
