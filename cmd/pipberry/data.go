@@ -549,10 +549,10 @@ object. Reading stops at the end unless --follow is given.`,
 func (c *cli) partitionCmd() *cobra.Command {
 	part := &cobra.Command{
 		Use:   "partition",
-		Short: "Inspect partitions",
+		Short: "Inspect partitions and move their ownership",
 		Args:  noArgs,
 		RunE: func(*cobra.Command, []string) error {
-			return usagef("Usage: pipberry partition describe <topic> <partition>")
+			return usagef("Usage: pipberry partition describe|takeover|handoff <topic> <partition>")
 		},
 	}
 	part.AddCommand(&cobra.Command{
@@ -560,15 +560,15 @@ func (c *cli) partitionCmd() *cobra.Command {
 		Short: "Owner, epoch, head generation, next offset and log start of a partition",
 		Args:  args(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, a []string) error {
-			p, err := strconv.ParseUint(a[1], 10, 32)
+			p, err := partitionArg(a[1])
 			if err != nil {
-				return usagef("partition %q is not a number", a[1])
+				return err
 			}
 			cl, err := c.client(cmd.Context())
 			if err != nil {
 				return err
 			}
-			info, err := cl.DescribePartition(cmd.Context(), a[0], uint32(p))
+			info, err := cl.DescribePartition(cmd.Context(), a[0], p)
 			if err != nil {
 				return err
 			}
@@ -581,8 +581,12 @@ func (c *cli) partitionCmd() *cobra.Command {
 				{"state", info.State}, {"owner", info.Owner}, {"epoch", strconv.FormatUint(info.Epoch, 10)},
 				{"head generation", strconv.FormatUint(info.Head, 10)}, {"next offset", strconv.FormatUint(info.NextOffset, 10)},
 				{"log start", strconv.FormatUint(info.LogStart, 10)}, {"sealed", strconv.FormatBool(info.Sealed)},
+				{"checkpoint", generation(info.Checkpoint)},
 			} {
 				fmt.Fprintf(tw, "%s:\t%s\n", row[0], row[1])
+			}
+			if info.Successor != "" {
+				fmt.Fprintf(tw, "successor:\t%s\n", info.Successor)
 			}
 			if info.Reason != "" {
 				fmt.Fprintf(tw, "reason:\t%s\n", info.Reason)
@@ -590,7 +594,96 @@ func (c *cli) partitionCmd() *cobra.Command {
 			return tw.Flush()
 		},
 	})
+	part.AddCommand(c.takeoverCmd(), c.handoffCmd())
 	return part
+}
+
+func generation(g uint64) string {
+	if g == 0 {
+		return "none"
+	}
+	return strconv.FormatUint(g, 10)
+}
+
+func partitionArg(s string) (uint32, error) {
+	p, err := strconv.ParseUint(s, 10, 32)
+	if err != nil {
+		return 0, usagef("partition %q is not a number", s)
+	}
+	return uint32(p), nil
+}
+
+func (c *cli) takeoverCmd() *cobra.Command {
+	var agent string
+	cmd := &cobra.Command{
+		Use:   "takeover <topic> <partition>",
+		Short: "Make an agent claim the partition's commit group with an epoch change",
+		Long: `Make an agent claim the partition's commit group with an epoch change.
+The old owner stops at its next commit, idle probe or read of the newer
+epoch. --agent picks one of the --url endpoints by agent ID; the default is
+the first.`,
+		Args: args(cobra.ExactArgs(2)),
+		RunE: func(cmd *cobra.Command, a []string) error {
+			p, err := partitionArg(a[1])
+			if err != nil {
+				return err
+			}
+			cl, err := c.client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			own, err := cl.TakeOverPartition(cmd.Context(), agent, a[0], p)
+			if err != nil {
+				return err
+			}
+			if c.json {
+				return c.printJSON(own)
+			}
+			fmt.Fprintf(c.stdout, "%s owns %s/%d (%s) at epoch %d\n", own.Owner, a[0], p, own.CommitGroup, own.Epoch)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&agent, "agent", "", "agent ID of the endpoint that takes over")
+	return cmd
+}
+
+func (c *cli) handoffCmd() *cobra.Command {
+	var to string
+	var force bool
+	cmd := &cobra.Command{
+		Use:   "handoff <topic> <partition> --to <agent>",
+		Short: "Make the owner drain and seal the partition's commit group for a successor",
+		Long: `Make the owner commit what it accepted, then seal the partition's commit
+group for a successor, which takes over on its next request. The request
+follows NOT_OWNER answers to the owner among the --url endpoints. Within
+the minimum ownership dwell it is refused unless --force is given.`,
+		Args: args(cobra.ExactArgs(2)),
+		RunE: func(cmd *cobra.Command, a []string) error {
+			p, err := partitionArg(a[1])
+			if err != nil {
+				return err
+			}
+			if to == "" {
+				return usagef("--to names the successor")
+			}
+			cl, err := c.client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			own, err := cl.HandOffPartition(cmd.Context(), a[0], p, to, force)
+			if err != nil {
+				return err
+			}
+			if c.json {
+				return c.printJSON(own)
+			}
+			fmt.Fprintf(c.stdout, "sealed %s/%d (%s) at epoch %d for %s\n", a[0], p, own.CommitGroup, own.Epoch, own.Owner)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&to, "to", "", "agent ID of the successor")
+	cmd.Flags().BoolVar(&force, "force", false, "hand off inside the minimum ownership dwell")
+	return cmd
 }
 
 func (c *cli) statusCmd() *cobra.Command {

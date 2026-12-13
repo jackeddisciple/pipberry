@@ -1,0 +1,53 @@
+# Two agents on one MinIO bucket: one serves, the other redirects. A
+# takeover moves a partition, a handoff moves it back, and a client that
+# knows both agents writes through every move.
+runid RUN
+freeport PORT_A
+freeport PORT_B
+env PIPBERRY_STORAGE_ENDPOINT=$PIPBERRY_S3_ENDPOINT
+env PIPBERRY_STORAGE_PREFIX=two-agents/$RUN
+env PIPBERRY_SERVER_AGENT_ID=agent-a
+exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT_A &a&
+env PIPBERRY_SERVER_AGENT_ID=agent-b
+exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT_B &b&
+waitfor http://127.0.0.1:$PORT_A/healthz
+waitfor http://127.0.0.1:$PORT_B/healthz
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT_A,http://127.0.0.1:$PORT_B
+
+exec pipberry topic create orders --partitions 2
+exec pipberry produce orders --file examples/orders.jsonl --partition 0
+stdout 'partition 0: 12 records at offsets 0\.\.11$'
+exec pipberry produce orders --file examples/orders.jsonl --partition 1
+exec pipberry status
+stdout '^agent-a +two-agents +0\.0\.\d+ +multi-agent'
+stdout '^agent-b +two-agents +0\.0\.\d+ +multi-agent'
+stdout '^orders +0 +serving +agent-a +1 '
+
+# agent-a still believes it owns the group; its next commit finds out.
+exec pipberry partition takeover orders 0 --agent agent-b
+stdout '^agent-b owns orders/0 \(orders\.g0\) at epoch 2$'
+exec pipberry produce orders --file examples/orders.jsonl --partition 0
+stdout 'partition 0: 12 records at offsets 12\.\.23$'
+
+# The seal names agent-a, which takes over on the next request it gets.
+exec pipberry partition handoff orders 0 --to agent-a --force
+stdout '^sealed orders/0 \(orders\.g0\) at epoch 2 for agent-a$'
+exec pipberry produce orders --file examples/orders.jsonl --partition 0
+stdout 'partition 0: 12 records at offsets 24\.\.35$'
+exec pipberry consume orders --partition 0 --fresh
+stdout -count=36 '^\d+\t'
+
+exec pipberry debug chain orders.g0 --config pipberry.yaml
+stdout '^1\s+genesis\s+1\s+agent-a\s'
+stdout '^3\s+epoch_change\s+2\s+agent-b\s.*takeover by agent-b after epoch 1$'
+stdout '^5\s+seal\s+2\s+agent-b\s.*sealed for agent-a$'
+stdout '^6\s+epoch_change\s+3\s+agent-a\s.*handoff by agent-a after epoch 2$'
+stdout '^head 7, epoch 3, owner agent-a$'
+exec pipberry debug chain orders.g1 --config pipberry.yaml
+stdout '^head 2, epoch 1, owner agent-a$'
+
+-- pipberry.yaml --
+cluster: two-agents
+storage:
+  bucket: pipberry-test
+  profile: minio

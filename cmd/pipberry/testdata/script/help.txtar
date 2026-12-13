@@ -29,7 +29,7 @@ Run:
 
 Data:
   consume     Read records from one partition, in cached or fresh mode
-  partition   Inspect partitions
+  partition   Inspect partitions and move their ownership
   produce     Produce records from JSON lines: {"key": ..., "value": ..., "headers": {...}}
   status      Agents, and the owner, epoch, head and offsets of every partition
   topic       Create, describe, list and alter topics

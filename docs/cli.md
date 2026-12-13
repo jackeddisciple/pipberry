@@ -6,7 +6,9 @@ pipberry server start --config pipberry.yaml          run an agent
 pipberry topic create|describe|list|alter             manage topics
 pipberry produce <topic> --file events.jsonl          produce JSON lines
 pipberry consume <topic> --partition 0 --from beginning [--fresh] [--follow]
-pipberry partition describe <topic> <p>               owner, epoch, head, offsets
+pipberry partition describe <topic> <p>               owner, epoch, head, offsets, checkpoint
+pipberry partition takeover <topic> <p> [--agent id]  claim the group with an epoch change
+pipberry partition handoff <topic> <p> --to id [--force]  drain and seal for a successor
 pipberry status                                       agents and every partition
 pipberry storage check [--config f | --memory p]      probe C1 to C7 and print a verdict
 pipberry debug chain <cg> [--from g] [--config f | --dir d]
@@ -32,6 +34,14 @@ A string value is sent as is, any other JSON as compact JSON. Keyed records go t
 `fnv1a32(key) % partitions`, unkeyed ones round robin, unless the line or `--partition` names
 one. `consume` prints `offset<TAB>key<TAB>value` per record (`--json` adds timestamps and
 headers) and stops at the end unless `--follow` is set.
+
+## Moving ownership
+
+With several agents on one bucket, list them all in `--server`. `partition takeover` makes
+the agent named by `--agent` (default: the first URL) claim the partition's commit group; the
+old owner stops at its next commit or idle probe. `partition handoff` finds the owner, lets it
+commit what it accepted and seal the group for `--to`, which takes over on its next request.
+Within 30 s of becoming owner a handoff needs `--force`. Both move the whole commit group.
 
 ## Configuration
 

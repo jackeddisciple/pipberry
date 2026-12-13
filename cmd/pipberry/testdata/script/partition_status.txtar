@@ -18,6 +18,35 @@ exec pipberry status
 stdout '^orders  0          serving  dev    1      1     0            0$'
 stdout '^orders  1          serving  dev    1      2     12           0$'
 
+# Ownership moves: the owner taking over again is a no-op, a handoff inside
+# the dwell needs --force, and a claim takes a sealed group back.
+exec pipberry partition takeover orders 1
+stdout '^dev owns orders/1 \(orders\.g1\) at epoch 1$'
+! exec pipberry partition handoff orders 1 --to agent-b
+stderr 'unavailable: owner for .* of the 30s minimum'
+! exec pipberry partition handoff orders 1
+stderr '--to names the successor'
+! exec pipberry partition handoff orders 1 --to dev --force
+stderr 'invalid request: successor "dev" is not another agent'
+exec pipberry partition handoff orders 1 --to agent-b --force
+stdout '^sealed orders/1 \(orders\.g1\) at epoch 1 for agent-b$'
+exec pipberry partition describe orders 1
+stdout '^state: +fenced$'
+stdout '^sealed: +true$'
+stdout '^successor: +agent-b$'
+stdout '^head generation: +3$'
+exec pipberry partition takeover orders 1 --json
+stdout '"owner": "dev"'
+stdout '"epoch": 2'
+exec pipberry produce orders --file examples/orders.jsonl --partition 1
+exec pipberry partition describe orders 1 --json
+stdout '"next_offset": 24'
+stdout '"head_generation": 5'
+! exec pipberry partition takeover orders 1 --agent nobody
+stderr 'no endpoint serves agent "nobody"'
+! exec pipberry partition takeover orders x
+stderr 'partition "x" is not a number'
+
 -- p1.golden --
 topic:            orders
 partition:        1
@@ -29,3 +58,4 @@ head generation:  2
 next offset:      12
 log start:        0
 sealed:           false
+checkpoint:       none

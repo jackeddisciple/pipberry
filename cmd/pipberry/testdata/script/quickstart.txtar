@@ -43,3 +43,4 @@ head generation:  2
 next offset:      3
 log start:        0
 sealed:           false
+checkpoint:       none
