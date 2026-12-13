@@ -7,6 +7,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/ownership"
 	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/store"
 )
 
 // TakeOver asks the writer to own the group: it writes an epoch change at
@@ -83,13 +84,13 @@ func (w *Writer) retakeLater() {
 }
 
 // refresh re-reads the chain past the head to learn whether ownership
-// moved. One runs at a time, and only while nothing is in flight.
-func (w *Writer) refresh() {
-	if w.rec != nil || w.inflight != nil || w.phase == halted {
-		return
+// moved. One runs at a time, and only while nothing is in flight. It
+// reports whether a run is still going.
+func (w *Writer) refresh() bool {
+	if w.rec == nil && w.inflight == nil && w.phase != halted {
+		w.recover(w.st)
 	}
-	w.refreshing = true
-	w.recover(w.st)
+	return w.rec != nil
 }
 
 func (w *Writer) takeOverRequest(from core.ClientRef) {
@@ -140,4 +141,105 @@ func (w *Writer) release() {
 			w.reply(h.from, Result{Code: core.Unavailable, Reason: w.why})
 		}
 	}
+}
+
+// Observe tells the writer that a reader validated the chain at Epoch. A
+// higher epoch than the writer's means it may have been fenced, so it
+// looks at once. It is a notice and gets no reply.
+type Observe struct {
+	Epoch uint64
+}
+
+func (w *Writer) observe(epoch uint64) {
+	if epoch <= w.st.Epoch() {
+		return
+	}
+	switch w.phase {
+	case serving:
+		w.probe()
+	case fenced:
+		w.refresh()
+	case bootstrapping, recovering, takingOver, uncertain, halted:
+		// Each already reads the chain, or has stopped.
+	}
+}
+
+func (w *Writer) mark() { w.checked, w.seen = w.env.Now(), true }
+
+func (w *Writer) stale(d time.Duration) bool { return !w.seen || w.env.Now()-w.checked >= d }
+
+func (w *Writer) idle() bool {
+	return w.inflight == nil && w.sealed == nil && len(w.open.reqs) == 0 && w.rec == nil
+}
+
+func (w *Writer) armProbe() {
+	if w.cfg.IdleProbe <= 0 || w.probeTimer != 0 || w.phase != serving {
+		return
+	}
+	after := w.cfg.IdleProbe
+	if el := w.env.Now() - w.checked; w.seen && el < after {
+		after -= el
+	}
+	w.probeTimer = w.ids.Next()
+	w.ops[w.probeTimer] = op{kind: opIdle}
+	w.emit(core.SetTimer{ID: w.probeTimer, After: after})
+}
+
+func (w *Writer) idleTick(id uint64) {
+	if id != w.probeTimer {
+		return
+	}
+	w.probeTimer = 0
+	if w.stale(w.cfg.IdleProbe) {
+		w.probe()
+	}
+}
+
+// probe reads the slot past the head. Only an idle serving writer needs
+// to: a commit in flight learns the same from its own create.
+func (w *Writer) probe() {
+	if w.phase != serving || !w.idle() || w.probeOut {
+		return
+	}
+	w.probeOut = true
+	gen := w.st.Head() + 1
+	id := w.ids.Next()
+	w.ops[id] = op{kind: opProbe, gen: gen}
+	w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, gen)})
+}
+
+func (w *Writer) probed(gen uint64, r core.StoreResult) {
+	w.probeOut = false
+	if w.phase != serving || !w.idle() || gen != w.st.Head()+1 {
+		return
+	}
+	switch r.Outcome {
+	case store.NotFound:
+		w.mark()
+	case store.OK:
+		w.stranger(gen, r.Body)
+	default:
+		// The next tick asks again.
+	}
+}
+
+// stranger settles a record a probe found past the head of a serving
+// writer. Only an epoch change by another agent can be there.
+func (w *Writer) stranger(gen uint64, body []byte) {
+	found := core.Object{Key: format.LogKey(w.cfg.CG, gen), Body: body}
+	other, err := format.DecodeCommit(body)
+	if err != nil {
+		w.stop(core.AlertCorruptChain, fmt.Sprintf("slot %d holds an unreadable record: %v", gen, err), found)
+		return
+	}
+	next := w.st.Clone()
+	if err := next.Apply(other, body); err != nil || other.Kind != format.KindEpochChange {
+		why := fmt.Sprintf("impossible: serving at epoch %d, slot %d holds a %s at epoch %d by %s", w.st.Epoch(), gen, other.Kind, other.Epoch, other.Writer.Agent)
+		if err != nil {
+			why += ": " + err.Error()
+		}
+		w.stop(core.AlertImpossible, why, found)
+		return
+	}
+	w.stepDown(gen, other, next, nil)
 }

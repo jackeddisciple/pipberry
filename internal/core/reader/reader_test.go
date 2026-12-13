@@ -33,8 +33,8 @@ func TestColdStartListsOnceThenProbesAndServesEverything(t *testing.T) {
 	r := w.addReader("c1")
 	res := w.fetch(r, Fetch{Offset: 0})
 	w.check(res, 0)
-	if len(res.Records) != 18 || res.HighWatermark != 18 || res.LogStart != 0 {
-		t.Fatalf("got %d records, hw %d", len(res.Records), res.HighWatermark)
+	if len(res.Records) != 18 || res.HighWatermark != 18 || res.LogStart != 0 || res.Epoch != 1 {
+		t.Fatalf("got %d records, hw %d, epoch %d", len(res.Records), res.HighWatermark, res.Epoch)
 	}
 	used := s.Usage().Sub(before)
 	// One LIST, 7 records, one probe that finds nothing, 6 blocks.

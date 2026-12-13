@@ -48,7 +48,11 @@ type Config struct {
 	// An Uncertain writer re-reads its slot from RecheckBase, backing off
 	// to RecheckMax.
 	RecheckBase, RecheckMax time.Duration
-	Producers               producer.Config
+	// IdleProbe, when set, has a serving writer with nothing in flight GET
+	// the slot past its head that often, so a stale owner steps down
+	// before a client finds out. Zero turns probing off.
+	IdleProbe time.Duration
+	Producers producer.Config
 }
 
 func (c Config) withDefaults() Config {
@@ -207,10 +211,15 @@ type Writer struct {
 	lastMs int64
 
 	// rec is the recovery run in progress. opening: it is the cold start.
-	// refreshing: it re-reads the chain past the head to decide ownership.
-	rec        *recovery.Run
-	opening    bool
-	refreshing bool
+	rec     *recovery.Run
+	opening bool
+
+	// checked is when the writer last saw the slot past its head, by its own
+	// commit, a probe or a refresh. seen: it has, at least once.
+	checked    time.Duration
+	seen       bool
+	probeTimer uint64
+	probeOut   bool
 
 	// own is the epoch of the genesis or epoch change this writer created.
 	// It serves only while that epoch is in effect (ownership.Decide).
@@ -294,11 +303,14 @@ const (
 	opDeadline
 	opRecheck
 	opRetake
+	opIdle
+	opProbe
 )
 
 type op struct {
 	kind  opKind
 	f     *flush
+	gen   uint64
 	retry bool // a backoff timer that reissues kind
 }
 
@@ -390,12 +402,17 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 			w.emit(core.Reply{To: ev.From, Body: LimitsResult{}})
 		case TakeOver:
 			w.takeOverRequest(ev.From)
+		case Observe:
+			w.observe(b.Epoch)
 		default:
 			w.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("writer takes Produce, Describe, Limits or TakeOver, not %T", ev.Body)})
 		}
 	case core.StoreResult:
 		if w.rec != nil && w.rec.Owns(ev.ID) {
 			w.recovering(ev)
+		} else if o, ok := w.ops[ev.ID]; ok && o.kind == opProbe {
+			delete(w.ops, ev.ID)
+			w.probed(o.gen, ev)
 		} else if o, ok := w.ops[ev.ID]; ok {
 			delete(w.ops, ev.ID)
 			w.storeResult(o, ev)
@@ -406,6 +423,9 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 		} else if o, ok := w.ops[ev.ID]; ok && o.kind == opRetake {
 			delete(w.ops, ev.ID)
 			w.refresh()
+		} else if o, ok := w.ops[ev.ID]; ok && o.kind == opIdle {
+			delete(w.ops, ev.ID)
+			w.idleTick(ev.ID)
 		} else if o, ok := w.ops[ev.ID]; ok {
 			delete(w.ops, ev.ID)
 			w.timer(ev.ID, o)
@@ -417,6 +437,7 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 		}
 		w.describers = nil
 	}
+	w.armProbe()
 	out := w.out
 	w.env, w.out = nil, nil
 	return out
@@ -523,8 +544,13 @@ func verdictResult(d producer.Decision) Result {
 func (w *Writer) produce(from core.ClientRef, p Produce) {
 	switch w.phase {
 	case fenced:
-		w.reply(from, w.refusal(core.NotOwner))
-		w.refresh()
+		// A stale view refreshes first, so a successor takes over and a
+		// client is redirected to the owner the chain names now.
+		if w.rec != nil || (w.stale(w.cfg.RetryMax) && w.refresh()) {
+			w.held = append(w.held, held{from: from, req: p})
+		} else {
+			w.reply(from, w.refusal(core.NotOwner))
+		}
 		return
 	case takingOver:
 		w.held = append(w.held, held{from: from, req: p})
@@ -683,7 +709,7 @@ func (w *Writer) issue(kind opKind, f *flush) {
 		w.emit(core.StorePut{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw, Cond: store.IfAbsent(), SHA256: f.sum})
 	case opCommitRead, opConflictRead:
 		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen)})
-	case opDelay, opDeadline, opRecheck, opRetake:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe:
 	}
 }
 
@@ -742,7 +768,7 @@ func (w *Writer) storeResult(o op, r core.StoreResult) {
 		w.commitPut(f, r)
 	case opCommitRead, opConflictRead:
 		w.commitRead(f, r, o.kind == opConflictRead)
-	case opDelay, opDeadline, opRecheck, opRetake:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe:
 	}
 }
 
@@ -946,15 +972,22 @@ func (w *Writer) foreignGenesis(f *flush, g *format.Commit, found core.Object) {
 }
 
 // lost steps down: an epoch change holds the slot we tried, so nothing we
-// sent can ever be committed there. A claim is given up, as the other agent
-// won the race.
+// sent can ever be committed there.
 func (w *Writer) lost(f *flush, other *format.Commit, next *chain.State) {
-	w.inflight, w.rec, w.claim = nil, nil, false
-	w.phase, w.why, w.owner = fenced, fmt.Sprintf("slot %d holds epoch %d by %s", f.gen, other.Epoch, other.Change.Owner), other.Change.Owner
-	for _, a := range f.reqs {
+	w.inflight = nil
+	w.stepDown(f.gen, other, next, f.reqs)
+}
+
+// stepDown hands the group to the epoch change found at gen. A claim is
+// given up, as the other agent won the race.
+func (w *Writer) stepDown(gen uint64, other *format.Commit, next *chain.State, reqs []*accepted) {
+	w.rec, w.claim = nil, false
+	w.phase, w.why, w.owner = fenced, fmt.Sprintf("slot %d holds epoch %d by %s", gen, other.Epoch, other.Change.Owner), other.Change.Owner
+	for _, a := range reqs {
 		w.answer(a, w.refusal(core.NotOwner))
 	}
 	w.failQueued(core.NotOwner)
+	w.mark()
 	w.adopt(next)
 }
 
@@ -965,6 +998,7 @@ func (w *Writer) resolved(f *flush) {
 		return
 	}
 	w.inflight, w.rec = nil, nil
+	w.mark()
 	if f.kind != format.KindAppend {
 		w.owned(f)
 		w.decide()
@@ -1061,7 +1095,7 @@ func (w *Writer) halt(why string) {
 	if w.phase != halted && w.phase != fenced {
 		w.phase, w.why = halted, why
 	}
-	w.rec, w.opening, w.refreshing = nil, false, false
+	w.rec, w.opening = nil, false
 	w.failQueued(core.Unavailable)
 	w.release()
 	w.answerClaimers(core.Unavailable)
@@ -1096,6 +1130,7 @@ func (w *Writer) deadlinePassed(f *flush) {
 	w.unknown(f, why)
 	w.failQueued(core.Unavailable)
 	w.release()
+	w.answerClaimers(core.Unavailable)
 	w.alarm(core.AlertUncertain, why, core.Object{Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw})
 	w.recheckLater(f)
 }
@@ -1156,11 +1191,12 @@ func (w *Writer) recovered() {
 	if !done {
 		return
 	}
-	w.rec, w.refreshing = nil, false
+	w.rec = nil
 	if res.Code != core.OK {
 		w.halt(res.Reason)
 		return
 	}
+	w.mark()
 	f := w.inflight
 	switch {
 	case w.opening:

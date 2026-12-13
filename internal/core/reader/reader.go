@@ -140,6 +140,9 @@ type Result struct {
 	HighWatermark uint64
 	LogStart      uint64
 	Reason        string
+	// Epoch is the chain's epoch as this reader last validated it: a writer
+	// that sees a higher one has been fenced.
+	Epoch uint64
 }
 
 // Acked tells the reader that a writer on the same agent acknowledged
@@ -280,6 +283,7 @@ func (r *Reader) finish(f *fetch, res Result) {
 		return
 	}
 	f.done = true
+	res.Epoch = r.st.Epoch()
 	r.reply(f.from, res)
 }
 
