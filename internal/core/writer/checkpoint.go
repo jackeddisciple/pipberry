@@ -143,6 +143,9 @@ func (w *Writer) ckptResult(o op, r core.StoreResult) {
 	case r.Outcome == store.NotFound && o.kind == opCkptRead:
 		w.ck.out = nil
 		w.alarm(core.AlertReadAfterWrite, fmt.Sprintf("checkpoint %d: 412 then 404 (C2)", c.gen))
+	case r.Outcome == store.Exhausted:
+		// The group itself raises the budget alert when it matters.
+		w.ck.out = nil
 	default:
 		w.ck.out = nil
 		w.alarm(core.AlertStoreRefused, fmt.Sprintf("checkpoint %d refused: %v", c.gen, r.Outcome))

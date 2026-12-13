@@ -37,6 +37,9 @@ func (p PutRequest) Validate() error {
 type GetRequest struct {
 	Key   string
 	Range *ByteRange
+	// Reserved marks a read that decides a write already sent: a budget
+	// lets it spend the reserve the rest may not.
+	Reserved bool
 }
 
 func (g GetRequest) Validate() error {

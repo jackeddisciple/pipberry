@@ -1,6 +1,6 @@
 # ADR-027: Zero required spend
 
-- Status: Proposed (accepted once the request budget guard exists)
+- Status: Accepted 2026-12-13
 - Date: 2026-12-11
 
 ## Context
@@ -24,6 +24,8 @@ depend on paid infrastructure to be built, tested or demonstrated.
 - An idle agent's heartbeats alone exceed R2's free write allowance, so continuous runs never
   use R2.
 - Free tiers change: limits live in dated profile files and are re-checked before cloud runs.
+- The per-run guard (`store.Limit`) caps every `server start` on a real store. A refusal is
+  handled like any other ambiguous outcome; it never turns an acknowledged write into a lost one.
 
 ## Alternatives considered
 

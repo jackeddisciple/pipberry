@@ -24,6 +24,9 @@ const (
 	Ambiguous
 	// Fatal: a configuration or programming error (403, 400, 501, missing bucket).
 	Fatal
+	// Exhausted: the request budget refused it before it was sent. It
+	// proves nothing about earlier attempts of the same write.
+	Exhausted
 )
 
 var outcomeNames = [...]string{
@@ -35,9 +38,10 @@ var outcomeNames = [...]string{
 	Transient:          "transient",
 	Ambiguous:          "ambiguous",
 	Fatal:              "fatal",
+	Exhausted:          "budget_exhausted",
 }
 
-func (o Outcome) Valid() bool { return o >= OK && o <= Fatal }
+func (o Outcome) Valid() bool { return o >= OK && o <= Exhausted }
 
 func (o Outcome) String() string {
 	if !o.Valid() {
@@ -81,7 +85,7 @@ func (o Outcome) WriteEffect() WriteEffect {
 	switch o {
 	case OK:
 		return Applied
-	case PreconditionFailed, NotFound, Fatal:
+	case PreconditionFailed, NotFound, Fatal, Exhausted:
 		return NotApplied
 	default:
 		return MaybeApplied

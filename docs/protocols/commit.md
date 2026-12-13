@@ -83,13 +83,13 @@ Segment uploads for later batches may overlap it.
 | Timeout, reset, 5xx, 503 | Ambiguous | Retry identical bytes with jittered backoff; on 412, read back | pending |
 | 403 / 400 / missing bucket | Configuration error | Halt, alert | `UNAVAILABLE` |
 | Still ambiguous after the commit deadline (60 s) | Cannot decide now | Enter Uncertain, stop serving, recover | `UNKNOWN_RESULT` |
-| Budget exhausted before a retry or read-back | Must not spend | Enter Uncertain, never treat as failed | `UNKNOWN_RESULT` |
+| Budget refuses the first attempt | Nothing was sent | Halt the group, alert `budget_exhausted` | `UNAVAILABLE` |
+| Budget refuses a retry after an ambiguous attempt | Must not spend | Halt, alert, read back from the reserve until decided or the deadline | `COMMITTED`, `NOT_OWNER` or `UNKNOWN_RESULT` |
 
 Never treat a timeout as a failure, and never retry an ambiguous commit with different bytes or
 at a different generation. Retrying the identical record at the same slot is what makes every
 outcome decidable by a single read-back. See [ADR-009](../adr/009-ambiguity-by-identical-retry.md). Each row
-has a test in `internal/core/writer/outcomes_test.go`, except the budget row: there is no
-request budget guard yet.
+has a test in `internal/core/writer/outcomes_test.go`; the budget rows are in `budget_test.go`.
 
 ## Ownership and fencing
 
@@ -265,8 +265,6 @@ follows the resolution of the record that holds it.
 
 ## Open items
 
-- Budget refusals are specified above but not implemented; there is no request budget guard
-  yet.
 - Automatic failover. Takeovers are requested by an operator or by a restart; heartbeats
   and rendezvous assignment that would request them are not implemented.
 - Inline commits for small flushes (records embedded in the commit, no segment).

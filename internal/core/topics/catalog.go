@@ -678,7 +678,7 @@ func (c *Catalog) putResult(r core.StoreResult) {
 	case store.Throttled, store.Transient, store.Ambiguous:
 		p.maybeLanded = true
 		c.retryOrGiveUp(opPut)
-	case store.NotFound, store.Fatal:
+	case store.NotFound, store.Fatal, store.Exhausted:
 		c.gaveUp(fmt.Sprintf("creating %s: %v", p.key, r.Outcome))
 	}
 }

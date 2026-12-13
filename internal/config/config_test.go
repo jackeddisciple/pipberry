@@ -70,6 +70,7 @@ func TestFileErrors(t *testing.T) {
 		"agent below group": "write:\n  agent_buffer: 32MiB\n",
 		"zero delay":        "write:\n  max_batch_delay: 0s\n",
 		"spend":             "budget:\n  max_spend_usd: -1\n",
+		"negative class b":  "budget:\n  per_run_class_b: -1\n",
 		"bad agent id":      "server:\n  agent_id: \"a b\"\n",
 	} {
 		t.Run(name, func(t *testing.T) {

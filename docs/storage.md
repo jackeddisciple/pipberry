@@ -28,6 +28,7 @@ An invalid request is `Fatal` with code `InvalidRequest` and costs nothing.
 | `transient` | 5xx, 408, `BadDigest`, checksum mismatch | maybe applied | identical bytes |
 | `ambiguous` | no complete response: timeout, reset, cancel, garbled 2xx | maybe applied | identical bytes, then read back |
 | `fatal` | 403, other 400s, 501, `NoSuchBucket`, a range the server got wrong | not applied | never |
+| `budget_exhausted` | the request budget, before sending | not sent; earlier attempts unknown | never |
 
 The zero outcome is invalid, so an unset result can never read as success. `Classify(status, code)`
 is the only place HTTP turns into outcomes.
@@ -38,6 +39,11 @@ counts each request it sends, retries included, in a `Counter`.
 **Guard.** `Protect(store, role)` refuses, without sending, any overwrite or delete of an
 authoritative key. Only `agents/` and `cg/<cg>/hint.json` are mutable, and only the collector role
 may delete.
+
+**Budget.** `Limit(store, Budget{ClassA, ClassB, Reserve})` refuses requests past a per-run cap
+with `budget_exhausted`. `Reserve` is held back from class B for reads marked `Reserved`: the
+read-back of a commit in flight and the recovery that follows it. `server start` applies
+`budget.per_run_class_a` and `per_run_class_b` to real stores, keeping 1% of class B in reserve.
 
 ## In-memory store
 

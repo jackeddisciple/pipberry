@@ -16,7 +16,8 @@ storage:
 budget:
   enabled: true
   per_month: from_profile
-  per_run_class_a: 100000
+  per_run_class_a: 100000          # puts and lists this process may send; 0 is no cap
+  per_run_class_b: 1000000         # gets, with 1% kept for reading back commits in flight
   max_spend_usd: 0                 # any run that would cost money refuses to start
 server:
   listen: 0.0.0.0:9090

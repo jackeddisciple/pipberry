@@ -75,6 +75,9 @@ func (c *cli) serverCmd() *cobra.Command {
 			if opts.store, opts.storeTag, err = c.openStore(cmd.Context(), cfg.Storage, allowSpend, allowUnsafe); err != nil {
 				return err
 			}
+			if b, ok := budgetOf(cfg); ok {
+				opts.store = store.Limit(opts.store, b)
+			}
 			return c.serve(cmd.Context(), opts)
 		},
 	}
@@ -167,6 +170,17 @@ func (c *cli) openStore(ctx context.Context, sc config.Storage, allowSpend, allo
 		return nil, "", err
 	}
 	return s, fmt.Sprintf("%s bucket %s under %s/ at %s", prof.Provider, sc.Bucket, strings.Trim(sc.Prefix, "/"), endpoint), nil
+}
+
+// budgetOf caps what one run may send to a real store. A refusal is an
+// ambiguous outcome the engine already handles, never a failure.
+func budgetOf(cfg config.Config) (store.Budget, bool) {
+	b := cfg.Budget
+	if !b.Enabled || cfg.Storage.Provider == "memory" {
+		return store.Budget{}, false
+	}
+	classB := uint64(max(b.PerRunClassB, 0))
+	return store.Budget{ClassA: uint64(max(b.PerRunClassA, 0)), ClassB: classB, Reserve: classB / 100}, true
 }
 
 // tokens come from PIPBERRY_SERVER_TOKENS (comma separated) and the tokens

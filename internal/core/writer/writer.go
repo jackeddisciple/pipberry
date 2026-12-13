@@ -335,6 +335,7 @@ const (
 	opCommitPut
 	opCommitRead // after a 412
 	opConflictRead
+	opBudgetRead
 	opDelay
 	opDeadline
 	opRecheck
@@ -777,8 +778,8 @@ func (w *Writer) issue(kind opKind, f *flush) {
 		w.emit(core.StoreGet{ID: id, Key: f.segKey})
 	case opCommitPut:
 		w.emit(core.StorePut{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw, Cond: store.IfAbsent(), SHA256: f.sum})
-	case opCommitRead, opConflictRead:
-		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen)})
+	case opCommitRead, opConflictRead, opBudgetRead:
+		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Reserved: true})
 	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick:
 	}
 }
@@ -838,6 +839,8 @@ func (w *Writer) storeResult(o op, r core.StoreResult) {
 		w.commitPut(f, r)
 	case opCommitRead, opConflictRead:
 		w.commitRead(f, r, o.kind == opConflictRead)
+	case opBudgetRead:
+		w.budgetRead(f, r)
 	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick:
 	}
 }
@@ -852,7 +855,7 @@ func (w *Writer) segmentPut(f *flush, r core.StoreResult) {
 	case r.Outcome.Retryable():
 		w.backoff(opSegmentPut, f, &f.segTries)
 	default:
-		w.stop(core.AlertStoreRefused, fmt.Sprintf("segment upload failed: %v", r.Outcome))
+		w.stop(core.RefusedBy(r.Outcome), fmt.Sprintf("segment upload failed: %v", r.Outcome))
 	}
 }
 
@@ -869,7 +872,7 @@ func (w *Writer) segmentRead(f *flush, r core.StoreResult) {
 	case r.Outcome.Retryable():
 		w.backoff(opSegmentRead, f, &f.segTries)
 	default:
-		w.stop(core.AlertStoreRefused, fmt.Sprintf("segment read back after 412: %v", r.Outcome))
+		w.stop(core.RefusedBy(r.Outcome), fmt.Sprintf("segment read back after 412: %v", r.Outcome))
 	}
 }
 
@@ -958,6 +961,15 @@ func (w *Writer) commitPut(f *flush, r core.StoreResult) {
 	case store.Throttled, store.Transient, store.Ambiguous:
 		f.maybeLanded = true
 		w.backoff(opCommitPut, f, &f.tries)
+	case store.Exhausted:
+		if !f.maybeLanded {
+			w.failInflight(core.Unavailable, core.AlertBudget, fmt.Sprintf("commit at %d never sent: %v", f.gen, r.Outcome), attempt(f))
+			return
+		}
+		// An earlier attempt may have landed. The budget keeps a reserve
+		// for reading it back; nothing new is accepted meanwhile.
+		w.stop(core.AlertBudget, fmt.Sprintf("commit at %d cannot be retried: %v", f.gen, r.Outcome), attempt(f))
+		w.issue(opBudgetRead, f)
 	case store.NotFound, store.Fatal:
 		if f.maybeLanded {
 			w.failInflight(core.UnknownResult, core.AlertStoreRefused, fmt.Sprintf("commit at %d got %v after an ambiguous attempt", f.gen, r.Outcome), attempt(f))
@@ -986,7 +998,22 @@ func (w *Writer) commitRead(f *flush, r core.StoreResult, afterConflict bool) {
 		}
 		w.backoff(kind, f, &f.tries)
 	default:
-		w.failInflight(core.UnknownResult, core.AlertStoreRefused, fmt.Sprintf("slot %d read back: %v", f.gen, r.Outcome), attempt(f))
+		w.failInflight(core.UnknownResult, core.RefusedBy(r.Outcome), fmt.Sprintf("slot %d read back: %v", f.gen, r.Outcome), attempt(f))
+	}
+}
+
+// budgetRead reads back a commit the budget will not let the writer retry.
+// Only our bytes or another record decide it; until then it is read again.
+func (w *Writer) budgetRead(f *flush, r core.StoreResult) {
+	switch {
+	case r.Outcome == store.OK && bytes.Equal(r.Body, f.raw):
+		w.resolved(f)
+	case r.Outcome == store.OK:
+		w.foreign(f, r.Body)
+	case r.Outcome == store.NotFound || r.Outcome.Retryable():
+		w.backoff(opBudgetRead, f, &f.tries)
+	default:
+		w.failInflight(core.UnknownResult, core.RefusedBy(r.Outcome), fmt.Sprintf("slot %d cannot be read back: %v", f.gen, r.Outcome), attempt(f))
 	}
 }
 
@@ -1250,7 +1277,7 @@ func (w *Writer) recheckSlot(*flush) {
 func (w *Writer) recover(from *chain.State) {
 	cfg := recovery.Config{Cluster: w.cfg.Cluster, CG: w.cfg.CG, RetryBase: w.cfg.RetryBase, RetryMax: w.cfg.RetryMax, Producers: w.cfg.Producers}
 	if w.inflight != nil {
-		cfg.Watch = w.inflight.gen
+		cfg.Watch, cfg.Reserved = w.inflight.gen, true
 	}
 	run, effects := recovery.Start(cfg, from, &w.ids, w.env)
 	w.rec = run

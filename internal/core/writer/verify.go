@@ -62,7 +62,7 @@ func (w *Writer) verified(gen uint64, r core.StoreResult) {
 	case r.Outcome == store.NotFound:
 		w.stop(core.AlertReadAfterWrite, fmt.Sprintf("record %d was read, then answered 404 (C2)", gen))
 	default:
-		w.stop(core.AlertStoreRefused, fmt.Sprintf("reading record %d again: %v", gen, r.Outcome))
+		w.stop(core.RefusedBy(r.Outcome), fmt.Sprintf("reading record %d again: %v", gen, r.Outcome))
 	}
 }
 

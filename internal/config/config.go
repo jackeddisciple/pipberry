@@ -52,6 +52,7 @@ type Budget struct {
 	Enabled      bool    `yaml:"enabled"`
 	PerMonth     string  `yaml:"per_month"`
 	PerRunClassA int64   `yaml:"per_run_class_a"`
+	PerRunClassB int64   `yaml:"per_run_class_b"`
 	MaxSpendUSD  float64 `yaml:"max_spend_usd"`
 }
 
@@ -104,7 +105,7 @@ func Defaults() Config {
 			Prefix: "pipberry/cluster-a", Profile: "minio", PathStyle: true,
 			RequestTimeout: Duration(5 * time.Second), CommitDeadline: Duration(time.Minute),
 		},
-		Budget: Budget{Enabled: true, PerMonth: "from_profile", PerRunClassA: 100_000},
+		Budget: Budget{Enabled: true, PerMonth: "from_profile", PerRunClassA: 100_000, PerRunClassB: 1_000_000},
 		Server: Server{Listen: "0.0.0.0:9090"},
 		Write: Write{
 			MaxBatchBytes: 4 << 20, MaxBatchDelay: Duration(50 * time.Millisecond),
@@ -179,7 +180,7 @@ func (c *Config) Validate() error {
 		return bad("server.listen", "required")
 	case c.Server.ForwardToOwner:
 		return bad("server.forward_to_owner", "forwarding needs more than one agent, which is not supported yet")
-	case c.Budget.MaxSpendUSD < 0 || c.Budget.PerRunClassA < 0:
+	case c.Budget.MaxSpendUSD < 0 || c.Budget.PerRunClassA < 0 || c.Budget.PerRunClassB < 0:
 		return bad("budget", "limits cannot be negative")
 	case w.MaxBatchBytes < 1<<10 || w.MaxBatchBytes > 64<<20:
 		return bad("write.max_batch_bytes", "%v is not between 1KiB and 64MiB", w.MaxBatchBytes)

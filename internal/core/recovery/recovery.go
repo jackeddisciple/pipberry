@@ -37,6 +37,9 @@ type Config struct {
 	Watch uint64
 	// NoCheckpoints replays a cold run from genesis.
 	NoCheckpoints bool
+	// Reserved marks record reads as deciding a write already sent, so a
+	// request budget lets them spend its reserve.
+	Reserved bool
 }
 
 func (c Config) withDefaults() Config {
@@ -282,10 +285,10 @@ func (r *Run) issue(o op) {
 		r.emit(core.StoreList{ID: id, Prefix: r.logPrefix(), StartAfter: r.listAfter, Max: r.cfg.ListPage})
 	case opRecord:
 		r.report.Gets++
-		r.emit(core.StoreGet{ID: id, Key: format.LogKey(r.cfg.CG, o.gen)})
+		r.emit(core.StoreGet{ID: id, Key: format.LogKey(r.cfg.CG, o.gen), Reserved: r.cfg.Reserved})
 	case opProbe, opHoleCheck:
 		r.report.Probes++
-		r.emit(core.StoreGet{ID: id, Key: format.LogKey(r.cfg.CG, o.gen)})
+		r.emit(core.StoreGet{ID: id, Key: format.LogKey(r.cfg.CG, o.gen), Reserved: r.cfg.Reserved})
 	}
 }
 
@@ -400,7 +403,7 @@ func (r *Run) checkpointRead(o op, res core.StoreResult) {
 	case res.Outcome.Retryable():
 		r.backoff(o, &r.ckptTries)
 	default:
-		r.fail(core.AlertStoreRefused, fmt.Sprintf("reading checkpoint %s: %v", o.key, res.Outcome), nil)
+		r.fail(core.RefusedBy(res.Outcome), fmt.Sprintf("reading checkpoint %s: %v", o.key, res.Outcome), nil)
 	}
 }
 
@@ -428,7 +431,7 @@ func (r *Run) checkpointChecked(o op, res core.StoreResult) {
 	case res.Outcome.Retryable():
 		r.backoff(o, &r.ckptTries)
 	default:
-		r.fail(core.AlertStoreRefused, fmt.Sprintf("reading record %d: %v", ck.Gen, res.Outcome), nil)
+		r.fail(core.RefusedBy(res.Outcome), fmt.Sprintf("reading record %d: %v", ck.Gen, res.Outcome), nil)
 	}
 }
 
@@ -576,7 +579,7 @@ func (r *Run) recordResult(gen uint64, res core.StoreResult) {
 		r.backoff(op{kind: opRecord, gen: gen}, &n)
 		r.tries[gen] = n
 	default:
-		r.fail(core.AlertStoreRefused, fmt.Sprintf("reading record %d: %v", gen, res.Outcome), nil)
+		r.fail(core.RefusedBy(res.Outcome), fmt.Sprintf("reading record %d: %v", gen, res.Outcome), nil)
 	}
 }
 
@@ -614,7 +617,7 @@ func (r *Run) probeResult(gen uint64, res core.StoreResult) {
 		r.backoff(op{kind: opProbe, gen: gen}, &n)
 		r.tries[gen] = n
 	default:
-		r.fail(core.AlertStoreRefused, fmt.Sprintf("probing for record %d: %v", gen, res.Outcome), nil)
+		r.fail(core.RefusedBy(res.Outcome), fmt.Sprintf("probing for record %d: %v", gen, res.Outcome), nil)
 	}
 }
 
@@ -631,7 +634,7 @@ func (r *Run) holeResult(gen uint64, res core.StoreResult) {
 		r.backoff(op{kind: opHoleCheck, gen: gen}, &n)
 		r.tries[gen] = n
 	default:
-		r.fail(core.AlertStoreRefused, fmt.Sprintf("reading record %d: %v", gen, res.Outcome), nil)
+		r.fail(core.RefusedBy(res.Outcome), fmt.Sprintf("reading record %d: %v", gen, res.Outcome), nil)
 	}
 }
 

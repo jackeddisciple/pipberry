@@ -68,6 +68,8 @@ type StoreGet struct {
 	ID    uint64
 	Key   string
 	Range *store.ByteRange
+	// Reserved: the read decides a write already sent (store.GetRequest).
+	Reserved bool
 }
 
 type StoreList struct {
@@ -116,6 +118,9 @@ const (
 	AlertCorruptChain AlertCode = "corrupt_chain"
 	// AlertUncertain: a commit stayed ambiguous past its deadline.
 	AlertUncertain AlertCode = "uncertain"
+	// AlertBudget: the request budget refused a request; the group serves
+	// no new work until the budget is raised.
+	AlertBudget AlertCode = "budget_exhausted"
 	// AlertCorruptCheckpoint: a checkpoint that fails its digest or does not
 	// match its record. Recovery falls back to an older one.
 	AlertCorruptCheckpoint AlertCode = "corrupt_checkpoint"
@@ -128,12 +133,21 @@ func (SetTimer) isEffect()  {}
 func (Reply) isEffect()     {}
 func (Alert) isEffect()     {}
 
+// RefusedBy is the alert for a store call refused for good: a budget
+// refusal, or a configuration error such as 403.
+func RefusedBy(o store.Outcome) AlertCode {
+	if o == store.Exhausted {
+		return AlertBudget
+	}
+	return AlertStoreRefused
+}
+
 func (p StorePut) Request() store.PutRequest {
 	return store.PutRequest{Key: p.Key, Body: p.Body, Cond: p.Cond, SHA256: p.SHA256}
 }
 
 func (g StoreGet) Request() store.GetRequest {
-	return store.GetRequest{Key: g.Key, Range: g.Range}
+	return store.GetRequest{Key: g.Key, Range: g.Range, Reserved: g.Reserved}
 }
 
 func (l StoreList) Request() store.ListRequest {

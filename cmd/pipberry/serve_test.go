@@ -235,3 +235,20 @@ func TestTheCommitDeadlineReachesWritersAndTheCatalog(t *testing.T) {
 		t.Fatalf("writer %v, catalog %v", ac.Writer.CommitDeadline, ac.Catalog.Deadline)
 	}
 }
+
+func TestTheBudgetCapsRealStoresOnly(t *testing.T) {
+	cfg := config.Defaults()
+	b, ok := budgetOf(cfg)
+	if !ok || b.ClassA != 100_000 || b.ClassB != 1_000_000 || b.Reserve != 10_000 {
+		t.Fatalf("default budget %+v %v", b, ok)
+	}
+	cfg.Storage.Provider = "memory"
+	if _, ok := budgetOf(cfg); ok {
+		t.Fatal("an in-memory store costs nothing")
+	}
+	cfg = config.Defaults()
+	cfg.Budget.Enabled = false
+	if _, ok := budgetOf(cfg); ok {
+		t.Fatal("a disabled budget caps nothing")
+	}
+}
