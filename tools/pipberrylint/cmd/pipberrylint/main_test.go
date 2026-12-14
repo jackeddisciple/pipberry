@@ -65,6 +65,15 @@ func TestGlobalRandomnessInTheReferenceModelFailsTheRun(t *testing.T) {
 	}
 }
 
+func TestConcurrencyAndIOInTheSimulatorFailTheRun(t *testing.T) {
+	out, code := lint(t, map[string]string{
+		"internal/sim/race.go": "package sim\n\nimport \"os\"\n\nfunc Run(fn func()) { go fn(); _ = os.Getpid() }\n",
+	})
+	if code == 0 || !strings.Contains(out, "go statements run in an order no seed controls") || !strings.Contains(out, "os does I/O") {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+}
+
 func TestCleanCoreAndClocksOutsideItPass(t *testing.T) {
 	out, code := lint(t, map[string]string{
 		"internal/core/ok/ok.go":      "package ok\n\nimport \"time\"\n\nconst Tick = 50 * time.Millisecond\n\nfunc Due(now, at time.Duration) bool { return now >= at }\n",

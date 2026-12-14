@@ -13,7 +13,7 @@ func clocks() {
 	_ = time.Since(time.Time{})      // want `time.Since depends`
 	_ = time.Until(time.Time{})      // want `time.Until depends`
 	time.Sleep(time.Millisecond)     // want `time.Sleep depends on the real clock: use a SetTimer effect`
-	<-time.After(time.Second)        // want `time.After depends`
+	<-time.After(time.Second)        // want `channel receives` `time.After depends`
 	_ = time.AfterFunc(0, func() {}) // want `time.AfterFunc depends`
 	_ = time.Tick(time.Second)       // want `time.Tick depends`
 	_ = time.NewTimer(time.Second)   // want `time.NewTimer depends`
