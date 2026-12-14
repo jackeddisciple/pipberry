@@ -1,0 +1,304 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/jackeddisciple/pipberry/internal/bundle"
+	"github.com/jackeddisciple/pipberry/internal/campaign"
+	"github.com/jackeddisciple/pipberry/internal/sim"
+)
+
+// pickScenarios resolves --scenario or --file to the scenarios to run.
+func pickScenarios(scenario, file string) ([]sim.Scenario, error) {
+	switch {
+	case file != "" && scenario != "":
+		return nil, usagef("--scenario and --file cannot be used together")
+	case file != "":
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		sc, err := sim.LoadScenario(filepath.Base(file), raw)
+		if err != nil {
+			return nil, usagef("%s: %v", file, err)
+		}
+		return []sim.Scenario{sc}, nil
+	case scenario == "":
+		return nil, usagef("--scenario or --file is required; see pipberry sim scenarios")
+	case scenario == "all":
+		return sim.Scenarios(), nil
+	}
+	if sc, ok := sim.Lookup(scenario); ok {
+		return []sim.Scenario{sc}, nil
+	}
+	return nil, usagef("unknown scenario %q; see pipberry sim scenarios", scenario)
+}
+
+func parseShard(s string) (int, int, error) {
+	i, n, ok := strings.Cut(s, "/")
+	a, err1 := strconv.Atoi(i)
+	b, err2 := strconv.Atoi(n)
+	if !ok || err1 != nil || err2 != nil || b < 1 || a < 1 || a > b {
+		return 0, 0, usagef("--shard %q: want i/n with 1 <= i <= n", s)
+	}
+	return a - 1, b, nil
+}
+
+func (c *cli) build() bundle.Build { return bundle.CurrentBuild(version) }
+
+func (c *cli) simCampaignCmd() *cobra.Command {
+	var (
+		scenario, file, shard, plant, bundles, report string
+		seeds, parallel, maxBundles                   int
+		from                                          uint64
+	)
+	cmd := &cobra.Command{
+		Use:   "campaign --scenario <id|name|all> --seeds n [--shard i/n]",
+		Short: "Run many seeds across scenarios, shards and cores, and bundle failures",
+		Long: `Run a campaign: --seeds seeds spread round robin over the scenarios, from
+--from, on --parallel workers. --shard i/n runs every n-th seed, so n machines
+running shards 1/n to n/n cover the campaign once. Failures are written as
+bundles under --bundles for pipberry sim replay; --report writes the report as
+JSON, with the machine, throughput, a digest of every trace and the fault mixes
+that failed. Exit status is 1 when any run breaks an invariant.`,
+		Args: noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			list, err := pickScenarios(scenario, file)
+			if err != nil {
+				return err
+			}
+			si, sn, err := parseShard(shard)
+			if err != nil {
+				return err
+			}
+			p := campaign.Plan{Scenarios: list, Seeds: seeds, From: from, Shard: si, Shards: sn, Parallel: parallel, Plant: plant, Bundles: bundles, MaxBundles: maxBundles, Build: c.build()}
+			if err := p.Validate(); err != nil {
+				return usagef("%v", err)
+			}
+			rep, err := campaign.Execute(cmd.Context(), p, nil)
+			if err != nil {
+				return err
+			}
+			if report != "" {
+				if err := writeJSONFile(report, rep); err != nil {
+					return err
+				}
+			}
+			if c.json {
+				if err := c.printJSON(rep); err != nil {
+					return err
+				}
+			} else {
+				printCampaign(c.stdout, rep)
+			}
+			if rep.Failed > 0 {
+				return failed(rep.Failed)
+			}
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&scenario, "scenario", "", "scenario ID or name, or all")
+	f.StringVar(&file, "file", "", "a scenario YAML file instead of the catalog")
+	f.IntVar(&seeds, "seeds", 0, "seeds in the whole campaign, across scenarios and shards")
+	f.Uint64Var(&from, "from", 0, "first seed")
+	f.StringVar(&shard, "shard", "1/1", "the part of the campaign to run, i/n")
+	f.IntVar(&parallel, "parallel", runtime.GOMAXPROCS(0), "simulations run at once")
+	f.StringVar(&plant, "plant", "", "plant a known bug the campaign should catch: "+strings.Join(sim.Plants(), ", "))
+	f.StringVar(&bundles, "bundles", "", "write a bundle per failure under this directory")
+	f.IntVar(&maxBundles, "max-bundles", 20, "most bundles written, 0 for all")
+	f.StringVar(&report, "report", "", "write the report as JSON to this file")
+	return cmd
+}
+
+func writeJSONFile(path string, v any) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err := writeJSON(f, v); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func printCampaign(w io.Writer, r *campaign.Report) {
+	for _, s := range r.Scenarios {
+		if s.Seeds > 0 {
+			fmt.Fprintf(w, "%s %-26s %6d seeds, %d failed, %d events, %d faults, %d takeovers\n", s.ID, s.Name, s.Seeds, s.Failed, s.Events, s.Faults, s.Takeovers)
+		}
+	}
+	fmt.Fprintf(w, "campaign    %d seeds, shard %s, %d failed in %.1fs on %s/%s with %d workers\n", r.Seeds, r.Plan.Shard, r.Failed, r.Seconds, r.Machine.OS, r.Machine.Arch, r.Plan.Parallel)
+	fmt.Fprintf(w, "throughput  %.0f seeds/min/core, %.0f events/s/core\n", r.SeedsPerMinCore, r.EventsPerSecond)
+	fmt.Fprintf(w, "digest      %s\n", r.Digest)
+	for _, c := range r.Combos {
+		fmt.Fprintf(w, "combo       %d of %d failed with %s\n", c.Failed, c.Seeds, strings.Join(c.Features, " "))
+	}
+	for _, f := range r.Failures {
+		fmt.Fprintf(w, "FAIL %s seed %d: %s %s\n", f.Scenario, f.Seed, f.Invariant, f.Detail)
+		if f.Bundle != "" {
+			fmt.Fprintf(w, "     bundle %s\n", f.Bundle)
+		}
+	}
+}
+
+func (c *cli) simReplayCmd() *cobra.Command {
+	var (
+		dir, corpus, mode string
+		allow, trace      bool
+	)
+	cmd := &cobra.Command{
+		Use:   "replay --bundle <dir> | --corpus <dir>",
+		Short: "Replay a failure bundle, or every bundle in a corpus",
+		Long: `Replay a bundle by its seed or by its decision log (--mode, default the
+bundle's) and check it: the same violation, or a clean run for a fixed bug, and
+on the same build the same trace hash. A bundle from another build is refused
+unless --allow-build-mismatch. --corpus replays every bundle under a directory
+by its decisions, and by its seed too where the build matches.`,
+		Args: noArgs,
+		RunE: func(*cobra.Command, []string) error {
+			switch {
+			case (dir == "") == (corpus == ""):
+				return usagef("pass one of --bundle or --corpus")
+			case corpus != "" && (mode != "" || trace):
+				return usagef("--mode and --trace replay one --bundle")
+			case mode != "" && mode != bundle.ReplaySeed && mode != bundle.ReplayDecisions:
+				return usagef("--mode is seed or decisions")
+			case corpus != "":
+				return c.replayCorpus(corpus)
+			}
+			b, err := bundle.Read(dir)
+			if err != nil {
+				return err
+			}
+			o, err := bundle.Replay(b, mode, c.build(), allow)
+			if err != nil {
+				return err
+			}
+			if trace {
+				sc, seed, _ := b.Load()
+				cfg := sc.Build(seed)
+				cfg.Plant, cfg.Keep = b.Manifest.Plant, true
+				if o.Mode == bundle.ReplayDecisions {
+					cfg.Driven, cfg.Decisions = true, b.Decisions
+				}
+				fmt.Fprint(c.stdout, sim.NewWorld(cfg).Run().Trace)
+			}
+			check := o.Check(b.Manifest)
+			if c.json {
+				if err := c.printJSON(replayJSON(b, o, check)); err != nil {
+					return err
+				}
+			} else {
+				printReplay(c.stdout, b, o, check)
+			}
+			if check != nil {
+				return exitError{code: 1, msg: "pipberry sim: " + check.Error()}
+			}
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&dir, "bundle", "", "the bundle directory")
+	f.StringVar(&corpus, "corpus", "", "replay every bundle under this directory")
+	f.StringVar(&mode, "mode", "", "seed or decisions; default the bundle's")
+	f.BoolVar(&allow, "allow-build-mismatch", false, "replay a bundle recorded by another build")
+	f.BoolVar(&trace, "trace", false, "print the replay's trace")
+	return cmd
+}
+
+type replayResult struct {
+	Bundle    string          `json:"bundle"`
+	Mode      string          `json:"mode"`
+	SameBuild bool            `json:"same_build"`
+	TraceHash string          `json:"trace_hash"`
+	HashMatch bool            `json:"hash_match"`
+	Expect    string          `json:"expect"`
+	Found     []sim.Violation `json:"violations"`
+	OK        bool            `json:"ok"`
+	Error     string          `json:"error,omitempty"`
+}
+
+func replayJSON(b *bundle.Bundle, o *bundle.Outcome, check error) replayResult {
+	r := replayResult{Bundle: b.Manifest.ID, Mode: o.Mode, SameBuild: o.SameBuild, TraceHash: o.Result.TraceHash, HashMatch: o.HashMatch, Expect: b.Manifest.Expect, Found: o.Result.Violations, OK: check == nil}
+	if r.Found == nil {
+		r.Found = []sim.Violation{}
+	}
+	if check != nil {
+		r.Error = check.Error()
+	}
+	return r
+}
+
+func printReplay(w io.Writer, b *bundle.Bundle, o *bundle.Outcome, check error) {
+	m := b.Manifest
+	fmt.Fprintf(w, "bundle      %s %s %s seed %s", m.ID, m.Scenario.ID, m.Scenario.Name, m.Seed)
+	if m.Plant != "" {
+		fmt.Fprintf(w, ", plant %s", m.Plant)
+	}
+	fmt.Fprintln(w)
+	same := "same build"
+	if !o.SameBuild {
+		same = fmt.Sprintf("recorded by %s, sim %s", short(m.Build.Commit), m.Build.Sim)
+	}
+	fmt.Fprintf(w, "replay      by %s, %s, %d events in %v\n", o.Mode, same, o.Result.Events, o.Took.Round(time.Millisecond))
+	if m.Violation != nil && m.Expect == bundle.ExpectViolation {
+		fmt.Fprintf(w, "expect      %s\n", m.Violation.Invariant)
+	} else {
+		fmt.Fprintln(w, "expect      a clean run")
+	}
+	for _, v := range o.Result.Violations {
+		fmt.Fprintf(w, "found       %s at event %d: %s\n", v.Invariant, v.Event, v.Detail)
+	}
+	match := "matches the bundle"
+	if !o.HashMatch {
+		match = "differs from the bundle's " + short(m.TraceSHA256)
+	}
+	fmt.Fprintf(w, "trace       %s %s\n", o.Result.TraceHash, match)
+	if check != nil {
+		fmt.Fprintf(w, "result      FAILED: %v\n", check)
+	} else {
+		fmt.Fprintln(w, "result      ok")
+	}
+}
+
+func short(s string) string { return s[:min(len(s), 12)] }
+
+func (c *cli) replayCorpus(root string) error {
+	dirs, err := bundle.Corpus(root)
+	if err != nil {
+		return err
+	}
+	if len(dirs) == 0 {
+		return fmt.Errorf("pipberry sim: no bundles under %s", root)
+	}
+	build, bad := c.build(), 0
+	for _, dir := range dirs {
+		outs, err := bundle.ReplayCorpus(dir, build)
+		modes := make([]string, 0, len(outs))
+		for _, o := range outs {
+			modes = append(modes, o.Mode)
+		}
+		if err != nil {
+			bad++
+			fmt.Fprintf(c.stdout, "FAIL %s: %v\n", filepath.Base(dir), err)
+			continue
+		}
+		fmt.Fprintf(c.stdout, "ok   %s by %s\n", filepath.Base(dir), strings.Join(modes, " and "))
+	}
+	fmt.Fprintf(c.stdout, "corpus      %d bundles, %d failed\n", len(dirs), bad)
+	if bad > 0 {
+		return exitError{code: 1, msg: fmt.Sprintf("pipberry sim: %d corpus bundle(s) did not replay", bad)}
+	}
+	return nil
+}

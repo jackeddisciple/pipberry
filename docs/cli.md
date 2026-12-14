@@ -14,8 +14,12 @@ pipberry storage check [--config f | --memory p]      probe C1 to C7 and print a
 pipberry debug chain <cg> [--from g] [--config f | --dir d]
 pipberry debug recover <cg> [--parallel n] [--timeout d] [--config f | --dir d]
 pipberry sim scenarios                                the simulation scenario catalog
-pipberry sim run --scenario id [--seed n] [--trace] [--dump d]
+pipberry sim run --scenario id | --file f [--seed n] [--trace] [--dump d]
 pipberry sim run --scenario id|all --seeds n [--from n] [--parallel n]
+pipberry sim campaign --scenario id|all | --file f --seeds n [--shard i/n] [--plant p]
+                      [--bundles d] [--report f]
+pipberry sim replay --bundle d [--mode seed|decisions] [--allow-build-mismatch] [--trace]
+pipberry sim replay --corpus d
 pipberry version
 ```
 
@@ -104,11 +108,35 @@ Exit status is 1 when any run broke one.
 $ pipberry sim run --scenario SC-01 --seed 7
 scenario    SC-01 single-writer-happy-path
 seed        7
-trace       e66a65be17b0eb79836b91711bfae15257205fb139e17b8f06ca1ad5b2fa0840
-events      1076 over 13s virtual
-batches     20 acked, 0 unknown of 20
+trace       4c852c43cfbf2905404f93f127bc427df817fea836fcf59bdba48a7c2fea7bc8
+events      1062 over 14.344s virtual
+batches     42 acked, 0 unknown of 42
 reads       183 records
-store       122 requests, 0 faulted
+store       120 requests, 0 faulted
 takeovers   0
 result      ok
 ```
+
+`--file` runs a scenario YAML file of your own instead of the catalog.
+
+`sim campaign` spreads `--seeds` round robin over the scenarios and runs them on every core.
+`--shard i/n` runs every n-th seed, so n machines cover one campaign between them. The
+summary gives throughput per core, a digest over every run's trace hash (equal digests mean
+equal campaigns, whatever the parallelism) and the fault mixes that failed; `--report` writes
+it all as JSON with the machine it ran on. `--bundles` writes each failure as a
+[bundle](formats.md#failure-bundles), and `--plant` turns on a known bug the campaign
+should catch.
+
+```
+$ pipberry sim campaign --scenario all --seeds 2000
+SC-01 single-writer-happy-path      143 seeds, 0 failed, 218945 events, 0 faults, 0 takeovers
+…
+campaign    2000 seeds, shard 1/1, 0 failed in 16.8s on darwin/arm64 with 8 workers
+throughput  893 seeds/min/core, 47338 events/s/core
+digest      12ac195e9e87d1e3a8665a587525ef8806f3a25c10815928b3716a1dd65d5916
+```
+
+`sim replay --bundle` reruns a bundle by its seed or its decision log and checks it: the
+same violation (or a clean run, for a fixed bug) and, on the same build, the same trace
+hash. A bundle from another build is refused unless `--allow-build-mismatch`.
+`--corpus` replays every bundle under a directory, as CI does with `testdata/corpus`.

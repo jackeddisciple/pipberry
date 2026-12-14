@@ -24,10 +24,10 @@ func (c *cli) simCmd() *cobra.Command {
 		Short: "Run deterministic simulations",
 		Args:  noArgs,
 		RunE: func(*cobra.Command, []string) error {
-			return usagef("Usage: pipberry sim scenarios | sim run --scenario <id> [--seed n | --seeds n]")
+			return usagef("Usage: pipberry sim scenarios | run | campaign | replay")
 		},
 	}
-	cmd.AddCommand(c.simScenariosCmd(), c.simRunCmd())
+	cmd.AddCommand(c.simScenariosCmd(), c.simRunCmd(), c.simCampaignCmd(), c.simReplayCmd())
 	return cmd
 }
 
@@ -62,6 +62,7 @@ func (c *cli) simScenariosCmd() *cobra.Command {
 func (c *cli) simRunCmd() *cobra.Command {
 	var (
 		scenario   string
+		file       string
 		seed, from uint64
 		seeds      int
 		parallel   int
@@ -79,8 +80,6 @@ status is 1 when any run breaks an invariant.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sweep := cmd.Flags().Changed("seeds")
 			switch {
-			case scenario == "":
-				return usagef("--scenario is required; see pipberry sim scenarios")
 			case sweep && cmd.Flags().Changed("seed"):
 				return usagef("--seed and --seeds cannot be used together")
 			case parallel < 1:
@@ -88,13 +87,9 @@ status is 1 when any run breaks an invariant.`,
 			case sweep && seeds < 1:
 				return usagef("--seeds must be at least 1")
 			}
-			var list []sim.Scenario
-			if scenario == "all" {
-				list = sim.Scenarios()
-			} else if sc, ok := sim.Lookup(scenario); ok {
-				list = []sim.Scenario{sc}
-			} else {
-				return usagef("unknown scenario %q; see pipberry sim scenarios", scenario)
+			list, err := pickScenarios(scenario, file)
+			if err != nil {
+				return err
 			}
 			switch {
 			case !sweep && len(list) > 1:
@@ -131,6 +126,7 @@ status is 1 when any run breaks an invariant.`,
 	}
 	f := cmd.Flags()
 	f.StringVar(&scenario, "scenario", "", "scenario ID or name, or all with --seeds")
+	f.StringVar(&file, "file", "", "a scenario YAML file instead of the catalog")
 	f.Uint64Var(&seed, "seed", 1, "the seed to run")
 	f.IntVar(&seeds, "seeds", 0, "sweep this many seeds")
 	f.Uint64Var(&from, "from", 0, "first seed of a sweep")

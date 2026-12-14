@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -306,7 +307,7 @@ func (m *Manifest) Validate() error {
 	if _, err := ParseSeed(m.Seed); err != nil {
 		bad("%v", err)
 	}
-	if m.Plant != "" && !contains(sim.Plants(), m.Plant) {
+	if m.Plant != "" && !slices.Contains(sim.Plants(), m.Plant) {
 		bad("unknown plant %q", m.Plant)
 	}
 	if m.Replay != ReplaySeed && m.Replay != ReplayDecisions {
@@ -338,15 +339,6 @@ func (m *Manifest) Validate() error {
 		return fmt.Errorf("bundle %s: %w", m.ID, errors.Join(errs...))
 	}
 	return nil
-}
-
-func contains(xs []string, x string) bool {
-	for _, y := range xs {
-		if x == y {
-			return true
-		}
-	}
-	return false
 }
 
 func encodeDecisions(ds []sim.Decision) ([]byte, error) {
@@ -491,4 +483,45 @@ func hasInvariant(r *sim.Result, inv string) bool {
 		}
 	}
 	return false
+}
+
+// Corpus lists the bundle directories under root, sorted.
+func Corpus(root string) ([]string, error) {
+	var dirs []string
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && d.Name() == ManifestFile {
+			dirs = append(dirs, filepath.Dir(path))
+		}
+		return nil
+	})
+	slices.Sort(dirs)
+	return dirs, err
+}
+
+// ReplayCorpus replays one corpus bundle by its decisions, and by its seed
+// too when the build matches, and checks each replay.
+func ReplayCorpus(dir string, build Build) ([]*Outcome, error) {
+	b, err := Read(dir)
+	if err != nil {
+		return nil, err
+	}
+	modes := []string{ReplayDecisions}
+	if b.Manifest.Build == build && b.Manifest.Minimized == nil {
+		modes = append(modes, ReplaySeed)
+	}
+	var out []*Outcome
+	for _, mode := range modes {
+		o, err := Replay(b, mode, build, true)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, o)
+		if err := o.Check(b.Manifest); err != nil {
+			return out, fmt.Errorf("%s by %s: %w", dir, mode, err)
+		}
+	}
+	return out, nil
 }

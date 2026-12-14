@@ -82,12 +82,21 @@ func TestSimRunUsage(t *testing.T) {
 		want string
 	}{
 		{[]string{"sim", "run", "--scenario", "SC-99"}, `unknown scenario "SC-99"`},
-		{[]string{"sim", "run"}, "--scenario is required"},
+		{[]string{"sim", "run"}, "--scenario or --file is required"},
+		{[]string{"sim", "run", "--scenario", "SC-01", "--file", "x.yaml"}, "--scenario and --file"},
 		{[]string{"sim", "run", "--scenario", "SC-01", "--seed", "1", "--seeds", "2"}, "--seed and --seeds"},
 		{[]string{"sim", "run", "--scenario", "all", "--seed", "1"}, "all needs --seeds"},
 		{[]string{"sim", "run", "--scenario", "SC-01", "--seeds", "2", "--trace"}, "--trace and --dump need one seed"},
 		{[]string{"sim", "run", "--scenario", "SC-01", "--parallel", "0", "--seeds", "2"}, "--parallel"},
-		{[]string{"sim", "replay"}, `unexpected argument "replay"`},
+		{[]string{"sim", "replay"}, "pass one of --bundle or --corpus"},
+		{[]string{"sim", "replay", "--bundle", "a", "--corpus", "b"}, "pass one of --bundle or --corpus"},
+		{[]string{"sim", "replay", "--bundle", "a", "--mode", "vibes"}, "--mode is seed or decisions"},
+		{[]string{"sim", "replay", "--corpus", "a", "--trace"}, "replay one --bundle"},
+		{[]string{"sim", "campaign", "--scenario", "all"}, "seeds must be at least 1"},
+		{[]string{"sim", "campaign", "--scenario", "all", "--seeds", "4", "--shard", "3/2"}, "want i/n"},
+		{[]string{"sim", "campaign", "--scenario", "all", "--seeds", "4", "--shard", "x"}, "want i/n"},
+		{[]string{"sim", "campaign", "--scenario", "all", "--seeds", "4", "--plant", "gremlin"}, "unknown plant"},
+		{[]string{"sim", "frobnicate"}, `unexpected argument "frobnicate"`},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := run(tt.args, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), tt.want) {
