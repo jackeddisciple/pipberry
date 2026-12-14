@@ -930,8 +930,11 @@ type AlterTopicRequest struct {
 	RetentionMs    *int64                 `protobuf:"varint,3,opt,name=retention_ms,json=retentionMs,proto3,oneof" json:"retention_ms,omitempty"`
 	RetentionBytes *int64                 `protobuf:"varint,4,opt,name=retention_bytes,json=retentionBytes,proto3,oneof" json:"retention_bytes,omitempty"`
 	MaxRecordBytes *uint32                `protobuf:"varint,5,opt,name=max_record_bytes,json=maxRecordBytes,proto3,oneof" json:"max_record_bytes,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// When set, the change applies on top of this revision or not at all, so
+	// a retry delivered late cannot undo a newer change. 0 alters the head.
+	IfRevision    uint64 `protobuf:"varint,6,opt,name=if_revision,json=ifRevision,proto3" json:"if_revision,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AlterTopicRequest) Reset() {
@@ -995,6 +998,13 @@ func (x *AlterTopicRequest) GetRetentionBytes() int64 {
 func (x *AlterTopicRequest) GetMaxRecordBytes() uint32 {
 	if x != nil && x.MaxRecordBytes != nil {
 		return *x.MaxRecordBytes
+	}
+	return 0
+}
+
+func (x *AlterTopicRequest) GetIfRevision() uint64 {
+	if x != nil {
+		return x.IfRevision
 	}
 	return 0
 }
@@ -1870,7 +1880,7 @@ const file_pipberry_v1_log_proto_rawDesc = "" +
 	"\x10max_record_bytes\x18\x06 \x01(\rR\x0emaxRecordBytes\"_\n" +
 	"\x13CreateTopicResponse\x12.\n" +
 	"\x05topic\x18\x01 \x01(\v2\x18.pipberry.v1.TopicConfigR\x05topic\x12\x18\n" +
-	"\acreated\x18\x02 \x01(\bR\acreated\"\x9a\x02\n" +
+	"\acreated\x18\x02 \x01(\bR\acreated\"\xbb\x02\n" +
 	"\x11AlterTopicRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12#\n" +
 	"\n" +
@@ -1878,7 +1888,9 @@ const file_pipberry_v1_log_proto_rawDesc = "" +
 	"partitions\x88\x01\x01\x12&\n" +
 	"\fretention_ms\x18\x03 \x01(\x03H\x01R\vretentionMs\x88\x01\x01\x12,\n" +
 	"\x0fretention_bytes\x18\x04 \x01(\x03H\x02R\x0eretentionBytes\x88\x01\x01\x12-\n" +
-	"\x10max_record_bytes\x18\x05 \x01(\rH\x03R\x0emaxRecordBytes\x88\x01\x01B\r\n" +
+	"\x10max_record_bytes\x18\x05 \x01(\rH\x03R\x0emaxRecordBytes\x88\x01\x01\x12\x1f\n" +
+	"\vif_revision\x18\x06 \x01(\x04R\n" +
+	"ifRevisionB\r\n" +
 	"\v_partitionsB\x0f\n" +
 	"\r_retention_msB\x12\n" +
 	"\x10_retention_bytesB\x13\n" +

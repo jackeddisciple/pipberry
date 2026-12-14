@@ -306,6 +306,38 @@ func TestAnAlterWhoseChangeAlreadyWonIsSettled(t *testing.T) {
 	}
 }
 
+// An alter based on a revision targets the slot after it: a copy of an
+// alter delivered after newer ones have landed must not roll them back.
+func TestAnAlterBasedOnAnOldRevisionCannotRollTheTopicBack(t *testing.T) {
+	w := newWorld(t)
+	w.add("a", "c1")
+	w.add("b", "c1")
+	w.want("a", orders, OK)
+	first := Alter{Name: "orders", RetentionMs: i64(60_000), IfRev: 1}
+	if r := w.want("a", first, OK); r.Topic.Rev != 2 || !r.Changed {
+		t.Fatalf("first %+v", r)
+	}
+	if r := w.want("a", Alter{Name: "orders", RetentionMs: i64(90_000), IfRev: 2}, OK); r.Topic.Rev != 3 {
+		t.Fatalf("second %+v", r.Topic)
+	}
+	r := w.want("b", first, OK)
+	if r.Changed || r.Topic.Rev != 3 || r.Topic.RetentionMs != 90_000 {
+		t.Fatalf("the late copy settled as %+v changed %v", r.Topic, r.Changed)
+	}
+	if w.puts(format.TopicRevisionKey("orders", 4)) != 0 {
+		t.Fatal("the late copy wrote a revision")
+	}
+	if r := w.want("b", Alter{Name: "orders", RetentionMs: i64(30_000), IfRev: 1}, Conflict); r.Topic.Rev != 3 {
+		t.Fatalf("a different change on an old base: %+v", r.Topic)
+	}
+	if r := w.want("b", Alter{Name: "orders", RetentionMs: i64(30_000), IfRev: 9}, Conflict); r.Topic.Rev != 3 {
+		t.Fatalf("a base from the future: %+v", r.Topic)
+	}
+	if r := w.want("b", Alter{Name: "orders", RetentionMs: i64(30_000), IfRev: 3}, OK); r.Topic.Rev != 4 || r.Topic.RetentionMs != 30_000 {
+		t.Fatalf("on the head: %+v", r.Topic)
+	}
+}
+
 func TestBrokenRevisionsStopTheTopic(t *testing.T) {
 	cases := map[string]func(r *format.TopicRevision){
 		"wrong prev hash":   func(r *format.TopicRevision) { r.Prev.SHA256 = format.SumSHA256([]byte("x")) },

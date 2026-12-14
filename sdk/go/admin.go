@@ -27,6 +27,9 @@ type TopicChange struct {
 	RetentionMs    *int64
 	RetentionBytes *int64
 	MaxRecordBytes *uint32
+	// IfRevision applies the change on top of that revision or not at all
+	// (ErrConflict). Zero alters whatever revision is current.
+	IfRevision uint64
 }
 
 type Topic struct {
@@ -152,7 +155,7 @@ func (c *Client) CreateTopic(ctx context.Context, name string, spec TopicSpec) (
 // AlterTopic applies a change; changed is false when nothing differed.
 func (c *Client) AlterTopic(ctx context.Context, name string, ch TopicChange) (Topic, bool, error) {
 	msg, err := call(ctx, c, &pipberryv1.AlterTopicRequest{
-		Name: name, Partitions: ch.Partitions, RetentionMs: ch.RetentionMs, RetentionBytes: ch.RetentionBytes, MaxRecordBytes: ch.MaxRecordBytes,
+		Name: name, Partitions: ch.Partitions, RetentionMs: ch.RetentionMs, RetentionBytes: ch.RetentionBytes, MaxRecordBytes: ch.MaxRecordBytes, IfRevision: ch.IfRevision,
 	}, func(ep *endpoint, ctx context.Context, r *connect.Request[pipberryv1.AlterTopicRequest]) (*connect.Response[pipberryv1.AlterTopicResponse], error) {
 		return ep.api.AlterTopic(ctx, r)
 	})

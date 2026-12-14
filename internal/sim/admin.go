@@ -51,6 +51,9 @@ type adminTopic struct {
 	cgSize      uint32
 	retentionMs int64
 	created     bool
+	// rev is the revision the admin last saw settled; alters build on it,
+	// so a copy delivered late cannot undo a newer change.
+	rev uint64
 }
 
 type adminOp struct {
@@ -101,7 +104,7 @@ func (a *Admin) create() {
 	t := &adminTopic{name: "events-" + strconv.Itoa(len(a.topics)), partitions: uint32(between(a.r, cfg.Partitions[0], cfg.Partitions[1])), cgSize: 1}
 	a.topics = append(a.topics, t)
 	a.send(&adminOp{t: t, body: topics.Create{Name: t.name, Partitions: t.partitions, CGSize: t.cgSize}, apply: func(rev *format.TopicRevision) {
-		t.created, t.retentionMs = true, rev.RetentionMs
+		t.created, t.retentionMs, t.rev = true, rev.RetentionMs, rev.Rev
 		a.spawn(t, 0, rev.Partitions)
 	}})
 }
@@ -110,16 +113,16 @@ func (a *Admin) grow(t *adminTopic) {
 	cfg := a.w.cfg.Admin
 	from := t.partitions
 	to := min(from+uint32(between(a.r, cfg.Grow[0], cfg.Grow[1])), format.MaxPartitions)
-	a.send(&adminOp{t: t, body: topics.Alter{Name: t.name, Partitions: &to}, apply: func(rev *format.TopicRevision) {
-		t.partitions = rev.Partitions
+	a.send(&adminOp{t: t, body: topics.Alter{Name: t.name, Partitions: &to, IfRev: t.rev}, apply: func(rev *format.TopicRevision) {
+		t.partitions, t.rev = rev.Partitions, rev.Rev
 		a.spawn(t, from, rev.Partitions)
 	}})
 }
 
 func (a *Admin) retain(t *adminTopic) {
 	ms := int64(a.r.Between(time.Hour, 7*24*time.Hour) / time.Millisecond)
-	a.send(&adminOp{t: t, body: topics.Alter{Name: t.name, RetentionMs: &ms}, apply: func(rev *format.TopicRevision) {
-		t.retentionMs = rev.RetentionMs
+	a.send(&adminOp{t: t, body: topics.Alter{Name: t.name, RetentionMs: &ms, IfRev: t.rev}, apply: func(rev *format.TopicRevision) {
+		t.retentionMs, t.rev = rev.RetentionMs, rev.Rev
 	}})
 }
 

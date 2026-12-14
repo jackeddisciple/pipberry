@@ -167,6 +167,9 @@ message AlterTopicRequest {
   optional int64 retention_ms = 3;
   optional int64 retention_bytes = 4;
   optional uint32 max_record_bytes = 5;
+  // When set, the change applies on top of this revision or not at all, so
+  // a retry delivered late cannot undo a newer change. 0 alters the head.
+  uint64 if_revision = 6;
 }
 
 message AlterTopicResponse {

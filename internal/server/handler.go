@@ -76,7 +76,7 @@ func (s service) CreateTopic(ctx context.Context, req *connect.Request[pipberryv
 
 func (s service) AlterTopic(ctx context.Context, req *connect.Request[pipberryv1.AlterTopicRequest]) (*connect.Response[pipberryv1.AlterTopicResponse], error) {
 	m := req.Msg
-	res, err := s.a.AlterTopic(ctx, topics.Alter{Name: m.Name, Partitions: m.Partitions, RetentionMs: m.RetentionMs, RetentionBytes: m.RetentionBytes, MaxRecordBytes: m.MaxRecordBytes})
+	res, err := s.a.AlterTopic(ctx, topics.Alter{Name: m.Name, Partitions: m.Partitions, RetentionMs: m.RetentionMs, RetentionBytes: m.RetentionBytes, MaxRecordBytes: m.MaxRecordBytes, IfRev: m.IfRevision})
 	if err := topicError(res, err); err != nil {
 		return nil, err
 	}

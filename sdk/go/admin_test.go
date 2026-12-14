@@ -43,6 +43,13 @@ func TestAdmin(t *testing.T) {
 	if _, changed, err := c.AlterTopic(ctx, "orders", TopicChange{Partitions: &four}); err != nil || changed {
 		t.Fatalf("repeat alter %v %v", changed, err)
 	}
+	if _, changed, err := c.AlterTopic(ctx, "orders", TopicChange{Partitions: &four, IfRevision: 1}); err != nil || changed {
+		t.Fatalf("late copy of the alter %v %v", changed, err)
+	}
+	five := uint32(5)
+	if _, _, err := c.AlterTopic(ctx, "orders", TopicChange{Partitions: &five, IfRevision: 1}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("alter on an old revision: %v", err)
+	}
 	two := uint32(2)
 	if _, _, err := c.AlterTopic(ctx, "orders", TopicChange{Partitions: &two}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("shrink: %v", err)

@@ -101,6 +101,9 @@ type Alter struct {
 	Partitions                  *uint32
 	RetentionMs, RetentionBytes *int64
 	MaxRecordBytes              *uint32
+	// IfRev, when set, is the revision the change is based on: it goes in
+	// revision IfRev+1 or nowhere.
+	IfRev uint64
 }
 
 type Describe struct{ Name string }
@@ -166,13 +169,19 @@ type job struct {
 	listTries int
 	names     map[string]bool
 
-	put *put
+	put  *put
+	base *baseRead
 }
 
 type loader struct {
 	name   string
 	tries  int
 	failed string
+}
+
+type baseRead struct {
+	key   string
+	tries int
 }
 
 type put struct {
@@ -194,6 +203,7 @@ const (
 	opPut
 	opRead
 	opConflictRead
+	opBaseRead
 )
 
 type op struct {
@@ -587,10 +597,41 @@ func altered(rev format.TopicRevision, b Alter) format.TopicRevision {
 	return rev
 }
 
+// baseResult settles an alter whose base revision is behind the head by
+// what went in the slot after the base: this change, or another one.
+func (c *Catalog) baseResult(b Alter, r core.StoreResult) {
+	head := c.cache[b.Name].rev
+	switch {
+	case r.Outcome == store.OK:
+		rev, err := format.DecodeTopicRevision(r.Body)
+		switch {
+		case err != nil:
+			c.answer(Result{Outcome: Unavailable, Reason: fmt.Sprintf("reading %s: %v", c.job.base.key, err)})
+		case altered(*rev, b) == *rev:
+			c.answer(Result{Outcome: OK, Topic: head})
+		default:
+			c.answer(Result{Outcome: Conflict, Topic: head, Reason: fmt.Sprintf("topic %s changed after revision %d; retry", b.Name, b.IfRev)})
+		}
+	case r.Outcome.Retryable() && !c.late():
+		c.backoff(op{kind: opBaseRead, job: c.job.n}, &c.job.base.tries)
+	default:
+		c.answer(Result{Outcome: Unavailable, Reason: fmt.Sprintf("reading %s: %v", c.job.base.key, r.Outcome)})
+	}
+}
+
 func (c *Catalog) loadedAlter(b Alter) {
 	e, r := c.lookup(b.Name)
 	if e == nil {
 		c.answer(r)
+		return
+	}
+	if b.IfRev != 0 && b.IfRev != e.rev.Rev {
+		if b.IfRev > e.rev.Rev {
+			c.answer(Result{Outcome: Conflict, Topic: e.rev, Reason: fmt.Sprintf("topic %s is at revision %d, not %d", b.Name, e.rev.Rev, b.IfRev)})
+			return
+		}
+		c.job.base = &baseRead{key: format.TopicRevisionKey(b.Name, b.IfRev+1)}
+		c.issue(op{kind: opBaseRead, job: c.job.n})
 		return
 	}
 	next := altered(*e.rev, b)
@@ -768,6 +809,8 @@ func (c *Catalog) issue(o op) {
 		c.issuePut(o, c.job.put)
 	case opRead, opConflictRead:
 		c.issueKey(o, c.job.put.key)
+	case opBaseRead:
+		c.issueKey(o, c.job.base.key)
 	case opList:
 		id := c.ids.Next()
 		c.ops[id] = o
@@ -832,6 +875,8 @@ func (c *Catalog) storeResult(o op, r core.StoreResult) {
 		c.putResult(r)
 	case opRead, opConflictRead:
 		c.readResult(r, o.kind == opConflictRead)
+	case opBaseRead:
+		c.baseResult(c.job.req.Body.(Alter), r)
 	case opBootPut, opBootRead:
 	}
 }

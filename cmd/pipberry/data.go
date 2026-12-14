@@ -206,6 +206,7 @@ func (c *cli) topicCmd() *cobra.Command {
 		retention      int64
 		retentionBytes config.Size
 		maxRecord      config.Size
+		ifRevision     uint64
 	}
 	alter := &cobra.Command{
 		Use:   "alter <name>",
@@ -231,6 +232,7 @@ func (c *cli) topicCmd() *cobra.Command {
 			if change == (pipberry.TopicChange{}) {
 				return usagef("nothing to change: pass --partitions, --retention, --retention-bytes or --max-record-bytes")
 			}
+			change.IfRevision = ch.ifRevision
 			cl, err := c.client(cmd.Context())
 			if err != nil {
 				return err
@@ -255,6 +257,7 @@ func (c *cli) topicCmd() *cobra.Command {
 	af.Var(retentionFlag{&ch.retention}, "retention", "7d, 12h or forever")
 	af.Var(sizeFlag{&ch.retentionBytes}, "retention-bytes", "bytes kept per partition, 0 for unlimited")
 	af.Var(sizeFlag{&ch.maxRecord}, "max-record-bytes", "largest record accepted")
+	af.Uint64Var(&ch.ifRevision, "if-revision", 0, "apply only on top of this revision, so a stale retry cannot undo a newer change")
 
 	topic.AddCommand(create, describe, list, alter)
 	return topic
