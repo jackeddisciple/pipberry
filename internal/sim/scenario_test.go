@@ -1,10 +1,14 @@
 package sim
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/format"
 )
 
 // seeds is how many seeds a sweep runs: n, a tenth of it under the race
@@ -37,8 +41,8 @@ func TestScenarioCatalog(t *testing.T) {
 			}
 		}
 	}
-	for _, id := range []string{"SC-01", "SC-03", "SC-04", "SC-05"} {
-		if !ids[id] {
+	for i := 1; i <= 14; i++ {
+		if id := fmt.Sprintf("SC-%02d", i); !ids[id] {
 			t.Fatalf("%s missing", id)
 		}
 	}
@@ -49,12 +53,14 @@ func TestScenarioCatalog(t *testing.T) {
 
 // Every scenario is clean on every seed, and one seed always gives one
 // trace.
+// The thousand seed gate per scenario runs as a campaign in CI; here each
+// scenario gets enough seeds to keep the suite near a minute.
 func TestScenariosAreCleanAndReplayExactly(t *testing.T) {
 	for _, sc := range Scenarios() {
 		t.Run(sc.ID, func(t *testing.T) {
 			t.Parallel()
 			hashes := map[string]uint64{}
-			for seed := range seeds(t, 1000) {
+			for seed := range seeds(t, 300) {
 				a := sc.Run(seed)
 				if !a.OK() {
 					t.Fatalf("seed %d: %v", seed, a.Violations)
@@ -171,4 +177,121 @@ func TestLivenessFailsABatchDecidedLongAfterTheQuiet(t *testing.T) {
 		}
 	}
 	t.Fatalf("no liveness violation: %v", r.Violations)
+}
+
+// scenarioRun is one seed of a scenario with its trace and final bucket.
+type scenarioRun struct {
+	*Result
+	w *World
+}
+
+func runKept(sc Scenario, seed uint64) scenarioRun {
+	cfg := sc.Build(seed)
+	cfg.Keep = true
+	w := NewWorld(cfg)
+	return scenarioRun{Result: w.Run(), w: w}
+}
+
+func (r scenarioRun) count(s string) int { return strings.Count(r.Trace, s) }
+
+// Each scenario does what its file says: over a few seeds, the faults,
+// chaos and workloads it names show up in its traces.
+func TestEveryScenarioDoesWhatItSays(t *testing.T) {
+	type tally map[string]int
+	checks := map[string]func(scenarioRun, tally){
+		"SC-02": func(r scenarioRun, n tally) {
+			n["producers per commit"] = max(n["producers per commit"], mostProducersInOneCommit(r.w))
+			n["rate changes"] += r.count(" producer.rate ")
+		},
+		"SC-06": func(r scenarioRun, n tally) {
+			n["splits"] += r.count(" net split ")
+			n["refused"] += r.count("reason=partition")
+			n["takeovers"] += r.Takeovers
+		},
+		"SC-07": func(r scenarioRun, n tally) {
+			n["pauses"] += r.count(" pause\n")
+			n["takeovers"] += r.Takeovers
+		},
+		"SC-08": func(r scenarioRun, n tally) {
+			n["jumps"] += r.count(" jump by=")
+			n["drifts"] += r.count(" drift ppm=")
+		},
+		"SC-09": func(r scenarioRun, n tally) {
+			n["bursts"] += r.count("kind=burst")
+			n["slow agents"] += r.count(" slow factor=")
+			n["acked"] += r.Acked
+		},
+		"SC-10": func(r scenarioRun, n tally) {
+			n["outages"] += r.count("kind=outage_fail") + r.count("kind=outage_hang")
+			n["budget refusals"] += r.count(" store.refused ")
+			n["acked"] += r.Acked
+		},
+		"SC-11": func(r scenarioRun, n tally) {
+			n["deleted"] += r.Deleted
+			n["eager"] += r.Buggified["gc.eager"]
+			n["admin"] += r.count(" admin.reply ")
+		},
+		"SC-12": func(r scenarioRun, n tally) {
+			n["checkpoints"] += r.count("/ckpt/")
+			n["corrupt reads"] += r.count("kind=corrupt")
+			n["takeovers"] += r.Takeovers
+		},
+		"SC-13": func(r scenarioRun, n tally) {
+			n["commits"] += r.count(" offsets.commit ")
+			n["races"] += r.count(" offsets.raced ")
+			n["member crashes"] += r.count(" member.crash ")
+		},
+		"SC-14": func(r scenarioRun, n tally) {
+			n["mix "+strings.Join(r.Features, ",")]++
+		},
+	}
+	for _, id := range core.SortedKeys(checks) {
+		sc, _ := Lookup(id)
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			n := tally{}
+			for seed := range seeds(t, 40) {
+				r := runKept(sc, seed)
+				if !r.OK() {
+					t.Fatalf("seed %d: %v", seed, r.Violations)
+				}
+				checks[id](r, n)
+			}
+			if id == "SC-14" {
+				if len(n) < int(seeds(t, 40))*3/4 {
+					t.Fatalf("%d seeds drew only %d distinct mixes", seeds(t, 40), len(n))
+				}
+				return
+			}
+			for k, v := range n {
+				if v == 0 {
+					t.Fatalf("no %s in %d seeds: %v", k, seeds(t, 40), n)
+				}
+			}
+			if id == "SC-02" && n["producers per commit"] < 3 {
+				t.Fatalf("at most %d producers shared a commit", n["producers per commit"])
+			}
+		})
+	}
+}
+
+func mostProducersInOneCommit(w *World) int {
+	most := 0
+	for key, raw := range w.Store().Memory().Snapshot() {
+		if !strings.Contains(key, "/log/") {
+			continue
+		}
+		c, err := format.DecodeCommit(raw)
+		if err != nil {
+			continue
+		}
+		ids := map[format.UUID]bool{}
+		for _, e := range c.Entries {
+			for _, b := range e.Blocks {
+				ids[b.Producer.ID] = true
+			}
+		}
+		most = max(most, len(ids))
+	}
+	return most
 }

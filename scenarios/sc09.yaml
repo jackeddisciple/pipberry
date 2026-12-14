@@ -1,0 +1,28 @@
+id: SC-09
+name: slow-and-throttled-store
+about: latency spikes up to fifty times, 503 bursts on busy prefixes and slow agents, and every request still decided once the store recovers
+invariants: [INV-15]
+
+cluster:
+  agents: [1, 3]
+  topics:
+    - {name: orders, partitions: [1, 4], cg_size: [1, 2]}
+
+workload:
+  producers: [2, 8]
+  consumers: [1, 3]
+  batches: {min: 5, max: [5, 25]}
+  records: {min: 1, max: [1, 6]}
+  value_bytes: {min: 8, max: [16, 512]}
+  think: [0s, 50ms]
+
+active: [10s, 20s]
+
+store:
+  windows:
+    - {kind: spike, count: [1, 3], for: [1s, 5s], factor: [5, 50]}
+    - {kind: burst, count: [1, 3], for: [1s, 5s], rate: [5, 50], on: 80}
+  throttle: {rate: [30, 200], on: 30}
+
+chaos:
+  slow: {every: [1s, 5s], for: [500ms, 5s], factor: [2, 50], on: 70}
