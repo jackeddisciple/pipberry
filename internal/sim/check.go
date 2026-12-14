@@ -55,6 +55,7 @@ func (w *World) check(b coretest.Bucket) []Violation {
 	c.acks()
 	c.reads()
 	c.checkOffsets()
+	c.checkTopics()
 	c.alerts()
 	w.takeovers = c.takeovers
 	return c.out
@@ -66,7 +67,7 @@ func (c *checker) fail(inv, f string, args ...any) {
 
 func (w *World) groups() []string {
 	var out []string
-	for _, t := range w.cfg.Topics {
+	for _, t := range w.topics() {
 		for p := uint32(0); p < t.Partitions; p += max(t.CGSize, 1) {
 			out = append(out, t.group(p))
 		}

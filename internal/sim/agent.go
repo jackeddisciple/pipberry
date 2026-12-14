@@ -3,6 +3,7 @@ package sim
 import (
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
+	"github.com/jackeddisciple/pipberry/internal/core/topics"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
@@ -49,6 +50,9 @@ type Agent struct {
 	w      *World
 	p      *Process
 	groups map[string]*group
+	// known are topic revisions the catalog answered, for topics the admin
+	// made; the config's topics need none.
+	known map[string]*format.TopicRevision
 	// eager opens every group at boot, as the agent that created the topic.
 	eager bool
 }
@@ -82,7 +86,14 @@ func (a *Agent) Writer(cg string) *writer.Writer {
 }
 
 func (a *Agent) boot() {
-	a.groups = map[string]*group{}
+	a.groups, a.known = map[string]*group{}, map[string]*format.TopicRevision{}
+	if a.w.cfg.Admin.On() {
+		cat, err := topics.New(topics.Config{Cluster: a.w.cfg.Cluster, Agent: a.p.name, Producers: a.w.cfg.Writer.Producers})
+		if err != nil {
+			panic(err)
+		}
+		a.p.Host("catalog", cat)
+	}
 	if !a.eager {
 		return
 	}
@@ -93,13 +104,81 @@ func (a *Agent) boot() {
 	}
 }
 
-func (a *Agent) topic(name string, p uint32) (Topic, bool) {
+func topicOf(rev *format.TopicRevision) Topic {
+	return Topic{Name: rev.Topic, Partitions: rev.Partitions, CGSize: rev.CGSize}
+}
+
+// resolve finds the topic holding partition p, as the server does: the
+// config's topics, then revisions this agent was told of, then a fresh
+// Describe from its catalog. fn hears OK, TopicNotFound or Unavailable.
+func (a *Agent) resolve(name string, p uint32, fn func(Topic, core.Code)) {
 	for _, t := range a.w.cfg.Topics {
-		if t.Name == name && p < t.Partitions {
-			return t, true
+		if t.Name == name {
+			if p < t.Partitions {
+				fn(t, core.OK)
+				return
+			}
+			fn(Topic{}, core.TopicNotFound)
+			return
 		}
 	}
-	return Topic{}, false
+	if rev := a.known[name]; rev != nil && p < rev.Partitions {
+		fn(topicOf(rev), core.OK)
+		return
+	}
+	cat := a.p.Hosted("catalog")
+	if cat == nil {
+		fn(Topic{}, core.TopicNotFound)
+		return
+	}
+	cat.Call(topics.Describe{Name: name}, func(b any) {
+		res := b.(topics.Result)
+		a.remember(res.Topic)
+		switch rev := a.known[name]; {
+		case rev != nil && p < rev.Partitions:
+			fn(topicOf(rev), core.OK)
+		case res.Outcome == topics.OK || res.Outcome == topics.NotFound:
+			fn(Topic{}, core.TopicNotFound)
+		default:
+			fn(Topic{}, core.Unavailable)
+		}
+	})
+}
+
+func (a *Agent) remember(rev *format.TopicRevision) {
+	if rev != nil && (a.known[rev.Topic] == nil || a.known[rev.Topic].Rev < rev.Rev) {
+		a.known[rev.Topic] = rev
+	}
+}
+
+// admin passes a request to the catalog. A topic it settles has every
+// group opened before the answer goes back, as CreateTopic does.
+func (a *Agent) admin(req AdminRequest, reply func(any)) {
+	cat := a.p.Hosted("catalog")
+	if cat == nil {
+		reply(topics.Result{Outcome: topics.Unavailable, Reason: "no catalog"})
+		return
+	}
+	cat.Call(req.Body, func(b any) {
+		res := b.(topics.Result)
+		a.remember(res.Topic)
+		if res.Outcome != topics.OK || res.Topic == nil {
+			reply(res)
+			return
+		}
+		t := topicOf(res.Topic)
+		left := 1
+		done := func(*group) {
+			if left--; left == 0 {
+				reply(res)
+			}
+		}
+		for p := uint32(0); p < t.Partitions; p += max(t.CGSize, 1) {
+			left++
+			a.withGroup(t, p, done)
+		}
+		done(nil)
+	})
 }
 
 // withGroup runs fn with the open group serving (t, p), opening it first.
@@ -163,16 +242,23 @@ func (a *Agent) receive(from string, call uint64, body any) {
 			a.fetch(b, reply)
 		case Ownership:
 			a.ownership(b, reply)
+		case AdminRequest:
+			a.admin(b, reply)
 		}
 	})
 }
 
 func (a *Agent) produce(req writer.Produce, reply func(any)) {
-	t, ok := a.topic(req.Topic, req.Partition)
-	if !ok {
-		reply(writer.Result{Code: core.TopicNotFound, Reason: "no such partition"})
-		return
-	}
+	a.resolve(req.Topic, req.Partition, func(t Topic, code core.Code) {
+		if code != core.OK {
+			reply(writer.Result{Code: code, Reason: "no such partition"})
+			return
+		}
+		a.produceTo(t, req, reply)
+	})
+}
+
+func (a *Agent) produceTo(t Topic, req writer.Produce, reply func(any)) {
 	a.withGroup(t, req.Partition, func(g *group) {
 		if g.writer == nil {
 			reply(writer.Result{Code: core.Unavailable, Reason: "group did not open"})
@@ -208,33 +294,35 @@ func (a *Agent) groupBytes() int64 {
 }
 
 func (a *Agent) fetch(f reader.Fetch, reply func(any)) {
-	t, ok := a.topic(f.Topic, f.Partition)
-	if !ok {
-		reply(reader.Result{Code: core.TopicNotFound, Reason: "no such partition"})
-		return
-	}
-	a.withGroup(t, f.Partition, func(g *group) {
-		g.reader.Call(f, func(b any) {
-			res := b.(reader.Result)
-			if res.Epoch > 0 && g.writer != nil {
-				g.writer.Notify(writer.Observe{Epoch: res.Epoch})
-			}
-			reply(res)
+	a.resolve(f.Topic, f.Partition, func(t Topic, code core.Code) {
+		if code != core.OK {
+			reply(reader.Result{Code: code, Reason: "no such partition"})
+			return
+		}
+		a.withGroup(t, f.Partition, func(g *group) {
+			g.reader.Call(f, func(b any) {
+				res := b.(reader.Result)
+				if res.Epoch > 0 && g.writer != nil {
+					g.writer.Notify(writer.Observe{Epoch: res.Epoch})
+				}
+				reply(res)
+			})
 		})
 	})
 }
 
 func (a *Agent) ownership(o Ownership, reply func(any)) {
-	t, ok := a.topic(o.Topic, o.Partition)
-	if !ok {
-		reply(writer.OwnershipResult{Code: core.TopicNotFound})
-		return
-	}
-	a.withGroup(t, o.Partition, func(g *group) {
-		if g.writer == nil {
-			reply(writer.OwnershipResult{Code: core.Unavailable, Reason: "group did not open"})
+	a.resolve(o.Topic, o.Partition, func(t Topic, code core.Code) {
+		if code != core.OK {
+			reply(writer.OwnershipResult{Code: code})
 			return
 		}
-		g.writer.Call(o.Body, reply)
+		a.withGroup(t, o.Partition, func(g *group) {
+			if g.writer == nil {
+				reply(writer.OwnershipResult{Code: core.Unavailable, Reason: "group did not open"})
+				return
+			}
+			g.writer.Call(o.Body, reply)
+		})
 	})
 }

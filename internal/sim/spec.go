@@ -62,9 +62,19 @@ type WorkloadSpec struct {
 	// Groups are consumer groups, each with Members sharing one partition
 	// and committing offsets; MemberCrash is the chance per poll a member
 	// crashes and resumes from the committed offset.
-	Groups      IntRange `yaml:"groups"`
-	Members     Bounds   `yaml:"members"`
-	MemberCrash PctRange `yaml:"member_crash"`
+	Groups      IntRange   `yaml:"groups"`
+	Members     Bounds     `yaml:"members"`
+	MemberCrash PctRange   `yaml:"member_crash"`
+	Admin       *AdminSpec `yaml:"admin"`
+}
+
+// AdminSpec creates, grows and alters topics during the active phase.
+type AdminSpec struct {
+	Every      DurRange `yaml:"every"`
+	Topics     IntRange `yaml:"topics"`
+	Partitions Bounds   `yaml:"partitions"`
+	Grow       Bounds   `yaml:"grow"`
+	Batches    Bounds   `yaml:"batches"`
 }
 
 type StoreSpec struct {
@@ -382,6 +392,16 @@ func (sp *Spec) Validate() error {
 		bounds("members", w.Members, 1, 8)
 	}
 	pcts("member_crash", w.MemberCrash)
+	if a := w.Admin; a != nil {
+		durs("admin every", a.Every, time.Minute)
+		if a.Every[0] <= 0 {
+			bad("admin every must be positive")
+		}
+		ints("admin topics", a.Topics, 1, 16)
+		bounds("admin partitions", a.Partitions, 1, 16)
+		bounds("admin grow", a.Grow, 1, 16)
+		bounds("admin batches", a.Batches, 1, 1000)
+	}
 	durs("active", sp.Active, 10*time.Minute)
 	if _, err := memory.ParseProfile(cmpOr(sp.Store.Profile, memory.S3Strong.String())); err != nil {
 		bad("store profile: %v", err)
@@ -460,6 +480,10 @@ func (sp *Spec) Build(seed uint64) Config {
 	cs := e.Stream("scenario/clients")
 	cfg.RateChange = w.RateChange.Draw(cs)
 	cfg.Groups, cfg.Members, cfg.MemberCrash = w.Groups.Draw(cs), w.Members.Draw(cs), w.MemberCrash.Draw(cs)
+	if a := w.Admin; a != nil {
+		as := e.Stream("scenario/admin")
+		cfg.Admin = AdminConfig{Every: a.Every, Topics: a.Topics.Draw(as), Partitions: a.Partitions.Draw(as), Grow: a.Grow.Draw(as), Batches: a.Batches.Draw(as)}
+	}
 
 	fs := e.Stream("scenario/faults")
 	profile, _ := memory.ParseProfile(cmpOr(sp.Store.Profile, memory.S3Strong.String()))

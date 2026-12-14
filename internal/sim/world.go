@@ -53,6 +53,7 @@ type Config struct {
 	Groups      int
 	Members     [2]int
 	MemberCrash Prob
+	Admin       AdminConfig
 	// CallTimeout bounds one client call; RetryTimeout bounds how long a
 	// producer retries one batch before calling it unknown.
 	CallTimeout, RetryTimeout time.Duration
@@ -102,6 +103,12 @@ func (c Config) withDefaults() Config {
 	def(&c.Records, 1, 4)
 	def(&c.ValueBytes, 8, 64)
 	def(&c.Members, 2, 3)
+	if c.Admin.On() {
+		def(&c.Admin.Partitions, 1, 3)
+		def(&c.Admin.Grow, 1, 2)
+		def(&c.Admin.Batches, 3, 10)
+		c.Admin.Topics = cmp.Or(c.Admin.Topics, 2)
+	}
 	if c.CallTimeout <= 0 {
 		c.CallTimeout = 5 * time.Second
 	}
@@ -137,6 +144,7 @@ type World struct {
 	producers      []*Producer
 	consumers      []*Consumer
 	consumerGroups []*ConsumerGroup
+	admin          *Admin
 	operator       *Operator
 	quiet          bool
 	quietAt        time.Duration
@@ -203,6 +211,9 @@ func NewWorld(cfg Config) *World {
 			w.consumerGroups = append(w.consumerGroups, newConsumerGroup(w, i, refs[gs.IntN(len(refs))], between(gs, cfg.Members[0], cfg.Members[1])))
 		}
 	}
+	if cfg.Admin.On() {
+		w.admin = newAdmin(w)
+	}
 	w.operator = &Operator{w: w, name: "operator"}
 	return w
 }
@@ -249,8 +260,16 @@ func (w *World) Owner(cg string) *Agent {
 	return nil
 }
 
+// topics are the config's topics and those the admin created.
+func (w *World) topics() []Topic {
+	if w.admin == nil {
+		return w.cfg.Topics
+	}
+	return append(slices.Clone(w.cfg.Topics), w.admin.liveTopics()...)
+}
+
 func (w *World) groupOf(ref format.PartitionRef) string {
-	for _, t := range w.cfg.Topics {
+	for _, t := range w.topics() {
 		if t.Name == ref.Topic {
 			return t.group(ref.Partition)
 		}
@@ -275,6 +294,8 @@ func kindOf(body any) string {
 		return "fetch"
 	case Ownership:
 		return "ownership"
+	case AdminRequest:
+		return "admin"
 	default:
 		return fmt.Sprintf("%T", body)
 	}
@@ -355,7 +376,7 @@ func (w *World) clientsDone() bool {
 			}
 		}
 	}
-	return true
+	return w.admin == nil || w.admin.done
 }
 
 // heal starts the quiet period: faults stop, the network heals, and every
@@ -370,6 +391,9 @@ func (w *World) heal() {
 		a.p.Restart()
 		a.p.Resume()
 		a.p.Slow(1)
+	}
+	if w.admin != nil {
+		w.admin.settle()
 	}
 }
 
@@ -386,16 +410,18 @@ func (w *World) Run() *Result {
 			m.start()
 		}
 	}
+	if w.admin != nil {
+		w.admin.start()
+	}
 	if w.cfg.Chaos != nil {
 		w.cfg.Chaos(w)
 	}
 	w.s.At(w.cfg.Active, w.heal)
-	groups := w.groups()
 	settled := func() bool {
 		if !w.quiet || !w.clientsDone() || w.st.InFlight() != 0 {
 			return false
 		}
-		for _, cg := range groups {
+		for _, cg := range w.groups() {
 			if !w.st.Has(format.LogKey(cg, 1)) {
 				return false
 			}
