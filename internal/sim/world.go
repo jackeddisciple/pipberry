@@ -1,0 +1,365 @@
+package sim
+
+import (
+	"cmp"
+	"fmt"
+	"time"
+
+	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/reader"
+	"github.com/jackeddisciple/pipberry/internal/core/writer"
+	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/store"
+)
+
+// Config is one simulated run. A scenario builds it from a seed.
+type Config struct {
+	Seed    uint64
+	Cluster string
+	// Agents are named; the first creates every group at boot.
+	Agents []string
+	Topics []Topic
+	Store  StoreConfig
+	Links  LinkConfig
+	// Writer and Reader are templates, as in the agent's config.
+	Writer        writer.Config
+	Reader        reader.Config
+	Budget        store.Budget
+	MaxGroupBytes int64
+	// Cost is the time one event takes on an agent at full speed.
+	Cost time.Duration
+
+	Producers int
+	// Batches per producer, records per batch and value bytes per record
+	// are drawn between their two bounds.
+	Batches, Records, ValueBytes [2]int
+	// Think is the most a producer waits between batches.
+	Think     time.Duration
+	Consumers int
+	// CallTimeout bounds one client call; RetryTimeout bounds how long a
+	// producer retries one batch before calling it unknown.
+	CallTimeout, RetryTimeout time.Duration
+
+	// Faults run for Active. Then the world heals and the quiet period runs
+	// for at most Quiet, until every client is done and every write landed.
+	Active, Quiet time.Duration
+	MaxEvents     uint64
+	// Chaos schedules the run's faults once the world is built.
+	Chaos func(*World)
+	// Keep keeps the trace text.
+	Keep bool
+}
+
+func (c Config) withDefaults() Config {
+	if c.Cluster == "" {
+		c.Cluster = "sim"
+	}
+	if len(c.Agents) == 0 {
+		c.Agents = []string{"agent-a"}
+	}
+	if len(c.Topics) == 0 {
+		c.Topics = []Topic{{Name: "orders", Partitions: 2, CGSize: 1}}
+	}
+	if c.Store.Put == (Latency{}) {
+		d := DefaultStoreConfig()
+		d.Profile, d.MaxLag, d.Faults = c.Store.Profile, c.Store.MaxLag, c.Store.Faults
+		d.Timeout = cmp.Or(c.Store.Timeout, d.Timeout)
+		c.Store = d
+	}
+	if c.Links == (LinkConfig{}) {
+		c.Links = DefaultLinkConfig()
+	}
+	if c.Cost <= 0 {
+		c.Cost = 20 * time.Microsecond
+	}
+	def := func(b *[2]int, lo, hi int) {
+		if b[1] <= 0 {
+			*b = [2]int{lo, hi}
+		}
+		b[0] = min(max(b[0], 0), b[1])
+	}
+	def(&c.Batches, 5, 20)
+	def(&c.Records, 1, 4)
+	def(&c.ValueBytes, 8, 64)
+	if c.CallTimeout <= 0 {
+		c.CallTimeout = 5 * time.Second
+	}
+	if c.RetryTimeout <= 0 {
+		c.RetryTimeout = 2 * time.Minute
+	}
+	if c.Active <= 0 {
+		c.Active = 10 * time.Second
+	}
+	if c.Quiet <= 0 {
+		c.Quiet = 5 * time.Minute
+	}
+	if c.MaxEvents == 0 {
+		c.MaxEvents = 500_000
+	}
+	return c
+}
+
+// World is everything in one run, on one goroutine.
+type World struct {
+	cfg Config
+	e   *Entropy
+	s   *Scheduler
+	tr  *Trace
+	st  *Store
+	net *Network
+
+	agents    []*Agent
+	byName    map[string]*Agent
+	producers []*Producer
+	consumers []*Consumer
+	operator  *Operator
+	quiet     bool
+
+	calls   uint64
+	replies map[uint64]func(uint64, string, any)
+
+	acks       []Ack
+	unknowns   int
+	obs        []Observation
+	alerts     []NodeAlert
+	violations []Violation
+}
+
+// NodeAlert is an alert and the machine that raised it.
+type NodeAlert struct {
+	Node, Machine string
+	At            time.Duration
+	core.Alert
+}
+
+// Violation is an invariant the run broke.
+type Violation struct {
+	Invariant string
+	Detail    string
+	At        time.Duration
+}
+
+func NewWorld(cfg Config) *World {
+	cfg = cfg.withDefaults()
+	e := NewEntropy(cfg.Seed)
+	s := NewScheduler(e.Stream("sched/ties"))
+	tr := NewTrace(s, cfg.Keep)
+	w := &World{cfg: cfg, e: e, s: s, tr: tr, byName: map[string]*Agent{}, replies: map[uint64]func(uint64, string, any){}}
+	w.st = NewStore(s, e, tr, cfg.Store)
+	w.net = NewNetwork(s, e, tr, cfg.Links)
+	for i, name := range cfg.Agents {
+		a := newAgent(w, name, i == 0)
+		w.agents = append(w.agents, a)
+		w.byName[name] = a
+	}
+	refs := w.partitions()
+	pick := e.Stream("scenario/workload")
+	for i := range cfg.Producers {
+		w.producers = append(w.producers, newProducer(w, clientName("producer", i), refs[pick.IntN(len(refs))], cfg.Batches[0]+pick.IntN(cfg.Batches[1]-cfg.Batches[0]+1)))
+	}
+	for i := range cfg.Consumers {
+		w.consumers = append(w.consumers, newConsumer(w, clientName("consumer", i), refs[pick.IntN(len(refs))]))
+	}
+	w.operator = &Operator{w: w, name: "operator"}
+	return w
+}
+
+func (w *World) partitions() []format.PartitionRef {
+	var refs []format.PartitionRef
+	for _, t := range w.cfg.Topics {
+		for p := range t.Partitions {
+			refs = append(refs, format.PartitionRef{Topic: t.Name, Partition: p})
+		}
+	}
+	return refs
+}
+
+func (w *World) Scheduler() *Scheduler    { return w.s }
+func (w *World) Entropy() *Entropy        { return w.e }
+func (w *World) Trace() *Trace            { return w.tr }
+func (w *World) Store() *Store            { return w.st }
+func (w *World) Network() *Network        { return w.net }
+func (w *World) Agents() []*Agent         { return w.agents }
+func (w *World) Agent(name string) *Agent { return w.byName[name] }
+func (w *World) Operator() *Operator      { return w.operator }
+func (w *World) Config() Config           { return w.cfg }
+func (w *World) Quiet() bool              { return w.quiet }
+
+// During runs fn at t unless the quiet period has begun by then.
+func (w *World) During(t time.Duration, fn func()) {
+	w.s.At(t, func() {
+		if !w.quiet {
+			fn()
+		}
+	})
+}
+
+func (w *World) nextAgent(name string) string {
+	for i, a := range w.cfg.Agents {
+		if a == name {
+			return w.cfg.Agents[(i+1)%len(w.cfg.Agents)]
+		}
+	}
+	return w.cfg.Agents[0]
+}
+
+func kindOf(body any) string {
+	switch body.(type) {
+	case writer.Produce:
+		return "produce"
+	case reader.Fetch:
+		return "fetch"
+	case Ownership:
+		return "ownership"
+	default:
+		return fmt.Sprintf("%T", body)
+	}
+}
+
+// call sends body from a client to an agent. reply gets the agent's
+// answer; lost gets a timeout or a refused connection. Either may come
+// after the other, so callers match the call ID.
+func (w *World) call(from, to string, body any, reply func(uint64, string, any), lost func(uint64)) uint64 {
+	w.calls++
+	call := w.calls
+	w.replies[call] = reply
+	a := w.byName[to]
+	w.net.Send(from, to, kindOf(body), func() { a.receive(from, call, body) }, func() { lost(call) })
+	w.s.After(w.cfg.CallTimeout, func() { lost(call) })
+	return call
+}
+
+func (w *World) reply(agent, client string, call uint64, body any) {
+	w.net.Send(agent, client, "reply", func() {
+		if fn := w.replies[call]; fn != nil {
+			delete(w.replies, call)
+			fn(call, agent, body)
+		}
+	}, nil)
+}
+
+func (w *World) acked(a Ack) {
+	w.acks = append(w.acks, a)
+	w.tr.Line(a.Client, "ack").S("agent", a.Agent).U("seq", a.Seq).U("first", a.Offsets.First).U("last", a.Offsets.Last).End()
+}
+
+func (w *World) unknown() { w.unknowns++ }
+
+func (w *World) observe(o Observation) { w.obs = append(w.obs, o) }
+
+func (w *World) alert(node, machine string, a core.Alert) {
+	w.alerts = append(w.alerts, NodeAlert{Node: node, Machine: machine, At: w.s.Now(), Alert: a})
+}
+
+func (w *World) violate(inv, detail string) {
+	w.violations = append(w.violations, Violation{Invariant: inv, Detail: detail, At: w.s.Now()})
+	w.tr.Line("check", "violation").S("inv", inv).Q("detail", detail).End()
+}
+
+// buggify is off until sites are drawn for the run.
+func (w *World) buggify(string, string) bool { return false }
+
+func (w *World) settled() {}
+
+func (w *World) producersDone() bool {
+	for _, p := range w.producers {
+		if !p.done {
+			return false
+		}
+	}
+	return true
+}
+
+func (w *World) clientsDone() bool {
+	if !w.producersDone() {
+		return false
+	}
+	for _, c := range w.consumers {
+		if !c.done {
+			return false
+		}
+	}
+	return true
+}
+
+// heal starts the quiet period: faults stop, the network heals, and every
+// process is restarted, resumed and back to full speed.
+func (w *World) heal() {
+	w.quiet = true
+	w.tr.Line("world", "quiet").End()
+	w.st.SetFaults(StoreFaults{})
+	w.net.Heal()
+	w.net.SetLinks(LinkConfig{Delay: w.cfg.Links.Delay})
+	for _, a := range w.agents {
+		a.p.Restart()
+		a.p.Resume()
+		a.p.Slow(1)
+	}
+}
+
+// Run runs the world to the end of its quiet period.
+func (w *World) Run() *Result {
+	for _, p := range w.producers {
+		p.start()
+	}
+	for _, c := range w.consumers {
+		c.start()
+	}
+	if w.cfg.Chaos != nil {
+		w.cfg.Chaos(w)
+	}
+	w.s.At(w.cfg.Active, w.heal)
+	stop := w.s.Run(func() bool { return w.quiet && w.clientsDone() && w.st.InFlight() == 0 }, Limits{Events: w.cfg.MaxEvents, Time: w.cfg.Active + w.cfg.Quiet})
+	if stop != Done {
+		w.violate("INV-15", fmt.Sprintf("the run did not settle: %v at %v after %d events, %s", stop, w.s.Now(), w.s.Fired(), w.pending()))
+	}
+	return w.result(stop)
+}
+
+func (w *World) pending() string {
+	producers, consumers := 0, 0
+	for _, p := range w.producers {
+		if !p.done {
+			producers++
+		}
+	}
+	for _, c := range w.consumers {
+		if !c.done {
+			consumers++
+		}
+	}
+	return fmt.Sprintf("%d producers and %d consumers not done, %d writes in flight", producers, consumers, w.st.InFlight())
+}
+
+// Result is what one run produced.
+type Result struct {
+	Seed       uint64
+	TraceHash  string
+	Events     uint64
+	Lines      uint64
+	Virtual    time.Duration
+	Stop       Stop
+	Batches    int
+	Acked      int
+	Unknown    int
+	Read       int
+	StoreOps   uint64
+	Decisions  uint64
+	Alerts     []NodeAlert
+	Violations []Violation
+	Trace      string
+}
+
+func (r *Result) OK() bool { return len(r.Violations) == 0 }
+
+func (w *World) result(stop Stop) *Result {
+	r := &Result{
+		Seed: w.cfg.Seed, Events: w.s.Fired(), Virtual: w.s.Now(), Stop: stop, Acked: len(w.acks), Unknown: w.unknowns,
+		Read: len(w.obs), StoreOps: w.st.Ops(), Decisions: w.e.DecisionCount(), Alerts: w.alerts, Violations: w.violations,
+	}
+	for _, p := range w.producers {
+		r.Batches += p.total
+	}
+	r.TraceHash, r.Lines, r.Trace = w.tr.Sum(), w.tr.Lines(), w.tr.Text()
+	return r
+}
