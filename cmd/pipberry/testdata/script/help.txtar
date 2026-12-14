@@ -10,8 +10,8 @@ stderr 'pipberry \[command\]'
 stderr 'unknown command "frobnicate"'
 
 # Commands still to come say so, with exit status 2.
-! exec pipberry sim run --scenario delayed-apply
-stderr 'pipberry sim: not yet implemented'
+! exec pipberry gc plan
+stderr 'pipberry gc: not yet implemented'
 ! exec pipberry verify ./snap
 stderr 'pipberry verify: not yet implemented'
 
@@ -41,7 +41,7 @@ Operate:
   gc          Plan and run garbage collection
   group       Commit and show consumer offsets
   provider    Run the provider lab
-  sim         Run, replay, minimize and inspect simulations
+  sim         Run deterministic simulations
   storage     Check that a bucket gives Pipberry the guarantees it needs
   verify      Audit a bucket or snapshot
 

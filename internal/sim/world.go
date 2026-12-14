@@ -151,9 +151,9 @@ type NodeAlert struct {
 
 // Violation is an invariant the run broke.
 type Violation struct {
-	Invariant string
-	Detail    string
-	At        time.Duration
+	Invariant string        `json:"invariant"`
+	Detail    string        `json:"detail"`
+	At        time.Duration `json:"at_ns"`
 }
 
 func NewWorld(cfg Config) *World {

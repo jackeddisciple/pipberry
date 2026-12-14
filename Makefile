@@ -126,9 +126,23 @@ build: ## Build pipberry and pipberry-verify into bin/
 	@$(GO) build -trimpath -ldflags '$(LDFLAGS)' -o bin/pipberry ./cmd/pipberry
 	@cd verifier && $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o ../bin/pipberry-verify ./cmd/pipberry-verify
 
+## ---- simulation -------------------------------------------------------------
+
+SIM_SEEDS ?= 500
+SIM_FROM  ?= 0
+
+.PHONY: sim-smoke
+sim-smoke: ## Every scenario on SIM_SEEDS seeds, then 1,000 seeds each replayed for the same trace
+	@$(GO) run ./cmd/pipberry sim run --scenario all --seeds $(SIM_SEEDS) --from $(SIM_FROM)
+	@PIPBERRY_SEEDS=1000 $(GO) test -count=1 -run 'TestScenariosAreCleanAndReplayExactly' ./internal/sim/
+
+.PHONY: sim-nightly
+sim-nightly: ## 25,000 new seeds per scenario, starting from today's date
+	@$(GO) run ./cmd/pipberry sim run --scenario all --seeds 25000 --from $$(date -u +%Y%m%d)00000
+
 ## ---- not built yet: these succeed so CI wiring can land first ------------------
 
-NOT_YET := sim-smoke sim-nightly corpus verify-fixtures bench lab ts-check web
+NOT_YET := corpus verify-fixtures bench lab ts-check web
 .PHONY: $(NOT_YET)
 $(NOT_YET): ## Placeholder until the subsystem exists
 	@echo "make $@: not yet implemented"

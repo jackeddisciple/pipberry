@@ -13,6 +13,9 @@ pipberry status                                       agents and every partition
 pipberry storage check [--config f | --memory p]      probe C1 to C7 and print a verdict
 pipberry debug chain <cg> [--from g] [--config f | --dir d]
 pipberry debug recover <cg> [--parallel n] [--timeout d] [--config f | --dir d]
+pipberry sim scenarios                                the simulation scenario catalog
+pipberry sim run --scenario id [--seed n] [--trace] [--dump d]
+pipberry sim run --scenario id|all --seeds n [--from n] [--parallel n]
 pipberry version
 ```
 
@@ -85,4 +88,27 @@ hint        used, head at least 6
 checkpoint  none
 requests    1 lists, 7 gets, 1 probes
 applied     6 records
+```
+
+## sim
+
+Runs the [deterministic simulator](simulation.md): real writers and readers on simulated
+agents, store, network and clocks, all driven by one seed. `sim run` on one seed prints what
+happened and the trace hash that names the run; the same seed always gives the same hash.
+`--trace` prints every line of it, and `--dump` writes the final bucket as a snapshot
+directory for `debug chain --dir` and `debug recover --dir`. `--seeds` sweeps a range in
+parallel and prints each seed that broke an invariant, which `--seed` then replays exactly.
+Exit status is 1 when any run broke one.
+
+```
+$ pipberry sim run --scenario SC-01 --seed 7
+scenario    SC-01 single-writer-happy-path
+seed        7
+trace       e66a65be17b0eb79836b91711bfae15257205fb139e17b8f06ca1ad5b2fa0840
+events      1076 over 13s virtual
+batches     20 acked, 0 unknown of 20
+reads       183 records
+store       122 requests, 0 faulted
+takeovers   0
+result      ok
 ```

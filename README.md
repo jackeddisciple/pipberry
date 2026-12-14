@@ -18,6 +18,8 @@ pipberry topic create orders --partitions 4
 pipberry produce orders --file examples/orders.jsonl
 pipberry consume orders --partition 0 --from beginning
 pipberry partition describe orders 0
+pipberry sim run --scenario delayed-apply --seed 42 --dump ./snap   # a simulated cluster
+pipberry debug chain orders.g0 --dir ./snap
 ```
 
 `pipberry dev --minio` runs the same agent on local MinIO (`make minio-up`). From Go:

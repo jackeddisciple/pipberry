@@ -107,10 +107,9 @@ func (c *cli) root() *cobra.Command {
 	}
 	add("run", c.devCmd(), c.serverCmd(), c.versionCmd())
 	add("data", c.topicCmd(), c.produceCmd(), c.consumeCmd(), c.partitionCmd(), c.statusCmd())
-	add("ops", c.storageCmd(), c.debugCmd())
+	add("ops", c.storageCmd(), c.debugCmd(), c.simCmd())
 	for _, nyi := range []struct{ name, short string }{
 		{"group", "Commit and show consumer offsets"},
-		{"sim", "Run, replay, minimize and inspect simulations"},
 		{"verify", "Audit a bucket or snapshot"},
 		{"provider", "Run the provider lab"},
 		{"bench", "Run benchmarks"},
