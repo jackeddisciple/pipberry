@@ -53,6 +53,9 @@ offset, err := p.Send(ctx, pipberry.Record{Key: []byte("order-42"), Value: body}
 - Agent: a Connect API (Connect, gRPC, gRPC-Web, JSON) in multi-agent mode. It recovers every
   group from the bucket after a kill -9, writes checkpoints and the hint in the background,
   and stays inside a per-run request budget.
+- Simulation: a whole cluster under virtual time with the real machines, replayed exactly from
+  one seed, with store, network, process and clock faults and buggify sites. Four scenarios
+  run clean on 20,000 seeds each, checked against the reference model at the end.
 - Evidence: every fault at a store boundary has a test, listed in the
   [boundary matrix](docs/evidence/boundary-matrix.md).
 - CLI, and a Go SDK with batching, futures, same-sequence retries and owner routing, checked
@@ -69,6 +72,7 @@ make test-int     # storage, end to end, API, SDK and CLI suites on MinIO in Doc
 make acceptance   # append, read, kill -9, restart, read through the CLI on MinIO
 make evidence     # regenerate docs/evidence from the tests
 make fuzz         # every fuzz target, 1m each
+make sim-smoke    # every simulation scenario on 500 seeds
 ```
 
 ## Docs
@@ -76,7 +80,7 @@ make fuzz         # every fuzz target, 1m each
 [API](docs/api.md) · [CLI](docs/cli.md) · [Go SDK](docs/sdk.md) ·
 [Correctness contract](docs/correctness.md) · [Commit protocol](docs/protocols/commit.md) ·
 [Read protocol](docs/protocols/read.md) · [Recovery](docs/protocols/recovery.md) ·
-[Core and runtime](docs/core.md) ·
+[Core and runtime](docs/core.md) · [Simulation](docs/simulation.md) ·
 [Formats](docs/formats.md) · [Storage](docs/storage.md) · [Decisions](docs/adr) ·
 [Changelog](CHANGELOG.md)
 

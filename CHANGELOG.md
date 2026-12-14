@@ -6,6 +6,86 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.0.8] - 2026-12-14
+
+The deterministic simulator. A whole cluster (agents running the real writer and reader
+machines, producers, consumers, an operator, the store, the network and every clock) now runs
+on one goroutine under virtual time, driven by one seed. A seed replays bit for bit. Four
+scenarios run clean on 20,000 seeds each, and the sweeps found a writer bug that is fixed
+here. Total spend: $0. Only the in-memory store and MinIO were touched.
+
+### Added
+
+**Simulator core (`internal/sim`)**
+- Entropy tree: splitmix64 streams named off one seed (`store/latency`, `net/<node>`,
+  `<agent>/<incarnation>/<machine>`, ...). Adding a stream never shifts another. An optional
+  decision log records each (site, value). Probabilities are integer parts per million, so
+  runs agree across platforms.
+- Discrete event scheduler on virtual time with a seeded tie break for equal times, and event
+  and time caps.
+- Trace: one line per step, folded into a running SHA-256. The trace hash names a run.
+- Node clocks with drift up to ±10%, wall jumps and reboots. Timers fire on the node's own
+  clock and never early. A paused node fires them late.
+- Processes host core machines unchanged and handle one event at a time from a FIFO, so a
+  machine is never re-entered. They can crash (writes already sent still land), restart and
+  recover, pause and run slow. The production budget guard refuses requests.
+
+**Simulated store and network**
+- The store is a scheduled component over the memory store's semantics: latency per operation
+  and size, a caller timeout, and requests that apply after their caller gave up or crashed.
+- Store faults: lost replies, delayed apply up to 120 s past the timeout, 500s and 409s applied
+  or not, hangs, bit flips on reads, throttling per prefix, outage windows that fail or hang,
+  and quorum loss. Each one is traced.
+- Network: FIFO links with delay, drops, duplicates and reorders; one and two way partitions
+  that fail fast; half-open links that swallow messages.
+
+**Agents, clients and checks**
+- Simulated agents use the server agent's glue: groups open lazily, a halted open is dropped,
+  a commit wakes the local reader before the reply, a newer epoch seen by a read nudges the
+  writer, and there is a byte cap per group.
+- Producers retry identical bytes at the same sequence, follow owner hints and rotate agents
+  on timeouts. Consumers check contiguity in cached and fresh modes. An operator sends
+  takeovers and handoffs.
+- Runs have an active phase and a quiet one: faults stop, links heal, agents restart, and the
+  run ends when every client is done, the store is idle and every group has a genesis.
+- Checks while running: INV-04, INV-05 and INV-06, and a liveness bound once quiet (INV-15).
+- Checks at the end: each chain is replayed through the reference model, rule 4 included.
+  Every block is read and checked against its hash. Every acked batch must be at its acked
+  offsets with its bytes, and every read record must be in the log. Live writers and stored
+  checkpoints must equal replay at their heads. No two agents may commit at one epoch, and
+  any alert that signals a bug fails the run. The checks catch planted damage and a store
+  without atomic creates.
+
+**Scenarios**
+- SC-01 single-writer-happy-path, SC-03 ambiguous-commit, SC-04 delayed-apply and SC-05
+  takeover-storm. Each draws its workload, fault mix and buggify sites per seed, swarm style.
+
+**Buggify**
+- Sites in `internal/env`: `writer.tiny_batches`, `writer.delay_commit`, `hint.fail`,
+  `ckpt.now` (even mid-takeover), `owner.idle_probe`, `runtime.small_mailbox`, and
+  `gc.eager`, which is reserved. Production's env always answers false.
+- The simulator enables sites per seed, at a rate each, and traces every firing.
+
+**CLI and tooling**
+- `pipberry sim scenarios` and `pipberry sim run`: one seed with its summary and trace hash,
+  `--trace` and `--dump <dir>` (a snapshot for `debug chain --dir`), or `--seeds` sweeps in
+  parallel and prints each failing seed.
+- `make sim-smoke` runs 500 seeds per scenario plus 1,000 replayed twice, and is a CI job.
+  `make sim-nightly` runs 25,000 new seeds per scenario, nightly in CI.
+- [Simulation docs](docs/simulation.md) and ADR-030.
+
+### Changed
+- pipberrylint checks `internal/sim` too.
+- `pipberry sim` is no longer "not yet implemented". The README quickstart ends with a
+  simulated run and its dump.
+- A gap behind a batch still in flight is refused with `OUT_OF_ORDER_SEQUENCE` once the slot
+  past the head confirms the writer's view, no longer at once.
+
+### Fixed
+- A stale owner with a batch of a producer queued behind a commit in flight refused that
+  producer's later sequence as `OUT_OF_ORDER_SEQUENCE` from its queue. It now checks the
+  chain first, so a client that moved on at the new owner hears `NOT_OWNER`. Found by SC-04.
+
 ## [0.0.7] - 2026-12-13
 
 Ownership, checkpoints and the boundary fault matrix. Agents can now share a bucket, ownership
@@ -757,7 +837,8 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
-[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.0.7...HEAD
+[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.0.8...HEAD
+[0.0.8]: https://github.com/jackeddisciple/pipberry/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/jackeddisciple/pipberry/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/jackeddisciple/pipberry/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/jackeddisciple/pipberry/compare/v0.0.4...v0.0.5

@@ -42,6 +42,10 @@ crash one with or without its queued writes, and run until idle or for a span of
 It keeps every alert with the node that raised it, and panics on a double reply, a reply to
 an unknown client, or an effect it does not know.
 
+**Simulator (`internal/sim`)** hosts the same machines in simulated agents under virtual
+time, with a scheduled store, network, clocks and faults, all drawn from one seed. See
+[simulation](simulation.md).
+
 **Runtime (`internal/runtime`)** is the production driver:
 
 - One actor per machine, with one goroutine. Events for a machine are handled one at a time,
@@ -79,6 +83,14 @@ Each knob is off at zero in the core, so scripted tests stay idle; the agent tur
 | `HintEvery`, `HintInterval` | 64 commits, 10 s | `hint.json` rewrites with If-Match |
 
 A test runs the same machine under both drivers and requires identical effect logs.
+
+## Buggify
+
+`env.Buggify(site)` lets a machine push itself into a rare path. The sites are constants in
+`internal/env` (`env.Sites()` lists them); production's env always answers false, and the
+simulator turns sites on per seed. The writer asks at `writer.tiny_batches`,
+`writer.delay_commit`, `hint.fail`, `ckpt.now` and `owner.idle_probe`; the runtime and the
+simulated agent at `runtime.small_mailbox`. `gc.eager` is reserved for the GC executor.
 
 ## pipberrylint
 

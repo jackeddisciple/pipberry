@@ -1,9 +1,38 @@
 # Progress
 
 ## Current
-Version: 0.0.7
+Version: 0.0.8
 Spend to date: $0
-Next: the deterministic simulator (scheduler, virtual time, entropy), then automatic failover.
+Next: more scenarios on the simulator (split brain, paused owner, clock chaos, slow and
+throttled store, outages), failure bundles with replay and minimize, then automatic failover.
+
+## 0.0.8 (2026-12-14)
+Shipped: deterministic simulator in `internal/sim`: entropy tree of named splitmix64 streams
+with a decision log, scheduler on virtual time with seeded tie breaks, trace hash, node clocks
+with drift, jumps and reboots, processes hosting the real machines (crash, restart with
+recovery, pause, slow, budget refusals), scheduled store with latency, timeouts and every
+fault kind, network with partitions and half-open links, simulated agents with the server's
+glue, producers, consumers and an operator, a quiet period, online and end-of-run invariant
+checks; Buggify sites in the core with the catalog in `internal/env`; scenarios SC-01, SC-03,
+SC-04 and SC-05 with swarm style draws; `pipberry sim scenarios|run` with `--trace`, `--dump`
+and parallel sweeps; `make sim-smoke` in CI and `make sim-nightly` on a schedule; ADR-030.
+Fixed: a stale owner refused a later sequence as out of order from its pending queue rather
+than checking the chain (found by SC-04 at 1 in 5,000 seeds).
+Numbers: one seed gives one trace hash over 1,000 seeds of every scenario, each run twice;
+80,000 more runs (20,000 fresh seeds per scenario) clean, the last 40,000 covering 131
+million events, 174,000 injected store faults and 85,000 takeovers; 300 runs with every
+buggify site at 30% and owner crashes clean; a store without atomic creates is caught; every
+wired buggify site fires; 1,350 to 2,300 seeds per minute per core; make check, the MinIO
+suite, the kill -9 acceptance run and every fuzz target green; coverage sim 91%, env 97%,
+runtime 96%, writer 95%, cli 91%.
+Requests used: in-memory store and MinIO only.
+Decisions: ADR-030 (the simulator hosts the real machines over a scheduled store);
+probabilities are integer parts per million; a run ends only when every group has a genesis;
+a gap behind a batch in flight is a doubt like any other sequence refusal.
+Open issues: scenarios SC-02 and SC-06 to SC-14 are not written yet; no failure bundles,
+replay or minimize; `gc.eager` waits for the GC executor; clock skew is modelled but no
+scenario uses it yet; ownership still moves only by restart, takeover or handoff; `verify`
+answers "not yet implemented".
 
 ## 0.0.7 (2026-12-13)
 Shipped: ownership package and decision table; restart fences the earlier incarnation with an
