@@ -142,7 +142,6 @@ func TestCheckTurnsBugAlertsIntoViolations(t *testing.T) {
 // A store without atomic creates lets two writers both win one slot. The
 // checks must notice what that loses.
 func TestCheckCatchesWhatABrokenStoreLoses(t *testing.T) {
-	bad := 0
 	for seed := range uint64(40) {
 		cfg := Config{Seed: seed, Agents: []string{"agent-a", "agent-b", "agent-c"}, Writer: agentWriter(), Producers: 8, Consumers: 2,
 			Buggify: Buggify{env.SiteTinyBatches: Percent(50)}, Store: StoreConfig{Profile: memory.NonatomicCreate},
@@ -154,10 +153,8 @@ func TestCheckCatchesWhatABrokenStoreLoses(t *testing.T) {
 				}
 			}}
 		if !NewWorld(cfg).Run().OK() {
-			bad++
+			return
 		}
 	}
-	if bad == 0 {
-		t.Fatal("40 seeds on a store without atomic creates and nothing caught")
-	}
+	t.Fatal("40 seeds on a store without atomic creates and nothing caught")
 }

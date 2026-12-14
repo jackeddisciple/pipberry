@@ -3,6 +3,7 @@ package sim
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
@@ -30,6 +31,9 @@ type Config struct {
 	Buggify       Buggify
 	// Tolerate lists alert codes this run may raise besides Tolerated.
 	Tolerate []core.AlertCode
+	// Strict runs have no faults, so every batch must be acked and no
+	// alert raised.
+	Strict bool
 	// Cost is the time one event takes on an agent at full speed.
 	Cost time.Duration
 
@@ -161,6 +165,15 @@ func NewWorld(cfg Config) *World {
 	pick := e.Stream("scenario/workload")
 	for i := range cfg.Producers {
 		w.producers = append(w.producers, newProducer(w, clientName("producer", i), refs[pick.IntN(len(refs))], cfg.Batches[0]+pick.IntN(cfg.Batches[1]-cfg.Batches[0]+1)))
+	}
+	// Consumers read partitions producers write, when there are any.
+	if len(w.producers) > 0 {
+		refs = refs[:0]
+		for _, p := range w.producers {
+			if !slices.Contains(refs, p.ref) {
+				refs = append(refs, p.ref)
+			}
+		}
 	}
 	for i := range cfg.Consumers {
 		w.consumers = append(w.consumers, newConsumer(w, clientName("consumer", i), refs[pick.IntN(len(refs))]))
@@ -327,6 +340,14 @@ func (w *World) Run() *Result {
 	for _, v := range w.check(coretest.Bucket(w.st.Memory().Snapshot())) {
 		w.violate(v.Invariant, v.Detail)
 	}
+	if w.cfg.Strict {
+		if batches := w.batches(); len(w.acks) != batches {
+			w.violate("INV-15", fmt.Sprintf("%d of %d batches acked in a run without faults", len(w.acks), batches))
+		}
+		for _, a := range w.alerts {
+			w.violate("ALERT", fmt.Sprintf("%s %s raised %s in a run without faults: %s", a.Node, a.Machine, a.Code, a.Reason))
+		}
+	}
 	return w.result(stop)
 }
 
@@ -358,6 +379,7 @@ type Result struct {
 	Unknown    int
 	Read       int
 	StoreOps   uint64
+	Faults     int
 	Decisions  uint64
 	Buggified  map[string]int
 	Alerts     []NodeAlert
@@ -367,14 +389,20 @@ type Result struct {
 
 func (r *Result) OK() bool { return len(r.Violations) == 0 }
 
+func (w *World) batches() int {
+	n := 0
+	for _, p := range w.producers {
+		n += p.total
+	}
+	return n
+}
+
 func (w *World) result(stop Stop) *Result {
 	r := &Result{
 		Seed: w.cfg.Seed, Events: w.s.Fired(), Virtual: w.s.Now(), Stop: stop, Acked: len(w.acks), Unknown: w.unknowns,
-		Read: len(w.obs), StoreOps: w.st.Ops(), Decisions: w.e.DecisionCount(), Buggified: w.fired, Alerts: w.alerts, Violations: w.violations,
+		Read: len(w.obs), StoreOps: w.st.Ops(), Faults: int(w.st.Faults()), Decisions: w.e.DecisionCount(), Buggified: w.fired, Alerts: w.alerts, Violations: w.violations,
 	}
-	for _, p := range w.producers {
-		r.Batches += p.total
-	}
+	r.Batches = w.batches()
 	r.TraceHash, r.Lines, r.Trace = w.tr.Sum(), w.tr.Lines(), w.tr.Text()
 	return r
 }

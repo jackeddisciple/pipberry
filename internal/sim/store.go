@@ -61,6 +61,7 @@ type Store struct {
 	tr       *Trace
 	inflight int
 	n        uint64
+	injected uint64
 
 	faults   StoreFaults
 	version  uint64
@@ -86,6 +87,9 @@ func (st *Store) InFlight() int { return st.inflight }
 
 // Ops counts requests sent.
 func (st *Store) Ops() uint64 { return st.n }
+
+// Faults counts requests a fault changed.
+func (st *Store) Faults() uint64 { return st.injected }
 
 var errTimeout = errors.New("sim: request timed out")
 
@@ -135,6 +139,7 @@ func (st *Store) Do(lane string, eff core.Effect, done func(store.Result)) {
 func (st *Store) arrive(q *request, lat Latency) {
 	name, e, out := st.fault(q)
 	if e != normal {
+		st.injected++
 		st.tr.Line("store", "fault").S("kind", name).U("n", q.n).End()
 	}
 	switch e {
