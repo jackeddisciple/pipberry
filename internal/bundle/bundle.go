@@ -455,6 +455,9 @@ func equalJSON(a, b map[string]any) bool {
 	return err1 == nil && err2 == nil && bytes.Equal(x, y)
 }
 
+// Fixed is a bundle of a bug since fixed: its trace is from before the fix.
+func (m Manifest) Fixed() bool { return m.Expect == ExpectClean && m.Violation != nil }
+
 // Check says whether a replay held up: the expected outcome, and on the
 // same build, the same trace. A full decision log replays the seed, so it
 // must match too.
@@ -470,7 +473,7 @@ func (o *Outcome) Check(m Manifest) error {
 			return fmt.Errorf("bundle %s: expected a clean run, the replay found %v", m.ID, r.Violations)
 		}
 	}
-	if o.SameBuild && m.Minimized == nil && !o.HashMatch {
+	if o.SameBuild && m.Minimized == nil && !m.Fixed() && !o.HashMatch {
 		return fmt.Errorf("bundle %s: same build, different trace: nondeterminism leaked (%s replay hashed %s, recorded %s)", m.ID, o.Mode, r.TraceHash, m.TraceSHA256)
 	}
 	return nil

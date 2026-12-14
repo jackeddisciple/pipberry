@@ -1,0 +1,63 @@
+{
+  "bundle": 1,
+  "id": "1849102568a3",
+  "build": {
+    "commit": "45fec1c3f7d2b859f68cfdc02ef33d1ac4bf996c",
+    "go": "go1.27.5",
+    "sim": "0.0.8",
+    "dirty": true
+  },
+  "scenario": {
+    "id": "SC-14",
+    "name": "swarm",
+    "file": "scenario.yaml",
+    "sha256": "a23a4f9dbbf4645cd7735038fb8c3fa3892e67b29715cd94ef623035ce92e91d",
+    "params": {
+      "active_ms": 23384,
+      "agents": 2,
+      "consumers": 3,
+      "features": [
+        "buggify.ckpt.now",
+        "buggify.gc.eager",
+        "buggify.hint.fail",
+        "buggify.runtime.small_mailbox",
+        "chaos.disrupt",
+        "operator.gc",
+        "operator.leave",
+        "operator.rolling",
+        "store.burst",
+        "store.conflict_after",
+        "store.error_after",
+        "store.lost_reply",
+        "store.outage_hang",
+        "store.spike",
+        "workload.admin",
+        "workload.groups",
+        "workload.rate_change"
+      ],
+      "groups": 1,
+      "partitions": 3,
+      "producers": 10,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x1f14",
+  "replay": "seed",
+  "expect": "clean",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 57,
+  "violation": {
+    "invariant": "ALERT",
+    "at_event": 4944,
+    "virtual_ms": 28463,
+    "detail": "agent-b writer/orders.g1 raised store_refused at 5.399041045s: orders.g1: segment read back after 412: not_found"
+  },
+  "events": 4944,
+  "virtual_ms": 28463,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "720f6e8bcf84be733d1b9a978261697859bb60f7b772ae389e570ad834634d6c",
+  "minimized": null,
+  "note": "found by the swarm: a writer fenced mid upload read its segment back after the gc had collected it and halted on store_refused; fixed by uploading a collected segment once more"
+}

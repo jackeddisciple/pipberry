@@ -252,6 +252,36 @@ func TestSegment412ReadsBackItsOwnBytes(t *testing.T) {
 	}
 }
 
+// A 404 after our own 412 means the segment landed and is gone. The GC
+// deletes a segment once every slot it names is filled, which happens when
+// another writer took ours, so the writer uploads the same bytes again and
+// lets the commit find out. A second disappearance is the store's doing.
+func TestASegmentCollectedAfterOur412IsUploadedOnceMore(t *testing.T) {
+	s := newStepper(t, testConfig())
+	s.started()
+	seg := one[core.StorePut](t, s.retryAfter(s.send(core.Request{From: 1, Body: produce(prodA, 0, 1)})))
+	get := one[core.StoreGet](t, s.result(seg.ID, store.PreconditionFailed, nil))
+	again := one[core.StorePut](t, s.result(get.ID, store.NotFound, nil))
+	if again.Key != seg.Key || !bytes.Equal(again.Body, seg.Body) {
+		t.Fatal("the collected segment must go up again as the same bytes")
+	}
+	commit := one[core.StorePut](t, s.result(again.ID, store.OK, nil))
+	if commit.Key != format.LogKey("orders.g0", 2) {
+		t.Fatalf("got %s", commit.Key)
+	}
+
+	s = newStepper(t, testConfig())
+	s.started()
+	seg = one[core.StorePut](t, s.retryAfter(s.send(core.Request{From: 1, Body: produce(prodA, 0, 1)})))
+	get = one[core.StoreGet](t, s.result(seg.ID, store.PreconditionFailed, nil))
+	again = one[core.StorePut](t, s.result(get.ID, store.NotFound, nil))
+	get = one[core.StoreGet](t, s.result(again.ID, store.PreconditionFailed, nil))
+	if r := replies(s.result(get.ID, store.NotFound, nil)); r[1].Code != core.Unavailable {
+		t.Fatalf("got %+v", r)
+	}
+	wantPhase(t, s.w, "halted")
+}
+
 func TestARefusedSegmentFailsItsBatchWhileTheCommitInFlightResolves(t *testing.T) {
 	s := newStepper(t, testConfig())
 	put := s.toCommit(produce(prodA, 0, 1))

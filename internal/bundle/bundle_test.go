@@ -134,6 +134,21 @@ func TestTheCheckFollowsWhatTheBundleExpects(t *testing.T) {
 	}
 }
 
+// A bundle of a fixed bug keeps its violation and the trace from before the
+// fix, and must now replay clean; its hash is not compared.
+func TestAFixedBugReplaysCleanWhateverItsOldTrace(t *testing.T) {
+	b := clean(t)
+	b.Manifest.Violation = &Violation{Invariant: "ALERT", Detail: "the old bug", AtEvent: 1}
+	b.Manifest.TraceSHA256 = strings.Repeat("0", 64)
+	if !b.Manifest.Fixed() || b.Manifest.Validate() != nil {
+		t.Fatal(b.Manifest.Validate())
+	}
+	o, err := Replay(b, ReplayDecisions, here, false)
+	if err != nil || o.HashMatch || o.Check(b.Manifest) != nil {
+		t.Fatalf("%v %v", err, o.Check(b.Manifest))
+	}
+}
+
 func TestReplayRefusesAScenarioThatNowDrawsDifferently(t *testing.T) {
 	b := clean(t)
 	b.Manifest.Scenario.Params["producers"] = 99.0

@@ -1,0 +1,63 @@
+{
+  "bundle": 1,
+  "id": "8d54b83bdb28",
+  "build": {
+    "commit": "45fec1c3f7d2b859f68cfdc02ef33d1ac4bf996c",
+    "go": "go1.27.5",
+    "sim": "0.0.8",
+    "dirty": true
+  },
+  "scenario": {
+    "id": "SC-14",
+    "name": "swarm",
+    "file": "scenario.yaml",
+    "sha256": "a23a4f9dbbf4645cd7735038fb8c3fa3892e67b29715cd94ef623035ce92e91d",
+    "params": {
+      "active_ms": 24603,
+      "agents": 1,
+      "consumers": 0,
+      "features": [
+        "buggify.ckpt.now",
+        "buggify.gc.eager",
+        "buggify.hint.fail",
+        "buggify.runtime.small_mailbox",
+        "chaos.disrupt",
+        "net.drop",
+        "net.dup",
+        "net.reorder",
+        "operator.gc",
+        "operator.rolling",
+        "store.budget",
+        "store.corrupt",
+        "store.delayed_apply",
+        "store.error_after",
+        "store.lost_reply",
+        "store.spike",
+        "workload.rate_change"
+      ],
+      "groups": 0,
+      "partitions": 1,
+      "producers": 8,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x29",
+  "plant": "gc-skips-slot-check",
+  "replay": "seed",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 100,
+  "violation": {
+    "invariant": "INV-10",
+    "at_event": 1036,
+    "virtual_ms": 12002,
+    "detail": "seg/2026/01/01/00/agent-a-3-01KDVDNMTKXPYQ3K99EP1D4ZM5.seg deleted while its intent (orders.g0, 18) was open"
+  },
+  "events": 2430,
+  "virtual_ms": 47662,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "8c466afc4d1e7c5dcd7ddec12fc787c0169f34adafd6dd8f0121fdf51089c64a",
+  "minimized": null
+}

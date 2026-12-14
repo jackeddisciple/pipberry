@@ -140,9 +140,13 @@ sim-smoke: ## Every scenario on SIM_SEEDS seeds, then 1,000 seeds each replayed 
 sim-nightly: ## 25,000 new seeds per scenario, starting from today's date
 	@$(GO) run ./cmd/pipberry sim run --scenario all --seeds 25000 --from $$(date -u +%Y%m%d)00000
 
+.PHONY: corpus
+corpus: ## Replay every bundle in testdata/corpus: planted bugs still caught, fixed ones still fixed
+	@$(GO) run ./cmd/pipberry sim replay --corpus testdata/corpus
+
 ## ---- not built yet: these succeed so CI wiring can land first ------------------
 
-NOT_YET := corpus verify-fixtures bench lab ts-check web
+NOT_YET := verify-fixtures bench lab ts-check web
 .PHONY: $(NOT_YET)
 $(NOT_YET): ## Placeholder until the subsystem exists
 	@echo "make $@: not yet implemented"

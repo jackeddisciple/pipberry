@@ -197,7 +197,11 @@ Only Serving and Committing accept or acknowledge writes. The writer reports the
   sealing, sequences are checked again against the in-flight commit and commit-time expiry, so
   the writer never builds a record the chain would reject.
 - **Segments.** A segment 412 is read back. Our bytes mean it landed. Other bytes mean a key
-  collision, and the same bytes move to a fresh key. A refused upload halts the writer.
+  collision, and the same bytes move to a fresh key. A 404 means it landed and was collected,
+  which GC does only once every slot the segment names is filled, so another writer took
+  ours: the same bytes go up once more and the commit finds out. A second 404 for the same
+  segment is the store breaking read after write and halts the writer, as a refused upload
+  does.
 - **Retries.** Ambiguous outcomes back off from 20 ms, doubling to 2 s, jittered to between
   half and all of each step. Every retry sends identical bytes to the same key. A 409 on a log
   key is read back before any retry.

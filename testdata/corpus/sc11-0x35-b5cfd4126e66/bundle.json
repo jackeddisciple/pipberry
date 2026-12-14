@@ -1,0 +1,52 @@
+{
+  "bundle": 1,
+  "id": "b5cfd4126e66",
+  "build": {
+    "commit": "45fec1c3f7d2b859f68cfdc02ef33d1ac4bf996c",
+    "go": "go1.27.5",
+    "sim": "0.0.8",
+    "dirty": true
+  },
+  "scenario": {
+    "id": "SC-11",
+    "name": "retention-and-gc",
+    "file": "scenario.yaml",
+    "sha256": "26138259293fe528e2ceceeaffa35d3432e18708a84e8b2671ff7e125f7224fe",
+    "params": {
+      "active_ms": 10880,
+      "agents": 3,
+      "consumers": 1,
+      "features": [
+        "buggify.gc.eager",
+        "buggify.writer.delay_commit",
+        "chaos.disrupt",
+        "operator.gc",
+        "store.delayed_apply",
+        "workload.admin"
+      ],
+      "groups": 0,
+      "partitions": 4,
+      "producers": 5,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x35",
+  "plant": "gc-skips-slot-check",
+  "replay": "seed",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 16,
+  "violation": {
+    "invariant": "INV-10",
+    "at_event": 386,
+    "virtual_ms": 1000,
+    "detail": "seg/2026/01/01/00/agent-a-1-01KDVDNA3AD3PBEXVA53N8KVFN.seg deleted while its intent (orders.g1, 2) was open"
+  },
+  "events": 4322,
+  "virtual_ms": 18889,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "f10c78ea18ac7622cf08c2c53d445063e856ce6696607cdb643d61dbc4ed0010",
+  "minimized": null
+}
