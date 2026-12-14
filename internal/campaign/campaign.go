@@ -301,3 +301,32 @@ func bundleFailures(p Plan, rep *Report) error {
 	}
 	return nil
 }
+
+// Double runs the plan twice, first on one worker with GOMAXPROCS 1, then
+// on every core, and reports the first run whose trace differs. Each world
+// is meant to be a function of its seed alone; this is where scheduling,
+// map order or a stray clock would show.
+func Double(ctx context.Context, p Plan) (a, b *Report, err error) {
+	prev := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(prev)
+	one := p
+	one.Parallel, one.Bundles = 1, ""
+	if a, err = Execute(ctx, one, nil); err != nil {
+		return nil, nil, err
+	}
+	runtime.GOMAXPROCS(runtime.NumCPU())
+	many := p
+	many.Parallel, many.Bundles = runtime.NumCPU(), ""
+	if b, err = Execute(ctx, many, nil); err != nil {
+		return nil, nil, err
+	}
+	if a.Digest != b.Digest {
+		for i := range a.Runs {
+			if x, y := a.Runs[i], b.Runs[i]; x.TraceHash != y.TraceHash {
+				return a, b, fmt.Errorf("campaign: %s seed %d traced %s under GOMAXPROCS 1 and %s under %d: nondeterminism", x.Scenario, x.Seed, x.TraceHash, y.TraceHash, runtime.NumCPU())
+			}
+		}
+		return a, b, fmt.Errorf("campaign: digests differ")
+	}
+	return a, b, nil
+}

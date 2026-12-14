@@ -60,6 +60,8 @@ func (c *cli) simCampaignCmd() *cobra.Command {
 		scenario, file, shard, plant, bundles, report string
 		seeds, parallel, maxBundles                   int
 		from                                          uint64
+		double                                        bool
+		expectDigest                                  string
 	)
 	cmd := &cobra.Command{
 		Use:   "campaign --scenario <id|name|all> --seeds n [--shard i/n]",
@@ -84,6 +86,17 @@ that failed. Exit status is 1 when any run breaks an invariant.`,
 			if err := p.Validate(); err != nil {
 				return usagef("%v", err)
 			}
+			if double {
+				a, b, err := campaign.Double(cmd.Context(), p)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(c.stdout, "double run  %d seeds agree under GOMAXPROCS 1 (%.1fs) and %d (%.1fs)\ndigest      %s\n", a.Seeds, a.Seconds, b.Machine.GOMAXPROCS, b.Seconds, a.Digest)
+				if a.Failed > 0 {
+					return failed(a.Failed)
+				}
+				return nil
+			}
 			rep, err := campaign.Execute(cmd.Context(), p, nil)
 			if err != nil {
 				return err
@@ -103,6 +116,9 @@ that failed. Exit status is 1 when any run breaks an invariant.`,
 			if rep.Failed > 0 {
 				return failed(rep.Failed)
 			}
+			if expectDigest != "" && rep.Digest != expectDigest {
+				return exitError{code: 1, msg: fmt.Sprintf("pipberry sim: digest %s, expected %s: the same campaign traced differently", rep.Digest, expectDigest)}
+			}
 			return nil
 		},
 	}
@@ -117,10 +133,15 @@ that failed. Exit status is 1 when any run breaks an invariant.`,
 	f.StringVar(&bundles, "bundles", "", "write a bundle per failure under this directory")
 	f.IntVar(&maxBundles, "max-bundles", 20, "most bundles written, 0 for all")
 	f.StringVar(&report, "report", "", "write the report as JSON to this file")
+	f.BoolVar(&double, "double", false, "run twice, under GOMAXPROCS 1 and every core, and fail if any trace differs")
+	f.StringVar(&expectDigest, "expect-digest", "", "fail unless the campaign's digest is this one, as from another process or machine")
 	return cmd
 }
 
 func writeJSONFile(path string, v any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
 	f, err := os.Create(path)
 	if err != nil {
 		return err

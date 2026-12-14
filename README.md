@@ -54,8 +54,10 @@ offset, err := p.Send(ctx, pipberry.Record{Key: []byte("order-42"), Value: body}
   group from the bucket after a kill -9, writes checkpoints and the hint in the background,
   and stays inside a per-run request budget.
 - Simulation: a whole cluster under virtual time with the real machines, replayed exactly from
-  one seed, with store, network, process and clock faults and buggify sites. Four scenarios
-  run clean on 20,000 seeds each, checked against the reference model at the end.
+  one seed. Fourteen YAML scenarios cover store, network, process and clock faults, split
+  brain, paused owners, GC, consumer groups, topic changes and a swarm of everything.
+  Campaigns run across cores and machines, and every failure becomes a bundle that replays
+  by seed or by its decisions. `testdata/corpus` replays on every pull request.
 - Evidence: every fault at a store boundary has a test, listed in the
   [boundary matrix](docs/evidence/boundary-matrix.md).
 - CLI, and a Go SDK with batching, futures, same-sequence retries and owner routing, checked
@@ -72,7 +74,8 @@ make test-int     # storage, end to end, API, SDK and CLI suites on MinIO in Doc
 make acceptance   # append, read, kill -9, restart, read through the CLI on MinIO
 make evidence     # regenerate docs/evidence from the tests
 make fuzz         # every fuzz target, 1m each
-make sim-smoke    # every simulation scenario on 500 seeds
+make sim-smoke    # a 2,000 seed campaign across every scenario
+make corpus       # replay every failure bundle in testdata/corpus
 ```
 
 ## Docs

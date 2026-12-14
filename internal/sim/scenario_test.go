@@ -195,8 +195,10 @@ func runKept(sc Scenario, seed uint64) scenarioRun {
 func (r scenarioRun) count(s string) int { return strings.Count(r.Trace, s) }
 
 // Each scenario does what its file says: over a few seeds, the faults,
-// chaos and workloads it names show up in its traces.
+// chaos and workloads it names show up in its traces. Features switched on
+// for a share of seeds need the whole sample, race detector or not.
 func TestEveryScenarioDoesWhatItSays(t *testing.T) {
+	const sample = 40
 	type tally map[string]int
 	checks := map[string]func(scenarioRun, tally){
 		"SC-02": func(r scenarioRun, n tally) {
@@ -250,7 +252,7 @@ func TestEveryScenarioDoesWhatItSays(t *testing.T) {
 		t.Run(id, func(t *testing.T) {
 			t.Parallel()
 			n := tally{}
-			for seed := range seeds(t, 40) {
+			for seed := range uint64(sample) {
 				r := runKept(sc, seed)
 				if !r.OK() {
 					t.Fatalf("seed %d: %v", seed, r.Violations)
@@ -258,14 +260,14 @@ func TestEveryScenarioDoesWhatItSays(t *testing.T) {
 				checks[id](r, n)
 			}
 			if id == "SC-14" {
-				if len(n) < int(seeds(t, 40))*3/4 {
-					t.Fatalf("%d seeds drew only %d distinct mixes", seeds(t, 40), len(n))
+				if len(n) < sample*3/4 {
+					t.Fatalf("%d seeds drew only %d distinct mixes", sample, len(n))
 				}
 				return
 			}
 			for k, v := range n {
 				if v == 0 {
-					t.Fatalf("no %s in %d seeds: %v", k, seeds(t, 40), n)
+					t.Fatalf("no %s in %d seeds: %v", k, sample, n)
 				}
 			}
 			if id == "SC-02" && n["producers per commit"] < 3 {

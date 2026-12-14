@@ -63,8 +63,9 @@ cover: ## Test coverage report for the engine module
 	@$(GO) tool cover -func=coverage.out | tail -1
 
 .PHONY: golden
-golden: ## Regenerate golden files (review the diff before committing)
+golden: ## Regenerate golden files and trace hashes (review the diff before committing)
 	@$(GO) test ./internal/format/ -run Golden -update
+	@$(GO) test ./internal/campaign/ -run Golden -update
 
 .PHONY: evidence
 evidence: ## Regenerate docs/evidence from the tests that hold it
@@ -128,17 +129,41 @@ build: ## Build pipberry and pipberry-verify into bin/
 
 ## ---- simulation -------------------------------------------------------------
 
-SIM_SEEDS ?= 500
-SIM_FROM  ?= 0
+SIM_SEEDS    ?= 2000
+SIM_FROM     ?= 0
+SHARD        ?= 1/1
+SEEDS        ?= 100000
+DOUBLE_SEEDS ?= 1000
+SIM_OUT      ?= sim-out
+
+# Built rather than run, so bundles record the commit that made them.
+.PHONY: bin/pipberry
+bin/pipberry:
+	@$(GO) build -trimpath -ldflags '$(LDFLAGS)' -o bin/pipberry ./cmd/pipberry
 
 .PHONY: sim-smoke
-sim-smoke: ## Every scenario on SIM_SEEDS seeds, then 1,000 seeds each replayed for the same trace
-	@$(GO) run ./cmd/pipberry sim run --scenario all --seeds $(SIM_SEEDS) --from $(SIM_FROM)
-	@PIPBERRY_SEEDS=1000 $(GO) test -count=1 -run 'TestScenariosAreCleanAndReplayExactly' ./internal/sim/
+sim-smoke: bin/pipberry ## A SIM_SEEDS (2,000) seed campaign across every scenario
+	@bin/pipberry sim campaign --scenario all --seeds $(SIM_SEEDS) --from $(SIM_FROM) --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/smoke.json
+
+.PHONY: sim-campaign
+sim-campaign: bin/pipberry ## 1,000 seeds per scenario, or its SHARD=i/n, with bundles and a report in SIM_OUT
+	@mkdir -p $(SIM_OUT)
+	@bin/pipberry sim campaign --scenario all --seeds 14000 --shard $(SHARD) --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/campaign.json
 
 .PHONY: sim-nightly
-sim-nightly: ## 25,000 new seeds per scenario, starting from today's date
-	@$(GO) run ./cmd/pipberry sim run --scenario all --seeds 25000 --from $$(date -u +%Y%m%d)00000
+sim-nightly: bin/pipberry ## SEEDS (100,000) swarm seeds from today's date, or its SHARD=i/n
+	@mkdir -p $(SIM_OUT)
+	@bin/pipberry sim campaign --scenario swarm --seeds $(SEEDS) --from $$(date -u +%Y%m%d)00000 --shard $(SHARD) --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/nightly.json
+
+.PHONY: sim-double
+sim-double: bin/pipberry ## DOUBLE_SEEDS (1,000) seeds twice in one process and in two, GOMAXPROCS 1 then more: traces must agree
+	@bin/pipberry sim campaign --scenario all --seeds $(DOUBLE_SEEDS) --double
+	@d=$$(GOMAXPROCS=1 bin/pipberry sim campaign --scenario all --seeds $(DOUBLE_SEEDS) --parallel 1 | awk '/^digest/ {print $$2}'); \
+	 GOMAXPROCS=2 bin/pipberry sim campaign --scenario all --seeds $(DOUBLE_SEEDS) --expect-digest "$$d" >/dev/null && echo "two processes agree on $$d"
+
+.PHONY: sim-bench
+sim-bench: ## B-12: seeds/min and events/s for each scenario on one core
+	@GOMAXPROCS=1 $(GO) test -run '^$$' -bench BenchmarkSimulator -benchtime 200x -cpu 1 ./internal/sim/
 
 .PHONY: corpus
 corpus: ## Replay every bundle in testdata/corpus: planted bugs still caught, fixed ones still fixed

@@ -29,7 +29,7 @@ error codes: `invalid_argument`, `already_exists`, `not_found`, `aborted` (a con
 won), `unknown` (outcome not known yet, retry the same request) and `unavailable`.
 `AlterTopic` takes `if_revision`: the change then goes in the revision right after it or
 nowhere. A retry of such an alter that arrives after newer alters is settled by what that
-revision holds, so it can never roll a topic back (`pipberry topics alter --if-revision`).
+revision holds, so it can never roll a topic back (`pipberry topic alter --if-revision`).
 
 A client must treat `UNKNOWN_RESULT`, `UNAVAILABLE`, `NOT_OWNER`, timeouts and dropped
 connections as "maybe written" and resend the identical batch with the same producer ID and

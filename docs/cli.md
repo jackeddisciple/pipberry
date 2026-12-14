@@ -125,7 +125,8 @@ summary gives throughput per core, a digest over every run's trace hash (equal d
 equal campaigns, whatever the parallelism) and the fault mixes that failed; `--report` writes
 it all as JSON with the machine it ran on. `--bundles` writes each failure as a
 [bundle](formats.md#failure-bundles), and `--plant` turns on a known bug the campaign
-should catch.
+should catch. `--double` runs the seeds twice, under GOMAXPROCS 1 and every core, and fails
+on any difference; `--expect-digest` fails unless the digest equals one from another run.
 
 ```
 $ pipberry sim campaign --scenario all --seeds 2000

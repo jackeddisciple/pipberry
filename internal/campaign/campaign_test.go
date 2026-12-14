@@ -100,3 +100,13 @@ func TestPlansAreValidated(t *testing.T) {
 		t.Fatal(ok.Validate())
 	}
 }
+
+func TestDoubleRunsAgreeUnderDifferentGOMAXPROCS(t *testing.T) {
+	a, b, err := Double(context.Background(), Plan{Scenarios: sim.Scenarios(), Seeds: 56, Shards: 1, Parallel: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Digest != b.Digest || a.Seeds != 56 || a.Machine.GOMAXPROCS != 1 {
+		t.Fatalf("%s %s %d %d", a.Digest, b.Digest, a.Seeds, a.Machine.GOMAXPROCS)
+	}
+}

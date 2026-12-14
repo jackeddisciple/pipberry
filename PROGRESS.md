@@ -1,10 +1,50 @@
 # Progress
 
 ## Current
-Version: 0.0.8
+Version: 0.0.9
 Spend to date: $0
-Next: more scenarios on the simulator (split brain, paused owner, clock chaos, slow and
-throttled store, outages), failure bundles with replay and minimize, then automatic failover.
+Next: automatic failover (heartbeats and rendezvous assignment), the production GC planner
+and executor, bundle minimization, then `verify`.
+
+## 0.0.9 (2026-12-14)
+Shipped: scenarios as strict YAML files with per-seed ranges, one stream per section;
+workloads with producer rate changes, consumer groups committing offsets on their own chains
+(INV-14), an admin changing topics through the real catalog (TOPIC), an operator rolling
+restarts, joins and leaves, and a simulated GC with INV-10 checked as each delete lands and a
+planted GC bug; chaos for split brain, paused owners, clock skew, drift and jumps, slow
+agents, latency spikes, 503 bursts and request budgets; scenarios SC-02 and SC-06 to SC-14;
+JSON line traces hashed with SHA-256; decisions keyed by stream, site and call, and runs
+driven from a decision log; failure bundles with zstd, build identity, strict schema and
+tamper checks (ADR-031); `pipberry sim campaign` with shards, reports, digests, `--double`
+and `--expect-digest`; `pipberry sim replay` by seed or decisions and over a corpus;
+`testdata/corpus`; 100 trace hash goldens; the B-12 benchmark; pipberrylint rules for
+concurrency, imports and map order; `if_revision` on AlterTopic through the API, SDK and CLI;
+`make sim-smoke|sim-campaign|sim-nightly|sim-double|sim-bench|corpus`; a four shard campaign
+on every pull request and a nightly with the swarm, double runs, goldens, corpus and B-12.
+Fixed: the catalog answered conflict to an alter already in the revision that beat it (found
+by the admin workload); a stale alter delivered late rolled a topic back (SC-14, 1 in 3,000
+seeds); a writer fenced mid upload halted when the GC collected its segment before the read
+back (SC-14, 2 in 3,000 seeds); overlapping latency spikes compounded and SC-09 never settled.
+Numbers: after the fixes every scenario is clean on 3,000 fresh seeds (42,000 runs in 211 s
+on 8 cores) and the 300 seeds per scenario `go test` runs, each replayed for the same hash;
+1,000 seeds give one digest under GOMAXPROCS 1 and 8 and across two processes; the 100 trace
+hashes agree on darwin/arm64, linux/arm64, linux/amd64 and under -race; B-12 on one core
+1,661 to 6,294 seeds per minute and 102,000 to 333,000 events per second per scenario
+(docs/evidence/b12-simulator.md); a 2,000 seed campaign takes 10 s on 8 cores; the worst
+seed uses 17,660 of 50,000 events and 2m10s of 10 virtual minutes; the planted GC bug is
+caught in 57 of 60 SC-11 seeds and 15 of 60 swarm seeds; the corpus fails on the writer from
+before its fix; make check, the MinIO suite, the kill -9 acceptance run and 13 fuzz targets
+green, three of them new for scenario files, manifests and decision logs; coverage sim 93%,
+writer 95%, cli 90%, pipberrylint 91%, topics 89%, bundle 88%, campaign 87%.
+Requests used: in-memory store and MinIO only.
+Decisions: ADR-031 (failure bundles and replay); a missing decision means no fault; a bundle
+of a fixed bug keeps its violation and must replay clean, without its old hash; alters can
+name the revision they build on; budgets lift when the world goes quiet; `go test` runs 300
+seeds per scenario and CI runs the thousand per scenario as a campaign.
+Open issues: offset chains in the simulator stand in for a production offset format that is
+not written yet; the GC is simulated, not the production planner and executor; no bundle
+minimizer; retention is changed but trims are not enforced; ownership still moves only by
+restart, takeover or handoff; `verify` answers "not yet implemented".
 
 ## 0.0.8 (2026-12-14)
 Shipped: deterministic simulator in `internal/sim`: entropy tree of named splitmix64 streams

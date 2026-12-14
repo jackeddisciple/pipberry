@@ -4,19 +4,51 @@ on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
+    inputs:
+      seeds:
+        description: swarm seeds across the four shards (a release runs 1000000)
+        default: "100000"
 
 permissions:
   contents: read
 
 jobs:
-  sweep:
+  swarm:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache-dependency-path: "**/go.mod"
-      - name: 25000 new seeds per scenario
-        run: make sim-nightly
+      - name: swarm seeds from today's date, shard ${{ matrix.shard }} of 4
+        run: make sim-nightly SEEDS=${{ inputs.seeds || '100000' }} SHARD=${{ matrix.shard }}/4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sim-nightly-${{ matrix.shard }}
+          path: sim-out/
+          if-no-files-found: ignore
+
+  determinism:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.mod"
+      - name: 1000 seeds twice, in one process and in two, under different GOMAXPROCS
+        run: make sim-double
+      - name: trace hashes recorded on another machine
+        run: go test -count=1 -run TestTraceHashesMatchTheGoldens ./internal/campaign/
+      - name: the corpus
+        run: make corpus
+      - name: simulator throughput on this runner (B-12)
+        run: make sim-bench | tee -a "$GITHUB_STEP_SUMMARY"

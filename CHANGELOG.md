@@ -6,6 +6,109 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.0.9] - 2026-12-14
+
+Workloads, campaigns and replayable failures. Scenarios are YAML files now, and there are
+fourteen of them, covering split brain, paused owners, clock chaos, slow and throttled
+stores, outages, GC, checkpoint churn, consumer offsets and a swarm of everything. Campaigns
+spread seeds over cores and machines, and every failure becomes a bundle that replays by
+seed or by its decision log, on this machine or another. Determinism is enforced by lint,
+by double runs and by trace hashes checked on Linux. The new scenarios found three real bugs,
+all fixed here. Total spend: $0. Only the in-memory store and MinIO were touched.
+
+### Added
+
+**Scenarios as YAML**
+- One embedded file per scenario in `scenarios/`. Each value is fixed or a `[low, high]`
+  range drawn per seed, each section from its own stream, so turning a fault on leaves the
+  workload as it was. Percentages are parsed to parts per million without floats. Unknown
+  keys, bad ranges, unknown fault kinds, buggify sites or plants are errors.
+- Sections for the cluster, workload, store faults, windows, throttle and budget, network,
+  buggify, chaos, operator, writer overrides and a planted bug. `on: <pct>` switches a
+  feature on for that share of seeds.
+- `--file` runs your own scenario with `sim run` and `sim campaign`.
+
+**Workloads**
+- Producers switch between steady, burst and slow sending.
+- Consumer groups share a partition, commit offsets by create-if-absent on their own chain,
+  race each other, crash and resume from the chain. INV-14 checks offset chains for holes,
+  going back and every acknowledged commit.
+- An admin creates, grows and alters topics through crashing agents, which host the real
+  topic catalog. New partitions get producers. Topic chains must end where the admin was told.
+- An operator rolls restarts that hand groups off first, starts agents late and retires
+  others early.
+- A simulated GC deletes segments by the slot-filled rule, with INV-10 checked the moment
+  each delete lands. `gc.eager` runs an extra pass with no grace. A planted GC bug,
+  `gc-skips-slot-check`, is caught.
+
+**Chaos**
+- Split brain: the cluster cut in two with each client on one side and an operator taking
+  groups over on each, while every agent still reaches the store.
+- Owners paused 5 to 60 s right after sending a commit create, often taken over meanwhile.
+- Clock skew up to ±10 minutes, drift up to ±10% and wall jumps.
+- Slow agents, latency spikes up to 50 times and 503 bursts per prefix.
+- Request budgets that run out mid run, lifted when the world goes quiet, with the agents
+  they stopped restarted.
+
+**Scenarios**
+- SC-02 concurrent-producers, SC-06 split-brain, SC-07 paused-owner, SC-08 clock-chaos,
+  SC-09 slow-and-throttled-store, SC-10 store-outage, SC-11 retention-and-gc, SC-12
+  checkpoint-churn, SC-13 consumer-offsets and SC-14 swarm, beside SC-01, 03, 04 and 05.
+  A test checks each one does what its file says.
+
+**Campaigns, bundles and replay**
+- `pipberry sim campaign` spreads seeds round robin over scenarios on every core, with
+  `--shard i/n` across machines, `--plant`, `--bundles` and `--report`. Reports record the
+  build, the machine, seeds per minute per core, events per second, the fault mixes that
+  failed and a digest over every trace hash.
+- Traces are JSON lines, and a run's hash is their SHA-256.
+- Decisions are keyed by stream, site and call number, chaos actions included. A run can be
+  driven from a decision log, where a missing decision means no fault.
+- Failure bundles: a manifest, the scenario file, the decision log and the trace, compressed
+  with zstd, with the build identity and what a replay must show. Strict schema checks and
+  tamper detection. See [formats](docs/formats.md#failure-bundles) and ADR-031.
+- `pipberry sim replay --bundle` by seed or by decisions. It refuses another build unless
+  `--allow-build-mismatch`, and on the same build a different trace hash is a failure.
+  `--corpus` replays a directory of bundles.
+- `testdata/corpus` with two planted GC bundles and the fixed writer bug below, replayed by
+  `go test`, `make corpus` and CI.
+
+**Determinism guardrails**
+- pipberrylint rejects goroutines, channels, select, sync, os, net, syscall and unsafe in
+  deterministic packages, and any map range whose order could leak unless its keys are
+  sorted, it only deletes, or it is marked `//pipberry:orderless` with a reason.
+- `sim campaign --double` runs seeds under GOMAXPROCS 1 and every core and fails on any
+  difference; `--expect-digest` compares across processes and machines.
+- `testdata/sim/hashes.txt`: 100 trace hashes that must match on every machine.
+- B-12: `BenchmarkSimulator`, seeds per minute and events per second per scenario on one
+  core, in [evidence](docs/evidence/b12-simulator.md).
+- Fuzz targets for scenario files, bundle manifests and decision logs.
+
+**Make and CI**
+- `make sim-smoke` (2,000 seeds), `sim-campaign SHARD=i/4` (1,000 per scenario),
+  `sim-nightly` (100,000 swarm seeds), `sim-double`, `sim-bench` and `corpus`.
+- CI runs the smoke campaign, the corpus and a four-shard campaign on every pull request.
+  The nightly runs the swarm in four shards, double runs, the hash goldens, the corpus and
+  B-12 on the runner. Its `seeds` input runs a release campaign.
+
+### Changed
+- `AlterTopic` takes `if_revision`: the change goes in the revision right after it or
+  nowhere. The SDK has `TopicChange.IfRevision` and the CLI `topic alter --if-revision`.
+- Traces are JSON lines, so every trace hash changed. `--trace` still prints text.
+- A run fails INV-15 at 50,000 events or 10 virtual minutes; the worst scenario seed uses a
+  third of each.
+- `go test` runs 300 seeds per scenario; the thousand per scenario run as a CI campaign.
+- `make golden` also rewrites the trace hash goldens.
+
+### Fixed
+- The topic catalog answered conflict to an alter whose change was already in the revision
+  that beat it. It now settles it as a repeated create is. Found by the admin workload.
+- An alter delivered late, after its retry and a newer alter had landed, rolled the topic
+  back. Alters based on a revision now go in the slot after it or nowhere. Found by SC-14.
+- A writer fenced mid upload read its segment back after the GC had collected it and halted
+  on `store_refused`. A 404 after our own 412 now means the segment was collected: it goes
+  up once more and the commit finds out. A second 404 still halts. Found by SC-14.
+
 ## [0.0.8] - 2026-12-14
 
 The deterministic simulator. A whole cluster (agents running the real writer and reader
@@ -837,7 +940,8 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
-[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.0.8...HEAD
+[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.0.9...HEAD
+[0.0.9]: https://github.com/jackeddisciple/pipberry/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/jackeddisciple/pipberry/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/jackeddisciple/pipberry/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/jackeddisciple/pipberry/compare/v0.0.5...v0.0.6

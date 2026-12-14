@@ -166,3 +166,23 @@ func TestSimReplayRefusesAnotherBuildUnlessAllowed(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestSimCampaignDoubleRunAndExpectedDigest(t *testing.T) {
+	out := runOK(t, "sim", "campaign", "--scenario", "all", "--seeds", "28", "--double")
+	if !strings.Contains(out, "28 seeds agree under GOMAXPROCS 1") {
+		t.Fatal(out)
+	}
+	_, rest, ok := strings.Cut(out, "digest")
+	if !ok {
+		t.Fatal(out)
+	}
+	digest := strings.Fields(rest)[0]
+	runOK(t, "sim", "campaign", "--scenario", "all", "--seeds", "28", "--expect-digest", digest)
+	code, _, stderr := runCode("sim", "campaign", "--scenario", "all", "--seeds", "28", "--expect-digest", strings.Repeat("0", 64))
+	if code != 1 || !strings.Contains(stderr, "traced differently") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if code, out, _ := runCode("sim", "campaign", "--scenario", "SC-11", "--seeds", "6", "--plant", "gc-skips-slot-check", "--double"); code != 1 || !strings.Contains(out, "agree") {
+		t.Fatalf("a double run with failing seeds exited %d: %s", code, out)
+	}
+}
