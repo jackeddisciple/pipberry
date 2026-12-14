@@ -35,6 +35,7 @@ type StoreConfig struct {
 	// Timeout is the caller's per-request timeout: with no reply by then it
 	// hears Ambiguous, while the request may still land.
 	Timeout time.Duration
+	Faults  StoreFaults
 }
 
 // DefaultStoreConfig is an uncalibrated s3-strong store.
@@ -56,10 +57,15 @@ type Store struct {
 	cfg      StoreConfig
 	s        *Scheduler
 	mem      *memory.Store
-	lat      *Stream
+	lat, fs  *Stream
 	tr       *Trace
 	inflight int
 	n        uint64
+
+	faults   StoreFaults
+	version  uint64
+	buckets  map[string]*bucket
+	degraded bool
 }
 
 func NewStore(s *Scheduler, e *Entropy, tr *Trace, cfg StoreConfig) *Store {
@@ -67,7 +73,9 @@ func NewStore(s *Scheduler, e *Entropy, tr *Trace, cfg StoreConfig) *Store {
 		cfg.Timeout = DefaultStoreConfig().Timeout
 	}
 	mem := memory.New(memory.Config{Profile: cfg.Profile, Clock: s, Seed: e.Stream("store/semantics").Uint64(), MaxLag: cfg.MaxLag})
-	return &Store{cfg: cfg, s: s, mem: mem, lat: e.Stream("store/latency"), tr: tr}
+	st := &Store{cfg: cfg, s: s, mem: mem, lat: e.Stream("store/latency"), fs: e.Stream("store/faults"), tr: tr}
+	st.SetFaults(cfg.Faults)
+	return st
 }
 
 // Memory is the store's true contents.
@@ -114,7 +122,7 @@ func (st *Store) Do(lane string, eff core.Effect, done func(store.Result)) {
 	}
 	st.tr.Line(lane, "store.send").S("op", q.op.String()).S("key", q.key).U("n", q.n).End()
 	st.inflight++
-	st.s.After(lat.Draw(st.lat)/2+st.transfer(up), func() { st.apply(q, lat) })
+	st.s.After(lat.Draw(st.lat)/2+st.transfer(up), func() { st.arrive(q, lat) })
 	st.s.After(st.cfg.Timeout, func() {
 		if !q.answered {
 			st.tr.Line(q.lane, "store.timeout").U("n", q.n).End()
@@ -123,19 +131,51 @@ func (st *Store) Do(lane string, eff core.Effect, done func(store.Result)) {
 	})
 }
 
-func (st *Store) apply(q *request, lat Latency) {
+// arrive decides q's fault, if any, as it reaches the store.
+func (st *Store) arrive(q *request, lat Latency) {
+	name, e, out := st.fault(q)
+	if e != normal {
+		st.tr.Line("store", "fault").S("kind", name).U("n", q.n).End()
+	}
+	switch e {
+	case refuse:
+		st.inflight--
+		st.reply(q, lat, injected(out))
+	case drop:
+		st.inflight--
+	case delay:
+		st.s.After(st.cfg.Timeout+st.fs.Choose("store.apply_delay", 0, st.faults.MaxApplyDelay), func() { st.apply(q, lat, e, out) })
+	default:
+		st.apply(q, lat, e, out)
+	}
+}
+
+func (st *Store) apply(q *request, lat Latency, e effect, out store.Outcome) {
 	st.inflight--
 	ctx := context.Background()
 	var r store.Result
-	switch e := q.eff.(type) {
+	switch eff := q.eff.(type) {
 	case core.StorePut:
-		r = st.mem.Put(ctx, e.Request())
+		r = st.mem.Put(ctx, eff.Request())
 	case core.StoreGet:
-		r = st.mem.Get(ctx, e.Request())
+		r = st.mem.Get(ctx, eff.Request())
 	case core.StoreList:
-		r = st.mem.List(ctx, e.Request())
+		r = st.mem.List(ctx, eff.Request())
 	}
 	st.tr.Line("store", "apply").S("op", q.op.String()).S("key", q.key).U("n", q.n).S("outcome", r.Outcome.String()).End()
+	switch e {
+	case lose, delay:
+		return
+	case mask:
+		r = injected(out)
+	case flip:
+		st.corrupt(&r)
+	case normal, refuse, drop:
+	}
+	st.reply(q, lat, r)
+}
+
+func (st *Store) reply(q *request, lat Latency, r store.Result) {
 	st.s.After(lat.Draw(st.lat)/2+st.transfer(len(r.Body)), func() {
 		if !q.answered {
 			st.tr.Line(q.lane, "store.reply").U("n", q.n).S("outcome", r.Outcome.String()).End()
