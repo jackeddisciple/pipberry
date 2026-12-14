@@ -279,6 +279,33 @@ func TestConcurrentAltersCannotBothWin(t *testing.T) {
 	}
 }
 
+// An alter retried after an unknown answer may race its own earlier attempt,
+// still in flight when the retry probed. The revision that won already holds
+// the change, so the retry is settled, as a repeated create is.
+func TestAnAlterWhoseChangeAlreadyWonIsSettled(t *testing.T) {
+	w := newWorld(t)
+	w.add("a", "c1")
+	w.add("b", "c1")
+	w.want("a", orders, OK)
+	w.want("b", Describe{Name: "orders"}, OK)
+	w.want("a", Alter{Name: "orders", Partitions: u32(6), RetentionMs: i64(60_000)}, OK)
+	key := format.TopicRevisionKey("orders", 2)
+	w.d.Intercept = func(node string, eff core.Effect) (store.Result, bool) {
+		if g, ok := eff.(core.StoreGet); ok && node == "b" && g.Key == key {
+			w.d.Intercept = nil
+			return store.Result{Outcome: store.NotFound}, true
+		}
+		return store.Result{}, false
+	}
+	r := w.want("b", Alter{Name: "orders", Partitions: u32(6)}, OK)
+	if r.Changed || r.Topic.Rev != 2 || r.Topic.Partitions != 6 {
+		t.Fatalf("settled %+v", r)
+	}
+	if w.puts(format.TopicRevisionKey("orders", 3)) != 0 {
+		t.Fatal("a settled alter wrote another revision")
+	}
+}
+
 func TestBrokenRevisionsStopTheTopic(t *testing.T) {
 	cases := map[string]func(r *format.TopicRevision){
 		"wrong prev hash":   func(r *format.TopicRevision) { r.Prev.SHA256 = format.SumSHA256([]byte("x")) },

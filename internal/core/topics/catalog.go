@@ -570,25 +570,30 @@ func (c *Catalog) existing(e *entry, b Create) {
 	}
 }
 
+// altered is rev with the fields b sets.
+func altered(rev format.TopicRevision, b Alter) format.TopicRevision {
+	if b.Partitions != nil {
+		rev.Partitions = *b.Partitions
+	}
+	if b.RetentionMs != nil {
+		rev.RetentionMs = *b.RetentionMs
+	}
+	if b.RetentionBytes != nil {
+		rev.RetentionBytes = *b.RetentionBytes
+	}
+	if b.MaxRecordBytes != nil {
+		rev.MaxRecordBytes = *b.MaxRecordBytes
+	}
+	return rev
+}
+
 func (c *Catalog) loadedAlter(b Alter) {
 	e, r := c.lookup(b.Name)
 	if e == nil {
 		c.answer(r)
 		return
 	}
-	next := *e.rev
-	if b.Partitions != nil {
-		next.Partitions = *b.Partitions
-	}
-	if b.RetentionMs != nil {
-		next.RetentionMs = *b.RetentionMs
-	}
-	if b.RetentionBytes != nil {
-		next.RetentionBytes = *b.RetentionBytes
-	}
-	if b.MaxRecordBytes != nil {
-		next.MaxRecordBytes = *b.MaxRecordBytes
-	}
+	next := altered(*e.rev, b)
 	if next.Partitions < e.rev.Partitions {
 		c.answer(Result{Outcome: Invalid, Reason: fmt.Sprintf("partitions can only grow, from %d", e.rev.Partitions)})
 		return
@@ -720,9 +725,15 @@ func (c *Catalog) foreign(raw []byte) {
 		c.answer(Result{Outcome: Unavailable, Reason: c.cache[name].broken})
 		return
 	}
-	if b, ok := c.job.req.Body.(Create); ok {
+	switch b := c.job.req.Body.(type) {
+	case Create:
 		c.existing(c.cache[name], b)
 		return
+	case Alter:
+		if rev := c.cache[name].rev; altered(*rev, b) == *rev {
+			c.answer(Result{Outcome: OK, Topic: rev})
+			return
+		}
 	}
 	c.answer(Result{Outcome: Conflict, Topic: c.cache[name].rev, Reason: fmt.Sprintf("topic %s changed concurrently; retry", name)})
 }
