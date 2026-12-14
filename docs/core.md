@@ -83,7 +83,8 @@ A test runs the same machine under both drivers and requires identical effect lo
 ## pipberrylint
 
 `tools/pipberrylint` is a `go/analysis` checker that runs in `make check` and CI. In
-`internal/core/...` and `internal/check/refmodel` it rejects:
+`internal/core/...`, `internal/check/refmodel` and the simulator, `internal/sim/...`, it
+rejects:
 
 - `time.Now`, `Since`, `Until`, `Sleep`, `After`, `AfterFunc`, `Tick`, `NewTimer` and
   `NewTicker`;

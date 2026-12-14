@@ -23,3 +23,6 @@ type Env interface {
 func newRand(seed uint64) *rand.Rand {
 	return rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 }
+
+// NewRand wraps src, such as a simulator stream, as a machine's random.
+func NewRand(src rand.Source) *rand.Rand { return rand.New(src) }

@@ -24,6 +24,8 @@ func TestScope(t *testing.T) {
 		module + "internal/core/writer":       true,
 		module + "internal/core/writer_test":  true,
 		module + "internal/check/refmodel":    true,
+		module + "internal/sim":               true,
+		module + "internal/simulation":        false,
 		module + "internal/corelike":          false,
 		module + "internal/check":             false,
 		module + "internal/runtime":           false,

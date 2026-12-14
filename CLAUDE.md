@@ -20,7 +20,7 @@ Decisions: docs/adr/. Progress: PROGRESS.md.
 - A commit at (cg, gen) may reference a segment only if the segment's intents list (cg, gen).
 - Readers never discover data by listing seg/.
 
-## Determinism rules (internal/core, internal/check/refmodel)
+## Determinism rules (internal/core, internal/check/refmodel, internal/sim)
 - No time.Now/Sleep/After/Tick/NewTimer: use env.Now() and SetTimer effects.
 - No math/rand or crypto/rand: use env.Rand().
 - No goroutines, channels, select, sync primitives, os, net or syscall.
