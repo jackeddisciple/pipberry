@@ -138,10 +138,17 @@ func (c Config) withDefaults() Config {
 		c.LiveWithin = time.Minute
 	}
 	if c.MaxEvents == 0 {
-		c.MaxEvents = 500_000
+		c.MaxEvents = MaxEvents
 	}
 	return c
 }
+
+// A run that has not settled after MaxEvents events or MaxVirtual of
+// virtual time fails INV-15. The worst scenario seeds use a third of each.
+const (
+	MaxEvents  = 50_000
+	MaxVirtual = 10 * time.Minute
+)
 
 // World is everything in one run, on one goroutine.
 type World struct {
@@ -463,7 +470,7 @@ func (w *World) Run() *Result {
 		}
 		return true
 	}
-	stop := w.s.Run(settled, Limits{Events: w.cfg.MaxEvents, Time: w.cfg.Active + w.cfg.Quiet})
+	stop := w.s.Run(settled, Limits{Events: w.cfg.MaxEvents, Time: min(w.cfg.Active+w.cfg.Quiet, MaxVirtual)})
 	if stop != Done {
 		w.violate("INV-15", fmt.Sprintf("the run did not settle: %v at %v after %d events, %s", stop, w.s.Now(), w.s.Fired(), w.pending()))
 	}

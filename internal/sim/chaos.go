@@ -304,3 +304,17 @@ func (c Config) Features() []string {
 	slices.Sort(out)
 	return out
 }
+
+// Params summarizes what a seed drew, for reports and bundles.
+func (c Config) Params() map[string]any {
+	c = c.withDefaults()
+	parts := 0
+	for _, t := range c.Topics {
+		parts += int(t.Partitions)
+	}
+	return map[string]any{
+		"agents": len(c.Agents), "topics": len(c.Topics), "partitions": parts,
+		"producers": c.Producers, "consumers": c.Consumers, "groups": c.Groups,
+		"active_ms": c.Active.Milliseconds(), "profile": c.Store.Profile.String(), "features": c.Features(),
+	}
+}
