@@ -19,7 +19,7 @@ func operatorWorld(seed uint64, plant string) Config {
 			{Kind: DelayedApply, P: Percent(10), Op: store.OpPut, Match: "/log/"},
 			{Kind: LostReply, P: Percent(5), Op: store.OpPut, Match: "/log/"},
 		}}},
-		Chaos: disruption{crash: 50, takeover: 40, handoff: 10, gap: [2]time.Duration{time.Second, 4 * time.Second}, down: [2]time.Duration{100 * time.Millisecond, 2 * time.Second}}.schedule,
+		Chaos: Disruption{Crash: 50, Takeover: 40, Handoff: 10, Every: [2]time.Duration{time.Second, 4 * time.Second}, Down: [2]time.Duration{100 * time.Millisecond, 2 * time.Second}}.schedule,
 		Keep:  true,
 	}
 }

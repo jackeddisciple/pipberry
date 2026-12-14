@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
-	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/scenarios"
 )
 
@@ -112,51 +111,4 @@ func agentNames(n int) []string {
 		out[i] = "agent-" + string(rune('a'+i))
 	}
 	return out
-}
-
-// disruption churns ownership through the active phase: crashing the
-// owner of a random group, or asking another agent to take it over, or
-// the owner to hand it off. Weights are percents.
-type disruption struct {
-	crash, takeover, handoff int
-	gap, down                [2]time.Duration
-	// stay is the chance a crashed agent stays down until the quiet.
-	stay Prob
-}
-
-func (d disruption) schedule(w *World) {
-	s := w.Entropy().Stream("faults/process")
-	var parts []format.PartitionRef
-	for _, t := range w.cfg.Topics {
-		for p := uint32(0); p < t.Partitions; p += max(t.CGSize, 1) {
-			parts = append(parts, format.PartitionRef{Topic: t.Name, Partition: p})
-		}
-	}
-	for at := s.Between(d.gap[0], d.gap[1]); at < w.cfg.Active; at += s.Between(d.gap[0], d.gap[1]) {
-		ref := parts[s.IntN(len(parts))]
-		roll, down, stay, force := s.IntN(100), s.Between(d.down[0], d.down[1]), s.Hit(d.stay), s.Hit(Percent(50))
-		other := w.cfg.Agents[s.IntN(len(w.cfg.Agents))]
-		w.During(at, func() {
-			cg := w.groupOf(ref)
-			owner := w.Owner(cg)
-			if owner != nil && other == owner.Name() {
-				other = w.nextAgent(other)
-			}
-			switch {
-			case roll < d.crash:
-				victim := owner
-				if victim == nil {
-					victim = w.Agent(other)
-				}
-				victim.Process().Crash()
-				if !stay {
-					w.During(w.s.Now()+down, victim.Process().Restart)
-				}
-			case roll < d.crash+d.takeover:
-				w.operator.Send(other, Ownership{Topic: ref.Topic, Partition: ref.Partition, Body: writer.TakeOver{}})
-			case owner != nil:
-				w.operator.Send(owner.Name(), Ownership{Topic: ref.Topic, Partition: ref.Partition, Body: writer.HandOff{Successor: other, Force: force}})
-			}
-		})
-	}
 }

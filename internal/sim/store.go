@@ -69,8 +69,10 @@ type Store struct {
 	version  uint64
 	buckets  map[string]*bucket
 	degraded bool
-	// OnDelete sees each key just before a delete removes it.
+	// OnDelete sees each key just before a delete removes it, and OnSend
+	// each request as it leaves its caller.
 	OnDelete func(key string)
+	OnSend   func(lane, op, key string)
 }
 
 func NewStore(s *Scheduler, e *Entropy, tr *Trace, cfg StoreConfig) *Store {
@@ -143,8 +145,12 @@ func (st *Store) Delete(lane, key string, done func(store.Result)) {
 
 func (st *Store) send(q *request, lat Latency, up int) {
 	st.tr.Line(q.lane, "store.send").S("op", q.op.String()).S("key", q.key).U("n", q.n).End()
+	lat = st.spiked(lat)
 	st.inflight++
 	st.s.After(lat.Draw(st.lat)/2+st.transfer(up), func() { st.arrive(q, lat) })
+	if st.OnSend != nil {
+		st.OnSend(q.lane, q.op.String(), q.key)
+	}
 	st.s.After(st.cfg.Timeout, func() {
 		if !q.answered {
 			st.tr.Line(q.lane, "store.timeout").U("n", q.n).End()

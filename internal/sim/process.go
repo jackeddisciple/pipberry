@@ -33,6 +33,8 @@ type Process struct {
 	guard  *Guard
 	boot   func()
 	hosted map[string]*Hosted
+	// refused is set once the budget refuses a request.
+	refused bool
 }
 
 // Wiring connects a process to the rest of the world.
@@ -229,6 +231,14 @@ func (p *Process) Restart() {
 	}
 }
 
+// LiftBudget drops the request budget, as an operator raising it would,
+// and reports whether it ever refused this process anything.
+func (p *Process) LiftBudget() bool {
+	refused := p.refused
+	p.w.Budget, p.guard, p.refused = store.Budget{}, nil, false
+	return refused
+}
+
 // Hosted is a core machine running in a process.
 type Hosted struct {
 	p     *Process
@@ -352,6 +362,7 @@ func (h *Hosted) store(id uint64, eff core.Effect) {
 	p := h.p
 	if p.guard != nil {
 		if r := p.guard.Admit(eff); r.Outcome != store.OK {
+			p.refused = true
 			p.line("store.refused").U("id", id).S("outcome", r.Outcome.String()).End()
 			h.deliver(core.ResultFor(id, r))
 			return

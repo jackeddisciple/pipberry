@@ -20,7 +20,7 @@ func adminWorld(seed uint64) Config {
 			{Kind: LostReply, P: Percent(10), Match: "topics/"},
 			{Kind: DelayedApply, P: Percent(5), Op: store.OpPut, Match: "topics/"},
 		}}},
-		Chaos: disruption{crash: 80, takeover: 20, gap: [2]time.Duration{time.Second, 3 * time.Second}, down: [2]time.Duration{100 * time.Millisecond, 2 * time.Second}}.schedule,
+		Chaos: Disruption{Crash: 80, Takeover: 20, Every: [2]time.Duration{time.Second, 3 * time.Second}, Down: [2]time.Duration{100 * time.Millisecond, 2 * time.Second}}.schedule,
 		Keep:  true,
 	}
 }

@@ -108,6 +108,15 @@ func TestSpecRejectsWhatARunWouldTripOver(t *testing.T) {
 		"strict with fault": {minimal + "strict: true\nbuggify:\n  ckpt.now: 5\n", "strict scenario has no faults"},
 		"bad profile":       {minimal + "store:\n  profile: eventual\n", "store profile"},
 		"bad duration":      {strings.Replace(minimal, "think: [0s, 20ms]", "think: [0s, soon]", 1), "soon"},
+		"unknown window":    {minimal + "store:\n  windows:\n    - {kind: flood, count: 1, for: 1s}\n", `unknown kind "flood"`},
+		"spike of one":      {minimal + "store:\n  windows:\n    - {kind: spike, count: 1, for: 1s, factor: 1}\n", "factor"},
+		"burst no rate":     {minimal + "store:\n  windows:\n    - {kind: burst, count: 1, for: 1s}\n", "rate"},
+		"empty budget":      {minimal + "store:\n  budget: {class_a: 0, class_b: 5}\n", "budget class_a"},
+		"huge drift":        {minimal + "chaos:\n  clocks: {drift_ppm: [0, 900000]}\n", "drift_ppm"},
+		"skew past an hour": {minimal + "chaos:\n  clocks: {skew: [-2h, 0s]}\n", "clocks skew"},
+		"split never":       {minimal + "chaos:\n  split_brain: {every: 0s, last: 1s}\n", "split_brain every"},
+		"strict with split": {minimal + "strict: true\nchaos:\n  split_brain: {every: 1s, last: 1s}\n", "strict scenario has no faults"},
+		"strict with net":   {minimal + "strict: true\nnetwork: {drop: 5}\n", "strict scenario has no faults"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := ParseSpec([]byte(tt.src))
@@ -197,6 +206,56 @@ func TestEveryCatalogScenarioComesFromItsFile(t *testing.T) {
 		}
 		if len(Digest(sc.Source)) != 64 {
 			t.Fatal("digest")
+		}
+	}
+}
+
+func TestSpecDrawsWindowsBudgetsChaosAndWriterKnobs(t *testing.T) {
+	sp := mustSpec(t, minimal+`store:
+  windows:
+    - {kind: spike, count: [1, 3], for: [1s, 2s], factor: [5, 9]}
+    - {kind: outage_hang, count: 1, for: 5s}
+  budget: {class_a: [10, 20], class_b: 30, reserve: 2}
+network: {drop: [1, 2], dup: 3}
+writer: {checkpoint_every: [2, 4], idle_probe: 300ms}
+chaos:
+  split_brain: {every: 2s, last: [1s, 3s]}
+  pause: {every: [3s, 5s], for: [5s, 60s], takeover: 70}
+  clocks: {skew: [-10m, 10m], drift_ppm: [-100000, 100000], jump_every: 2s, jump: [-1m, 1m]}
+  slow: {every: 1s, for: 1s, factor: [2, 5]}
+`)
+	for seed := range uint64(50) {
+		c := sp.Build(seed)
+		spikes, hangs := 0, 0
+		for _, w := range c.Store.Faults.Windows {
+			if w.From < 0 || w.Until > c.Active || w.Until <= w.From {
+				t.Fatalf("seed %d: window %+v outside %v", seed, w, c.Active)
+			}
+			switch w.Kind {
+			case Spike:
+				spikes++
+				if w.Factor < 5 || w.Factor > 9 {
+					t.Fatalf("seed %d: factor %d", seed, w.Factor)
+				}
+			case OutageHang:
+				hangs++
+			case OutageFail, QuorumLoss, Burst:
+			}
+		}
+		if spikes < 1 || spikes > 3 || hangs != 1 {
+			t.Fatalf("seed %d: %d spikes, %d hangs", seed, spikes, hangs)
+		}
+		if c.Budget.ClassA < 10 || c.Budget.ClassA > 20 || c.Budget.ClassB != 30 || c.Budget.Reserve != 2 {
+			t.Fatalf("seed %d: budget %+v", seed, c.Budget)
+		}
+		if c.Links.Drop < Percent(1) || c.Links.Drop > Percent(2) || c.Links.Dup != Percent(3) || c.Links.Delay == (Latency{}) {
+			t.Fatalf("seed %d: links %+v", seed, c.Links)
+		}
+		if c.Writer.CheckpointEvery < 2 || c.Writer.CheckpointEvery > 4 || c.Writer.IdleProbe != 300*time.Millisecond {
+			t.Fatalf("seed %d: writer %+v", seed, c.Writer)
+		}
+		if !c.Split.On() || !c.Pause.On() || !c.Clocks.On() || !c.Slow.On() || c.Pause.Takeover != Percent(70) {
+			t.Fatalf("seed %d: chaos %+v %+v %+v %+v", seed, c.Split, c.Pause, c.Clocks, c.Slow)
 		}
 	}
 }

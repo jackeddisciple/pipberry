@@ -68,7 +68,13 @@ type Config struct {
 	// is quiet, counted from the later of its start and the quiet's.
 	LiveWithin time.Duration
 	MaxEvents  uint64
-	// Chaos schedules the run's faults once the world is built.
+	// The run's process, network and clock faults, each off at zero.
+	Disrupt Disruption
+	Split   SplitBrain
+	Pause   PauseOwner
+	Clocks  ClockChaos
+	Slow    SlowNodes
+	// Chaos schedules more faults once the world is built, for tests.
 	Chaos func(*World)
 	// Keep keeps the trace text.
 	Keep bool
@@ -155,6 +161,7 @@ type World struct {
 
 	calls   uint64
 	replies map[uint64]func(uint64, string, any)
+	pauses  map[string]pauseTrigger
 
 	acks       []Ack
 	unknowns   int
@@ -184,9 +191,9 @@ func NewWorld(cfg Config) *World {
 	e := NewEntropy(cfg.Seed)
 	s := NewScheduler(e.Stream("sched/ties"))
 	tr := NewTrace(s, cfg.Keep)
-	w := &World{cfg: cfg, e: e, s: s, tr: tr, byName: map[string]*Agent{}, fired: map[string]int{}, replies: map[uint64]func(uint64, string, any){}}
+	w := &World{cfg: cfg, e: e, s: s, tr: tr, byName: map[string]*Agent{}, fired: map[string]int{}, replies: map[uint64]func(uint64, string, any){}, pauses: map[string]pauseTrigger{}}
 	w.st = NewStore(s, e, tr, cfg.Store)
-	w.st.OnDelete = w.deleting
+	w.st.OnDelete, w.st.OnSend = w.deleting, w.sent
 	w.net = NewNetwork(s, e, tr, cfg.Links)
 	for i, name := range cfg.Agents {
 		a := newAgent(w, name, i == 0)
@@ -392,7 +399,11 @@ func (w *World) heal() {
 	w.st.SetFaults(StoreFaults{})
 	w.net.Heal()
 	w.net.SetLinks(LinkConfig{Delay: w.cfg.Links.Delay})
+	w.pauses = map[string]pauseTrigger{}
 	for _, a := range w.agents {
+		if a.p.LiftBudget() && a.p.Up() {
+			a.p.Crash()
+		}
 		a.p.Restart()
 		a.p.Resume()
 		a.p.Slow(1)
@@ -419,6 +430,14 @@ func (w *World) Run() *Result {
 		w.admin.start()
 	}
 	w.operate()
+	for _, c := range []interface {
+		On() bool
+		schedule(*World)
+	}{w.cfg.Clocks, w.cfg.Disrupt, w.cfg.Split, w.cfg.Pause, w.cfg.Slow} {
+		if c.On() {
+			c.schedule(w)
+		}
+	}
 	if w.cfg.Chaos != nil {
 		w.cfg.Chaos(w)
 	}
@@ -492,6 +511,7 @@ type Result struct {
 	Deleted    int
 	Decisions  uint64
 	Buggified  map[string]int
+	Features   []string
 	Alerts     []NodeAlert
 	Violations []Violation
 	Trace      string
@@ -512,7 +532,7 @@ func (w *World) result(stop Stop) *Result {
 		Seed: w.cfg.Seed, Events: w.s.Fired(), Virtual: w.s.Now(), Stop: stop, Acked: len(w.acks), Unknown: w.unknowns,
 		Read: len(w.obs), StoreOps: w.st.Ops(), Faults: int(w.st.Faults()), Takeovers: w.takeovers, Decisions: w.e.DecisionCount(), Buggified: w.fired, Alerts: w.alerts, Violations: w.violations,
 	}
-	r.Batches = w.batches()
+	r.Batches, r.Features = w.batches(), w.cfg.Features()
 	if w.gc != nil {
 		r.Deleted = w.gc.deleted
 	}

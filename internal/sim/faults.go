@@ -94,6 +94,11 @@ const (
 	// QuorumLoss: the store loses read quorum, which only the quorum-skip
 	// profile mishandles.
 	QuorumLoss
+	// Spike: every operation sent takes Factor times as long.
+	Spike
+	// Burst: each prefix takes Rate requests a second, and the rest of
+	// that second gets 503 Slow Down.
+	Burst
 )
 
 func (k WindowKind) String() string {
@@ -104,6 +109,10 @@ func (k WindowKind) String() string {
 		return "outage_hang"
 	case QuorumLoss:
 		return "quorum_loss"
+	case Spike:
+		return "spike"
+	case Burst:
+		return "burst"
 	default:
 		return "invalid"
 	}
@@ -113,6 +122,22 @@ func (k WindowKind) String() string {
 type Window struct {
 	Kind        WindowKind
 	From, Until time.Duration
+	// Factor stretches latency in a Spike; Rate caps a Burst.
+	Factor, Rate int
+}
+
+// spiked stretches lat by the largest spike open now. Overlapping spikes
+// do not compound.
+func (st *Store) spiked(lat Latency) Latency {
+	now, f := st.s.Now(), 1
+	for _, w := range st.faults.Windows {
+		if w.Kind == Spike && now >= w.From && now < w.Until {
+			f = max(f, w.Factor)
+		}
+	}
+	d := time.Duration(f)
+	lat.Min, lat.Typical, lat.Max = lat.Min*d, lat.Typical*d, lat.Max*d
+	return lat
 }
 
 type StoreFaults struct {
@@ -205,10 +230,14 @@ func (st *Store) fault(q *request) (string, effect, store.Outcome) {
 			return w.Kind.String(), refuse, st.errorOutcome()
 		case OutageHang:
 			return w.Kind.String(), drop, 0
-		case QuorumLoss:
+		case Burst:
+			if st.throttled(q.key, now, w.Rate) {
+				return w.Kind.String(), refuse, store.Throttled
+			}
+		case QuorumLoss, Spike:
 		}
 	}
-	if st.throttled(q.key, now) {
+	if st.throttled(q.key, now, st.faults.ThrottleRate) {
 		return "throttle", refuse, store.Throttled
 	}
 	for i := range st.faults.Rules {
@@ -239,8 +268,8 @@ func (st *Store) fault(q *request) (string, effect, store.Outcome) {
 }
 
 // throttled counts a request against its prefix's current second.
-func (st *Store) throttled(key string, now time.Duration) bool {
-	if st.faults.ThrottleRate <= 0 {
+func (st *Store) throttled(key string, now time.Duration, rate int) bool {
+	if rate <= 0 {
 		return false
 	}
 	prefix := key
@@ -258,7 +287,7 @@ func (st *Store) throttled(key string, now time.Duration) bool {
 		b.sec, b.n = sec, 0
 	}
 	b.n++
-	return b.n > st.faults.ThrottleRate
+	return b.n > rate
 }
 
 func (st *Store) corrupt(r *store.Result) {
