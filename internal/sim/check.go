@@ -29,8 +29,9 @@ type checker struct {
 	// broken groups failed replay, so nothing read from them is checked.
 	broken map[string]bool
 	// blamed clients already have a violation; one each is enough.
-	blamed map[string]bool
-	out    []Violation
+	blamed    map[string]bool
+	takeovers int
+	out       []Violation
 }
 
 type batchKey struct {
@@ -54,6 +55,7 @@ func (w *World) check(b coretest.Bucket) []Violation {
 	c.acks()
 	c.reads()
 	c.alerts()
+	w.takeovers = c.takeovers
 	return c.out
 }
 
@@ -147,6 +149,9 @@ func (c *checker) group(cg string) {
 			c.fail("INV-13", "%s record %d: %s and %s both committed at epoch %d", cg, gen, o, rec.Writer.Agent, rec.Epoch)
 		}
 		owners[rec.Epoch] = rec.Writer.Agent
+		if rec.Kind == format.KindEpochChange {
+			c.takeovers++
+		}
 		for i := range rec.Entries {
 			c.entry(cg, gen, &rec.Entries[i])
 		}

@@ -3,6 +3,7 @@ package sim
 import (
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -36,7 +37,7 @@ func TestScenarioCatalog(t *testing.T) {
 			}
 		}
 	}
-	for _, id := range []string{"SC-01", "SC-03"} {
+	for _, id := range []string{"SC-01", "SC-03", "SC-04", "SC-05"} {
 		if !ids[id] {
 			t.Fatalf("%s missing", id)
 		}
@@ -103,4 +104,71 @@ func TestStrictRunsFailOnAnythingLeftUndecided(t *testing.T) {
 	if r := NewWorld(cfg).Run(); r.OK() {
 		t.Fatal("a strict run with nothing acked passed")
 	}
+}
+
+func TestDelayedAppliesLandLongAfterTheirCallersGaveUp(t *testing.T) {
+	sc, _ := Lookup("SC-04")
+	late := 0
+	for seed := range seeds(t, 50) {
+		cfg := sc.Build(seed)
+		cfg.Keep = true
+		r := NewWorld(cfg).Run()
+		if !r.OK() {
+			t.Fatalf("seed %d: %v", seed, r.Violations)
+		}
+		late += lateApplies(r.Trace)
+	}
+	if late == 0 {
+		t.Fatal("no write landed after its caller timed out")
+	}
+}
+
+// lateApplies counts requests the store applied after their caller's
+// timeout.
+func lateApplies(trace string) int {
+	timedOut := map[string]bool{}
+	n := 0
+	for _, l := range strings.Split(trace, "\n") {
+		f := strings.Fields(l)
+		if len(f) < 4 {
+			continue
+		}
+		switch {
+		case f[2] == "store.timeout":
+			timedOut[f[3]] = true
+		case f[1] == "store" && f[2] == "apply" && timedOut[f[len(f)-2]]:
+			n++
+		}
+	}
+	return n
+}
+
+func TestTakeoverStormMovesOwnershipOften(t *testing.T) {
+	sc, _ := Lookup("SC-05")
+	takeovers, crashes := 0, 0
+	for seed := range seeds(t, 50) {
+		cfg := sc.Build(seed)
+		cfg.Keep = true
+		r := NewWorld(cfg).Run()
+		if !r.OK() {
+			t.Fatalf("seed %d: %v", seed, r.Violations)
+		}
+		takeovers += r.Takeovers
+		crashes += strings.Count(r.Trace, " crash inc=")
+	}
+	if n := int(seeds(t, 50)); takeovers < 2*n || crashes < 2*n {
+		t.Fatalf("%d seeds: %d takeovers, %d crashes", n, takeovers, crashes)
+	}
+}
+
+func TestLivenessFailsABatchDecidedLongAfterTheQuiet(t *testing.T) {
+	cfg := Config{Seed: 1, Writer: SimWriter(), Producers: 2, LiveWithin: 1,
+		Chaos: func(w *World) { w.During(0, w.Agent("agent-a").Process().Crash) }}
+	r := NewWorld(cfg).Run()
+	for _, v := range r.Violations {
+		if v.Invariant == "INV-15" {
+			return
+		}
+	}
+	t.Fatalf("no liveness violation: %v", r.Violations)
 }

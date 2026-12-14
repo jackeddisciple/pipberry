@@ -101,7 +101,6 @@ func (p *Producer) next() {
 func (p *Producer) finish(why string) {
 	p.done, p.cur = true, nil
 	p.w.tr.Line(p.name, "producer.done").S("why", why).U("acked", p.seq).End()
-	p.w.settled()
 }
 
 func (p *Producer) send() {
@@ -124,6 +123,7 @@ func (p *Producer) reply(call uint64, from string, body any) {
 			p.w.violate("INV-01", fmt.Sprintf("%s seq %d: %s answered offsets %d..%d for %d records", p.name, b.seq, from, res.Offsets.First, res.Offsets.Last, len(b.records)))
 		}
 		p.w.acked(Ack{Client: p.name, Agent: from, Producer: p.id, Ref: p.ref, Seq: b.seq, Records: b.records, Offsets: res.Offsets, Known: known})
+		p.w.decided(p.name, b.seq, b.started)
 		p.seq++
 		p.cur = nil
 		p.w.s.After(p.r.Between(0, p.w.cfg.Think), p.next)
@@ -164,6 +164,7 @@ func (p *Producer) retry(ambiguous bool) {
 	b := p.cur
 	b.ambiguous = b.ambiguous || ambiguous
 	if p.w.s.Now()-b.started > p.w.cfg.RetryTimeout {
+		p.w.decided(p.name, b.seq, b.started)
 		p.w.unknown()
 		p.finish("retry_timeout")
 		return
@@ -274,7 +275,6 @@ func (c *Consumer) lost(call uint64) {
 func (c *Consumer) finish() {
 	c.done = true
 	c.w.tr.Line(c.name, "consumer.done").U("next", c.next).End()
-	c.w.settled()
 }
 
 // Operator sends ownership requests, as the CLI's partition takeover and

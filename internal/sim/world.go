@@ -51,7 +51,10 @@ type Config struct {
 	// Faults run for Active. Then the world heals and the quiet period runs
 	// for at most Quiet, until every client is done and every write landed.
 	Active, Quiet time.Duration
-	MaxEvents     uint64
+	// LiveWithin bounds how long a batch may take to decide once the world
+	// is quiet, counted from the later of its start and the quiet's.
+	LiveWithin time.Duration
+	MaxEvents  uint64
 	// Chaos schedules the run's faults once the world is built.
 	Chaos func(*World)
 	// Keep keeps the trace text.
@@ -101,6 +104,9 @@ func (c Config) withDefaults() Config {
 	if c.Quiet <= 0 {
 		c.Quiet = 5 * time.Minute
 	}
+	if c.LiveWithin <= 0 {
+		c.LiveWithin = time.Minute
+	}
 	if c.MaxEvents == 0 {
 		c.MaxEvents = 500_000
 	}
@@ -122,6 +128,7 @@ type World struct {
 	consumers []*Consumer
 	operator  *Operator
 	quiet     bool
+	quietAt   time.Duration
 
 	calls   uint64
 	replies map[uint64]func(uint64, string, any)
@@ -132,6 +139,7 @@ type World struct {
 	alerts     []NodeAlert
 	violations []Violation
 	fired      map[string]int
+	takeovers  int
 }
 
 // NodeAlert is an alert and the machine that raised it.
@@ -212,6 +220,18 @@ func (w *World) During(t time.Duration, fn func()) {
 	})
 }
 
+// Owner is the agent serving cg, if any is.
+func (w *World) Owner(cg string) *Agent {
+	for _, a := range w.agents {
+		if wr := a.Writer(cg); wr != nil {
+			if ph, _ := wr.Phase(); ph == "serving" {
+				return a
+			}
+		}
+	}
+	return nil
+}
+
 func (w *World) groupOf(ref format.PartitionRef) string {
 	for _, t := range w.cfg.Topics {
 		if t.Name == ref.Topic {
@@ -283,7 +303,15 @@ func (w *World) violate(inv, detail string) {
 	w.tr.Line("check", "violation").S("inv", inv).Q("detail", detail).End()
 }
 
-func (w *World) settled() {}
+// decided checks a batch was decided in time once the world went quiet.
+func (w *World) decided(client string, seq uint64, started time.Duration) {
+	if !w.quiet {
+		return
+	}
+	if waited := w.s.Now() - max(started, w.quietAt); waited > w.cfg.LiveWithin {
+		w.violate("INV-15", fmt.Sprintf("%s seq %d took %v to decide after the world went quiet", client, seq, waited))
+	}
+}
 
 func (w *World) producersDone() bool {
 	for _, p := range w.producers {
@@ -309,7 +337,7 @@ func (w *World) clientsDone() bool {
 // heal starts the quiet period: faults stop, the network heals, and every
 // process is restarted, resumed and back to full speed.
 func (w *World) heal() {
-	w.quiet = true
+	w.quiet, w.quietAt = true, w.s.Now()
 	w.tr.Line("world", "quiet").End()
 	w.st.SetFaults(StoreFaults{})
 	w.net.Heal()
@@ -380,6 +408,7 @@ type Result struct {
 	Read       int
 	StoreOps   uint64
 	Faults     int
+	Takeovers  int
 	Decisions  uint64
 	Buggified  map[string]int
 	Alerts     []NodeAlert
@@ -400,7 +429,7 @@ func (w *World) batches() int {
 func (w *World) result(stop Stop) *Result {
 	r := &Result{
 		Seed: w.cfg.Seed, Events: w.s.Fired(), Virtual: w.s.Now(), Stop: stop, Acked: len(w.acks), Unknown: w.unknowns,
-		Read: len(w.obs), StoreOps: w.st.Ops(), Faults: int(w.st.Faults()), Decisions: w.e.DecisionCount(), Buggified: w.fired, Alerts: w.alerts, Violations: w.violations,
+		Read: len(w.obs), StoreOps: w.st.Ops(), Faults: int(w.st.Faults()), Takeovers: w.takeovers, Decisions: w.e.DecisionCount(), Buggified: w.fired, Alerts: w.alerts, Violations: w.violations,
 	}
 	r.Batches = w.batches()
 	r.TraceHash, r.Lines, r.Trace = w.tr.Sum(), w.tr.Lines(), w.tr.Text()
