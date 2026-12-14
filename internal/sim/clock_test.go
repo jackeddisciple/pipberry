@@ -160,10 +160,12 @@ func TestPausingAgainWhileResumingHoldsTheRest(t *testing.T) {
 	p.Deliver(func() { got = append(got, 1); p.Pause(); p.Deliver(func() { got = append(got, 3) }) })
 	p.Deliver(func() { got = append(got, 2) })
 	p.Resume()
+	s.Run(nil, Limits{})
 	if len(got) != 1 || !p.Paused() {
 		t.Fatalf("got %v paused %v", got, p.Paused())
 	}
 	p.Resume()
+	s.Run(nil, Limits{})
 	if len(got) != 3 || got[1] != 2 || got[2] != 3 {
 		t.Fatalf("got %v", got)
 	}
