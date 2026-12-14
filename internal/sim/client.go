@@ -53,8 +53,20 @@ type Producer struct {
 	cur    *batch
 	call   uint64
 	target string
+	rate   rate
 	done   bool
 }
+
+// rate is how a producer paces its batches.
+type rate uint8
+
+const (
+	steady rate = iota
+	burst
+	slow
+)
+
+func (r rate) String() string { return [...]string{"steady", "burst", "slow"}[r] }
 
 type batch struct {
 	seq       uint64
@@ -126,7 +138,7 @@ func (p *Producer) reply(call uint64, from string, body any) {
 		p.w.decided(p.name, b.seq, b.started)
 		p.seq++
 		p.cur = nil
-		p.w.s.After(p.r.Between(0, p.w.cfg.Think), p.next)
+		p.w.s.After(p.think(), p.next)
 	case core.NotOwner:
 		if res.Owner != "" {
 			p.target = res.Owner
@@ -145,6 +157,26 @@ func (p *Producer) reply(call uint64, from string, body any) {
 	default:
 		p.w.violate("API", fmt.Sprintf("%s seq %d: %s answered %v: %s", p.name, b.seq, from, res.Code, res.Reason))
 		p.finish("rejected")
+	}
+}
+
+// think is the pause before the next batch. With rate changes on, the
+// producer now and then switches between steady sending, bursts with no
+// pause and slow sending.
+func (p *Producer) think() time.Duration {
+	cfg := p.w.cfg
+	if cfg.RateChange > 0 && p.r.Decide("producer.rate", cfg.RateChange) {
+		p.rate = rate(p.r.Pick("producer.rate_mode", 3))
+		p.w.tr.Line(p.name, "producer.rate").S("mode", p.rate.String()).End()
+	}
+	switch p.rate {
+	case burst:
+		return 0
+	case slow:
+		base := max(cfg.Think, 10*time.Millisecond)
+		return p.r.Between(base, 10*base)
+	default:
+		return p.r.Between(0, cfg.Think)
 	}
 }
 

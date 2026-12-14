@@ -41,9 +41,18 @@ type Config struct {
 	// Batches per producer, records per batch and value bytes per record
 	// are drawn between their two bounds.
 	Batches, Records, ValueBytes [2]int
-	// Think is the most a producer waits between batches.
-	Think     time.Duration
-	Consumers int
+	// Think is the most a producer waits between batches. RateChange is the
+	// chance, per batch, that a producer switches between steady, burst and
+	// slow sending.
+	Think      time.Duration
+	RateChange Prob
+	Consumers  int
+	// Groups are consumer groups, each reading one partition with Members
+	// drawn between its bounds; MemberCrash is the chance per poll that a
+	// member crashes and resumes from the group's committed offset.
+	Groups      int
+	Members     [2]int
+	MemberCrash Prob
 	// CallTimeout bounds one client call; RetryTimeout bounds how long a
 	// producer retries one batch before calling it unknown.
 	CallTimeout, RetryTimeout time.Duration
@@ -92,6 +101,7 @@ func (c Config) withDefaults() Config {
 	def(&c.Batches, 5, 20)
 	def(&c.Records, 1, 4)
 	def(&c.ValueBytes, 8, 64)
+	def(&c.Members, 2, 3)
 	if c.CallTimeout <= 0 {
 		c.CallTimeout = 5 * time.Second
 	}
@@ -122,13 +132,14 @@ type World struct {
 	st  *Store
 	net *Network
 
-	agents    []*Agent
-	byName    map[string]*Agent
-	producers []*Producer
-	consumers []*Consumer
-	operator  *Operator
-	quiet     bool
-	quietAt   time.Duration
+	agents         []*Agent
+	byName         map[string]*Agent
+	producers      []*Producer
+	consumers      []*Consumer
+	consumerGroups []*ConsumerGroup
+	operator       *Operator
+	quiet          bool
+	quietAt        time.Duration
 
 	calls   uint64
 	replies map[uint64]func(uint64, string, any)
@@ -185,6 +196,12 @@ func NewWorld(cfg Config) *World {
 	}
 	for i := range cfg.Consumers {
 		w.consumers = append(w.consumers, newConsumer(w, clientName("consumer", i), refs[pick.IntN(len(refs))]))
+	}
+	if cfg.Groups > 0 {
+		gs := e.Stream("scenario/groups")
+		for i := range cfg.Groups {
+			w.consumerGroups = append(w.consumerGroups, newConsumerGroup(w, i, refs[gs.IntN(len(refs))], between(gs, cfg.Members[0], cfg.Members[1])))
+		}
 	}
 	w.operator = &Operator{w: w, name: "operator"}
 	return w
@@ -331,6 +348,13 @@ func (w *World) clientsDone() bool {
 			return false
 		}
 	}
+	for _, g := range w.consumerGroups {
+		for _, m := range g.members {
+			if !m.done {
+				return false
+			}
+		}
+	}
 	return true
 }
 
@@ -356,6 +380,11 @@ func (w *World) Run() *Result {
 	}
 	for _, c := range w.consumers {
 		c.start()
+	}
+	for _, g := range w.consumerGroups {
+		for _, m := range g.members {
+			m.start()
+		}
 	}
 	if w.cfg.Chaos != nil {
 		w.cfg.Chaos(w)
@@ -401,6 +430,13 @@ func (w *World) pending() string {
 	for _, c := range w.consumers {
 		if !c.done {
 			consumers++
+		}
+	}
+	for _, g := range w.consumerGroups {
+		for _, m := range g.members {
+			if !m.done {
+				consumers++
+			}
 		}
 	}
 	return fmt.Sprintf("%d producers and %d consumers not done, %d writes in flight", producers, consumers, w.st.InFlight())

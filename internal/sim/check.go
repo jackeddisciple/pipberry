@@ -54,6 +54,7 @@ func (w *World) check(b coretest.Bucket) []Violation {
 	}
 	c.acks()
 	c.reads()
+	c.checkOffsets()
 	c.alerts()
 	w.takeovers = c.takeovers
 	return c.out

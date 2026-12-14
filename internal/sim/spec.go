@@ -55,8 +55,16 @@ type WorkloadSpec struct {
 	Batches    Bounds   `yaml:"batches"`
 	Records    Bounds   `yaml:"records"`
 	ValueBytes Bounds   `yaml:"value_bytes"`
-	// Think is the most a producer waits between batches.
-	Think DurRange `yaml:"think"`
+	// Think is the most a producer waits between batches; RateChange is the
+	// chance per batch that it switches between steady, burst and slow.
+	Think      DurRange `yaml:"think"`
+	RateChange PctRange `yaml:"rate_change"`
+	// Groups are consumer groups, each with Members sharing one partition
+	// and committing offsets; MemberCrash is the chance per poll a member
+	// crashes and resumes from the committed offset.
+	Groups      IntRange `yaml:"groups"`
+	Members     Bounds   `yaml:"members"`
+	MemberCrash PctRange `yaml:"member_crash"`
 }
 
 type StoreSpec struct {
@@ -368,6 +376,12 @@ func (sp *Spec) Validate() error {
 	bounds("records", w.Records, 1, 1000)
 	bounds("value_bytes", w.ValueBytes, 0, 1<<20)
 	durs("think", w.Think, time.Minute)
+	pcts("rate_change", w.RateChange)
+	ints("groups", w.Groups, 0, 16)
+	if w.Groups[1] > 0 {
+		bounds("members", w.Members, 1, 8)
+	}
+	pcts("member_crash", w.MemberCrash)
 	durs("active", sp.Active, 10*time.Minute)
 	if _, err := memory.ParseProfile(cmpOr(sp.Store.Profile, memory.S3Strong.String())); err != nil {
 		bad("store profile: %v", err)
@@ -443,6 +457,9 @@ func (sp *Spec) Build(seed uint64) Config {
 	cfg.Batches, cfg.Records, cfg.ValueBytes = w.Batches.Draw(s), w.Records.Draw(s), w.ValueBytes.Draw(s)
 	cfg.Think = w.Think.Draw(s)
 	cfg.Active = sp.Active.Draw(s)
+	cs := e.Stream("scenario/clients")
+	cfg.RateChange = w.RateChange.Draw(cs)
+	cfg.Groups, cfg.Members, cfg.MemberCrash = w.Groups.Draw(cs), w.Members.Draw(cs), w.MemberCrash.Draw(cs)
 
 	fs := e.Stream("scenario/faults")
 	profile, _ := memory.ParseProfile(cmpOr(sp.Store.Profile, memory.S3Strong.String()))
