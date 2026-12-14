@@ -1,0 +1,150 @@
+package sim
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/store"
+	"github.com/jackeddisciple/pipberry/internal/store/memory"
+)
+
+// Latency is one operation's service time: uniform between Min and Typical,
+// and with probability Tail between Typical and Max.
+type Latency struct {
+	Min, Typical, Max time.Duration
+	Tail              Prob
+}
+
+func (l Latency) Draw(s *Stream) time.Duration {
+	if s.Hit(l.Tail) && l.Max > l.Typical {
+		return s.Between(l.Typical, l.Max)
+	}
+	return s.Between(l.Min, max(l.Typical, l.Min))
+}
+
+type StoreConfig struct {
+	// Profile picks the semantics, correct or deliberately broken.
+	Profile memory.Profile
+	// MaxLag bounds the lag of list-lag and stale-get.
+	MaxLag         time.Duration
+	Get, Put, List Latency
+	// PerMiB is transfer time added for each MiB of body sent or received.
+	PerMiB time.Duration
+	// Timeout is the caller's per-request timeout: with no reply by then it
+	// hears Ambiguous, while the request may still land.
+	Timeout time.Duration
+}
+
+// DefaultStoreConfig is an uncalibrated s3-strong store.
+func DefaultStoreConfig() StoreConfig {
+	return StoreConfig{
+		Get:     Latency{Min: 5 * time.Millisecond, Typical: 25 * time.Millisecond, Max: 250 * time.Millisecond, Tail: Percent(2)},
+		Put:     Latency{Min: 10 * time.Millisecond, Typical: 50 * time.Millisecond, Max: 400 * time.Millisecond, Tail: Percent(2)},
+		List:    Latency{Min: 10 * time.Millisecond, Typical: 60 * time.Millisecond, Max: 500 * time.Millisecond, Tail: Percent(2)},
+		PerMiB:  10 * time.Millisecond,
+		Timeout: 5 * time.Second,
+	}
+}
+
+// Store is the object store as a scheduled component. A request travels to
+// the store, is applied there at a later virtual time with the memory
+// store's semantics, and its reply travels back. Requests are applied
+// whether or not their caller is still waiting or even alive.
+type Store struct {
+	cfg      StoreConfig
+	s        *Scheduler
+	mem      *memory.Store
+	lat      *Stream
+	tr       *Trace
+	inflight int
+	n        uint64
+}
+
+func NewStore(s *Scheduler, e *Entropy, tr *Trace, cfg StoreConfig) *Store {
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = DefaultStoreConfig().Timeout
+	}
+	mem := memory.New(memory.Config{Profile: cfg.Profile, Clock: s, Seed: e.Stream("store/semantics").Uint64(), MaxLag: cfg.MaxLag})
+	return &Store{cfg: cfg, s: s, mem: mem, lat: e.Stream("store/latency"), tr: tr}
+}
+
+// Memory is the store's true contents.
+func (st *Store) Memory() *memory.Store { return st.mem }
+
+// InFlight counts requests sent but not yet applied.
+func (st *Store) InFlight() int { return st.inflight }
+
+// Ops counts requests sent.
+func (st *Store) Ops() uint64 { return st.n }
+
+var errTimeout = errors.New("sim: request timed out")
+
+type request struct {
+	n        uint64
+	lane     string
+	op       store.Op
+	key      string
+	eff      core.Effect
+	done     func(store.Result)
+	answered bool
+}
+
+func (st *Store) transfer(bytes int) time.Duration {
+	return time.Duration(int64(st.cfg.PerMiB) * int64(bytes) >> 20)
+}
+
+// Do sends eff, a store effect, for lane. done gets exactly one result: the
+// store's reply, or Ambiguous at the timeout.
+func (st *Store) Do(lane string, eff core.Effect, done func(store.Result)) {
+	st.n++
+	q := &request{n: st.n, lane: lane, eff: eff, done: done}
+	var lat Latency
+	var up int
+	switch e := eff.(type) {
+	case core.StorePut:
+		q.op, q.key, lat, up = store.OpPut, e.Key, st.cfg.Put, len(e.Body)
+	case core.StoreGet:
+		q.op, q.key, lat = store.OpGet, e.Key, st.cfg.Get
+	case core.StoreList:
+		q.op, q.key, lat = store.OpList, e.Prefix, st.cfg.List
+	default:
+		panic("sim: not a store effect")
+	}
+	st.tr.Line(lane, "store.send").S("op", q.op.String()).S("key", q.key).U("n", q.n).End()
+	st.inflight++
+	st.s.After(lat.Draw(st.lat)/2+st.transfer(up), func() { st.apply(q, lat) })
+	st.s.After(st.cfg.Timeout, func() {
+		if !q.answered {
+			st.tr.Line(q.lane, "store.timeout").U("n", q.n).End()
+			st.answer(q, store.Result{Outcome: store.Ambiguous, Err: errTimeout})
+		}
+	})
+}
+
+func (st *Store) apply(q *request, lat Latency) {
+	st.inflight--
+	ctx := context.Background()
+	var r store.Result
+	switch e := q.eff.(type) {
+	case core.StorePut:
+		r = st.mem.Put(ctx, e.Request())
+	case core.StoreGet:
+		r = st.mem.Get(ctx, e.Request())
+	case core.StoreList:
+		r = st.mem.List(ctx, e.Request())
+	}
+	st.tr.Line("store", "apply").S("op", q.op.String()).S("key", q.key).U("n", q.n).S("outcome", r.Outcome.String()).End()
+	st.s.After(lat.Draw(st.lat)/2+st.transfer(len(r.Body)), func() {
+		if !q.answered {
+			st.tr.Line(q.lane, "store.reply").U("n", q.n).S("outcome", r.Outcome.String()).End()
+			st.answer(q, r)
+		}
+	})
+}
+
+func (st *Store) answer(q *request, r store.Result) {
+	q.answered = true
+	q.done(r)
+}
