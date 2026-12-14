@@ -76,6 +76,10 @@ type Config struct {
 	Slow    SlowNodes
 	// Chaos schedules more faults once the world is built, for tests.
 	Chaos func(*World)
+	// Record keeps the decision log. Driven replays Decisions instead of
+	// drawing them from the seed.
+	Record, Driven bool
+	Decisions      []Decision
 	// Keep keeps the trace text.
 	Keep bool
 }
@@ -184,11 +188,17 @@ type Violation struct {
 	Invariant string        `json:"invariant"`
 	Detail    string        `json:"detail"`
 	At        time.Duration `json:"at_ns"`
+	// Event is how many events had run when it was found.
+	Event uint64 `json:"at_event"`
 }
 
 func NewWorld(cfg Config) *World {
 	cfg = cfg.withDefaults()
 	e := NewEntropy(cfg.Seed)
+	e.RecordDecisions(cfg.Record)
+	if cfg.Driven {
+		e.Drive(cfg.Decisions)
+	}
 	s := NewScheduler(e.Stream("sched/ties"))
 	tr := NewTrace(s, cfg.Keep)
 	w := &World{cfg: cfg, e: e, s: s, tr: tr, byName: map[string]*Agent{}, fired: map[string]int{}, replies: map[uint64]func(uint64, string, any){}, pauses: map[string]pauseTrigger{}}
@@ -349,7 +359,7 @@ func (w *World) alert(node, machine string, a core.Alert) {
 }
 
 func (w *World) violate(inv, detail string) {
-	w.violations = append(w.violations, Violation{Invariant: inv, Detail: detail, At: w.s.Now()})
+	w.violations = append(w.violations, Violation{Invariant: inv, Detail: detail, At: w.s.Now(), Event: w.s.Fired()})
 	w.tr.Line("check", "violation").S("inv", inv).Q("detail", detail).End()
 }
 

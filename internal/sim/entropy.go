@@ -16,15 +16,27 @@ type Entropy struct {
 	recording bool
 	decisions []Decision
 	count     uint64
+	driven    map[DecisionKey]uint64
 }
 
 // Decision is a draw that changed behavior, such as a fault that fired or a
-// delay that was chosen. Seq numbers them from 1 in the order they were made.
+// delay that was chosen. Seq numbers them from 1 in the order they were
+// made; N counts the earlier calls at the same stream and site, fired or
+// not, which is what a driven replay matches on.
 type Decision struct {
-	Seq   uint64
-	Site  string
-	Value uint64
+	Seq    uint64 `json:"seq"`
+	Stream string `json:"stream"`
+	Site   string `json:"site"`
+	N      uint64 `json:"n"`
+	Value  uint64 `json:"v"`
 }
+
+type DecisionKey struct {
+	Stream, Site string
+	N            uint64
+}
+
+func (d Decision) Key() DecisionKey { return DecisionKey{d.Stream, d.Site, d.N} }
 
 func NewEntropy(seed uint64) *Entropy {
 	return &Entropy{seed: seed, streams: map[string]*Stream{}}
@@ -54,18 +66,31 @@ func (e *Entropy) Names() []string {
 	return names
 }
 
-// RecordDecisions keeps every decision from now on. Decisions are always
-// counted.
+// RecordDecisions keeps every decision. Call it before the first draw.
+// Decisions are always counted.
 func (e *Entropy) RecordDecisions(on bool) { e.recording = on }
+
+// Drive makes decisions come from log instead of the seed. A site with no
+// entry takes its default: no fault, the shortest delay, the first choice.
+// Every draw is still made, so streams stay aligned. Call it before the
+// first draw.
+func (e *Entropy) Drive(log []Decision) {
+	e.driven = make(map[DecisionKey]uint64, len(log))
+	for _, d := range log {
+		e.driven[d.Key()] = d.Value
+	}
+}
+
+func (e *Entropy) Driven() bool { return e.driven != nil }
 
 func (e *Entropy) Decisions() []Decision { return e.decisions }
 
 func (e *Entropy) DecisionCount() uint64 { return e.count }
 
-func (e *Entropy) decide(site string, v uint64) {
+func (e *Entropy) decide(s *Stream, site string, n, v uint64) {
 	e.count++
 	if e.recording {
-		e.decisions = append(e.decisions, Decision{Seq: e.count, Site: site, Value: v})
+		e.decisions = append(e.decisions, Decision{Seq: e.count, Stream: s.name, Site: site, N: n, Value: v})
 	}
 }
 
@@ -75,6 +100,25 @@ type Stream struct {
 	e     *Entropy
 	name  string
 	state uint64
+	calls map[string]uint64
+}
+
+// call numbers this call at site, when decisions are recorded or driven.
+func (s *Stream) call(site string) uint64 {
+	if !s.e.recording && s.e.driven == nil {
+		return 0
+	}
+	if s.calls == nil {
+		s.calls = map[string]uint64{}
+	}
+	n := s.calls[site]
+	s.calls[site] = n + 1
+	return n
+}
+
+func (s *Stream) driven(site string, n uint64) (uint64, bool) {
+	v, ok := s.e.driven[DecisionKey{s.name, site, n}]
+	return v, ok
 }
 
 const golden = 0x9e3779b97f4a7c15
@@ -135,23 +179,38 @@ func (s *Stream) Hit(p Prob) bool { return s.uint64n(uint64(Certain)) < uint64(p
 
 // Decide is Hit at a named site, recorded as a decision when it fires.
 func (s *Stream) Decide(site string, p Prob) bool {
-	if !s.Hit(p) {
-		return false
+	hit, n := s.Hit(p), s.call(site)
+	if s.e.driven != nil {
+		_, hit = s.driven(site, n)
 	}
-	s.e.decide(site, 1)
-	return true
+	if hit {
+		s.e.decide(s, site, n, 1)
+	}
+	return hit
 }
 
 // Choose is Between at a named site, always recorded.
 func (s *Stream) Choose(site string, lo, hi time.Duration) time.Duration {
-	d := s.Between(lo, hi)
-	s.e.decide(site, uint64(d))
+	d, n := s.Between(lo, hi), s.call(site)
+	if s.e.driven != nil {
+		d = lo
+		if v, ok := s.driven(site, n); ok && v <= uint64(hi) {
+			d = max(time.Duration(v), lo)
+		}
+	}
+	s.e.decide(s, site, n, uint64(d))
 	return d
 }
 
 // Pick is IntN at a named site, always recorded.
-func (s *Stream) Pick(site string, n int) int {
-	v := s.IntN(n)
-	s.e.decide(site, uint64(v))
+func (s *Stream) Pick(site string, bound int) int {
+	v, n := s.IntN(bound), s.call(site)
+	if s.e.driven != nil {
+		v = 0
+		if d, ok := s.driven(site, n); ok && d < uint64(bound) {
+			v = int(d)
+		}
+	}
+	s.e.decide(s, site, n, uint64(v))
 	return v
 }

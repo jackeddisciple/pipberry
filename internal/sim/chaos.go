@@ -31,6 +31,9 @@ func (d Disruption) schedule(w *World) {
 		ref := parts[s.IntN(len(parts))]
 		roll, down, stay, force := s.IntN(100), s.Between(d.Down[0], d.Down[1]), s.Hit(d.Stay), s.Hit(Percent(50))
 		other := w.cfg.Agents[s.IntN(len(w.cfg.Agents))]
+		if !s.Decide("chaos.disrupt", Certain) {
+			continue
+		}
 		w.During(at, func() {
 			cg := w.groupOf(ref)
 			owner := w.Owner(cg)
@@ -83,7 +86,9 @@ func (c SplitBrain) schedule(w *World) {
 		sides := [2][]string{order[:cut], order[cut:]}
 		claims := 1 + s.IntN(3)
 		seed := s.Uint64()
-		w.During(at, func() { w.split(sides, last, claims, parts, seed) })
+		if s.Decide("chaos.split", Certain) {
+			w.During(at, func() { w.split(sides, last, claims, parts, seed) })
+		}
 		at += last + s.Between(c.Every[0], c.Every[1])
 	}
 }
@@ -156,6 +161,9 @@ func (c PauseOwner) schedule(w *World) {
 	for at := s.Between(c.Every[0], c.Every[1]); at < w.cfg.Active; at += s.Between(c.Every[0], c.Every[1]) {
 		ref := parts[s.IntN(len(parts))]
 		hold, takeover, after := s.Between(c.For[0], c.For[1]), s.Hit(c.Takeover), s.Between(time.Second, 3*time.Second)
+		if !s.Decide("chaos.pause", Certain) {
+			continue
+		}
 		w.During(at, func() {
 			owner := w.Owner(w.groupOf(ref))
 			if owner == nil || owner.p.Paused() {
@@ -217,10 +225,10 @@ func (c ClockChaos) On() bool { return c != ClockChaos{} }
 func (c ClockChaos) schedule(w *World) {
 	s := w.e.Stream("faults/clock")
 	for _, a := range w.agents {
-		if skew := s.Between(c.Skew[0], c.Skew[1]); skew != 0 {
+		if skew := s.Between(c.Skew[0], c.Skew[1]); s.Decide("chaos.skew", Certain) && skew != 0 {
 			a.p.Jump(skew)
 		}
-		if ppm := between(s, c.Drift[0], c.Drift[1]); ppm != 0 {
+		if ppm := between(s, c.Drift[0], c.Drift[1]); s.Decide("chaos.drift", Certain) && ppm != 0 {
 			a.p.Drift(int64(ppm))
 		}
 	}
@@ -229,7 +237,9 @@ func (c ClockChaos) schedule(w *World) {
 	}
 	for at := s.Between(c.JumpEvery[0], c.JumpEvery[1]); at < w.cfg.Active; at += s.Between(c.JumpEvery[0], c.JumpEvery[1]) {
 		a, by := w.agents[s.IntN(len(w.agents))], s.Between(c.Jump[0], c.Jump[1])
-		w.During(at, func() { a.p.Jump(by) })
+		if s.Decide("chaos.jump", Certain) {
+			w.During(at, func() { a.p.Jump(by) })
+		}
 	}
 }
 
@@ -245,6 +255,9 @@ func (c SlowNodes) schedule(w *World) {
 	s := w.e.Stream("faults/slow")
 	for at := s.Between(c.Every[0], c.Every[1]); at < w.cfg.Active; at += s.Between(c.Every[0], c.Every[1]) {
 		a, factor, hold := w.agents[s.IntN(len(w.agents))], between(s, c.Factor[0], c.Factor[1]), s.Between(c.For[0], c.For[1])
+		if !s.Decide("chaos.slow", Certain) {
+			continue
+		}
 		w.During(at, func() {
 			a.p.Slow(int64(factor))
 			w.During(w.s.Now()+hold, func() { a.p.Slow(1) })

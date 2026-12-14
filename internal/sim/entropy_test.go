@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -167,5 +168,71 @@ func TestStreamDrivesTheEnvRandom(t *testing.T) {
 		if a.Int64N(1<<40) != b.Int64N(1<<40) {
 			t.Fatal("same stream, different env random")
 		}
+	}
+}
+
+func TestDecisionsAreKeyedByStreamSiteAndCall(t *testing.T) {
+	e := NewEntropy(9)
+	e.RecordDecisions(true)
+	a, b := e.Stream("a"), e.Stream("b")
+	var want []DecisionKey
+	for i := range 50 {
+		if a.Decide("x", Percent(40)) {
+			want = append(want, DecisionKey{"a", "x", uint64(i)})
+		}
+		if i%5 == 0 {
+			b.Pick("y", 4)
+			want = append(want, DecisionKey{"b", "y", uint64(i / 5)})
+		}
+	}
+	var got []DecisionKey
+	for _, d := range e.Decisions() {
+		got = append(got, d.Key())
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
+	}
+}
+
+// A driven stream takes its decisions from the log, defaults where the log
+// is silent, and still draws as often, so later draws do not move.
+func TestDrivenDecisionsFollowTheLogAndDefaultToNoFault(t *testing.T) {
+	draw := func(e *Entropy) (hits []bool, delays []time.Duration, picks []int, tail uint64) {
+		s := e.Stream("s")
+		for range 40 {
+			hits = append(hits, s.Decide("f", Percent(50)))
+			delays = append(delays, s.Choose("d", time.Second, time.Minute))
+			picks = append(picks, s.Pick("p", 3))
+		}
+		return hits, delays, picks, s.Uint64()
+	}
+	rec := NewEntropy(4)
+	rec.RecordDecisions(true)
+	h1, d1, p1, t1 := draw(rec)
+
+	full := NewEntropy(4)
+	full.Drive(rec.Decisions())
+	h2, d2, p2, t2 := draw(full)
+	if !slices.Equal(h1, h2) || !slices.Equal(d1, d2) || !slices.Equal(p1, p2) || t1 != t2 {
+		t.Fatal("the full log did not replay the seed")
+	}
+
+	empty := NewEntropy(4)
+	empty.Drive(nil)
+	h3, d3, p3, t3 := draw(empty)
+	for i := range h3 {
+		if h3[i] || d3[i] != time.Second || p3[i] != 0 {
+			t.Fatalf("draw %d: %v %v %v, want defaults", i, h3[i], d3[i], p3[i])
+		}
+	}
+	if t3 != t1 {
+		t.Fatal("defaults shifted the stream")
+	}
+
+	edited := NewEntropy(4)
+	edited.Drive([]Decision{{Stream: "s", Site: "f", N: 7, Value: 1}, {Stream: "s", Site: "d", N: 2, Value: uint64(time.Hour)}, {Stream: "s", Site: "p", N: 3, Value: 2}})
+	h4, d4, p4, _ := draw(edited)
+	if !h4[7] || slices.Contains(h4[:7], true) || d4[2] != time.Second || p4[3] != 2 {
+		t.Fatalf("edited log: hit %v, out of range delay %v, pick %v", h4[7], d4[2], p4[3])
 	}
 }

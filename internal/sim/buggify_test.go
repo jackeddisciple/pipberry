@@ -56,8 +56,8 @@ func TestEveryWiredSiteFiresAndTheRunStaysClean(t *testing.T) {
 
 func TestBuggifyFiringsAreTracedDecidedAndReplayed(t *testing.T) {
 	cfg := buggyConfig(3)
+	cfg.Record = true
 	w := NewWorld(cfg)
-	w.Entropy().RecordDecisions(true)
 	a := w.Run()
 	b := NewWorld(cfg).Run()
 	if a.TraceHash != b.TraceHash {
