@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/coretest"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
@@ -27,6 +28,8 @@ type Config struct {
 	Budget        store.Budget
 	MaxGroupBytes int64
 	Buggify       Buggify
+	// Tolerate lists alert codes this run may raise besides Tolerated.
+	Tolerate []core.AlertCode
 	// Cost is the time one event takes on an agent at full speed.
 	Cost time.Duration
 
@@ -196,6 +199,15 @@ func (w *World) During(t time.Duration, fn func()) {
 	})
 }
 
+func (w *World) groupOf(ref format.PartitionRef) string {
+	for _, t := range w.cfg.Topics {
+		if t.Name == ref.Topic {
+			return t.group(ref.Partition)
+		}
+	}
+	return ""
+}
+
 func (w *World) nextAgent(name string) string {
 	for i, a := range w.cfg.Agents {
 		if a == name {
@@ -311,6 +323,9 @@ func (w *World) Run() *Result {
 	stop := w.s.Run(func() bool { return w.quiet && w.clientsDone() && w.st.InFlight() == 0 }, Limits{Events: w.cfg.MaxEvents, Time: w.cfg.Active + w.cfg.Quiet})
 	if stop != Done {
 		w.violate("INV-15", fmt.Sprintf("the run did not settle: %v at %v after %d events, %s", stop, w.s.Now(), w.s.Fired(), w.pending()))
+	}
+	for _, v := range w.check(coretest.Bucket(w.st.Memory().Snapshot())) {
+		w.violate(v.Invariant, v.Detail)
 	}
 	return w.result(stop)
 }
