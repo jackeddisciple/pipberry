@@ -62,6 +62,8 @@ type Store struct {
 	inflight int
 	n        uint64
 	injected uint64
+	// created holds every key a put created; the core never deletes.
+	created map[string]bool
 
 	faults   StoreFaults
 	version  uint64
@@ -74,7 +76,7 @@ func NewStore(s *Scheduler, e *Entropy, tr *Trace, cfg StoreConfig) *Store {
 		cfg.Timeout = DefaultStoreConfig().Timeout
 	}
 	mem := memory.New(memory.Config{Profile: cfg.Profile, Clock: s, Seed: e.Stream("store/semantics").Uint64(), MaxLag: cfg.MaxLag})
-	st := &Store{cfg: cfg, s: s, mem: mem, lat: e.Stream("store/latency"), fs: e.Stream("store/faults"), tr: tr}
+	st := &Store{cfg: cfg, s: s, mem: mem, lat: e.Stream("store/latency"), fs: e.Stream("store/faults"), tr: tr, created: map[string]bool{}}
 	st.SetFaults(cfg.Faults)
 	return st
 }
@@ -87,6 +89,9 @@ func (st *Store) InFlight() int { return st.inflight }
 
 // Ops counts requests sent.
 func (st *Store) Ops() uint64 { return st.n }
+
+// Has reports whether a put created key.
+func (st *Store) Has(key string) bool { return st.created[key] }
 
 // Faults counts requests a fault changed.
 func (st *Store) Faults() uint64 { return st.injected }
@@ -161,7 +166,9 @@ func (st *Store) apply(q *request, lat Latency, e effect, out store.Outcome) {
 	var r store.Result
 	switch eff := q.eff.(type) {
 	case core.StorePut:
-		r = st.mem.Put(ctx, eff.Request())
+		if r = st.mem.Put(ctx, eff.Request()); r.Outcome == store.OK {
+			st.created[q.key] = true
+		}
 	case core.StoreGet:
 		r = st.mem.Get(ctx, eff.Request())
 	case core.StoreList:

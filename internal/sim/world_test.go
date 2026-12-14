@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
+	"github.com/jackeddisciple/pipberry/internal/store"
 )
 
 func agentWriter() writer.Config {
@@ -77,5 +78,15 @@ func TestWorldReplaysExactly(t *testing.T) {
 	cfg.Seed = 10
 	if NewWorld(cfg).Run().TraceHash == a.TraceHash {
 		t.Fatal("two seeds, one trace")
+	}
+}
+
+// Hung requests leave the store's in flight count, so a run must also wait
+// for every group's genesis, traffic or not.
+func TestTheRunWaitsForEveryGroupsGenesis(t *testing.T) {
+	cfg := Config{Seed: 3, Writer: SimWriter(), Topics: []Topic{{Name: "orders", Partitions: 3, CGSize: 1}}, Active: 2 * time.Second,
+		Store: StoreConfig{Faults: StoreFaults{Rules: []StoreRule{{Kind: Hang, P: Certain, Op: store.OpPut, Match: "/log/"}}}}}
+	if r := NewWorld(cfg).Run(); !r.OK() || r.Stop != Done {
+		t.Fatalf("stop %v: %v", r.Stop, r.Violations)
 	}
 }

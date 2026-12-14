@@ -662,11 +662,13 @@ func (w *Writer) produce(from core.ClientRef, p Produce) {
 	k := producer.Key{Part: p.Ref(), ID: p.Producer}
 	if queued := w.pending[k]; len(queued) > 0 {
 		last := queued[len(queued)-1].req.Seq
+		gap := producer.Decision{Verdict: producer.OutOfOrderSequence}
 		switch {
 		case p.Seq == last+1 && last+1 != 0:
 			w.accept(from, p, k)
 		case p.Seq > last+1:
-			w.reply(from, verdictResult(producer.Decision{Verdict: producer.OutOfOrderSequence}))
+			// The queue is as stale as the table, so the gap is a doubt too.
+			w.doubts = append(w.doubts, doubt{held{from: from, req: p}, gap})
 		default:
 			for _, a := range queued {
 				if a.req.Seq == p.Seq {
@@ -674,11 +676,11 @@ func (w *Writer) produce(from core.ClientRef, p Produce) {
 					return
 				}
 			}
-			d := w.st.Producers().Decide(k, p.Seq, w.nowMs())
-			if d.Verdict != producer.Duplicate && d.Verdict != producer.DuplicateOutOfWindow {
-				d.Verdict = producer.OutOfOrderSequence
+			if d := w.st.Producers().Decide(k, p.Seq, w.nowMs()); d.Verdict == producer.Duplicate || d.Verdict == producer.DuplicateOutOfWindow {
+				w.reply(from, verdictResult(d))
+				return
 			}
-			w.reply(from, verdictResult(d))
+			w.doubts = append(w.doubts, doubt{held{from: from, req: p}, gap})
 		}
 		return
 	}

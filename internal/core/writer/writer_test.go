@@ -237,15 +237,19 @@ func TestProducerVerdicts(t *testing.T) {
 	}
 
 	// A retry of a batch still in flight joins it; a pipelined next sequence
-	// queues behind it; a gap behind the pending batch is refused.
+	// queues behind it; a gap behind the pending batch is refused once the
+	// slot past the head shows the queue was not stale.
 	first := c.d.Call("w", produce(prodA, 7, 1))
 	retry := c.d.Call("w", produce(prodA, 7, 1))
 	next := c.d.Call("w", produce(prodA, 8, 1))
 	gap := c.d.Call("w", produce(prodA, 10, 1))
+	if r, ok := c.d.Reply(gap); ok {
+		t.Fatalf("gap answered before the head was checked: %+v", r)
+	}
+	c.d.RunUntilIdle(time.Second)
 	if r, ok := c.d.Reply(gap); !ok || r.(Result).Code != core.OutOfOrderSequence {
 		t.Fatalf("gap behind pending: %+v", r)
 	}
-	c.d.RunUntilIdle(time.Second)
 	r1, _ := c.d.Reply(first)
 	r2, _ := c.d.Reply(retry)
 	r3, _ := c.d.Reply(next)
@@ -415,5 +419,38 @@ func TestAStaleOwnerRedirectsASequenceItHasNotSeen(t *testing.T) {
 	other.Producer = format.UUID{0x01, 0x93, 15: 0xb}
 	if r := c.produce("b", other); r.Code != core.UnknownProducer {
 		t.Fatalf("a real gap at the owner: %+v", r)
+	}
+}
+
+// The same, while the old owner still has a batch of that producer queued
+// behind a commit in flight: the queue is as stale as the table.
+func TestAStaleOwnerWithACommitInFlightRedirectsALaterSequence(t *testing.T) {
+	c := newCluster(t, 58)
+	c.add("old", testConfig(), nil)
+	c.produce("old", produce(prodA, 0, 1))
+	c.produce("old", produce(prodB, 0, 1))
+	c.recoverWriter("new", agentConfig("agent-b"))
+	c.d.RunUntilIdle(time.Minute)
+	land := c.holdCommit("old", 4)
+	stuck := c.d.Call("old", produce(prodA, 1, 1))
+	c.d.RunUntilIdle(time.Second)
+	if r := c.takeOver("new"); r.Code != core.OK {
+		t.Fatalf("takeover: %+v", r)
+	}
+	for seq := uint64(1); seq <= 2; seq++ {
+		if r := c.produce("new", produce(prodA, seq, 1)); r.Code != core.Committed {
+			t.Fatalf("seq %d at the new owner: %+v", seq, r)
+		}
+	}
+	later := c.d.Call("old", produce(prodA, 3, 1))
+	if out := land(); out != store.PreconditionFailed {
+		t.Fatalf("the held create landed with %v", out)
+	}
+	c.d.Resume("old")
+	if r, _ := c.await(later, time.Millisecond); r.Code != core.NotOwner || r.Owner != "agent-b" {
+		t.Fatalf("seq 3 at the old owner: %+v", r)
+	}
+	if r, _ := c.await(stuck, time.Millisecond); r.Code == core.Committed {
+		t.Fatalf("the old owner acked a batch it lost: %+v", r)
 	}
 }

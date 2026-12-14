@@ -361,7 +361,19 @@ func (w *World) Run() *Result {
 		w.cfg.Chaos(w)
 	}
 	w.s.At(w.cfg.Active, w.heal)
-	stop := w.s.Run(func() bool { return w.quiet && w.clientsDone() && w.st.InFlight() == 0 }, Limits{Events: w.cfg.MaxEvents, Time: w.cfg.Active + w.cfg.Quiet})
+	groups := w.groups()
+	settled := func() bool {
+		if !w.quiet || !w.clientsDone() || w.st.InFlight() != 0 {
+			return false
+		}
+		for _, cg := range groups {
+			if !w.st.Has(format.LogKey(cg, 1)) {
+				return false
+			}
+		}
+		return true
+	}
+	stop := w.s.Run(settled, Limits{Events: w.cfg.MaxEvents, Time: w.cfg.Active + w.cfg.Quiet})
 	if stop != Done {
 		w.violate("INV-15", fmt.Sprintf("the run did not settle: %v at %v after %d events, %s", stop, w.s.Now(), w.s.Fired(), w.pending()))
 	}
