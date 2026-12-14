@@ -240,6 +240,7 @@ type Writer struct {
 	seen       bool
 	probeTimer uint64
 	probeOut   bool
+	eagerProbe time.Duration
 
 	// headOK: the head's bytes are this writer's own or were read twice
 	// alike, so the next record may link to them.
@@ -335,6 +336,8 @@ type flush struct {
 	rechecks int
 	// parked: built, but not sent until the head it links to is verified.
 	parked bool
+	// stalled: its segment is stored but buggify holds the commit back.
+	stalled bool
 }
 
 type opKind uint8
@@ -360,6 +363,7 @@ const (
 	opHintRead
 	opHintTick
 	opDoubt
+	opStall
 )
 
 type op struct {
@@ -522,6 +526,11 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 	w.sealIfDrained()
 	w.checkDoubts()
 	w.armProbe()
+	// One per instant, so an always on site cannot spin on a fast store.
+	if w.phase == serving && w.idle() && !w.probeOut && w.env.Now() >= w.eagerProbe && w.env.Buggify(env.SiteIdleProbe) {
+		w.eagerProbe = w.env.Now() + 1
+		w.probe()
+	}
 	w.maybeCheckpoint()
 	w.maybeHint()
 	out := w.out
@@ -694,7 +703,7 @@ func (w *Writer) accept(from core.ClientRef, p Produce, k producer.Key) {
 	}
 	w.open.reqs = append(w.open.reqs, a)
 	w.open.bytes += p.Size()
-	if w.open.bytes >= w.cfg.MaxBatchBytes {
+	if w.open.bytes >= w.cfg.MaxBatchBytes || w.env.Buggify(env.SiteTinyBatches) {
 		w.open.due = true
 	}
 	w.trySeal()
@@ -799,7 +808,7 @@ func (w *Writer) issue(kind opKind, f *flush) {
 		w.emit(core.StorePut{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw, Cond: store.IfAbsent(), SHA256: f.sum})
 	case opCommitRead, opConflictRead, opBudgetRead:
 		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Reserved: true})
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick, opDoubt:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick, opDoubt, opStall:
 	}
 }
 
@@ -839,6 +848,11 @@ func (w *Writer) timer(id uint64, o op) {
 			o.f.recheck = 0
 			w.recheckSlot(o.f)
 		}
+	case o.kind == opStall:
+		if w.current(o.f) {
+			o.f.stalled = false
+			w.tryCommit()
+		}
 	case o.retry && w.current(o.f) && w.phase != uncertain && w.phase != recovering:
 		w.issue(o.kind, o.f)
 	}
@@ -860,15 +874,14 @@ func (w *Writer) storeResult(o op, r core.StoreResult) {
 		w.commitRead(f, r, o.kind == opConflictRead)
 	case opBudgetRead:
 		w.budgetRead(f, r)
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick, opDoubt:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick, opDoubt, opStall:
 	}
 }
 
 func (w *Writer) segmentPut(f *flush, r core.StoreResult) {
 	switch {
 	case r.Outcome == store.OK:
-		f.segDone = true
-		w.tryCommit()
+		w.segmentStored(f)
 	case r.Outcome == store.PreconditionFailed:
 		w.issue(opSegmentRead, f)
 	case r.Outcome.Retryable():
@@ -883,8 +896,7 @@ func (w *Writer) segmentPut(f *flush, r core.StoreResult) {
 func (w *Writer) segmentRead(f *flush, r core.StoreResult) {
 	switch {
 	case r.Outcome == store.OK && bytes.Equal(r.Body, f.segBody):
-		f.segDone = true
-		w.tryCommit()
+		w.segmentStored(f)
 	case r.Outcome == store.OK:
 		f.segKey = format.SegmentKey(f.createdMs, w.cfg.Agent, w.st.Epoch(), w.ulid(f.createdMs))
 		w.putSegment(f)
@@ -893,6 +905,20 @@ func (w *Writer) segmentRead(f *flush, r core.StoreResult) {
 	default:
 		w.stop(core.RefusedBy(r.Outcome), fmt.Sprintf("segment read back after 412: %v", r.Outcome))
 	}
+}
+
+// segmentStored commits f next, unless buggify first holds it back a while
+// to widen the window between a segment and its commit.
+func (w *Writer) segmentStored(f *flush) {
+	f.segDone = true
+	if w.env.Buggify(env.SiteDelayCommit) {
+		f.stalled = true
+		id := w.ids.Next()
+		w.ops[id] = op{kind: opStall, f: f}
+		w.emit(core.SetTimer{ID: id, After: time.Duration(1+w.env.Rand().Int64N(200)) * time.Millisecond})
+		return
+	}
+	w.tryCommit()
 }
 
 // ---- commit ----------------------------------------------------------------
@@ -920,7 +946,7 @@ func (w *Writer) bootstrap() {
 // and no other commit is in flight. Offsets are assigned only here.
 func (w *Writer) tryCommit() {
 	f := w.sealed
-	if w.inflight != nil || f == nil || !f.segDone || !w.linkable() {
+	if w.inflight != nil || f == nil || !f.segDone || f.stalled || !w.linkable() {
 		return
 	}
 	if f.gen != w.st.Head()+1 {

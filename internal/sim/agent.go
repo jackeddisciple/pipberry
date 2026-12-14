@@ -4,6 +4,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
+	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/runtime"
 )
@@ -178,7 +179,11 @@ func (a *Agent) produce(req writer.Produce, reply func(any)) {
 			return
 		}
 		size := int64(req.Size() + runtime.RequestOverhead)
-		if g.bytes+size > a.groupBytes() {
+		limit := a.groupBytes()
+		if a.w.buggify(a.p.name, env.SiteSmallMailbox) {
+			limit = min(limit, env.SmallMailbox)
+		}
+		if g.bytes+size > limit {
 			reply(writer.Result{Code: core.Unavailable, Reason: "write buffer full"})
 			return
 		}

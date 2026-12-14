@@ -2,6 +2,7 @@ package writer
 
 import (
 	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
@@ -54,6 +55,10 @@ func (w *Writer) maybeHint() {
 }
 
 func (w *Writer) hintPut() {
+	if w.env.Buggify(env.SiteHintFail) {
+		w.hint.etag, w.hint.gen, w.hint.out = "", w.hint.out.gen, nil
+		return
+	}
 	cond := store.IfAbsent()
 	if w.hint.etag != "" {
 		cond = store.IfMatch(w.hint.etag)

@@ -51,12 +51,16 @@ func (a *Actor) Call(ctx context.Context, body any) (any, error) {
 		size += int64(s.Size())
 	}
 	c := &pending{reply: make(chan any, 1), size: size}
+	limit := a.rt.cfg.MaxGroupBytes
+	if a.env.Buggify(env.SiteSmallMailbox) {
+		limit = min(limit, env.SmallMailbox)
+	}
 	a.mu.Lock()
 	if a.stopped {
 		a.mu.Unlock()
 		return nil, ErrClosed
 	}
-	if a.bytes+size > a.rt.cfg.MaxGroupBytes {
+	if a.bytes+size > limit {
 		a.mu.Unlock()
 		return nil, ErrUnavailable
 	}

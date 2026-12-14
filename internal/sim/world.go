@@ -26,6 +26,7 @@ type Config struct {
 	Reader        reader.Config
 	Budget        store.Budget
 	MaxGroupBytes int64
+	Buggify       Buggify
 	// Cost is the time one event takes on an agent at full speed.
 	Cost time.Duration
 
@@ -123,6 +124,7 @@ type World struct {
 	obs        []Observation
 	alerts     []NodeAlert
 	violations []Violation
+	fired      map[string]int
 }
 
 // NodeAlert is an alert and the machine that raised it.
@@ -144,7 +146,7 @@ func NewWorld(cfg Config) *World {
 	e := NewEntropy(cfg.Seed)
 	s := NewScheduler(e.Stream("sched/ties"))
 	tr := NewTrace(s, cfg.Keep)
-	w := &World{cfg: cfg, e: e, s: s, tr: tr, byName: map[string]*Agent{}, replies: map[uint64]func(uint64, string, any){}}
+	w := &World{cfg: cfg, e: e, s: s, tr: tr, byName: map[string]*Agent{}, fired: map[string]int{}, replies: map[uint64]func(uint64, string, any){}}
 	w.st = NewStore(s, e, tr, cfg.Store)
 	w.net = NewNetwork(s, e, tr, cfg.Links)
 	for i, name := range cfg.Agents {
@@ -256,9 +258,6 @@ func (w *World) violate(inv, detail string) {
 	w.tr.Line("check", "violation").S("inv", inv).Q("detail", detail).End()
 }
 
-// buggify is off until sites are drawn for the run.
-func (w *World) buggify(string, string) bool { return false }
-
 func (w *World) settled() {}
 
 func (w *World) producersDone() bool {
@@ -345,6 +344,7 @@ type Result struct {
 	Read       int
 	StoreOps   uint64
 	Decisions  uint64
+	Buggified  map[string]int
 	Alerts     []NodeAlert
 	Violations []Violation
 	Trace      string
@@ -355,7 +355,7 @@ func (r *Result) OK() bool { return len(r.Violations) == 0 }
 func (w *World) result(stop Stop) *Result {
 	r := &Result{
 		Seed: w.cfg.Seed, Events: w.s.Fired(), Virtual: w.s.Now(), Stop: stop, Acked: len(w.acks), Unknown: w.unknowns,
-		Read: len(w.obs), StoreOps: w.st.Ops(), Decisions: w.e.DecisionCount(), Alerts: w.alerts, Violations: w.violations,
+		Read: len(w.obs), StoreOps: w.st.Ops(), Decisions: w.e.DecisionCount(), Buggified: w.fired, Alerts: w.alerts, Violations: w.violations,
 	}
 	for _, p := range w.producers {
 		r.Batches += p.total

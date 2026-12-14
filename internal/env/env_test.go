@@ -120,3 +120,23 @@ func TestSystemNeverBuggifiesAndSeedsIndependently(t *testing.T) {
 		t.Fatal("two system envs share a random stream")
 	}
 }
+
+func TestSitesAreSortedUniqueAndNeverFireInProduction(t *testing.T) {
+	sites := Sites()
+	if len(sites) != 7 {
+		t.Fatalf("%d sites", len(sites))
+	}
+	for i, s := range sites {
+		if i > 0 && sites[i-1] >= s {
+			t.Fatalf("sites not sorted and unique: %v", sites)
+		}
+	}
+	sys := NewSystem()
+	for range 1000 {
+		for _, s := range sites {
+			if sys.Buggify(s) {
+				t.Fatalf("production buggified %s", s)
+			}
+		}
+	}
+}

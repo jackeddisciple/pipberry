@@ -259,6 +259,34 @@ func TestBackpressureFailsFastPerGroupAndPerAgent(t *testing.T) {
 	waitBuffered(0)
 }
 
+func TestBuggifySmallMailboxShrinksTheGroupCap(t *testing.T) {
+	small := env.NewManual(1)
+	small.SetBuggify(env.SiteSmallMailbox, true)
+	r := newRuntime(t, Config{NewEnv: func(name string) env.Env {
+		if name == "small" {
+			return small
+		}
+		return env.NewManual(1)
+	}})
+	echo := machineFunc(func(ev core.Event, _ env.Env) []core.Effect {
+		if req, ok := ev.(core.Request); ok {
+			return []core.Effect{core.Reply{To: req.From, Body: "ok"}}
+		}
+		return nil
+	})
+	big := sized(env.SmallMailbox)
+	if got := call(t, spawn(t, r, "normal", echo), big); got != "ok" {
+		t.Fatalf("normal: %v", got)
+	}
+	a := spawn(t, r, "small", echo)
+	if _, err := a.Call(context.Background(), big); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("small mailbox took %d bytes: %v", big, err)
+	}
+	if got := call(t, a, sized(env.SmallMailbox/2)); got != "ok" {
+		t.Fatalf("small: %v", got)
+	}
+}
+
 func TestACanceledCallerKeepsItsBytesUntilTheReply(t *testing.T) {
 	r := newRuntime(t, Config{})
 	a := spawn(t, r, "a", holder())

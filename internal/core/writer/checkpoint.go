@@ -8,6 +8,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/chain"
 	"github.com/jackeddisciple/pipberry/internal/core/recovery"
+	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
@@ -54,12 +55,21 @@ func (w *Writer) ckptRecovered(res *recovery.Result, cold bool) {
 }
 
 func (w *Writer) maybeCheckpoint() {
-	if w.phase != serving || !w.headOK || w.ck.out != nil {
+	if !w.headOK || w.ck.out != nil || (w.phase != serving && w.phase != takingOver) {
 		return
 	}
 	head := w.st.Head()
 	since := max(w.ckGen(), w.ck.tried)
 	if head <= since {
+		return
+	}
+	// A checkpoint is derived from the chain alone, so buggify may write
+	// one at any head, even mid-takeover.
+	if w.env.Buggify(env.SiteCkptNow) {
+		w.writeCheckpoint()
+		return
+	}
+	if w.phase != serving {
 		return
 	}
 	if w.cfg.CheckpointInterval > 0 && w.ck.timer == 0 && !w.ck.due {
