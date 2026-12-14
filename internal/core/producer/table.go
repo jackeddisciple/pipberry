@@ -143,6 +143,7 @@ func (t *Table) Decide(k Key, seq uint64, nowMs int64) Decision {
 
 // Expire drops every key idle for at least the expiry at commit time nowMs.
 func (t *Table) Expire(nowMs int64) {
+	//pipberry:orderless deletes only
 	for k, e := range t.entries {
 		if e.expired(nowMs, t.cfg.ExpiryMs) {
 			delete(t.entries, k)
@@ -190,6 +191,7 @@ func (s *Stage) Commit(k Key, b Batch) Decision {
 
 // Merge applies a stage built from this table.
 func (t *Table) Merge(s *Stage) {
+	//pipberry:orderless copies into a map by key
 	for k, e := range s.changes {
 		t.entries[k] = e
 	}
@@ -197,6 +199,7 @@ func (t *Table) Merge(s *Stage) {
 
 func (t *Table) Clone() *Table {
 	c := &Table{cfg: t.cfg, entries: make(map[Key]*Entry, len(t.entries))}
+	//pipberry:orderless copies into a map by key
 	for k, e := range t.entries {
 		c.entries[k] = e
 	}

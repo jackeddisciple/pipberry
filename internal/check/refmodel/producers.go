@@ -121,8 +121,8 @@ func (e *producerEntry) expired(nowMs, expiryMs int64) bool {
 type producerTable map[producerKey]*producerEntry
 
 // expire drops every entry idle for at least expiryMs at commit time nowMs.
-// Deletion order does not matter, so ranging over the map is deterministic.
 func (t producerTable) expire(nowMs, expiryMs int64) {
+	//pipberry:orderless deletes only
 	for k, e := range t {
 		if e.expired(nowMs, expiryMs) {
 			delete(t, k)
@@ -177,6 +177,7 @@ func (s *stagedProducers) commit(part format.PartitionRef, id format.UUID, b Bat
 }
 
 func (t producerTable) merge(s *stagedProducers) {
+	//pipberry:orderless copies into a map by key
 	for k, e := range s.changes {
 		t[k] = e
 	}

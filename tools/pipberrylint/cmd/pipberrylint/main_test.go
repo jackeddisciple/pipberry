@@ -74,6 +74,21 @@ func TestConcurrencyAndIOInTheSimulatorFailTheRun(t *testing.T) {
 	}
 }
 
+func TestAMapRangeInTheCoreFailsTheRunUnlessSorted(t *testing.T) {
+	out, code := lint(t, map[string]string{
+		"internal/core/leak/leak.go": "package leak\n\nfunc First(m map[string]int) string {\n\tfor k := range m {\n\t\treturn k\n\t}\n\treturn \"\"\n}\n",
+	})
+	if code == 0 || !strings.Contains(out, "map order changes from run to run") {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	out, code = lint(t, map[string]string{
+		"internal/core/ok/ok.go": "package ok\n\nimport \"slices\"\n\nfunc Keys(m map[string]int) []string {\n\tvar ks []string\n\tfor k := range m {\n\t\tks = append(ks, k)\n\t}\n\tslices.Sort(ks)\n\treturn ks\n}\n",
+	})
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+}
+
 func TestCleanCoreAndClocksOutsideItPass(t *testing.T) {
 	out, code := lint(t, map[string]string{
 		"internal/core/ok/ok.go":      "package ok\n\nimport \"time\"\n\nconst Tick = 50 * time.Millisecond\n\nfunc Due(now, at time.Duration) bool { return now >= at }\n",

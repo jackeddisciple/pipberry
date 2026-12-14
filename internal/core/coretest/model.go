@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/jackeddisciple/pipberry/internal/check/refmodel"
+	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/chain"
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/format"
@@ -53,7 +54,7 @@ func (b Bucket) Model(cg string, rules producer.Config) (*refmodel.Model, []*for
 		c, _ := format.DecodeCommit(raw)
 		recs = append(recs, c)
 	}
-	for key := range b {
+	for _, key := range core.SortedKeys(b) {
 		if !strings.HasPrefix(key, "cg/"+cg+"/log/") {
 			continue
 		}

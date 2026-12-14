@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
+	"golang.org/x/tools/go/ast/inspector"
 )
 
 const module = "github.com/jackeddisciple/pipberry/"
@@ -92,7 +93,11 @@ func run(pass *analysis.Pass) (any, error) {
 				pass.Reportf(imp.Pos(), "%s", why)
 			}
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
+		directives := orderless(pass.Fset, f)
+		inspector.New([]*ast.File{f}).WithStack(nil, func(n ast.Node, push bool, stack []ast.Node) bool {
+			if !push {
+				return true
+			}
 			switch n := n.(type) {
 			case *ast.GoStmt:
 				pass.Reportf(n.Pos(), "go statements run in an order no seed controls: %s", concurrency)
@@ -107,9 +112,16 @@ func run(pass *analysis.Pass) (any, error) {
 					pass.Reportf(n.Pos(), "channel receives block on other goroutines: %s", concurrency)
 				}
 			case *ast.RangeStmt:
-				if t := pass.TypesInfo.TypeOf(n.X); t != nil && isChan(t) {
+				t := pass.TypesInfo.TypeOf(n.X)
+				switch {
+				case t == nil:
+				case isChan(t):
 					pass.Reportf(n.Pos(), "ranging over a channel blocks on other goroutines: %s", concurrency)
+				case isMap(t):
+					checkMapRange(pass, n, stack, directives)
 				}
+			case *ast.CallExpr:
+				checkMapsIter(pass, n, stack)
 			case *ast.Ident:
 				checkFunc(pass, n)
 			}

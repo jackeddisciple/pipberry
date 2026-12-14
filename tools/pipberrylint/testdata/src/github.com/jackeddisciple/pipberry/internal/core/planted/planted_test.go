@@ -11,3 +11,9 @@ func TestAllowed(t *testing.T) {
 	_ = time.Now()
 	_ = rand.New(rand.NewPCG(1, 2)).IntN(3)
 }
+
+func TestMapOrderIsFineInTests(t *testing.T) {
+	for k := range map[string]int{"a": 1} {
+		_ = k
+	}
+}

@@ -248,6 +248,7 @@ func (d *Driver) Crash(name string, sent func(core.Effect) bool) []core.ClientRe
 	d.queue = slices.DeleteFunc(d.queue, func(q queued) bool { return q.node == name && !sent(q.eff) })
 	d.timers = slices.DeleteFunc(d.timers, func(t timer) bool { return t.node == name })
 	var lost []core.ClientRef
+	//pipberry:orderless collects and deletes, sorted below
 	for ref, n := range d.open {
 		if n == name {
 			lost = append(lost, ref)

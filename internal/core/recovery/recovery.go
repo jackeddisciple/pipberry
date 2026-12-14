@@ -640,6 +640,7 @@ func (r *Run) holeResult(gen uint64, res core.StoreResult) {
 
 func (r *Run) lowestFetched() uint64 {
 	low := uint64(0)
+	//pipberry:orderless takes the minimum
 	for gen := range r.fetched {
 		if low == 0 || gen < low {
 			low = gen

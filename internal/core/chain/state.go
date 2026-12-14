@@ -90,6 +90,7 @@ func (s *State) Partitions() []format.PartitionRef {
 func (s *State) Clone() *State {
 	c := *s
 	c.parts = make(map[format.PartitionRef]*Partition, len(s.parts))
+	//pipberry:orderless copies into a map by key
 	for r, p := range s.parts {
 		cp := *p
 		c.parts[r] = &cp
