@@ -54,6 +54,9 @@ type Config struct {
 	Members     [2]int
 	MemberCrash Prob
 	Admin       AdminConfig
+	Operator    OperatorConfig
+	// Plant turns on one of Plants, a bug the run should catch.
+	Plant string
 	// CallTimeout bounds one client call; RetryTimeout bounds how long a
 	// producer retries one batch before calling it unknown.
 	CallTimeout, RetryTimeout time.Duration
@@ -145,6 +148,7 @@ type World struct {
 	consumers      []*Consumer
 	consumerGroups []*ConsumerGroup
 	admin          *Admin
+	gc             *GC
 	operator       *Operator
 	quiet          bool
 	quietAt        time.Duration
@@ -182,6 +186,7 @@ func NewWorld(cfg Config) *World {
 	tr := NewTrace(s, cfg.Keep)
 	w := &World{cfg: cfg, e: e, s: s, tr: tr, byName: map[string]*Agent{}, fired: map[string]int{}, replies: map[uint64]func(uint64, string, any){}}
 	w.st = NewStore(s, e, tr, cfg.Store)
+	w.st.OnDelete = w.deleting
 	w.net = NewNetwork(s, e, tr, cfg.Links)
 	for i, name := range cfg.Agents {
 		a := newAgent(w, name, i == 0)
@@ -413,6 +418,7 @@ func (w *World) Run() *Result {
 	if w.admin != nil {
 		w.admin.start()
 	}
+	w.operate()
 	if w.cfg.Chaos != nil {
 		w.cfg.Chaos(w)
 	}
@@ -483,6 +489,7 @@ type Result struct {
 	StoreOps   uint64
 	Faults     int
 	Takeovers  int
+	Deleted    int
 	Decisions  uint64
 	Buggified  map[string]int
 	Alerts     []NodeAlert
@@ -506,6 +513,9 @@ func (w *World) result(stop Stop) *Result {
 		Read: len(w.obs), StoreOps: w.st.Ops(), Faults: int(w.st.Faults()), Takeovers: w.takeovers, Decisions: w.e.DecisionCount(), Buggified: w.fired, Alerts: w.alerts, Violations: w.violations,
 	}
 	r.Batches = w.batches()
+	if w.gc != nil {
+		r.Deleted = w.gc.deleted
+	}
 	r.TraceHash, r.Lines, r.Trace = w.tr.Sum(), w.tr.Lines(), w.tr.Text()
 	return r
 }

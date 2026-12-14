@@ -36,6 +36,23 @@ type Spec struct {
 	Store      StoreSpec         `yaml:"store"`
 	Buggify    map[string]Toggle `yaml:"buggify"`
 	Chaos      ChaosSpec         `yaml:"chaos"`
+	Operator   OperatorSpec      `yaml:"operator"`
+	// Plant turns on a planted bug, for scenarios that prove a check works.
+	Plant string `yaml:"plant"`
+}
+
+// OperatorSpec is the operator's work: rolling restarts with handoffs,
+// agents joining and leaving, and GC passes.
+type OperatorSpec struct {
+	Rolling DurRange `yaml:"rolling"`
+	Joins   IntRange `yaml:"joins"`
+	Leaves  IntRange `yaml:"leaves"`
+	GC      *GCSpec  `yaml:"gc"`
+}
+
+type GCSpec struct {
+	Every DurRange `yaml:"every"`
+	Grace DurRange `yaml:"grace"`
 }
 
 type ClusterSpec struct {
@@ -438,7 +455,21 @@ func (sp *Spec) Validate() error {
 			bad("disrupt weights %d, %d, %d must be percents adding up to 100", d.Crash, d.Takeover, d.Handoff)
 		}
 	}
-	if sp.Strict && (len(sp.Store.Faults) > 0 || len(sp.Buggify) > 0 || sp.Chaos != (ChaosSpec{})) {
+	o := sp.Operator
+	durs("operator rolling", o.Rolling, time.Minute)
+	ints("operator joins", o.Joins, 0, 7)
+	ints("operator leaves", o.Leaves, 0, 7)
+	if g := o.GC; g != nil {
+		durs("gc every", g.Every, time.Minute)
+		durs("gc grace", g.Grace, time.Hour)
+		if g.Every[0] <= 0 {
+			bad("gc every must be positive")
+		}
+	}
+	if sp.Plant != "" && !slices.Contains(Plants(), sp.Plant) {
+		bad("unknown plant %q", sp.Plant)
+	}
+	if sp.Strict && (len(sp.Store.Faults) > 0 || len(sp.Buggify) > 0 || sp.Chaos != (ChaosSpec{}) || sp.Plant != "") {
 		bad("a strict scenario has no faults")
 	}
 	return errors.Join(errs...)
@@ -506,6 +537,13 @@ func (sp *Spec) Build(seed uint64) Config {
 			cfg.Buggify[site] = t.P.Draw(bs)
 		}
 	}
+	ops := e.Stream("scenario/operator")
+	o := sp.Operator
+	cfg.Operator = OperatorConfig{Rolling: o.Rolling, Joins: o.Joins.Draw(ops), Leaves: o.Leaves.Draw(ops)}
+	if g := o.GC; g != nil {
+		cfg.Operator.GC = GCConfig{Every: g.Every, Grace: g.Grace.Draw(ops)}
+	}
+	cfg.Plant = sp.Plant
 	if d := sp.Chaos.Disrupt; d != nil {
 		cfg.Chaos = disruption{crash: d.Crash, takeover: d.Takeover, handoff: d.Handoff, gap: d.Every, down: d.Down, stay: Prob(d.Stay)}.schedule
 	}

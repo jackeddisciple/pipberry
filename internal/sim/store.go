@@ -69,6 +69,8 @@ type Store struct {
 	version  uint64
 	buckets  map[string]*bucket
 	degraded bool
+	// OnDelete sees each key just before a delete removes it.
+	OnDelete func(key string)
 }
 
 func NewStore(s *Scheduler, e *Entropy, tr *Trace, cfg StoreConfig) *Store {
@@ -129,7 +131,18 @@ func (st *Store) Do(lane string, eff core.Effect, done func(store.Result)) {
 	default:
 		panic("sim: not a store effect")
 	}
-	st.tr.Line(lane, "store.send").S("op", q.op.String()).S("key", q.key).U("n", q.n).End()
+	st.send(q, lat, up)
+}
+
+// Delete sends a delete for lane. Machines never delete, so this is not an
+// effect: only the simulated GC calls it.
+func (st *Store) Delete(lane, key string, done func(store.Result)) {
+	st.n++
+	st.send(&request{n: st.n, lane: lane, op: store.OpDelete, key: key, done: done}, st.cfg.Put, 0)
+}
+
+func (st *Store) send(q *request, lat Latency, up int) {
+	st.tr.Line(q.lane, "store.send").S("op", q.op.String()).S("key", q.key).U("n", q.n).End()
 	st.inflight++
 	st.s.After(lat.Draw(st.lat)/2+st.transfer(up), func() { st.arrive(q, lat) })
 	st.s.After(st.cfg.Timeout, func() {
@@ -173,6 +186,11 @@ func (st *Store) apply(q *request, lat Latency, e effect, out store.Outcome) {
 		r = st.mem.Get(ctx, eff.Request())
 	case core.StoreList:
 		r = st.mem.List(ctx, eff.Request())
+	case nil:
+		if st.OnDelete != nil {
+			st.OnDelete(q.key)
+		}
+		r = st.mem.Delete(ctx, q.key)
 	}
 	st.tr.Line("store", "apply").S("op", q.op.String()).S("key", q.key).U("n", q.n).S("outcome", r.Outcome.String()).End()
 	switch e {
