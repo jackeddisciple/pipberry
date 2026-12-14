@@ -1,13 +1,16 @@
 package sim
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
-	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
-	"github.com/jackeddisciple/pipberry/internal/store"
+	"github.com/jackeddisciple/pipberry/scenarios"
 )
 
 // Scenario builds a run from a seed. Everything a scenario varies is drawn
@@ -18,27 +21,76 @@ type Scenario struct {
 	About      string
 	Invariants []string
 	Build      func(seed uint64) Config
+	// Spec, File and Source are the YAML the scenario was read from.
+	Spec   *Spec
+	File   string
+	Source []byte
 }
 
 func (sc Scenario) Run(seed uint64) *Result { return NewWorld(sc.Build(seed)).Run() }
 
-// Scenarios lists the catalog in ID order.
-func Scenarios() []Scenario {
-	return []Scenario{
-		{ID: "SC-01", Name: "single-writer-happy-path", About: "one agent on a strong store with no faults: every batch acked, every record read back",
-			Invariants: []string{"INV-01", "INV-02", "INV-03", "INV-04", "INV-05"}, Build: happyPath},
-		{ID: "SC-03", Name: "ambiguous-commit", About: "lost replies, 500s, 409s and hangs on commit creates, applied or not, with commits held back between segment and create",
-			Invariants: []string{"INV-01", "INV-06"}, Build: ambiguousCommit},
-		{ID: "SC-04", Name: "delayed-apply", About: "writes that land up to two minutes after their caller timed out, across crashes and takeovers",
-			Invariants: []string{"INV-07", "INV-10"}, Build: delayedApply},
-		{ID: "SC-05", Name: "takeover-storm", About: "owners crashing and restarting every few seconds, operator takeovers and handoffs racing them",
-			Invariants: []string{"INV-07", "INV-11", "INV-13"}, Build: takeoverStorm},
-	}
+// FromSpec makes a scenario from a parsed file.
+func FromSpec(sp *Spec, file string, source []byte) Scenario {
+	return Scenario{ID: sp.ID, Name: sp.Name, About: sp.About, Invariants: sp.Invariants, Build: sp.Build, Spec: sp, File: file, Source: source}
 }
+
+// LoadScenario reads one scenario file, for runs outside the catalog.
+func LoadScenario(file string, raw []byte) (Scenario, error) {
+	sp, err := ParseSpec(raw)
+	if err != nil {
+		return Scenario{}, err
+	}
+	return FromSpec(sp, file, raw), nil
+}
+
+var catalog = mustLoadCatalog(scenarios.FS)
+
+// loadCatalog reads every scNN.yaml in fsys, in ID order, and checks each
+// file is named after its ID.
+func loadCatalog(fsys fs.FS) ([]Scenario, error) {
+	names, err := fs.Glob(fsys, "*.yaml")
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(names)
+	var out []Scenario
+	for _, name := range names {
+		raw, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return nil, err
+		}
+		sc, err := LoadScenario("scenarios/"+name, raw)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		if want := "sc" + strings.TrimPrefix(sc.ID, "SC-") + ".yaml"; name != want {
+			return nil, fmt.Errorf("%s holds %s, which belongs in %s", name, sc.ID, want)
+		}
+		if i := slices.IndexFunc(out, func(o Scenario) bool { return o.Name == sc.Name }); i >= 0 {
+			return nil, fmt.Errorf("%s and %s share the name %s", out[i].ID, sc.ID, sc.Name)
+		}
+		out = append(out, sc)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no scenarios")
+	}
+	return out, nil
+}
+
+func mustLoadCatalog(fsys fs.FS) []Scenario {
+	out, err := loadCatalog(fsys)
+	if err != nil {
+		panic("sim: scenario catalog: " + err.Error())
+	}
+	return out
+}
+
+// Scenarios lists the catalog in ID order.
+func Scenarios() []Scenario { return slices.Clone(catalog) }
 
 // Lookup finds a scenario by ID or name.
 func Lookup(key string) (Scenario, bool) {
-	for _, sc := range Scenarios() {
+	for _, sc := range catalog {
 		if strings.EqualFold(sc.ID, key) || sc.Name == key {
 			return sc, true
 		}
@@ -60,74 +112,6 @@ func agentNames(n int) []string {
 		out[i] = "agent-" + string(rune('a'+i))
 	}
 	return out
-}
-
-// workload draws what every scenario shares: topics, clients and sizes.
-func workload(seed uint64, agents int) (Config, *Stream) {
-	s := NewEntropy(seed).Stream("scenario/params")
-	cg := uint32(between(s, 1, 2))
-	cfg := Config{
-		Seed:       seed,
-		Agents:     agentNames(agents),
-		Topics:     []Topic{{Name: "orders", Partitions: uint32(between(s, 1, 4)), CGSize: cg}},
-		Writer:     SimWriter(),
-		Producers:  between(s, 2, 8),
-		Consumers:  between(s, 1, 3),
-		Batches:    [2]int{5, between(s, 5, 25)},
-		Records:    [2]int{1, between(s, 1, 6)},
-		ValueBytes: [2]int{8, between(s, 16, 512)},
-		Think:      time.Duration(between(s, 0, 50)) * time.Millisecond,
-		Active:     time.Duration(between(s, 10, 20)) * time.Second,
-	}
-	return cfg, s
-}
-
-func happyPath(seed uint64) Config {
-	cfg, _ := workload(seed, 1)
-	cfg.Strict = true
-	return cfg
-}
-
-func ambiguousCommit(seed uint64) Config {
-	cfg, s := workload(seed, between(NewEntropy(seed).Stream("scenario/agents"), 1, 2))
-	for _, k := range []FaultKind{LostReply, ErrorBefore, ErrorAfter, ConflictBefore, ConflictAfter, Hang} {
-		if s.Hit(Percent(70)) {
-			cfg.Store.Faults.Rules = append(cfg.Store.Faults.Rules, StoreRule{Kind: k, P: Percent(between(s, 2, 20)), Op: store.OpPut, Match: "/log/"})
-		}
-	}
-	cfg.Buggify = Buggify{env.SiteDelayCommit: Percent(between(s, 5, 50)), env.SiteTinyBatches: Percent(between(s, 0, 50))}
-	return cfg
-}
-
-func delayedApply(seed uint64) Config {
-	cfg, s := workload(seed, between(NewEntropy(seed).Stream("scenario/agents"), 2, 3))
-	f := &cfg.Store.Faults
-	f.MaxApplyDelay = s.Between(10*time.Second, DefaultMaxApplyDelay)
-	f.Rules = append(f.Rules, StoreRule{Kind: DelayedApply, P: Percent(between(s, 3, 15)), Op: store.OpPut, Match: "/log/"})
-	if s.Hit(Percent(50)) {
-		f.Rules = append(f.Rules, StoreRule{Kind: DelayedApply, P: Percent(between(s, 2, 10)), Op: store.OpPut, Match: "seg/"})
-	}
-	if s.Hit(Percent(50)) {
-		f.Rules = append(f.Rules, StoreRule{Kind: LostReply, P: Percent(between(s, 1, 10)), Op: store.OpPut, Match: "/log/"})
-	}
-	cfg.Buggify = Buggify{env.SiteDelayCommit: Percent(between(s, 0, 30))}
-	cfg.Chaos = disruption{crash: 50, takeover: 40, handoff: 10, gap: [2]time.Duration{time.Second, 5 * time.Second}, down: [2]time.Duration{100 * time.Millisecond, 3 * time.Second}}.schedule
-	return cfg
-}
-
-func takeoverStorm(seed uint64) Config {
-	cfg, s := workload(seed, between(NewEntropy(seed).Stream("scenario/agents"), 2, 4))
-	cfg.Buggify = Buggify{}
-	for _, site := range []string{env.SiteCkptNow, env.SiteIdleProbe, env.SiteHintFail} {
-		if s.Hit(Percent(50)) {
-			cfg.Buggify[site] = Percent(between(s, 1, 25))
-		}
-	}
-	if s.Hit(Percent(30)) {
-		cfg.Store.Faults.Rules = []StoreRule{{Kind: LostReply, P: Percent(between(s, 1, 5)), Op: store.OpPut, Match: "/log/"}}
-	}
-	cfg.Chaos = disruption{crash: 70, takeover: 20, handoff: 10, gap: [2]time.Duration{300 * time.Millisecond, 3 * time.Second}, down: [2]time.Duration{50 * time.Millisecond, 3 * time.Second}, stay: Percent(20)}.schedule
-	return cfg
 }
 
 // disruption churns ownership through the active phase: crashing the
