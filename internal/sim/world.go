@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jackeddisciple/pipberry/internal/check/history"
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/coretest"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
@@ -183,6 +184,7 @@ type World struct {
 	acks       []Ack
 	unknowns   int
 	obs        []Observation
+	history    []*history.Op
 	alerts     []NodeAlert
 	violations []Violation
 	fired      map[string]int
@@ -593,7 +595,9 @@ type Result struct {
 	Features   []string
 	Alerts     []NodeAlert
 	Violations []Violation
-	Trace      string
+	// History is what every client asked and heard.
+	History []*history.Op
+	Trace   string
 }
 
 func (r *Result) OK() bool { return len(r.Violations) == 0 }
@@ -618,7 +622,7 @@ func (w *World) ackedBatches() int {
 func (w *World) result(stop Stop) *Result {
 	r := &Result{
 		Seed: w.cfg.Seed, Events: w.s.Fired(), Virtual: w.s.Now(), Stop: stop, Acked: w.ackedBatches(), Unknown: w.unknowns,
-		Read: len(w.obs), StoreOps: w.st.Ops(), Faults: int(w.st.Faults()), Takeovers: w.takeovers, Decisions: w.e.DecisionCount(), Buggified: w.fired, Alerts: w.alerts, Violations: w.violations,
+		Read: len(w.obs), StoreOps: w.st.Ops(), Faults: int(w.st.Faults()), Takeovers: w.takeovers, Decisions: w.e.DecisionCount(), Buggified: w.fired, Alerts: w.alerts, Violations: w.violations, History: w.history,
 	}
 	r.Batches, r.Features = w.batches(), w.cfg.Features()
 	if w.gc != nil {

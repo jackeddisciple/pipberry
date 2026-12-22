@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackeddisciple/pipberry/internal/check/history"
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
@@ -71,6 +72,7 @@ func (r rate) String() string { return [...]string{"steady", "burst", "slow"}[r]
 type batch struct {
 	seq       uint64
 	records   []format.Record
+	op        *history.Op
 	ambiguous bool
 	started   time.Duration
 	tries     int
@@ -107,6 +109,7 @@ func (p *Producer) next() {
 		b.records = append(b.records, format.Record{Key: []byte(p.name), Value: v})
 	}
 	p.cur = b
+	b.op = p.w.asked(history.Op{Client: p.name, Ref: p.ref, Kind: history.Append, Records: hashes(b.records, func(r *format.Record) ([]byte, []byte) { return r.Key, r.Value })})
 	p.send()
 }
 
@@ -134,6 +137,8 @@ func (p *Producer) reply(call uint64, from string, body any) {
 		if known && res.Offsets.Last-res.Offsets.First+1 != uint64(len(b.records)) {
 			p.w.violate("INV-01", fmt.Sprintf("%s seq %d: %s answered offsets %d..%d for %d records", p.name, b.seq, from, res.Offsets.First, res.Offsets.Last, len(b.records)))
 		}
+		b.op.First, b.op.FirstUnknown, b.op.Duplicate = res.Offsets.First, !known, res.Code == core.Duplicate
+		p.w.heard(b.op, from, history.OK)
 		p.w.acked(Ack{Client: p.name, Agent: from, Producer: p.id, Ref: p.ref, Seq: b.seq, Records: b.records, Offsets: res.Offsets, Known: known})
 		p.w.decided(p.name, b.seq, b.started)
 		p.seq++
@@ -150,11 +155,13 @@ func (p *Producer) reply(call uint64, from string, body any) {
 		p.retry(true)
 	case core.OutOfOrderSequence, core.UnknownProducer:
 		if !b.ambiguous {
+			p.w.heard(b.op, from, history.Failed)
 			p.w.violate("INV-06", fmt.Sprintf("%s seq %d: %s refused a fresh sequence with %v: %s", p.name, b.seq, from, res.Code, res.Reason))
 		}
 		p.w.unknown()
 		p.finish("refused")
 	default:
+		p.w.heard(b.op, from, history.Failed)
 		p.w.violate("API", fmt.Sprintf("%s seq %d: %s answered %v: %s", p.name, b.seq, from, res.Code, res.Reason))
 		p.finish("rejected")
 	}
@@ -231,6 +238,7 @@ type Consumer struct {
 	next   uint64
 	target string
 	call   uint64
+	op     *history.Op
 	tries  int
 	done   bool
 }
@@ -255,6 +263,7 @@ func (c *Consumer) poll() {
 		mode = reader.Fresh
 	}
 	f := reader.Fetch{Topic: c.ref.Topic, Partition: c.ref.Partition, Offset: c.next, MaxBytes: 64 << 10, Mode: mode, MaxWait: c.r.Between(50*time.Millisecond, 300*time.Millisecond)}
+	c.op = c.w.reads(c.name, f)
 	c.call = c.w.call(c.name, c.target, f, func(call uint64, from string, body any) { c.reply(call, from, mode, body) }, c.lost)
 }
 
@@ -264,6 +273,7 @@ func (c *Consumer) reply(call uint64, from string, mode reader.Mode, body any) {
 	}
 	c.call = 0
 	res := body.(reader.Result)
+	c.w.answered(c.op, from, &res)
 	if res.Code != core.OK {
 		if res.Code == core.OffsetOutOfRange || res.Code == core.TopicNotFound || res.Code == core.InvalidRequest {
 			c.w.violate("INV-05", fmt.Sprintf("%s at %d: %s answered %v: %s", c.name, c.next, from, res.Code, res.Reason))

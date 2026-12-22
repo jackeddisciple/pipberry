@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackeddisciple/pipberry/internal/check/history"
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/format"
@@ -97,6 +98,7 @@ type Member struct {
 	// committed the offset it holds.
 	next, known, committed uint64
 	call                   uint64
+	op                     *history.Op
 	tries, polls, every    int
 	// pending is a commit in flight; nonce numbers this member's commits.
 	pending  *OffsetCommit
@@ -179,6 +181,7 @@ func (m *Member) poll() {
 		mode = reader.Fresh
 	}
 	f := reader.Fetch{Topic: m.g.ref.Topic, Partition: m.g.ref.Partition, Offset: m.next, MaxBytes: 16 << 10, Mode: mode, MaxWait: m.r.Between(20*time.Millisecond, 200*time.Millisecond)}
+	m.op = m.w.reads(m.name, f)
 	m.call = m.w.call(m.name, m.target, f, func(call uint64, from string, body any) {
 		if call == m.call && !m.done {
 			m.reply(from, mode, body.(reader.Result))
@@ -192,6 +195,7 @@ func (m *Member) poll() {
 
 func (m *Member) reply(from string, mode reader.Mode, res reader.Result) {
 	m.call = 0
+	m.w.answered(m.op, from, &res)
 	if res.Code != core.OK {
 		if res.Code == core.OffsetOutOfRange || res.Code == core.TopicNotFound || res.Code == core.InvalidRequest {
 			m.w.violate("INV-05", fmt.Sprintf("%s at %d: %s answered %v: %s", m.name, m.next, from, res.Code, res.Reason))
