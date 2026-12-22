@@ -2,6 +2,7 @@ package providerlab
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -29,12 +30,16 @@ func runOn(t *testing.T, tgt Target, p Params, ids ...string) map[string]Result 
 // The lab is worth something only if each broken store fails the suites
 // that look at what it breaks, and no others.
 func TestEveryBrokenStoreFailsItsSuitesAndNoOthers(t *testing.T) {
+	t.Parallel()
 	// The same fault seen from another side: a create right behind another
-	// one still races it, and a stale read hides the winner of a race.
-	also := map[memory.Profile][]string{memory.NonatomicCreate: {"PL-02", "PL-07"}, memory.StaleGet: {"PL-01", "PL-01Q", "PL-02", "PL-03", "PL-07", "PL-08"}}
+	// one still races it, and a stale read hides what the others wrote.
+	also := map[memory.Profile][]string{
+		memory.NonatomicCreate: {"PL-02", "PL-07", "PL-10"},
+		memory.StaleGet:        {"PL-01", "PL-01Q", "PL-02", "PL-03", "PL-07", "PL-08", "PL-09", "PL-10", "PL-12", "PL-13"},
+	}
 	for profile, broken := range map[memory.Profile][]string{
 		memory.S3Strong:        nil,
-		memory.NonatomicCreate: {"PL-01", "PL-01Q"},
+		memory.NonatomicCreate: {"PL-01", "PL-01Q", "PL-09"},
 		memory.StaleGet:        {"PL-04", "PL-05"},
 		memory.ListLag:         {"PL-06"},
 		memory.QuorumSkip:      {"PL-01Q"},
@@ -66,6 +71,7 @@ func TestEveryBrokenStoreFailsItsSuitesAndNoOthers(t *testing.T) {
 // A store that stops looking at conditions has to fail every suite that
 // relies on one, the ones with faults on the wire included.
 func TestAStoreThatIgnoresConditionsFails(t *testing.T) {
+	t.Parallel()
 	tgt := Simulated(memory.QuorumSkip, 1)
 	if err := tgt.Degrade(t.Context(), true); err != nil {
 		t.Fatal(err)
@@ -77,14 +83,82 @@ func TestAStoreThatIgnoresConditionsFails(t *testing.T) {
 	}
 }
 
-func TestSuitesSendWhatTheyProject(t *testing.T) {
-	for _, p := range []Params{small(), {Trials: 3, Writers: 2}, {Trials: 100, Writers: 5}} {
+// odd is a store with one habit no memory profile has.
+type odd struct {
+	Client
+	habit string
+}
+
+func (o *odd) Put(ctx context.Context, req store.PutRequest) store.Result {
+	if o.habit == "ignores checksums" {
+		req.SHA256 = [32]byte{}
+	}
+	return o.Client.Put(ctx, req)
+}
+
+func (o *odd) Get(ctx context.Context, req store.GetRequest) store.Result {
+	r := o.Client.Get(ctx, req)
+	if o.habit == "renames etags" {
+		r.ETag = "W/" + r.ETag
+	}
+	return r
+}
+
+func (o *odd) CompleteUpload(ctx context.Context, key, upload string, etags []string) store.Result {
+	if o.habit == "has no conditional completion" {
+		return store.Result{Outcome: store.Fatal, Status: 501, Code: "NotImplemented"}
+	}
+	return o.Client.CompleteUpload(ctx, key, upload, etags)
+}
+
+func (o *odd) Delete(ctx context.Context, key string) store.Result {
+	if o.habit == "forgets deletes" {
+		return store.Result{Outcome: store.OK, Status: 204}
+	}
+	return o.Client.Delete(ctx, key)
+}
+
+func TestOddHabitsAreNoticed(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		habit, suite string
+		want         Status
+		says         string
+	}{
+		{"ignores checksums", "PL-12", Recorded, "accepted"},
+		{"renames etags", "PL-13", Fail, "GET says"},
+		{"has no conditional completion", "PL-09", Recorded, "unsupported: 501 NotImplemented"},
+		{"has no conditional completion", "PL-13", Pass, "conditional completion unsupported"},
+		{"forgets deletes", "PL-10", Fail, "the delete done, and it holds"},
+	} {
 		tgt := Simulated(memory.S3Strong, 1)
-		for id, r := range runOn(t, tgt, p) {
-			if r.Status == Pass && r.Used != r.Projected {
-				t.Errorf("%+v %s used %v, projected %v", p, id, r.Used, r.Projected)
-			}
+		inner := tgt.Open
+		tgt.Open = func(ctx context.Context, cc ClientConfig) (Client, error) {
+			s, err := inner(ctx, cc)
+			return &odd{Client: s, habit: c.habit}, err
 		}
+		r := runOn(t, tgt, small(), c.suite)[c.suite]
+		said := strings.Join(r.Messages, " ")
+		for _, f := range r.Facts {
+			said += " " + f
+		}
+		if r.Status != c.want || !strings.Contains(said, c.says) {
+			t.Errorf("a store that %s: %s is %s, %q", c.habit, c.suite, r.Status, said)
+		}
+	}
+}
+
+func TestSuitesSendWhatTheyProject(t *testing.T) {
+	t.Parallel()
+	for _, p := range []Params{small(), {Trials: 3, Writers: 2}, {Trials: 100, Writers: 5}} {
+		t.Run(fmt.Sprint(p.Trials), func(t *testing.T) {
+			t.Parallel()
+			for id, r := range runOn(t, Simulated(memory.S3Strong, 1), p) {
+				if r.Status == Pass && r.Used != r.Projected {
+					t.Errorf("%s used %v, projected %v", id, r.Used, r.Projected)
+				}
+			}
+		})
 	}
 }
 
@@ -135,6 +209,7 @@ func (f *flaky) Put(ctx context.Context, req store.PutRequest) store.Result {
 // Doubtful answers are part of life with a real store. They cost retries
 // and change no verdict.
 func TestUndecidedAnswersAreSettledNotJudged(t *testing.T) {
+	t.Parallel()
 	tgt := Simulated(memory.S3Strong, 1)
 	inner := tgt.Open
 	tgt.Open = func(ctx context.Context, c ClientConfig) (Client, error) {

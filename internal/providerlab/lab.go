@@ -312,9 +312,15 @@ func (t *trial) settle(what string, send func() store.Result) (r store.Result, d
 
 // put settles a write as the commit protocol does: a 412 after a doubt is
 // decided by what the key holds. It returns ok or precondition_failed, or
-// what else the provider insists on.
-func (t *trial) put(s Client, req store.PutRequest) store.Result {
-	r, doubt := t.settle("put "+req.Key, func() store.Result { return s.Put(t.ctx, req) })
+// what else the provider insists on. Watchers see each attempt's outcome.
+func (t *trial) put(s Client, req store.PutRequest, watch ...func(store.Result)) store.Result {
+	r, doubt := t.settle("put "+req.Key, func() store.Result {
+		r := s.Put(t.ctx, req)
+		for _, w := range watch {
+			w(r)
+		}
+		return r
+	})
 	if doubt && r.Outcome == store.PreconditionFailed {
 		if got := t.get(s, req.Key); got.Outcome == store.OK && string(got.Body) == string(req.Body) {
 			return store.Result{Outcome: store.OK, Status: 200, ETag: got.ETag}
