@@ -20,6 +20,19 @@ type Requests struct {
 	ClassB uint64 `json:"class_b"`
 }
 
+// Prices are in USD per million requests.
+type Prices struct{ ClassA, ClassB float64 }
+
+// List prices, checked 2026-12-09.
+var (
+	S3Prices = Prices{ClassA: 5, ClassB: 0.40}
+	R2Prices = Prices{ClassA: 4.50, ClassB: 0.36}
+)
+
+func (p Prices) cost(r Requests) float64 {
+	return (float64(r.ClassA)*p.ClassA + float64(r.ClassB)*p.ClassB) / 1e6
+}
+
 type Summary struct {
 	Groups      uint64 `json:"groups"`
 	Records     uint64 `json:"records"`
@@ -51,12 +64,14 @@ type Report struct {
 	// Sample is the share of segments a deep audit read, if not all.
 	Sample float64 `json:"sample,omitempty"`
 
-	ObjectsRead      uint64    `json:"objects_read"`
-	BytesRead        uint64    `json:"bytes_read"`
-	Requests         Requests  `json:"requests"`
-	EstimatedCostUSD float64   `json:"estimated_cost_usd"`
-	Summary          Summary   `json:"summary"`
-	Findings         []Finding `json:"findings"`
+	ObjectsRead      uint64   `json:"objects_read"`
+	BytesRead        uint64   `json:"bytes_read"`
+	Requests         Requests `json:"requests"`
+	EstimatedCostUSD float64  `json:"estimated_cost_usd"`
+	// S3CostUSD is what the same requests cost at S3 list prices.
+	S3CostUSD float64   `json:"s3_cost_usd"`
+	Summary   Summary   `json:"summary"`
+	Findings  []Finding `json:"findings"`
 
 	// unjudged counts the errors that say an object is too new to judge.
 	unjudged uint64
@@ -90,6 +105,8 @@ type Options struct {
 	// alone, and Now is what ages are measured against.
 	Grace time.Duration
 	Now   time.Time
+	// Prices are what the target charges for requests.
+	Prices Prices
 	// Version and Target are copied to the report.
 	Version, Target string
 

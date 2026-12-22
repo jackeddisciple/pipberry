@@ -56,6 +56,10 @@ func Run(ctx context.Context, src Source, opts Options) *Report {
 			Errors: a.found.counts[Error], Warnings: a.found.counts[Warning], Info: a.found.counts[Info],
 		},
 	}
+	if m, ok := src.(Metered); ok {
+		rep.Requests = m.Requests()
+		rep.EstimatedCostUSD, rep.S3CostUSD = opts.Prices.cost(rep.Requests), S3Prices.cost(rep.Requests)
+	}
 	switch {
 	case err != nil:
 		rep.Complete, rep.Reason = false, err.Error()
@@ -84,6 +88,9 @@ func (a *audit) run(ctx context.Context) error {
 	if err := a.list(ctx); err != nil {
 		return err
 	}
+	if err := a.affordable(); err != nil {
+		return err
+	}
 	if err := each(ctx, a.opts.Parallel, slices.Values(slices.Sorted(maps.Keys(a.inv.chains))), a.chain); err != nil {
 		return err
 	}
@@ -103,6 +110,42 @@ func (a *audit) run(ctx context.Context) error {
 		return err
 	}
 	return a.deep(ctx)
+}
+
+// affordable refuses an audit whose reads would not fit the budget, before
+// spending any of it on them.
+func (a *audit) affordable() error {
+	m, ok := a.src.(Metered)
+	if !ok || m.Budget().ClassB == 0 {
+		return nil
+	}
+	reads := uint64(len(a.inv.topics) + len(a.inv.heartbeats))
+	count := func(runs []span) {
+		for _, r := range runs {
+			reads += r.last - r.first + 1
+		}
+	}
+	for _, c := range a.inv.chains {
+		count(c.records)
+		reads += uint64(len(c.checkpoints))
+		if c.hint {
+			reads++
+		}
+	}
+	for _, runs := range a.inv.consumers {
+		count(runs)
+	}
+	if a.opts.Mode == Deep {
+		for key := range a.inv.segments {
+			if a.opts.sampled(key) {
+				reads++
+			}
+		}
+	}
+	if left := m.Budget().ClassB - m.Requests().ClassB; reads > left {
+		return fmt.Errorf("the audit needs at least %d more GETs and the request budget leaves %d", reads, left)
+	}
+	return nil
 }
 
 // get reads size bytes of an object from offset, or all of it for 0 and 0,

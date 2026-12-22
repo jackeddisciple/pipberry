@@ -30,6 +30,14 @@ type Source interface {
 	Get(ctx context.Context, key string, offset, size int64) ([]byte, error)
 }
 
+// Metered is a source that costs requests.
+type Metered interface {
+	Source
+	Requests() Requests
+	// Budget is the most it will send of each class, 0 for no limit.
+	Budget() Requests
+}
+
 // Files is a snapshot in memory.
 type Files map[string][]byte
 
