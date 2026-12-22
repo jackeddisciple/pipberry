@@ -33,6 +33,9 @@ func TestSimInspectShowsABundlesTimeline(t *testing.T) {
 	if all := runOK(t, "sim", "inspect", "--all", dir); strings.Count(all, "\n") < 5*strings.Count(out, "\n") {
 		t.Error("--all shows little more")
 	}
+	if page := runOK(t, "sim", "inspect", "--html", dir); !strings.HasPrefix(page, "<!doctype html>") || !strings.Contains(page, `id="violation"`) || !strings.HasSuffix(page, "</html>\n") {
+		t.Errorf("--html:\n%.500s", page)
+	}
 	if one := runOK(t, "sim", "inspect", "--lane", "gc", "--until", "2s", dir); strings.Contains(one, "agent-a  ") || !strings.Contains(one, "INV-10 ") {
 		t.Errorf("--lane gc:\n%s", one)
 	}

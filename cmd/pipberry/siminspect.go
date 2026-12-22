@@ -22,14 +22,18 @@ func checkFilter(f inspect.Filter) error {
 }
 
 func (c *cli) simInspectCmd() *cobra.Command {
-	var f inspect.Filter
+	var (
+		f    inspect.Filter
+		html bool
+	)
 	cmd := &cobra.Command{
 		Use:   "inspect <bundle>",
 		Short: "Show a bundle's run as a timeline",
 		Long: `Show the run in a bundle as a timeline with a lane for each agent and client
 and for the store: writes with their outcomes, commits, epoch changes, faults,
 acknowledgements, reads, and the point where the run broke an invariant. Routine
-lookups, messages and machine steps show with --all.`,
+lookups, messages and machine steps show with --all. --html writes a page that
+stands alone instead: pipberry sim inspect --html <bundle> > bug.html`,
 		Args: args(cobra.ExactArgs(1)),
 		RunE: func(_ *cobra.Command, a []string) error {
 			if err := checkFilter(f); err != nil {
@@ -43,9 +47,15 @@ lookups, messages and machine steps show with --all.`,
 			if err != nil {
 				return err
 			}
+			if html {
+				all := f.All
+				f.All = true
+				return t.View(f).HTML(c.stdout, all)
+			}
 			return t.View(f).Text(c.stdout)
 		},
 	}
 	filterFlags(cmd, &f)
+	cmd.Flags().BoolVar(&html, "html", false, "write an HTML page to stdout")
 	return cmd
 }

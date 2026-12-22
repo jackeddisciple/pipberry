@@ -13,7 +13,12 @@ var marks = map[Class]string{
 	Violation: "✗", Epoch: "◆", Commit: "■", Write: "□", Ack: "✓", Fault: "!", Node: "▲",
 }
 
-const legend = "✗ violation  ◆ new epoch  ■ commit  □ write  ✓ ack  ! fault  ▲ node  ● other"
+var legend = []struct {
+	class Class
+	name  string
+}{
+	{Violation, "violation"}, {Epoch, "new epoch"}, {Commit, "commit"}, {Write, "write"}, {Ack, "ack"}, {Fault, "fault"}, {Node, "node"}, {Step, "other"},
+}
 
 func markOf(c Class) string {
 	if m, ok := marks[c]; ok {
@@ -32,7 +37,11 @@ func (t *Timeline) Text(out io.Writer) error {
 		fmt.Fprintf(w, "%-11s %s\n", f.Name, f.Text)
 	}
 	fmt.Fprintf(w, "%-11s %d of %d trace lines\n", "shown", len(t.Entries), t.Lines)
-	fmt.Fprintf(w, "%-11s %s\n\n", "marks", legend)
+	var names []string
+	for _, l := range legend {
+		names = append(names, markOf(l.class)+" "+l.name)
+	}
+	fmt.Fprintf(w, "%-11s %s\n\n", "marks", strings.Join(names, "  "))
 	wide := 0
 	for i, l := range t.Lanes {
 		fmt.Fprintf(w, "%12s %s%s\n", "", strings.Repeat("│ ", i), l)

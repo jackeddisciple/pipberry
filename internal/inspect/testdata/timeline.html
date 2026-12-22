@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SC-11 retention-and-gc seed 0x2a</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --surface: #ffffff; --raised: #f5f5f5; --ink: #191919; --muted: #666666; --line: #dddddd;
+  --commit: #257de0; --epoch: #ee7fac; --good: #0aac23; --fault: #f18a59; --bad: #dc3c3d;
+  --col: 18px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #191919; --raised: #262626; --ink: #efefef; --muted: #9c9c9c; --line: #383838;
+    --commit: #338ced; --epoch: #e24d8b;
+  }
+}
+body { margin: 0; padding: 24px; background: var(--surface); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; }
+h1 { font-size: 20px; margin: 0 0 12px; }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 16px; margin: 0 0 16px; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 12px; padding: 0; list-style: none; color: var(--muted); }
+label { cursor: pointer; }
+table { border-collapse: collapse; margin-top: 12px; }
+th { position: sticky; top: 0; background: var(--surface); text-align: left; vertical-align: bottom; font-weight: 600; z-index: 1; border-bottom: 1px solid var(--line); }
+td, th { padding: 1px 12px 1px 0; vertical-align: top; }
+td.at { font-variant-numeric: tabular-nums; text-align: right; color: var(--muted); white-space: nowrap; }
+td.who { color: var(--muted); white-space: nowrap; }
+td.what { overflow-wrap: anywhere; min-width: 320px; }
+.lanes { display: flex; }
+.lanes span { width: var(--col); writing-mode: vertical-rl; transform: rotate(180deg); font-size: 12px; font-weight: 400; color: var(--muted); padding-top: 4px; }
+td.track { padding: 0 12px 0 0; height: 23px; }
+.track div { position: relative; height: 100%; min-height: 23px; width: calc(var(--col) * 10); background: repeating-linear-gradient(to right, transparent 0 8px, var(--line) 8px 9px, transparent 9px var(--col)); }
+.m { font-style: normal; color: var(--muted); }
+.track .m { position: absolute; left: calc(var(--col) * var(--c)); width: 17px; text-align: center; background: var(--surface); }
+.m.violation { color: var(--bad); } .m.epoch { color: var(--epoch); } .m.commit, .m.write { color: var(--commit); }
+.m.ack { color: var(--good); } .m.fault { color: var(--fault); font-weight: 700; } .m.node { color: var(--ink); }
+tr:hover td, tr:hover .m { background-color: var(--raised); }
+tr.violation td { font-weight: 600; border-top: 2px solid var(--bad); border-bottom: 2px solid var(--bad); }
+#violation { scroll-margin-top: 180px; }
+tr.routine td.what { color: var(--muted); }
+#routine:not(:checked) ~ table tr.routine { display: none; }
+</style>
+</head>
+<body>
+<h1>SC-11 retention-and-gc seed 0x2a</h1>
+<dl>
+<dt>bundle</dt><dd>0123456789ab</dd>
+<dt>run</dt><dd>SC-11 retention-and-gc seed 0x2a, plant gc-skips-slot-check</dd>
+<dt>violation</dt><dd>INV-10 at event 31, 505ms: a segment was deleted while orders.g0 record 2 references it</dd>
+<dt>size</dt><dd>44 events over 5.2s, 3 faults, minimized from 7311 events</dd>
+</dl>
+<ul class="legend">
+<li><i class="m violation">✗</i> violation</li>
+<li><i class="m epoch">◆</i> new epoch</li>
+<li><i class="m commit">■</i> commit</li>
+<li><i class="m write">□</i> write</li>
+<li><i class="m ack">✓</i> ack</li>
+<li><i class="m fault">!</i> fault</li>
+<li><i class="m node">▲</i> node</li>
+<li><i class="m step">●</i> other</li>
+</ul>
+<p><a href="#violation">Go to the violation</a></p>
+<input type="checkbox" id="routine"> <label for="routine">Show routine entries: reads of the store, messages and machine steps</label>
+<table>
+<thead><tr><th>seconds</th><th><div class="lanes"><span>agent-a</span><span>agent-b</span><span>consumer-0</span><span>producer-0</span><span>store</span><span>net</span><span>operator</span><span>gc</span><span>world</span><span>check</span></div></th><th>lane</th><th>what happened</th></tr></thead>
+<tbody>
+<tr><td class="at">0.000000</td><td class="track"><div style="--c:6"><i class="m step" title="step">●</i></div></td><td class="who">operator</td><td class="what">keeps agent-c down until 900ms</td></tr>
+<tr class="routine"><td class="at">0.001000</td><td class="track"><div style="--c:0"><i class="m step" title="step">●</i></div></td><td class="who">agent-a</td><td class="what">writer/orders.g0 handles start</td></tr>
+<tr class="routine"><td class="at">0.001000</td><td class="track"><div style="--c:0"><i class="m step" title="step">●</i></div></td><td class="who">agent-a</td><td class="what">writer/orders.g0 asks for put orders.g0 record 1</td></tr>
+<tr class="routine"><td class="at">0.001000</td><td class="track"><div style="--c:0"><i class="m step" title="step">●</i></div></td><td class="who">agent-a</td><td class="what">sends put orders.g0 record 1</td></tr>
+<tr><td class="at">0.011000</td><td class="track"><div style="--c:4"><i class="m commit" title="commit">■</i></div></td><td class="who">store</td><td class="what">agent-a put orders.g0 record 1: ok, genesis at epoch 1</td></tr>
+<tr class="routine"><td class="at">0.021000</td><td class="track"><div style="--c:0"><i class="m step" title="step">●</i></div></td><td class="who">agent-a</td><td class="what">hears ok for its put orders.g0 record 1</td></tr>
+<tr><td class="at">0.021000</td><td class="track"><div style="--c:0"><i class="m node" title="node">▲</i></div></td><td class="who">agent-a</td><td class="what">opens orders.g0: serving at record 1, epoch 1</td></tr>
+<tr class="routine"><td class="at">0.030000</td><td class="track"><div style="--c:3"><i class="m message" title="message">●</i></div></td><td class="who">producer-0</td><td class="what">sends produce to agent-a</td></tr>
+<tr><td class="at">0.030000</td><td class="track"><div style="--c:3"><i class="m fault" title="fault">!</i></div></td><td class="who">producer-0</td><td class="what">its produce to agent-a goes out twice</td></tr>
+<tr class="routine"><td class="at">0.031000</td><td class="track"><div style="--c:0"><i class="m message" title="message">●</i></div></td><td class="who">agent-a</td><td class="what">gets produce from producer-0</td></tr>
+<tr class="routine"><td class="at">0.031000</td><td class="track"><div style="--c:0"><i class="m step" title="step">●</i></div></td><td class="who">agent-a</td><td class="what">sends put segment agent-a-1…N8KVFN</td></tr>
+<tr><td class="at">0.041000</td><td class="track"><div style="--c:4"><i class="m write" title="write">□</i></div></td><td class="who">store</td><td class="what">agent-a put segment agent-a-1…N8KVFN: ok</td></tr>
+<tr class="routine"><td class="at">0.051000</td><td class="track"><div style="--c:0"><i class="m step" title="step">●</i></div></td><td class="who">agent-a</td><td class="what">hears ok for its put segment agent-a-1…N8KVFN</td></tr>
+<tr class="routine"><td class="at">0.051000</td><td class="track"><div style="--c:0"><i class="m step" title="step">●</i></div></td><td class="who">agent-a</td><td class="what">sends put orders.g0 record 2</td></tr>
+<tr><td class="at">0.061000</td><td class="track"><div style="--c:4"><i class="m fault" title="fault">!</i></div></td><td class="who">store</td><td class="what">lost_reply hits agent-a&#39;s put orders.g0 record 2</td></tr>
+<tr><td class="at">0.061000</td><td class="track"><div style="--c:4"><i class="m commit" title="commit">■</i></div></td><td class="who">store</td><td class="what">agent-a put orders.g0 record 2: ok, 3 records at epoch 1, and the answer is lost</td></tr>
+<tr><td class="at">0.100000</td><td class="track"><div style="--c:5"><i class="m fault" title="fault">!</i></div></td><td class="who">net</td><td class="what">splits agent-a from agent-b,agent-c</td></tr>
+<tr class="routine"><td class="at">0.100000</td><td class="track"><div style="--c:5"><i class="m fault" title="fault">!</i></div></td><td class="who">net</td><td class="what">cuts agent-a off from agent-b</td></tr>
+<tr class="routine"><td class="at">0.120000</td><td class="track"><div style="--c:3"><i class="m message" title="message">●</i></div></td><td class="who">producer-0</td><td class="what">sends produce to agent-b</td></tr>
+<tr><td class="at">0.120000</td><td class="track"><div style="--c:3"><i class="m fault" title="fault">!</i></div></td><td class="who">producer-0</td><td class="what">its produce to agent-b is lost (partition)</td></tr>
+<tr><td class="at">0.150000</td><td class="track"><div style="--c:0"><i class="m node" title="node">▲</i></div></td><td class="who">agent-a</td><td class="what">pauses</td></tr>
+<tr class="routine"><td class="at">0.200000</td><td class="track"><div style="--c:1"><i class="m step" title="step">●</i></div></td><td class="who">agent-b</td><td class="what">sends get orders.g0 record 3</td></tr>
+<tr class="routine"><td class="at">0.210000</td><td class="track"><div style="--c:4"><i class="m lookup" title="lookup">●</i></div></td><td class="who">store</td><td class="what">agent-b get orders.g0 record 3: not_found</td></tr>
+<tr class="routine"><td class="at">0.220000</td><td class="track"><div style="--c:1"><i class="m step" title="step">●</i></div></td><td class="who">agent-b</td><td class="what">hears not_found for its get orders.g0 record 3</td></tr>
+<tr class="routine"><td class="at">0.220000</td><td class="track"><div style="--c:1"><i class="m step" title="step">●</i></div></td><td class="who">agent-b</td><td class="what">sends put orders.g0 record 3</td></tr>
+<tr><td class="at">0.230000</td><td class="track"><div style="--c:4"><i class="m epoch" title="epoch">◆</i></div></td><td class="who">store</td><td class="what">agent-b put orders.g0 record 3: ok, epoch 2 begins, agent-b owns it, but its sender hears transient</td></tr>
+<tr class="routine"><td class="at">0.240000</td><td class="track"><div style="--c:1"><i class="m step" title="step">●</i></div></td><td class="who">agent-b</td><td class="what">hears transient for its put orders.g0 record 3</td></tr>
+<tr><td class="at">0.250000</td><td class="track"><div style="--c:6"><i class="m step" title="step">●</i></div></td><td class="who">operator</td><td class="what">agent-b answers OK: agent-b owns epoch 2</td></tr>
+<tr><td class="at">0.300000</td><td class="track"><div style="--c:5"><i class="m node" title="node">▲</i></div></td><td class="who">net</td><td class="what">heals</td></tr>
+<tr><td class="at">0.310000</td><td class="track"><div style="--c:0"><i class="m node" title="node">▲</i></div></td><td class="who">agent-a</td><td class="what">runs again</td></tr>
+<tr><td class="at">0.310000</td><td class="track"><div style="--c:0"><i class="m node" title="node">▲</i></div></td><td class="who">agent-a</td><td class="what">clock jumps by -250ms</td></tr>
+<tr><td class="at">0.400000</td><td class="track"><div style="--c:3"><i class="m ack" title="ack">✓</i></div></td><td class="who">producer-0</td><td class="what">batch 0 is committed: orders/0 offsets 0..2, says agent-b</td></tr>
+<tr class="routine"><td class="at">0.410000</td><td class="track"><div style="--c:2"><i class="m read" title="read">●</i></div></td><td class="who">consumer-0</td><td class="what">cached read of orders/0 at 0: 0 records, end 0, says agent-b</td></tr>
+<tr><td class="at">0.420000</td><td class="track"><div style="--c:2"><i class="m read" title="read">●</i></div></td><td class="who">consumer-0</td><td class="what">fresh read of orders/0 at 0: 1 record, end 1, says agent-b</td></tr>
+<tr class="routine"><td class="at">0.500000</td><td class="track"><div style="--c:7"><i class="m step" title="step">●</i></div></td><td class="who">gc</td><td class="what">looks for orphans older than 0s</td></tr>
+<tr><td class="at">0.500000</td><td class="track"><div style="--c:7"><i class="m write" title="write">□</i></div></td><td class="who">gc</td><td class="what">deletes segment agent-a-1…N8KVFN</td></tr>
+<tr class="routine"><td class="at">0.500000</td><td class="track"><div style="--c:7"><i class="m step" title="step">●</i></div></td><td class="who">gc</td><td class="what">sends delete segment agent-a-1…N8KVFN</td></tr>
+<tr><td class="at">0.505000</td><td class="track"><div style="--c:4"><i class="m write" title="write">□</i></div></td><td class="who">store</td><td class="what">gc delete segment agent-a-1…N8KVFN: ok</td></tr>
+<tr class="violation" id="violation"><td class="at">0.505000</td><td class="track"><div style="--c:9"><i class="m violation" title="violation">✗</i></div></td><td class="who">check</td><td class="what">INV-10 a segment was deleted while orders.g0 record 2 references it</td></tr>
+<tr><td class="at">0.600000</td><td class="track"><div style="--c:0"><i class="m node" title="node">▲</i></div></td><td class="who">agent-a</td><td class="what">crashes</td></tr>
+<tr><td class="at">0.700000</td><td class="track"><div style="--c:0"><i class="m node" title="node">▲</i></div></td><td class="who">agent-a</td><td class="what">restarts</td></tr>
+<tr><td class="at">0.900000</td><td class="track"><div style="--c:8"><i class="m node" title="node">▲</i></div></td><td class="who">world</td><td class="what">faults stop, and whatever is down restarts</td></tr>
+<tr><td class="at">5.051000</td><td class="track"><div style="--c:0"><i class="m fault" title="fault">!</i></div></td><td class="who">agent-a</td><td class="what">gives up waiting on its put orders.g0 record 2</td></tr>
+<tr><td class="at">5.100000</td><td class="track"><div style="--c:2"><i class="m step" title="step">●</i></div></td><td class="who">consumer-0</td><td class="what">is done at offset 3</td></tr>
+<tr><td class="at">5.200000</td><td class="track"><div style="--c:3"><i class="m step" title="step">●</i></div></td><td class="who">producer-0</td><td class="what">is done, 1 batch acknowledged</td></tr>
+</tbody>
+</table>
+</body>
+</html>
