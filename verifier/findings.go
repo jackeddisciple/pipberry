@@ -167,7 +167,7 @@ func (f *findings) sorted() []Finding {
 	rank := map[Severity]int{Error: 0, Warning: 1, Info: 2}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := slices.Clone(f.list)
+	out := append([]Finding{}, f.list...)
 	slices.SortFunc(out, func(a, b Finding) int {
 		return cmp.Or(cmp.Compare(rank[a.Severity], rank[b.Severity]), cmp.Compare(a.Code, b.Code), cmp.Compare(a.CG, b.CG),
 			cmp.Compare(a.Gen, b.Gen), slices.Compare(a.Keys, b.Keys), cmp.Compare(a.Message, b.Message))
