@@ -6,6 +6,95 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-22
+
+The cluster looks after itself. Agents watch each other's heartbeats in the bucket, take over
+from the dead, share out the groups and hand them over when they stop. Consumer groups have
+durable offsets in the API, the SDK and the CLI. One stuck group no longer slows the others. And
+the bug zoo is complete: twelve classic protocol mistakes, planted on purpose, are each caught
+within a median of 13 seeds and shrink to at most 229 events. Tests and the simulator found six
+bugs in the new code before it shipped. Total spend: $0. Only the in-memory store and MinIO
+were touched. There was no 0.1.1.
+
+### Added
+
+**Failover (`internal/liveness`)**
+- Heartbeats: every agent overwrites `agents/<id>.json` every 2 s with its incarnation, endpoint
+  and the groups it serves. Others judge it by change on their own monotonic clock, never by time
+  stamps, so skew cannot kill an agent and a paused observer does not declare everyone dead.
+- Rendezvous hashing picks the agent each group belongs to. Everyone computes the same answer,
+  and an agent that leaves moves only its own groups.
+- A dead agent's groups are taken over 10 to 15 s after its last heartbeat. If the chain already
+  names a live agent the takeover is dropped, so a lost race costs no epoch.
+- Groups move to a better owner only after a 30 s dwell, in a quiet cluster, a tenth at a time.
+- An agent that is stopped marks itself as leaving and seals each group for its successor.
+- A heartbeat also names the groups nobody claims, so every agent learns of them. When the agent
+  a group belongs to does not take it, the others do in turn, in the order of the hashes.
+- `DescribeCluster` and `pipberry status` show every agent, its state and its groups. `NOT_OWNER`
+  carries the owner's endpoint and never names an agent known to be dead.
+- The SDK needs one endpoint: it learns the others, asks again every 30 s, and takes no `http`
+  address from an `https` endpoint nor a loopback one from a remote endpoint.
+- `server.forward_to_owner` passes a produce on to the owner, for clients that can reach only
+  some agents. `server.advertise_url` says where others reach an agent.
+
+**Consumer groups (`internal/core/offsets`)**
+- A group's offset in a partition is a hash-linked chain of its own, written by any agent with
+  create-if-absent. A commit names the generation it builds on, so a repeated one lands once and
+  a second member on the partition gets `OFFSET_CONFLICT` with the commit that beat it.
+- An offset can never point past the end of the log. Lost replies are settled with the identical
+  bytes or a read back, like every other commit.
+- `CommitOffset` and `FetchOffset` in the API, `Group`, `Commit` and `CommitWith` in the Go SDK,
+  `consume --group`, `group show` and `group commit` in the CLI.
+
+**Bug zoo (`internal/zoo`)**
+- Six more planted protocol bugs complete BZ-01 to BZ-12: committing again after a timeout,
+  reusing offsets, writing before the epoch change, reading from a listing, trimming past the end
+  and taking an epoch from memory. `skips-failover` covers liveness. 23 bugs in all.
+- `pipberry sim zoo` measures the median seeds to catch each bug and minimizes the first failure.
+  `make zoo` writes the [results](docs/evidence/bug-zoo.md). `make test-planted` runs a short one.
+
+**Simulator**
+- SC-05, SC-06 and SC-07 run five agents that fail over by themselves. Up to four die for good.
+- Once faults stop, every group that an agent knows of or gave up must find an owner unasked
+  (INV-15).
+- Consumer groups commit through the real offsets machine. Members crash, race, retry through
+  other agents, and every answer they hear is held against the chain (INV-14).
+- The operator trims partitions in SC-11 and SC-14, sometimes past their end, and checks what the
+  owner says it did. Consumers go on at the new log start.
+
+**Core**
+- The writer can trim a partition with a `trim` record. Nothing in the server asks for it yet.
+- ADR-035 (heartbeats suggest, the chain decides) and ADR-036 (consumer offsets are chains), and
+  protocol pages for [liveness](docs/protocols/liveness.md) and
+  [consumer offsets](docs/protocols/offsets.md).
+
+### Changed
+- Agents on one bucket and cluster name now form a cluster and move groups on their own. Give
+  each its own `server.agent_id`.
+- Heartbeats and listings are requests too: about 60,000 class A a day for each agent. The default
+  `budget.per_run_class_a` of 100,000 lasts a day and a half, so raise it for an agent that runs
+  longer on MinIO.
+- Store calls take turns between groups. None holds more than three quarters of a pool, and a
+  call that runs past 1 s gives its place away. Each topic and each consumer group has its own
+  line, so one that hangs does not hold up the rest.
+- One seed of SC-05 to SC-07, SC-11, SC-13 or SC-14 draws another run than it did in 0.1.0.
+- `docs/evidence/planted-bugs.md` is now part of the bug zoo page.
+
+### Fixed
+All in code new to this release, found before it shipped:
+- An agent that handed everything over and came back before anybody looked left its old groups
+  without an owner until a client asked for one.
+- So did one that left before any other agent had read a heartbeat claiming its groups. A server
+  test hit it under load. The simulator had looked away, as it only expected an owner for groups
+  some agent knew of. It is stricter now, finds this in 3 of 100 SC-05 seeds, and found two more:
+- An agent that could not read the heartbeat it had left behind overwrote it, and with it the only
+  mention of the groups in it. It now keeps trying to read it first.
+- A group could be handed over while the heartbeat that names it was still stuck on its way, and be
+  forgotten if the agent then died. It now waits until a heartbeat naming the group has landed.
+- An owner that had been replaced and did not know it answered a trim that moved nothing with OK.
+  It now reads the slot past its head first.
+- A handoff that arrived while a trim was being written was forgotten, and never answered.
+
 ## [0.1.0] - 2026-12-22
 
 From a failing seed to a page you can read. The simulator now checks all sixteen invariants
@@ -1016,7 +1105,8 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
-[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/jackeddisciple/pipberry/compare/v0.1.0...v0.1.2
 [0.1.0]: https://github.com/jackeddisciple/pipberry/compare/v0.0.9...v0.1.0
 [0.0.9]: https://github.com/jackeddisciple/pipberry/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/jackeddisciple/pipberry/compare/v0.0.7...v0.0.8

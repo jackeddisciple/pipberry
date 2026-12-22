@@ -101,7 +101,8 @@ against each proves the check can fail ([checks](simulation.md#checks)).
 | G7 | INV-07 epochs never go back; INV-13 no two agents commit at one epoch |
 | G8 | INV-08 the chain links up; INV-11 recovery and INV-12 checkpoints equal replay |
 | G9 | INV-10 no segment is deleted while a record may still name it |
-| Liveness | INV-15 once faults stop, every group takes a write and every request is answered |
+| Liveness | INV-15 once faults stop, every group finds an owner unasked, takes a write, and every request is answered |
+| Consumer groups | INV-14 offset chains are contiguous and stay within the log, and members are told the truth about them |
 | C1, C2 | INV-16 nothing is acknowledged on a store that breaks them |
 
 ## What exactly-once means here

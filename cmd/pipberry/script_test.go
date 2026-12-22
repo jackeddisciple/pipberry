@@ -121,31 +121,35 @@ func eventually(ts *testscript.TestScript, neg bool, args []string) {
 }
 
 // The quickstart script must run exactly the commands the README shows.
-func TestQuickstartMatchesREADME(t *testing.T) {
+func TestScriptsMatchTheREADME(t *testing.T) {
 	readme, err := os.ReadFile("../../README.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	script, err := os.ReadFile("testdata/script/quickstart.txtar")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, block, ok := strings.Cut(string(readme), "## Quickstart\n\n```sh\n")
-	block, _, _ = strings.Cut(block, "```")
-	var want []string
-	for line := range strings.Lines(block) {
-		line, _, _ = strings.Cut(line, "#")
-		if line = strings.TrimSpace(line); strings.HasPrefix(line, "pipberry ") {
-			want = append(want, strings.TrimSuffix(line, " &"))
+	for section, file := range map[string]string{"Quickstart": "quickstart.txtar", "Find a bug": "find_a_bug.txtar"} {
+		script, err := os.ReadFile(filepath.Join("testdata", "script", file))
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	var got []string
-	for line := range strings.Lines(string(script)) {
-		if cmd, ok := strings.CutPrefix(strings.TrimSpace(line), "exec "); ok {
-			got = append(got, strings.TrimSuffix(cmd, " &"))
+		_, block, ok := strings.Cut(string(readme), "## "+section+"\n\n```sh\n")
+		block, _, _ = strings.Cut(block, "```")
+		var want []string
+		for line := range strings.Lines(block) {
+			line, _, _ = strings.Cut(line, "#")
+			line, _, _ = strings.Cut(line, ">")
+			if line = strings.TrimSpace(line); strings.HasPrefix(line, "pipberry ") {
+				want = append(want, strings.TrimSuffix(line, " &"))
+			}
 		}
-	}
-	if !ok || len(want) == 0 || !slices.Equal(got, want) {
-		t.Fatalf("quickstart.txtar runs\n  %s\nbut the README shows\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+		var got []string
+		for line := range strings.Lines(string(script)) {
+			line = strings.TrimPrefix(strings.TrimSpace(line), "! ")
+			if cmd, ok := strings.CutPrefix(line, "exec "); ok && !strings.HasPrefix(cmd, "pipberry verify") {
+				got = append(got, strings.TrimSuffix(cmd, " &"))
+			}
+		}
+		if !ok || len(want) == 0 || !slices.Equal(got, want) {
+			t.Errorf("%s runs\n  %s\nbut the README shows\n  %s", file, strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+		}
 	}
 }

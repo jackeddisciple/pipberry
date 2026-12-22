@@ -10,7 +10,7 @@ exec pipberry topic create orders --partitions 4
 cmp stdout create.golden
 exec pipberry produce orders --file examples/orders.jsonl
 cmp stdout produce.golden
-exec pipberry consume orders --partition 0 --from beginning
+exec pipberry consume orders --partition 0 --group billing
 cmp stdout consume.golden
 exec pipberry partition describe orders 0
 cmp stdout describe.golden

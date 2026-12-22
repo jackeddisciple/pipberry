@@ -6,28 +6,29 @@ target is at least 1,000 seeds per minute per core on a standard scenario. The n
 workflow runs the same benchmark on a GitHub Actions runner and prints it in the job summary.
 
 Laptop: Apple M1, 8 cores, darwin/arm64, Go 1.27.5, 22 December 2026, 100 seeds each. The two
-releases ran in turns, scenario by scenario, on a laptop in everyday use, so compare the
-columns with each other and not with another day's figures.
+releases ran in turns, scenario by scenario, on an idle laptop, so compare the columns with each
+other and not with another day's figures.
 
-| Scenario | 0.0.9 seeds/min | 0.1.0 seeds/min | 0.1.0 events/s |
+| Scenario | 0.1.0 seeds/min | 0.1.2 seeds/min | 0.1.2 events/s |
 |---|---:|---:|---:|
-| SC-01 single-writer-happy-path | 4,245 | 4,524 | 113,930 |
-| SC-02 concurrent-producers | 1,664 | 1,883 | 109,012 |
-| SC-03 ambiguous-commit | 3,326 | 3,571 | 237,432 |
-| SC-04 delayed-apply | 2,450 | 2,538 | 220,588 |
-| SC-05 takeover-storm | 2,227 | 2,100 | 97,618 |
-| SC-06 split-brain | 2,694 | 2,815 | 103,304 |
-| SC-07 paused-owner | 3,266 | 3,029 | 101,127 |
-| SC-08 clock-chaos | 2,962 | 2,787 | 92,081 |
-| SC-09 slow-and-throttled-store | 3,911 | 3,737 | 113,546 |
-| SC-10 store-outage | 3,747 | 4,095 | 141,569 |
-| SC-11 retention-and-gc | 1,206 | 1,228 | 168,321 |
-| SC-12 checkpoint-churn | 1,364 | 1,457 | 72,291 |
-| SC-13 consumer-offsets | 3,313 | 3,285 | 156,862 |
-| SC-14 swarm | 1,589 | 1,684 | 139,033 |
+| SC-01 single-writer-happy-path | 7,880 | 7,890 | 198,705 |
+| SC-02 concurrent-producers | 3,044 | 3,044 | 176,242 |
+| SC-03 ambiguous-commit | 6,178 | 5,958 | 396,134 |
+| SC-04 delayed-apply | 3,943 | 4,073 | 354,042 |
+| SC-05 takeover-storm | 3,425 | 2,442 | 215,160 |
+| SC-06 split-brain | 4,554 | 2,731 | 217,815 |
+| SC-07 paused-owner | 4,951 | 2,521 | 252,395 |
+| SC-08 clock-chaos | 4,570 | 4,774 | 157,723 |
+| SC-09 slow-and-throttled-store | 6,563 | 6,533 | 198,514 |
+| SC-10 store-outage | 6,640 | 6,418 | 221,917 |
+| SC-11 retention-and-gc | 1,936 | 1,969 | 271,090 |
+| SC-12 checkpoint-churn | 2,355 | 2,301 | 114,192 |
+| SC-13 consumer-offsets | 5,198 | 4,823 | 243,417 |
+| SC-14 swarm | 2,719 | 2,186 | 251,958 |
 
-Every scenario clears 1,000 seeds per minute on one core. 0.1.0 checks all invariants as the
-run goes and records every client's history, and lands between 7% slower and 13% faster than
-0.0.9: the final replay it no longer needs pays for the rest. Judging the histories afterwards
-comes on top. Campaign reports divide by every worker, efficiency cores included, and count
-that judging, so their per core figure is lower than this table's.
+Every scenario clears 2,000 seeds per minute on one core but SC-11, at just under. SC-05, SC-06
+and SC-07 run five agents with heartbeats instead of three without, and SC-14 does so on some
+seeds: more happens in a run, so they do fewer runs and more events in the same time. The others
+are within 8% of 0.1.0. Judging the histories comes on top. Campaign reports divide by every
+worker, efficiency cores included, and count that judging, so their per core figure is lower
+than this table's.

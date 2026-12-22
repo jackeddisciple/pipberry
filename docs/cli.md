@@ -23,6 +23,10 @@ pipberry sim campaign --scenario id|all | --file f --seeds n [--shard i/n] [--pl
                       [--bundles d] [--report f]
 pipberry sim replay --bundle d [--mode seed|decisions] [--allow-build-mismatch] [--trace]
 pipberry sim replay --corpus d
+pipberry sim minimize <bundle> [--out d] [--runs n]
+pipberry sim zoo [--bugs zoo|all|id,...] [--trials n] [--out d] [--doc f]
+pipberry sim inspect <bundle> [--html] [--all] [--lane a,b]
+pipberry sim diff <bundle> [<bundle or trace>]
 pipberry version
 ```
 
@@ -72,7 +76,8 @@ One agent in `--server` is enough, the others are found through it. `partition t
 the agent named by `--agent` (default: the first URL) claim the partition's commit group; the
 old owner stops at its next commit or idle probe. `partition handoff` finds the owner, lets it
 commit what it accepted and seal the group for `--to`, which takes over on its next request.
-Within 30 s of becoming owner a handoff needs `--force`. Both move the whole commit group.
+Within 30 s of becoming owner a handoff needs `--force`. Both move the whole commit group. If the
+successor is not up, the group goes to whom it belongs among the agents that are, within 5 s.
 
 ## Configuration
 
@@ -181,10 +186,16 @@ events            4552         54
 faults              12          1
 nodes               12          2
 virtual         18.89s      265ms
-reruns      348 of 2000 in 120ms
+reruns      344 of 2000 in 120ms
 violation   INV-10 at event 54: seg/2026/01/01/00/agent-a-1-01KDVDNA3SD3PBEXVA53N8KVFN.seg deleted while its intent (orders.g1, 2) was open
 bundle      sim-out/bundles/sc11-0x35-c3c5a78cdad2
 ```
+
+`sim zoo` turns on each of the twelve bugs of the [zoo](evidence/bug-zoo.md) in the scenario meant
+to provoke it and counts the seeds until it is caught, `--trials` times over (default 25). It
+prints the median and minimizes the first failure into `--out` (default `sim-out/zoo`).
+`--bugs all` adds the other planted bugs, and `--doc` writes the page. Most need a build with
+`-tags planted`, as `make zoo` makes. Exit status is 1 when a median is above `--limit`.
 
 `sim inspect <bundle>` prints a bundle's trace as a timeline with a lane per agent, client and
 the store. `--all` adds reads of the store, messages and machine steps, `--lane a,b` keeps some

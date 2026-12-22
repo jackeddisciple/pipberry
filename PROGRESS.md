@@ -1,10 +1,44 @@
 # Progress
 
 ## Current
-Version: 0.1.0
+Version: 0.1.2
 Spend to date: $0
-Next: automatic failover (heartbeats and rendezvous assignment), the production GC planner
-and executor, then `verify`.
+Next: retention with trims asked for by the agent, the production GC planner and executor, then
+`verify`.
+
+## 0.1.2 (2026-12-22)
+Shipped: heartbeats in `agents/`, membership by change on the observer's own clock, rendezvous
+assignment, automatic takeover, rebalancing with a dwell, handoff on shutdown and takeover in
+turn (`internal/liveness`); DescribeCluster, owner endpoints in NOT_OWNER, SDK discovery and
+optional forwarding; consumer offset chains and their machine, CommitOffset and FetchOffset, SDK
+groups, `consume --group`, `group show|commit`; store pools that take turns between groups and
+lanes for topics and consumer groups; the writer's trim path; SC-05 to SC-07 with five agents
+that fail over by themselves, members on the real offsets machine and an operator that trims; bug
+zoo BZ-01 to BZ-12 with `sim zoo` and `make zoo`.
+Fixed before release, found by the simulator and one by a server test under load: a leaver that
+restarted quickly, or left before anybody had heard of its groups, left them without an owner
+until somebody asked; so did an agent that overwrote its old heartbeat unread, and one that gave
+a group up before any heartbeat had named it (heartbeats now name the groups nobody claims, and
+the simulator expects an owner for every group that was given up); a replaced owner called a trim
+done without a look at the chain; a handoff that met a trim in flight was never answered.
+Numbers: 42,000 fresh seeds over every scenario clean (172 million events, 525,000 injected
+faults, 131,000 takeovers), with 4.1 million client operations judged and none inconclusive, the
+largest partition 751 operations; all 23 planted bugs caught by their own invariant, the twelve
+of the zoo within a median of 13 seeds and 34 at worst, and minimized to 28 to 229 events
+(docs/evidence/bug-zoo.md); every scenario still above 1,900 seeds per minute on one core
+(docs/evidence/b12-simulator.md); each rule against forgetting a group taken out again is caught
+by the stricter check; make check, the MinIO suite with a kill -9 failover, the acceptance run, 7
+corpus bundles and 15 fuzz targets green; coverage offsets 97%, liveness 96%, runtime 96%, sim
+95%, zoo 94%, sdk 92%, writer 91%, cli 91%.
+Requests used: in-memory store and MinIO only.
+Decisions: ADR-035 (heartbeats suggest, the chain decides), ADR-036 (consumer offsets are
+chains); a trim that moves nothing is confirmed against the slot past the head; a planted bug
+counts as caught by the invariant it is meant to break, within a median of 10,000 seeds.
+Open issues: partitions are not assigned to group members, they name their own; no API asks for
+trims, so retention is still not enforced; the GC is simulated, not the production planner and
+executor; a group is found only by the first request for it if its owner died before a heartbeat
+named it, or if an older heartbeat landed late over the owner's last one; heartbeats use up the
+default request budget in a day and a half; `verify` answers "not yet implemented".
 
 ## 0.1.0 (2026-12-22)
 Shipped: every invariant checked online at the event that could break it, INV-15 with a probe
