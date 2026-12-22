@@ -1,10 +1,36 @@
 # Progress
 
 ## Current
-Version: 0.1.2
+Version: 0.1.3
 Spend to date: $0
 Next: retention with trims asked for by the agent, the production GC planner and executor, then
-`verify`.
+the verifier and the conformance suite against real providers.
+
+## 0.1.3 (2026-12-22)
+Shipped: `verifier/`, a module of its own written from docs/formats.md: strict decoders, chain
+replay, V-01 to V-22, quick, standard and deep audits with samples, snapshots as directories, tars
+or stdin, a GET-only S3 client with counted, priced and capped requests, state files, JSON and
+readable reports; `pipberry verify`, also from a config file; whole buckets from `sim run --dump`;
+`sim campaign --verify n`; a corpus of 55 kinds of damage with the detection matrix; audits at the
+end of the end-to-end, server, SDK and CLI suites; the B-11 benchmark; `make verify-fixtures|
+detection-matrix|histories|verify-bench`; a CI job for the corpus, and audits in the smoke, sharded
+and nightly campaigns.
+Fixed before release: a gzip archive cut in its last bytes passed as whole; a segment that vanished
+between list and read was skipped silently; a request budget given for a local endpoint was ignored.
+Numbers: 2,456 damaged buckets each reported with the expected codes and no others; 14,000 fresh
+seeds clean (58 million events, 178,000 injected faults, 45,000 takeovers), 2,800 of their buckets
+audited deep with no findings; 1,000 more in the smoke run; two planted engine bugs seen by the
+verifier alone from the bucket (V-15, V-20); a million records in about 6 minutes on MinIO with 64
+reads in flight, $0.41 at S3 list prices, and 108,000 to 194,000 objects a second without a store
+(docs/evidence/b11-verifier.md); make check, the MinIO suite, the kill -9 acceptance run, 7 corpus
+bundles and 21 fuzz targets green; coverage s3 95%, wire 92%, verifier cli 92%, verifier 90%.
+Requests used: in-memory store and MinIO only.
+Decisions: ADR-011 (the verifier is an independent module, and the engine runs it as a program); a
+request budget someone asked for holds on local endpoints too, only the defaults do not.
+Open issues: with a state file, damage to old data that was already checked is not noticed; a
+chain cut at its end is seen only if something else points past it; speed and cost on a real
+provider are not measured; no API asks for trims, so retention is still not enforced; the GC is
+simulated, not the production planner and executor.
 
 ## 0.1.2 (2026-12-22)
 Shipped: heartbeats in `agents/`, membership by change on the observer's own clock, rendezvous

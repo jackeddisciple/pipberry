@@ -63,6 +63,10 @@ offset, err := p.Send(ctx, pipberry.Record{Key: []byte("order-42"), Value: body}
   brain, paused owners, GC, consumer groups, topic changes and a swarm of everything.
 - Checking: sixteen invariants checked as a run goes, and each client history checked for
   linearizability with Porcupine.
+- Verifier: a separate program that shares no code with the engine audits a bucket or a snapshot,
+  even while agents write to it. It has 22 checks and names all 55 kinds of damage it is tested
+  with ([matrix](docs/evidence/detection-matrix.md)). It can only read, counts every request and
+  never touches a paid endpoint unasked.
 - A bug zoo: twelve classic protocol mistakes and eleven more, planted on purpose. Each is
   caught within a median of 13 seeds or fewer ([results](docs/evidence/bug-zoo.md)).
 - Failures you can read: a failing run becomes a bundle that replays anywhere, shrinks to a few
@@ -94,6 +98,7 @@ make evidence     # regenerate docs/evidence from the tests
 make fuzz         # every fuzz target, 1m each
 make sim-smoke    # a 2,000 seed campaign across every scenario
 make corpus       # replay every failure bundle in testdata/corpus
+make verify-fixtures  # damage buckets in 55 ways, the verifier must name each
 make zoo          # how fast each planted bug is caught, into docs/evidence
 ```
 
@@ -104,6 +109,7 @@ make zoo          # how fast each planted bug is caught, into docs/evidence
 [Read protocol](docs/protocols/read.md) · [Recovery](docs/protocols/recovery.md) ·
 [Liveness](docs/protocols/liveness.md) · [Consumer offsets](docs/protocols/offsets.md) ·
 [Core and runtime](docs/core.md) · [Simulation](docs/simulation.md) ·
+[Verifier](docs/verifier.md) ·
 [Formats](docs/formats.md) · [Storage](docs/storage.md) · [Decisions](docs/adr) ·
 [Changelog](CHANGELOG.md)
 

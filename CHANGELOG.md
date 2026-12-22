@@ -6,6 +6,69 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-22
+
+A second opinion. `pipberry-verify` audits a bucket from storage alone. It is a module of its own,
+written from the format document, and shares no line with the engine, so a mistake in the engine's
+own formats can no longer hide itself. Damage of 55 kinds is each reported by its own code, and a
+thousand simulated histories without damage by none. Every end-to-end test, in memory and on
+MinIO, now ends with an audit, and so does a share of every simulation campaign. Total spend: $0.
+Only the in-memory store and MinIO were touched.
+
+### Added
+
+**Verifier (`verifier/`)**
+- Its own reader for everything in a bucket: canonical JSON, keys, commit records, checkpoints,
+  topics, offset chains, hints, heartbeats and segments down to the record. Six fuzz targets. The
+  AWS SDK is its only dependency, and a test fails if it ever imports the engine.
+- Twenty-two checks with stable codes, V-01 to V-22: chain links, epochs, seals, offsets, trims,
+  producer sequences, checkpoints against replay, consumer offsets, segment hashes, framing and
+  intents, missing and leftover objects. `pipberry-verify checks` lists them.
+- One broken object is one finding. Replay goes on from the best state known, and a code is listed
+  at most 20 times per group and counted in full.
+- Quick, standard and deep audits, and `--deep-sample 1%` for a share of the segments that is the
+  same on every run.
+- Targets: a snapshot directory, a `.tar` or `.tar.gz`, a tar on standard input, or any S3
+  endpoint. The S3 client refuses to send anything but a GET.
+- Agents may write during an audit. What a write in between could explain is read again first.
+- `--state` keeps what was checked in a local file: the next audit reads only new records, a
+  stopped one goes on where it was, and a chain that got shorter or changed since is reported.
+- Every request is counted by class, retries included, and priced. A paid endpoint needs
+  `--allow-spend`, and `--max-class-a` and `--max-class-b` end an audit before it goes past them.
+- Reports for people and as JSON. Exit status 0 clean, 1 errors, 2 warnings with `--strict`,
+  3 could not finish.
+
+**CLI**
+- `pipberry verify <target>` runs it, and `--config pipberry.yaml` audits the bucket an agent uses.
+  The quickstart ends with one.
+- `sim campaign --verify n` audits the bucket of every n-th seed of each scenario. What only the
+  verifier finds comes with the commands that show it again.
+
+**Tests and evidence**
+- A corruption corpus: 55 kinds of damage applied to simulated buckets, 2,456 in all. Each must be
+  reported with the codes it should and no others. `make verify-fixtures` runs it in CI, and
+  `make detection-matrix` writes the [detection matrix](docs/evidence/detection-matrix.md).
+- 1,000 of the 2,000 histories of `make sim-smoke` are audited on every push, a tenth of the
+  larger campaign, and one in 20 every night.
+- The end-to-end suites, the server and SDK tests on MinIO and the CLI scripts audit what they
+  leave behind. Objects damaged or deleted on MinIO are found, named, and fine again once put back.
+- `make verify-bench` measures audits on MinIO by mode and reads in flight
+  ([B-11](docs/evidence/b11-verifier.md)): a million records take about 6 minutes in standard
+  mode with 64 reads in flight, for $0.41 at S3 list prices.
+- [Verifier page](docs/verifier.md) and ADR-011 (an independent verifier).
+
+### Changed
+- `sim run --dump` writes a whole bucket, with `cluster.json` and the topics a scenario starts with.
+- `make fuzz` covers both modules, and `make sim-smoke`, `sim-campaign` and `sim-nightly` build the
+  verifier too.
+
+### Fixed
+Nothing in the engine: no audit of an undamaged history found a fault in it. In the verifier,
+before it shipped:
+- A gzip archive cut in its last bytes passed as whole.
+- A segment that vanished between being listed and being read was skipped without a word.
+- A request budget given for a local endpoint was ignored.
+
 ## [0.1.2] - 2026-12-22
 
 The cluster looks after itself. Agents watch each other's heartbeats in the bucket, take over
@@ -1105,7 +1168,8 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
-[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/jackeddisciple/pipberry/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/jackeddisciple/pipberry/compare/v0.1.0...v0.1.2
 [0.1.0]: https://github.com/jackeddisciple/pipberry/compare/v0.0.9...v0.1.0
 [0.0.9]: https://github.com/jackeddisciple/pipberry/compare/v0.0.8...v0.0.9

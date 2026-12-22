@@ -105,6 +105,9 @@ against each proves the check can fail ([checks](simulation.md#checks)).
 | Consumer groups | INV-14 offset chains are contiguous and stay within the log, and members are told the truth about them |
 | C1, C2 | INV-16 nothing is acknowledged on a store that breaks them |
 
+The same rules hold for what a run leaves in the bucket. The [verifier](verifier.md) checks them
+there, from the bytes alone and with code of its own.
+
 ## What exactly-once means here
 
 - Produce: idempotent within the dedup window (G6). A property test checks it over 10,000

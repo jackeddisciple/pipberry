@@ -13,6 +13,7 @@ pipberry sim run --scenario takeover-storm --seed 7                # summary and
 pipberry sim run --scenario SC-04 --seed 7 --trace --dump ./snap
 pipberry sim run --file my-scenario.yaml --seed 3                  # your own scenario
 pipberry sim campaign --scenario all --seeds 2000 --bundles ./b    # bundles every failure
+pipberry sim campaign --scenario all --seeds 2000 --verify 2       # audits every other bucket
 pipberry sim replay --bundle ./b/sc11-0x35-b5cfd4126e66            # by seed or decisions
 pipberry sim minimize ./b/sc11-0x35-b5cfd4126e66                   # shrink it
 pipberry sim inspect ./b/sc11-0x35-c3c5a78cdad2                    # read it as a timeline
@@ -195,12 +196,18 @@ every run's trace hash: equal digests mean equal campaigns, whatever the paralle
 
 | Campaign | Seeds | When |
 |---|---|---|
-| `make sim-smoke` | 2,000 across all scenarios | every pull request |
-| `make sim-campaign SHARD=i/4` | 1,000 per scenario, four shards | every pull request |
+| `make sim-smoke` | 2,000 across all scenarios, half of them audited | every pull request |
+| `make sim-campaign SHARD=i/4` | 1,000 per scenario, four shards, a tenth audited | every pull request |
 | `make corpus` | every bundle in `testdata/corpus` | every pull request |
-| `make sim-nightly` | 100,000 swarm seeds from the date, four shards, failures minimized | nightly |
+| `make sim-nightly` | 100,000 swarm seeds from the date, four shards, one in 20 audited, failures minimized | nightly |
 | `make sim-double` | 1,000 seeds twice, GOMAXPROCS 1 and more, one process and two | nightly |
 | release | 1,000,000 swarm seeds (`seeds` input of the nightly workflow) | before a release |
+
+`--verify n` hands the bucket that every n-th seed of each scenario leaves behind to
+[`pipberry-verify`](verifier.md) for a deep audit. It shares no code with the engine, so it also
+sees mistakes that the invariants, which use the engine's own formats, cannot. A finding fails the
+campaign. Replays run without the verifier, so what only it finds comes with the two commands that
+show it again and not with a bundle.
 
 ## Bundles and replay
 

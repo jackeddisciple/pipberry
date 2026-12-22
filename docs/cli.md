@@ -20,20 +20,21 @@ pipberry sim scenarios                                the simulation scenario ca
 pipberry sim run --scenario id | --file f [--seed n] [--trace] [--dump d]
 pipberry sim run --scenario id|all --seeds n [--from n] [--parallel n]
 pipberry sim campaign --scenario id|all | --file f --seeds n [--shard i/n] [--plant p]
-                      [--bundles d] [--report f]
+                      [--bundles d] [--report f] [--verify n]
 pipberry sim replay --bundle d [--mode seed|decisions] [--allow-build-mismatch] [--trace]
 pipberry sim replay --corpus d
 pipberry sim minimize <bundle> [--out d] [--runs n]
 pipberry sim zoo [--bugs zoo|all|id,...] [--trials n] [--out d] [--doc f]
 pipberry sim inspect <bundle> [--html] [--all] [--lane a,b]
 pipberry sim diff <bundle> [<bundle or trace>]
+pipberry verify <target> | --config f [--quick|--deep|--deep-sample 1%] [--json]
 pipberry version
 ```
 
 Client commands find the agent through `--server` or `PIPBERRY_SERVER` (default
 `http://localhost:9090`; several URLs may be comma separated) and send `--token` or
 `PIPBERRY_TOKEN`. `--json` gives machine-readable output everywhere. Exit status is 0 on
-success, 1 on failure and 2 on a usage error.
+success, 1 on failure and 2 on a usage error. `verify` has [its own](#verify).
 
 ## Produce and consume
 
@@ -129,7 +130,7 @@ Runs the [deterministic simulator](simulation.md): real writers and readers on s
 agents, store, network and clocks, all driven by one seed. `sim run` on one seed prints what
 happened and the trace hash that names the run; the same seed always gives the same hash.
 `--trace` prints every line of it, and `--dump` writes the final bucket as a snapshot
-directory for `debug chain --dir` and `debug recover --dir`. `--seeds` sweeps a range in
+directory for `verify`, `debug chain --dir` and `debug recover --dir`. `--seeds` sweeps a range in
 parallel and prints each seed that broke an invariant, which `--seed` then replays exactly.
 A failing run is written as a [bundle](formats.md#failure-bundles) under `--bundles`, which is
 `sim-out/bundles` unless you say otherwise, and an empty value writes none. `--plant` turns on a
@@ -159,6 +160,8 @@ equal campaigns, whatever the parallelism) and the fault mixes that failed; `--r
 it all as JSON with the machine it ran on. `--bundles` and `--plant` work as for `sim run`,
 with at most `--max-bundles` written (default 20). `--double` runs the seeds twice, under GOMAXPROCS 1 and every core, and fails
 on any difference; `--expect-digest` fails unless the digest equals one from another run.
+`--verify n` hands the bucket of every n-th seed of each scenario to a deep audit, and what it
+finds fails the campaign with the commands that show it again.
 
 ```
 $ pipberry sim campaign --scenario all --seeds 2000
@@ -205,3 +208,22 @@ stdout that needs no scripts and no network.
 `sim diff <bundle> [<bundle or trace>]` aligns two runs and shows what only one of them has, with
 the same filters. With one bundle it compares the recorded run with a replay by this build.
 Exit status is 0 whether or not they differ.
+
+## verify
+
+Audits a bucket or snapshot from storage alone by running [`pipberry-verify`](verifier.md), which
+`make build` puts next to `pipberry`. The target is a snapshot directory, a `.tar` or `.tar.gz`,
+`-` for a tar on standard input, `s3://bucket/prefix`, or whatever `--config` names. All flags are
+the verifier's: `pipberry verify --help` lists them and `pipberry verify checks` the rules. Exit
+status is 0 without errors, 1 with errors, 2 with warnings under `--strict`, and 3 when the audit
+could not run or finish.
+
+```
+$ pipberry verify testdata/formats/snapshot --deep
+target    testdata/formats/snapshot
+mode      deep, cluster c-golden
+checked   1 group, 6 records, 2 checkpoints, 1 topic, 1 consumer offset chain
+segments  1 of 1 read, 5.265 KiB in all
+took      3ms for 16 reads, 5333/s
+result    ok
+```
