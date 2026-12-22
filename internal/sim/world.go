@@ -12,6 +12,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
+	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
 
 // Config is one simulated run. A scenario builds it from a seed.
@@ -22,7 +23,10 @@ type Config struct {
 	Agents []string
 	Topics []Topic
 	Store  StoreConfig
-	Links  LinkConfig
+	// AllowUnsafe lets agents start on a store whose profile breaks C1 or
+	// C2, as serve's --allow-unsafe does.
+	AllowUnsafe bool
+	Links       LinkConfig
 	// Writer and Reader are templates, as in the agent's config.
 	Writer        writer.Config
 	Reader        reader.Config
@@ -202,6 +206,9 @@ type Violation struct {
 
 func NewWorld(cfg Config) *World {
 	cfg = cfg.withDefaults()
+	if cfg.Plant == PlantAdmitsAnyStore {
+		cfg.Store.Profile = memory.StaleGet
+	}
 	e := NewEntropy(cfg.Seed)
 	e.RecordDecisions(cfg.Record)
 	if cfg.Driven {
@@ -279,6 +286,17 @@ func (w *World) During(t time.Duration, fn func()) {
 			fn()
 		}
 	})
+}
+
+// admitted is the check serve makes before it opens a store: a profile
+// that breaks C1 or C2 is unsupported, and refused unless unsafe is allowed.
+func (w *World) admitted() error {
+	p := store.Profile{Provider: w.cfg.Store.Profile.String()}
+	if w.cfg.Store.Profile.Broken() {
+		p.Verdict.AuthoritativeMode = store.Unsupported
+	}
+	_, err := p.Admit(w.cfg.AllowUnsafe)
+	return err
 }
 
 // Owner is the agent serving cg, if any is.

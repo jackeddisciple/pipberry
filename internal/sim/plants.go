@@ -26,11 +26,15 @@ const (
 	PlantGCSkipsSlotCheck = "gc-skips-slot-check"
 	// PlantOffsetsPastLog has group members commit one offset too many.
 	PlantOffsetsPastLog = "offsets-past-log"
+	// PlantAdmitsAnyStore runs on a store with stale reads, and agents that
+	// start on it although nobody allowed unsafe.
+	PlantAdmitsAnyStore = "admits-any-store"
 )
 
 var plants = []Plant{
 	{Name: PlantGCSkipsSlotCheck, Invariant: "INV-10", Scenario: "SC-11", About: "the gc deletes segments whose intent slots are still open"},
 	{Name: PlantOffsetsPastLog, Invariant: "INV-14", Scenario: "SC-13", About: "consumer groups commit an offset past what they read"},
+	{Name: PlantAdmitsAnyStore, Invariant: "INV-16", Scenario: "SC-01", About: "agents start on a store whose profile is unsupported"},
 	corePlant(env.PlantAckOnTimeout, "INV-01", "SC-03", "a commit that timed out is acknowledged"),
 	corePlant(env.PlantOffsetsAtSeal, "INV-02", "SC-02", "offsets are assigned before the commit ahead lands"),
 	corePlant(env.PlantCacheByOffset, "INV-04", "SC-01", "the block cache forgets which segment a block came from"),

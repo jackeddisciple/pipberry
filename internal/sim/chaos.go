@@ -282,6 +282,7 @@ func (c Config) Features() []string {
 	}
 	add(c.Store.Faults.ThrottleRate > 0, "store.throttle")
 	add(c.Budget != (store.Budget{}), "store.budget")
+	add(c.AllowUnsafe, "store.allow_unsafe")
 	add(c.Links.Drop > 0, "net.drop")
 	add(c.Links.Dup > 0, "net.dup")
 	add(c.Links.Reorder > 0, "net.reorder")

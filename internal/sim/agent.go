@@ -87,6 +87,11 @@ func (a *Agent) Writer(cg string) *writer.Writer {
 
 func (a *Agent) boot() {
 	a.groups, a.known = map[string]*group{}, map[string]*format.TopicRevision{}
+	if err := a.w.admitted(); err != nil && a.w.cfg.Plant != PlantAdmitsAnyStore {
+		a.p.line("store.unsupported").Q("why", err.Error()).End()
+		a.p.Crash()
+		return
+	}
 	if a.w.cfg.Admin.On() {
 		cat, err := topics.New(topics.Config{Cluster: a.w.cfg.Cluster, Agent: a.p.name, Producers: a.w.cfg.Writer.Producers})
 		if err != nil {

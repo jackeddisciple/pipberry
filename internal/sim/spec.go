@@ -97,7 +97,10 @@ type AdminSpec struct {
 }
 
 type StoreSpec struct {
-	Profile       string       `yaml:"profile"`
+	Profile string `yaml:"profile"`
+	// AllowUnsafe is needed for a profile that breaks C1 or C2: without it
+	// every agent refuses to start.
+	AllowUnsafe   bool         `yaml:"allow_unsafe"`
 	MaxLag        DurRange     `yaml:"max_lag"`
 	MaxApplyDelay DurRange     `yaml:"max_apply_delay"`
 	Faults        []RuleSpec   `yaml:"faults"`
@@ -513,8 +516,10 @@ func (sp *Spec) Validate() error {
 		bounds("admin batches", a.Batches, 1, 1000)
 	}
 	durs("active", sp.Active, 10*time.Minute)
-	if _, err := memory.ParseProfile(cmpOr(sp.Store.Profile, memory.S3Strong.String())); err != nil {
+	if p, err := memory.ParseProfile(cmpOr(sp.Store.Profile, memory.S3Strong.String())); err != nil {
 		bad("store profile: %v", err)
+	} else if p.Broken() && !sp.Store.AllowUnsafe {
+		bad("store profile %s breaks C1 or C2, so agents refuse it: set allow_unsafe to run on it anyway", p)
 	}
 	durs("max_lag", sp.Store.MaxLag, time.Minute)
 	durs("max_apply_delay", sp.Store.MaxApplyDelay, DefaultMaxApplyDelay)
@@ -681,6 +686,7 @@ func (sp *Spec) Build(seed uint64) Config {
 	fs := e.Stream("scenario/faults")
 	profile, _ := memory.ParseProfile(cmpOr(sp.Store.Profile, memory.S3Strong.String()))
 	cfg.Store.Profile, cfg.Store.MaxLag = profile, sp.Store.MaxLag.Draw(fs)
+	cfg.AllowUnsafe = sp.Store.AllowUnsafe
 	cfg.Store.Faults.MaxApplyDelay = sp.Store.MaxApplyDelay.Draw(fs)
 	for _, r := range sp.Store.Faults {
 		if on(fs, r.On) {

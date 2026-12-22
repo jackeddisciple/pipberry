@@ -27,6 +27,8 @@ type watcher struct {
 	offsets map[string]*offsetWatch
 	// blamed clients already have a violation; one each is enough.
 	blamed map[string]bool
+	// unsafe: a write was acknowledged that no agent should have taken.
+	unsafe bool
 }
 
 // offsetWatch follows one consumer group's offset chain.
@@ -170,8 +172,13 @@ func (o *watcher) blame(client string, ref format.PartitionRef, inv, detail stri
 	o.w.violate(inv, detail)
 }
 
-// acked is INV-01 as a producer hears its batch is committed.
+// acked is INV-01 as a producer hears its batch is committed, and INV-16:
+// nobody acknowledges a write on a store they had to refuse.
 func (o *watcher) acked(a *Ack) {
+	if err := o.w.admitted(); err != nil && !o.unsafe {
+		o.unsafe = true
+		o.w.violate("INV-16", fmt.Sprintf("%s acknowledged %s seq %d: %v", a.Agent, a.Client, a.Seq, err))
+	}
 	if why := o.l.ackProblem(a); why != "" {
 		o.blame(a.Client, a.Ref, "INV-01", why)
 	}

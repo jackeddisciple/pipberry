@@ -144,7 +144,7 @@ func TestCheckTurnsBugAlertsIntoViolations(t *testing.T) {
 func TestCheckCatchesWhatABrokenStoreLoses(t *testing.T) {
 	for seed := range uint64(40) {
 		cfg := Config{Seed: seed, Agents: []string{"agent-a", "agent-b", "agent-c"}, Writer: agentWriter(), Producers: 8, Consumers: 2,
-			Buggify: Buggify{env.SiteTinyBatches: Percent(50)}, Store: StoreConfig{Profile: memory.NonatomicCreate},
+			Buggify: Buggify{env.SiteTinyBatches: Percent(50)}, Store: StoreConfig{Profile: memory.NonatomicCreate}, AllowUnsafe: true,
 			Chaos: func(w *World) {
 				for i, at := range []time.Duration{time.Second, 2 * time.Second, 3 * time.Second} {
 					a := w.Agent(w.cfg.Agents[i%2]).Process()
@@ -157,4 +157,41 @@ func TestCheckCatchesWhatABrokenStoreLoses(t *testing.T) {
 		}
 	}
 	t.Fatal("40 seeds on a store without atomic creates and nothing caught")
+}
+
+// On a store whose profile is unsupported no agent starts: nothing is
+// written, nothing acknowledged, and nobody owns anything.
+func TestAgentsRefuseAnUnsupportedStore(t *testing.T) {
+	for _, p := range memory.Profiles() {
+		cfg := Config{Seed: 5, Agents: agentNames(2), Writer: SimWriter(), Producers: 2, Consumers: 1, Store: StoreConfig{Profile: p}, Keep: true}
+		w := NewWorld(cfg)
+		r := w.Run()
+		if !p.Broken() {
+			if !r.OK() || r.Acked == 0 {
+				t.Fatalf("%s: %d acked, %v", p, r.Acked, r.Violations)
+			}
+			continue
+		}
+		if r.Acked != 0 || r.StoreOps != 0 || !strings.Contains(r.Trace, " store.unsupported ") || r.Violations[0].Invariant != "INV-15" {
+			t.Fatalf("%s: %d acked, %d requests, %v", p, r.Acked, r.StoreOps, r.Violations)
+		}
+		cfg.AllowUnsafe = true
+		if r := NewWorld(cfg).Run(); r.Acked == 0 {
+			t.Fatalf("%s: allowed, and nothing acked", p)
+		}
+	}
+}
+
+// A write acknowledged on such a store breaks INV-16, whoever let it in.
+func TestAnAckOnAnUnsupportedStoreIsAViolation(t *testing.T) {
+	r := NewWorld(Config{Seed: 5, Writer: SimWriter(), Producers: 2, Plant: PlantAdmitsAnyStore}).Run()
+	n := 0
+	for _, v := range r.Violations {
+		if v.Invariant == "INV-16" {
+			n++
+		}
+	}
+	if n != 1 || r.Violations[0].Invariant != "INV-16" {
+		t.Fatalf("%v", r.Violations)
+	}
 }

@@ -2,6 +2,7 @@ package sim
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/store"
+	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
 
 const minimal = `
@@ -107,6 +109,7 @@ func TestSpecRejectsWhatARunWouldTripOver(t *testing.T) {
 		"zero gap":          {minimal + "chaos:\n  disrupt: {every: 0s, down: 1s, crash: 100}\n", "every must be positive"},
 		"strict with fault": {minimal + "strict: true\nbuggify:\n  ckpt.now: 5\n", "strict scenario has no faults"},
 		"bad profile":       {minimal + "store:\n  profile: eventual\n", "store profile"},
+		"unsafe profile":    {minimal + "store:\n  profile: stale-get\n", "allow_unsafe"},
 		"bad duration":      {strings.Replace(minimal, "think: [0s, 20ms]", "think: [0s, soon]", 1), "soon"},
 		"unknown window":    {minimal + "store:\n  windows:\n    - {kind: flood, count: 1, for: 1s}\n", `unknown kind "flood"`},
 		"spike of one":      {minimal + "store:\n  windows:\n    - {kind: spike, count: 1, for: 1s, factor: 1}\n", "factor"},
@@ -257,5 +260,16 @@ chaos:
 		if !c.Split.On() || !c.Pause.On() || !c.Clocks.On() || !c.Slow.On() || c.Pause.Takeover != Percent(70) {
 			t.Fatalf("seed %d: chaos %+v %+v %+v %+v", seed, c.Split, c.Pause, c.Clocks, c.Slow)
 		}
+	}
+}
+
+func TestSpecAllowsAnUnsafeStoreOnlyWhenAsked(t *testing.T) {
+	sp, err := ParseSpec([]byte(minimal + "store:\n  profile: stale-get\n  allow_unsafe: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := sp.Build(1)
+	if !cfg.AllowUnsafe || cfg.Store.Profile != memory.StaleGet || !slices.Contains(cfg.Features(), "store.allow_unsafe") {
+		t.Fatalf("%+v", cfg)
 	}
 }
