@@ -75,7 +75,7 @@ func toxiproxy(t *testing.T) *faultproxy.Server {
 	return p
 }
 
-func integrationParams() Params { return Params{Trials: 60, Writers: 8, Seed: 1} }
+func integrationParams() Params { return Params{Trials: 60, Writers: 8, Ramp: 200, Seed: 1} }
 
 // passes runs every suite on a real store: each passes or says why it was
 // skipped, sends what it projected, and leaves nothing behind.

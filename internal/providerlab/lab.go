@@ -88,6 +88,10 @@ type Result struct {
 
 const maxMessages = 10
 
+// tooManyUnanswered is the share of trials, one in so many, that may lack
+// an answer before a suite says nothing.
+const tooManyUnanswered = 10
+
 // Select picks suites by ID, in the order of the catalog. Nothing or "all"
 // picks every one.
 func Select(ids []string) ([]Suite, error) {
@@ -139,6 +143,7 @@ func Run(ctx context.Context, tgt Target, p Params, s Suite, root string) Result
 	}
 	res.Projected = s.Project(p)
 	before, start := tgt.Meter.Usage(), time.Now()
+	outer := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	t := &trial{ctx: ctx, cancel: cancel, tgt: tgt, p: p, prefix: strings.Trim(root+"/"+strings.ToLower(s.ID), "/"), res: &res, rand: rand.New(rand.NewPCG(p.Seed, uint64(len(s.ID))))}
@@ -150,9 +155,12 @@ func Run(ctx context.Context, tgt Target, p Params, s Suite, root string) Result
 	case t.err != nil:
 		res.Status = Inconclusive
 		res.Messages = append(res.Messages, t.err.Error())
-	case res.Status == "" && res.Trials == 0:
+	case outer.Err() != nil:
 		res.Status = Inconclusive
-		res.Messages = append(res.Messages, "nothing was tried")
+		res.Messages = append(res.Messages, context.Cause(outer).Error())
+	case res.Status == "" && res.Counts["unanswered"]*tooManyUnanswered >= res.Trials:
+		res.Status = Inconclusive
+		res.Messages = append(res.Messages, fmt.Sprintf("%d requests unanswered next to %d trials", res.Counts["unanswered"], res.Trials))
 	case res.Status == "":
 		res.Status = Pass
 	}
@@ -270,6 +278,13 @@ func (t *trial) count(what string, n int) {
 	t.res.Counts[what] += uint64(n)
 }
 
+// alive ends an interrupted suite before its next request.
+func (t *trial) alive() {
+	if t.ctx.Err() != nil {
+		panic(abort{context.Cause(t.ctx)})
+	}
+}
+
 const (
 	maxAttempts = 12
 	firstWait   = 20 * time.Millisecond
@@ -292,6 +307,7 @@ func (t *trial) pause(n int) {
 // settle sends the same request until its outcome decides something, and
 // reports whether an earlier attempt may have been applied.
 func (t *trial) settle(what string, send func() store.Result) (r store.Result, doubt bool) {
+	t.alive()
 	for n := 1; n <= maxAttempts; n++ {
 		t.pause(n)
 		r = send()

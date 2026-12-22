@@ -116,6 +116,7 @@ func (t *trial) holdBatch(from, size int) {
 	})
 	t.fault(faultproxy.Fault{Hold: heldFor})
 	var landed sync.WaitGroup
+	defer landed.Wait()
 	sent := time.Now()
 	for _, h := range writes {
 		landed.Go(func() { h.late = h.client.Put(t.ctx, store.PutRequest{Key: h.key, Body: h.mine()}) })

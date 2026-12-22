@@ -10,6 +10,7 @@ import (
 // Reads right after a write are sent once: an attempt that failed and was
 // sent again would arrive later and be easier to answer.
 func (t *trial) once(what string, send func() store.Result) (store.Result, bool) {
+	t.alive()
 	r := send()
 	switch {
 	case r.Outcome == store.Exhausted:

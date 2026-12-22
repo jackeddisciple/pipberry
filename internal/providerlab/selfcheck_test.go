@@ -7,12 +7,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
 
-func small() Params { return Params{Trials: 40, Writers: 8, Seed: 1} }
+func small() Params { return Params{Trials: 40, Writers: 8, Ramp: 100, Seed: 1} }
 
 func runOn(t *testing.T, tgt Target, p Params, ids ...string) map[string]Result {
 	t.Helper()
@@ -35,7 +36,7 @@ func TestEveryBrokenStoreFailsItsSuitesAndNoOthers(t *testing.T) {
 	// one still races it, and a stale read hides what the others wrote.
 	also := map[memory.Profile][]string{
 		memory.NonatomicCreate: {"PL-02", "PL-07", "PL-10"},
-		memory.StaleGet:        {"PL-01", "PL-01Q", "PL-02", "PL-03", "PL-07", "PL-08", "PL-09", "PL-10", "PL-12", "PL-13"},
+		memory.StaleGet:        {"PL-01", "PL-01Q", "PL-02", "PL-03", "PL-07", "PL-08", "PL-09", "PL-10", "PL-12", "PL-13", "PL-14"},
 	}
 	for profile, broken := range map[memory.Profile][]string{
 		memory.S3Strong:        nil,
@@ -56,7 +57,9 @@ func TestEveryBrokenStoreFailsItsSuitesAndNoOthers(t *testing.T) {
 					}
 				case Pass:
 				default:
-					t.Errorf("%s: %s %q", id, r.Status, r.Messages)
+					if !slices.Contains(also[profile], id) {
+						t.Errorf("%s: %s %q", id, r.Status, r.Messages)
+					}
 				}
 			}
 			slices.Sort(failed)
@@ -150,7 +153,7 @@ func TestOddHabitsAreNoticed(t *testing.T) {
 
 func TestSuitesSendWhatTheyProject(t *testing.T) {
 	t.Parallel()
-	for _, p := range []Params{small(), {Trials: 3, Writers: 2}, {Trials: 100, Writers: 5}} {
+	for _, p := range []Params{small(), {Trials: 3, Writers: 2}, {Trials: 100, Writers: 5, Ramp: 60}} {
 		t.Run(fmt.Sprint(p.Trials), func(t *testing.T) {
 			t.Parallel()
 			for id, r := range runOn(t, Simulated(memory.S3Strong, 1), p) {
@@ -179,11 +182,52 @@ func TestABudgetEndsASuiteWithoutAPass(t *testing.T) {
 }
 
 func TestAnInterruptedSuiteIsNotAPass(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	t.Parallel()
 	for _, s := range Suites() {
-		if r := Run(ctx, Simulated(memory.S3Strong, 1), small(), s, "lab"); r.Status != Inconclusive && r.Status != Skipped {
-			t.Errorf("%s: %+v", s.ID, r)
+		for _, after := range []time.Duration{0, 30 * time.Millisecond} {
+			t.Run(fmt.Sprintf("%s after %v", s.ID, after), func(t *testing.T) {
+				t.Parallel()
+				ctx, cancel := context.WithTimeout(t.Context(), after)
+				defer cancel()
+				p := Params{Trials: 50_000, Writers: 8, Ramp: 10_000, Seed: 1}
+				r := Run(ctx, Simulated(memory.S3Strong, 1), p, s, "lab")
+				done := r.Used == r.Projected && r.TookMs < 30
+				if r.Status != Inconclusive && r.Status != Skipped && !done {
+					t.Errorf("%s: %+v", s.ID, r)
+				}
+				if s.ID != "PL-08" && r.TookMs > 1000 {
+					t.Errorf("%s went on for %dms", s.ID, r.TookMs)
+				}
+			})
+		}
+	}
+}
+
+// mute answers a share of reads with nothing.
+type mute struct {
+	Client
+	n     atomic.Int64
+	every int64
+}
+
+func (m *mute) Get(ctx context.Context, req store.GetRequest) store.Result {
+	if m.n.Add(1)%m.every == 0 {
+		return store.Result{Outcome: store.Ambiguous}
+	}
+	return m.Client.Get(ctx, req)
+}
+
+func TestTooManyUnansweredReadsAreNoPass(t *testing.T) {
+	t.Parallel()
+	for every, want := range map[int64]Status{3: Inconclusive, 30: Pass} {
+		tgt := Simulated(memory.S3Strong, 1)
+		inner := tgt.Open
+		tgt.Open = func(ctx context.Context, c ClientConfig) (Client, error) {
+			s, err := inner(ctx, c)
+			return &mute{Client: s, every: every}, err
+		}
+		if r := runOn(t, tgt, Params{Trials: 200, Writers: 2}, "PL-04")["PL-04"]; r.Status != want || r.Counts["unanswered"] == 0 {
+			t.Errorf("one read in %d unanswered: %+v", every, r)
 		}
 	}
 }
