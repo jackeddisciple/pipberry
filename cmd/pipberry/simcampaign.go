@@ -213,12 +213,11 @@ by its decisions, and by its seed too where the build matches.`,
 				return err
 			}
 			if trace {
-				sc, seed, _ := b.Load()
-				cfg := sc.Build(seed)
-				cfg.Plant, cfg.Keep = b.Manifest.Plant, true
-				if o.Mode == bundle.ReplayDecisions {
-					cfg.Driven, cfg.Decisions = true, b.Decisions
+				cfg, err := b.Config(mode)
+				if err != nil {
+					return err
 				}
+				cfg.Keep = true
 				fmt.Fprint(c.stdout, sim.NewWorld(cfg).Run().Trace)
 			}
 			check := o.Check(b.Manifest)

@@ -415,6 +415,54 @@ func (b *Bundle) Load() (sim.Scenario, uint64, error) {
 	return sc, seed, err
 }
 
+// Config is the run a bundle replays, by seed or by decisions. mode ""
+// takes the manifest's.
+func (b *Bundle) Config(mode string) (sim.Config, error) {
+	m := b.Manifest
+	if mode == "" {
+		mode = m.Replay
+	}
+	if m.Minimized != nil && mode == ReplaySeed {
+		return sim.Config{}, fmt.Errorf("bundle %s is minimized: it replays from its decisions", m.ID)
+	}
+	sc, seed, err := b.Load()
+	if err != nil {
+		return sim.Config{}, err
+	}
+	cfg := sc.Build(seed)
+	if got, want := roundTrip(cfg.Params()), m.Scenario.Params; !equalJSON(got, want) {
+		return sim.Config{}, fmt.Errorf("bundle %s: this build draws %v from the scenario, the bundle recorded %v", m.ID, got, want)
+	}
+	cfg.Plant = m.Plant
+	switch mode {
+	case ReplaySeed:
+	case ReplayDecisions:
+		cfg.Driven, cfg.Decisions = true, b.Decisions
+	default:
+		return sim.Config{}, fmt.Errorf("replay mode %q: want seed or decisions", mode)
+	}
+	return cfg, nil
+}
+
+// ReadTrace reads a bundle's trace, or a trace file by itself, compressed
+// or not.
+func ReadTrace(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	switch {
+	case err != nil:
+		return nil, err
+	case info.IsDir():
+		b, err := Read(path)
+		if err != nil {
+			return nil, err
+		}
+		return b.Trace, nil
+	case strings.HasSuffix(path, ".zst"):
+		return readCompressed(path)
+	}
+	return os.ReadFile(path)
+}
+
 // Outcome is what one replay found.
 type Outcome struct {
 	Mode      string
@@ -438,24 +486,9 @@ func Replay(b *Bundle, mode string, build Build, allowMismatch bool) (*Outcome, 
 		return nil, fmt.Errorf("bundle %s was recorded by build %s (go %s, sim %s, dirty %v), this is %s (go %s, sim %s, dirty %v); pass --allow-build-mismatch to replay anyway",
 			m.ID, m.Build.Commit, m.Build.Go, m.Build.Sim, m.Build.Dirty, build.Commit, build.Go, build.Sim, build.Dirty)
 	}
-	if m.Minimized != nil && mode == ReplaySeed {
-		return nil, fmt.Errorf("bundle %s is minimized: it replays from its decisions", m.ID)
-	}
-	sc, seed, err := b.Load()
+	cfg, err := b.Config(mode)
 	if err != nil {
 		return nil, err
-	}
-	cfg := sc.Build(seed)
-	if got, want := roundTrip(cfg.Params()), m.Scenario.Params; !equalJSON(got, want) {
-		return nil, fmt.Errorf("bundle %s: this build draws %v from the scenario, the bundle recorded %v", m.ID, got, want)
-	}
-	cfg.Plant = m.Plant
-	switch mode {
-	case ReplaySeed:
-	case ReplayDecisions:
-		cfg.Driven, cfg.Decisions = true, b.Decisions
-	default:
-		return nil, fmt.Errorf("replay mode %q: want seed or decisions", mode)
 	}
 	start := time.Now()
 	res, rep := check.Run(sim.NewWorld(cfg))

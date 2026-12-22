@@ -1,0 +1,18 @@
+a           before
+b           after
+entries     25 in both, 1 only in a, 1 only in b
+
+           a            b
+                        …   7 the same
+    0.100000     0.101000   ! net         splits agent-a from agent-b,agent-c
+    0.120000     0.121000   ! producer-0  its produce to agent-b is lost (partition)
+    0.150000     0.151000   ▲ agent-a     pauses
+    0.230000              - ◆ store       agent-b put orders.g0 record 3: ok, epoch 2 begins, agent-b owns it, but its sender hears transient
+    0.250000     0.251000   ● operator    agent-b answers OK: agent-b owns epoch 2
+    0.300000     0.301000   ▲ net         heals
+    0.310000     0.311000   ▲ agent-a     runs again
+                        …   9 the same
+    5.051000     5.052000   ! agent-a     gives up waiting on its put orders.g0 record 2
+    5.100000     5.101000   ● consumer-0  is done at offset 3
+    5.200000     5.201000   ● producer-0  is done, 1 batch acknowledged
+                 6.000000 + ✓ producer-0  batch 1 is committed: orders/0 offsets 3..3, says agent-b

@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -50,6 +51,46 @@ func TestSimInspectUsage(t *testing.T) {
 		{[]string{"sim", "inspect"}, 2, "accepts 1 arg"},
 		{[]string{"sim", "inspect", "--from", "2s", "--until", "1s", "x"}, 2, "must not be negative or cross"},
 		{[]string{"sim", "inspect", filepath.Join(t.TempDir(), "none")}, 1, "no such file"},
+	} {
+		if code, _, stderr := runCode(tt.args...); code != tt.code || !strings.Contains(stderr, tt.want) {
+			t.Errorf("%v: exit %d, stderr %q", tt.args, code, stderr)
+		}
+	}
+}
+
+func TestSimDiffAlignsRuns(t *testing.T) {
+	dir := brokenBundle(t)
+	if out := runOK(t, "sim", "diff", dir); !strings.Contains(out, "the same run") {
+		t.Errorf("a bundle differs from its own replay:\n%.2000s", out)
+	}
+	raw, err := bundle.ReadTrace(filepath.Join(dir, bundle.TraceFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The same run, had the GC not deleted anything.
+	var kept []string
+	dropped := 0
+	for _, l := range strings.SplitAfter(string(raw), "\n") {
+		if strings.Contains(l, `"ev":"gc.delete"`) {
+			dropped++
+			continue
+		}
+		kept = append(kept, l)
+	}
+	file := writeFile(t, "after.jsonl", strings.Join(kept, ""))
+	out := runOK(t, "sim", "diff", dir, file)
+	if want := strconv.Itoa(dropped) + " only in a, 0 only in b"; dropped == 0 || !strings.Contains(out, want) || !strings.Contains(out, " - ") {
+		t.Errorf("want %q in:\n%.2000s", want, out)
+	}
+	for _, tt := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"sim", "diff"}, 2, "arg(s)"},
+		{[]string{"sim", "diff", file}, 2, "needs a second run"},
+		{[]string{"sim", "diff", dir, "nowhere"}, 1, "no such file"},
+		{[]string{"sim", "diff", dir, writeFile(t, "bad.jsonl", "nope\n")}, 1, "trace line 1"},
 	} {
 		if code, _, stderr := runCode(tt.args...); code != tt.code || !strings.Contains(stderr, tt.want) {
 			t.Errorf("%v: exit %d, stderr %q", tt.args, code, stderr)
