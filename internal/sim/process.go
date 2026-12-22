@@ -47,6 +47,8 @@ type Wiring struct {
 	// Buggify answers env.Buggify for the machines on node.
 	Buggify func(node, site string) bool
 	Alert   func(node, machine string, a core.Alert)
+	// Plant is the core bug planted in this process's machines, if any.
+	Plant env.Plant
 	// Cost is the time one event takes to handle on a process at full speed.
 	Cost time.Duration
 }
@@ -87,7 +89,7 @@ func (p *Process) Wire(w Wiring) {
 
 // Env is the environment of a machine this process hosts.
 func (p *Process) Env(rand *Stream, buggify func(string) bool) env.Env {
-	return &nodeEnv{clock: p.clock, rand: env.NewRand(rand), buggify: buggify}
+	return &nodeEnv{clock: p.clock, rand: env.NewRand(rand), buggify: buggify, plant: p.w.Plant}
 }
 
 func (p *Process) line(kind string) Line { return p.w.Trace.Line(p.name, kind) }

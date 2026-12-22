@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
@@ -39,7 +40,7 @@ func (r *Reader) serve(f *fetch, plan []planned) {
 	f.parts = make([][]format.Record, len(f.plan))
 	for i, b := range f.plan {
 		k := keyOf(b)
-		if recs, ok := r.cache.get(k); ok {
+		if recs, ok := r.cache.get(r.cacheKey(k)); ok {
 			f.parts[i] = recs
 			f.ready++
 			continue
@@ -54,6 +55,13 @@ func (r *Reader) serve(f *fetch, plan []planned) {
 	if f.ready == len(f.plan) {
 		r.assemble(f)
 	}
+}
+
+func (r *Reader) cacheKey(k blockKey) blockKey {
+	if env.Planted(r.env, env.PlantCacheByOffset) {
+		return blockKey{offset: k.offset}
+	}
+	return k
 }
 
 func (r *Reader) getBlock(k blockKey) {
@@ -79,7 +87,7 @@ func (r *Reader) blockResult(k blockKey, res core.StoreResult) {
 			r.dropRead(k, fmt.Sprintf("corrupt block at %s [%d+%d]: %v", k.segment, k.offset, k.length, err))
 			return
 		}
-		r.cache.put(k, recs)
+		r.cache.put(r.cacheKey(k), recs)
 		r.delivered(k, recs)
 	case res.Outcome == store.NotFound:
 		r.dropRead(k, "committed segment "+k.segment+" is missing")
@@ -128,7 +136,7 @@ func (r *Reader) delivered(k blockKey, recs []format.Record) {
 				f.ready++
 			}
 		}
-		if f.ready == len(f.plan) {
+		if f.ready == len(f.plan) || env.Planted(r.env, env.PlantPartialFetch) {
 			r.assemble(f)
 		}
 	}

@@ -76,6 +76,7 @@ type nodeEnv struct {
 	clock   *Clock
 	rand    *rand.Rand
 	buggify func(string) bool
+	plant   env.Plant
 }
 
 func (e *nodeEnv) Now() time.Duration { return e.clock.Now() }
@@ -83,3 +84,5 @@ func (e *nodeEnv) Wall() time.Time    { return e.clock.Wall() }
 func (e *nodeEnv) Rand() *rand.Rand   { return e.rand }
 
 func (e *nodeEnv) Buggify(site string) bool { return e.buggify != nil && e.buggify(site) }
+
+func (e *nodeEnv) Planted(p env.Plant) bool { return p == e.plant }

@@ -68,7 +68,7 @@ type group struct {
 
 func newAgent(w *World, name string, eager bool) *Agent {
 	a := &Agent{w: w, p: NewProcess(w.s, name), eager: eager}
-	a.p.Wire(Wiring{Store: w.st, Trace: w.tr, Entropy: w.e, Budget: w.cfg.Budget, Buggify: w.buggify, Alert: w.alert, Cost: w.cfg.Cost})
+	a.p.Wire(Wiring{Store: w.st, Trace: w.tr, Entropy: w.e, Budget: w.cfg.Budget, Buggify: w.buggify, Alert: w.alert, Cost: w.cfg.Cost, Plant: env.Plant(w.cfg.Plant)})
 	a.p.Boot(a.boot)
 	return a
 }

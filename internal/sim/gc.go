@@ -12,16 +12,6 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
 
-// Plants are bugs a run can turn on, so a campaign can show it finds them
-// and a bundle can show it replays them. Production has none of them.
-const (
-	// PlantGCSkipsSlotCheck makes the GC treat an empty intent slot as
-	// filled, so it deletes segments a late commit may still reference.
-	PlantGCSkipsSlotCheck = "gc-skips-slot-check"
-)
-
-func Plants() []string { return []string{PlantGCSkipsSlotCheck} }
-
 // GCConfig runs the simulated garbage collector during the active phase.
 type GCConfig struct {
 	// Every bounds the gap between passes. Zero turns the GC off.

@@ -52,6 +52,8 @@ jobs:
         run: make proto-breaking BASE=${{ github.event.pull_request.base.sha || github.event.before || 'HEAD~1' }}
       - name: tests
         run: make test
+      - name: planted bugs
+        run: make test-planted
       - name: build
         run: make build && ./bin/pipberry version && ./bin/pipberry-verify version
 

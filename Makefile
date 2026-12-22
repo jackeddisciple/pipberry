@@ -25,7 +25,7 @@ help: ## Show this help
 ## ---- everyday ---------------------------------------------------------------
 
 .PHONY: check
-check: fmt-check vet lint pipberrylint tidy-check proto-check test ## Everything that must pass before a commit
+check: fmt-check vet lint pipberrylint tidy-check proto-check test test-planted ## Everything that must pass before a commit
 
 .PHONY: fmt
 fmt: ## Format all Go code
@@ -37,8 +37,8 @@ fmt-check: ## Fail if any Go file is not gofmt'ed
 	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 .PHONY: vet
-vet: ## go vet every module, integration tests included
-	@for m in $(MODULES); do (cd $$m && $(GO) vet -tags integration ./...) || exit 1; done
+vet: ## go vet every module, integration tests and planted bugs included
+	@for m in $(MODULES); do (cd $$m && $(GO) vet -tags integration ./... && $(GO) vet -tags integration,planted ./...) || exit 1; done
 
 .PHONY: lint
 lint: ## golangci-lint every module
@@ -56,6 +56,10 @@ tidy-check: ## Fail if go.mod or go.sum are not tidy
 .PHONY: test
 test: ## Unit, property and golden tests with the race detector
 	@for m in $(MODULES); do (cd $$m && $(GO) test -race -shuffle=on -count=1 ./...) || exit 1; done
+
+.PHONY: test-planted
+test-planted: ## Every bug planted in the core trips the invariant it breaks
+	@$(GO) test -tags planted -count=1 -run Plant ./internal/env/ ./internal/sim/
 
 .PHONY: cover
 cover: ## Test coverage report for the engine module

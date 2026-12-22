@@ -307,8 +307,8 @@ func (m *Manifest) Validate() error {
 	if _, err := ParseSeed(m.Seed); err != nil {
 		bad("%v", err)
 	}
-	if m.Plant != "" && !slices.Contains(sim.Plants(), m.Plant) {
-		bad("unknown plant %q", m.Plant)
+	if err := sim.CheckPlant(m.Plant); err != nil {
+		bad("%v", err)
 	}
 	if m.Replay != ReplaySeed && m.Replay != ReplayDecisions {
 		bad("replay %q: want seed or decisions", m.Replay)

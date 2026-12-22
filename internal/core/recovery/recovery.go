@@ -417,6 +417,11 @@ func (r *Run) checkpointChecked(o op, res core.StoreResult) {
 		err := r.matches(ck, res.Body)
 		var st *chain.State
 		if err == nil {
+			if env.Planted(r.env, env.PlantRecoverySkipsProducers) {
+				for i := range ck.Partitions {
+					ck.Partitions[i].Producers = nil
+				}
+			}
 			st, err = chain.FromCheckpoint(ck, r.cfg.Producers)
 		}
 		if err != nil {

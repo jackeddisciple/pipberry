@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/ownership"
+	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
@@ -28,6 +29,9 @@ type OwnershipResult struct {
 // decide applies the ownership rules to the committed state.
 func (w *Writer) decide() {
 	d := ownership.Decide(w.st, w.cfg.Agent, w.own, w.claim)
+	if env.Planted(w.env, env.PlantServesUnclaimed) && !w.st.Sealed() {
+		d.Action = ownership.Serve
+	}
 	switch d.Action {
 	case ownership.Serve:
 		w.phase, w.why, w.owner, w.claim, w.takeTries = serving, "", "", false, 0

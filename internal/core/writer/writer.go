@@ -340,6 +340,8 @@ type flush struct {
 	parked bool
 	// stalled: its segment is stored but buggify holds the commit back.
 	stalled bool
+	// early is the head as it was at sealing, for planted bugs only.
+	early *chain.State
 }
 
 type opKind uint8
@@ -686,7 +688,7 @@ func (w *Writer) produce(from core.ClientRef, p Produce) {
 		}
 		return
 	}
-	if d := w.st.Producers().Decide(k, p.Seq, w.nowMs()); d.Verdict != producer.Accept {
+	if d := w.st.Producers().Decide(k, p.Seq, w.nowMs()); d.Verdict != producer.Accept && !w.skipsDedup(d) {
 		if d.Verdict == producer.OutOfOrderSequence || d.Verdict == producer.UnknownProducer {
 			w.doubts = append(w.doubts, doubt{held{from: from, req: p}, d})
 			return
@@ -695,6 +697,10 @@ func (w *Writer) produce(from core.ClientRef, p Produce) {
 		return
 	}
 	w.accept(from, p, k)
+}
+
+func (w *Writer) skipsDedup(d producer.Decision) bool {
+	return env.Planted(w.env, env.PlantSkipsDedup) && d.Verdict == producer.Duplicate
 }
 
 func (w *Writer) accept(from core.ClientRef, p Produce, k producer.Key) {
@@ -759,9 +765,15 @@ func (w *Writer) trySeal() {
 	}
 	f := &flush{gen: gen, createdMs: createdMs, reqs: reqs, segBody: body, segSum: format.SumSHA256(body), segIndex: index}
 	f.segKey = format.SegmentKey(createdMs, w.cfg.Agent, w.st.Epoch(), w.ulid(createdMs))
+	if env.Planted(w.env, env.PlantOffsetsAtSeal) || env.Planted(w.env, env.PlantLinkAtSeal) {
+		f.early = w.st.Clone()
+	}
 	w.sealed = f
 	w.startDeadline(f)
 	w.putSegment(f)
+	if env.Planted(w.env, env.PlantCommitBeforeUpload) {
+		w.segmentStored(f)
+	}
 }
 
 // startDeadline restarts f's deadline. A batch gets one at sealing and a
@@ -788,7 +800,7 @@ func (w *Writer) recheck(reqs []*accepted, createdMs int64) []*accepted {
 	s := table.Stage(createdMs)
 	kept := reqs[:0:0]
 	for _, a := range reqs {
-		if d := s.Commit(a.key, producer.Batch{Seq: a.req.Seq}); d.Verdict != producer.Accept {
+		if d := s.Commit(a.key, producer.Batch{Seq: a.req.Seq}); d.Verdict != producer.Accept && !w.skipsDedup(d) {
 			w.unqueue(a)
 			w.answer(a, verdictResult(d))
 			continue
@@ -821,6 +833,9 @@ func (w *Writer) putSegment(f *flush) { w.issue(opSegmentPut, f) }
 // backoff waits before reissuing kind: exponential from RetryBase, capped at
 // RetryMax, with the upper half jittered.
 func (w *Writer) backoff(kind opKind, f *flush, tries *int) {
+	if kind == opCommitPut && env.Planted(w.env, env.PlantForgetsRetry) {
+		return
+	}
 	if w.phase == uncertain || w.phase == recovering {
 		w.recheckLater(f)
 		return
@@ -973,11 +988,18 @@ func (w *Writer) tryCommit() {
 		Prev:      &format.PrevLink{Gen: w.st.Head(), SHA256: w.st.HeadHash()},
 		CreatedMs: f.createdMs,
 	}
+	if env.Planted(w.env, env.PlantLinkAtSeal) {
+		c.Prev.SHA256 = f.early.HeadHash()
+	}
+	base := w.st
+	if env.Planted(w.env, env.PlantOffsetsAtSeal) {
+		base = f.early
+	}
 	next := map[format.PartitionRef]uint64{}
 	for i, a := range f.reqs {
 		ref := a.key.Part
 		if _, ok := next[ref]; !ok {
-			p, _ := w.st.Partition(ref)
+			p, _ := base.Partition(ref)
 			next[ref] = p.Next
 			c.Entries = append(c.Entries, format.Entry{Topic: ref.Topic, Partition: ref.Partition, Offsets: format.OffsetRange{First: p.Next}})
 		}
@@ -1015,6 +1037,10 @@ func (w *Writer) commitPut(f *flush, r core.StoreResult) {
 		w.issue(opConflictRead, f)
 	case store.Throttled, store.Transient, store.Ambiguous:
 		f.maybeLanded = true
+		if f.kind == format.KindAppend && env.Planted(w.env, env.PlantAckOnTimeout) {
+			w.resolved(f)
+			return
+		}
 		w.backoff(opCommitPut, f, &f.tries)
 	case store.Exhausted:
 		if !f.maybeLanded {
@@ -1086,6 +1112,8 @@ func (w *Writer) foreign(f *flush, body []byte) {
 	next := w.st.Clone()
 	err = next.Apply(other, body)
 	switch {
+	case err == nil && f.kind == format.KindAppend && env.Planted(w.env, env.PlantIgnoresFence):
+		w.pressOn(f, next)
 	case err == nil && other.Kind == format.KindEpochChange:
 		w.lost(f, other, next)
 	case err == nil && f.kind == format.KindEpochChange:
@@ -1101,6 +1129,19 @@ func (w *Writer) foreign(f *flush, body []byte) {
 		}
 		w.failInflight(core.UnknownResult, core.AlertImpossible, why, found, attempt(f))
 	}
+}
+
+// pressOn is PlantIgnoresFence: the same append again, one slot later.
+func (w *Writer) pressOn(f *flush, head *chain.State) {
+	c := *f.commit
+	c.Gen, c.Prev = head.Head()+1, &format.PrevLink{Gen: head.Head(), SHA256: head.HeadHash()}
+	raw, err := format.EncodeCommit(&c)
+	if err != nil {
+		w.stop(core.AlertImpossible, err.Error())
+		return
+	}
+	f.gen, f.commit, f.raw, f.sum = c.Gen, &c, raw, format.SumSHA256(raw)
+	w.issue(opCommitPut, f)
 }
 
 // foreignGenesis settles a genesis create that found slot 1 taken. A genesis
@@ -1268,6 +1309,9 @@ func (w *Writer) halt(why string) {
 // ambiguous may have been, so its clients hear UNKNOWN_RESULT and the
 // writer stops serving until the slot is decided.
 func (w *Writer) deadlinePassed(f *flush) {
+	if f == w.inflight && env.Planted(w.env, env.PlantForgetsRetry) {
+		return
+	}
 	if f == w.sealed {
 		w.sealed = nil
 		for _, a := range f.reqs {

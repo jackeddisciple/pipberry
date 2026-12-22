@@ -258,6 +258,9 @@ func (m *Member) commit() {
 	}
 	m.nonce++
 	m.pending = &OffsetCommit{Gen: m.known + 1, Offset: m.next, Member: m.name, Inc: m.inc, Nonce: m.nonce}
+	if m.w.cfg.Plant == PlantOffsetsPastLog {
+		m.pending.Offset++
+	}
 	m.send()
 }
 

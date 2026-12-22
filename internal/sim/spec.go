@@ -624,8 +624,8 @@ func (sp *Spec) Validate() error {
 			bad("gc every must be positive")
 		}
 	}
-	if sp.Plant != "" && !slices.Contains(Plants(), sp.Plant) {
-		bad("unknown plant %q", sp.Plant)
+	if err := CheckPlant(sp.Plant); err != nil {
+		bad("%v", err)
 	}
 	if sp.Strict && (len(sp.Store.Faults) > 0 || len(sp.Store.Windows) > 0 || sp.Store.Throttle != nil || sp.Store.Budget != nil || sp.Network != nil ||
 		len(sp.Buggify) > 0 || sp.Chaos != (ChaosSpec{}) || sp.Plant != "") {

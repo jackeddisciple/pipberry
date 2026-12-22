@@ -97,7 +97,13 @@ func (w *Writer) writeCheckpoint() {
 	if l := w.ck.last; l != nil && l.Gen == d.From {
 		prev = &format.PrevLink{Gen: l.Gen, SHA256: l.SHA256}
 	}
-	raw, err := format.EncodeCheckpoint(w.st.Checkpoint(d.Manifest(gen), prev))
+	ck := w.st.Checkpoint(d.Manifest(gen), prev)
+	if env.Planted(w.env, env.PlantCheckpointSkipsProducers) {
+		for i := range ck.Partitions {
+			ck.Partitions[i].Producers = nil
+		}
+	}
+	raw, err := format.EncodeCheckpoint(ck)
 	if err != nil {
 		w.ck.tried, w.ck.due = gen, false
 		w.alarm(core.AlertImpossible, fmt.Sprintf("bug: own checkpoint at %d is invalid: %v", gen, err))

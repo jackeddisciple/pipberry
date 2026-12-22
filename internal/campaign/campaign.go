@@ -51,8 +51,9 @@ func (p Plan) Validate() error {
 		return fmt.Errorf("campaign: shard %d of %d", p.Shard+1, p.Shards)
 	case p.Parallel < 1:
 		return fmt.Errorf("campaign: parallel must be at least 1")
-	case p.Plant != "" && !slices.Contains(sim.Plants(), p.Plant):
-		return fmt.Errorf("campaign: unknown plant %q, want one of %s", p.Plant, strings.Join(sim.Plants(), ", "))
+	}
+	if err := sim.CheckPlant(p.Plant); err != nil {
+		return fmt.Errorf("campaign: %w", err)
 	}
 	return nil
 }
