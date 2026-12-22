@@ -43,6 +43,10 @@ type round struct {
 
 func (m *Machine) startRound() {
 	m.after(m.jitter(m.cfg.Listing), op{kind: opRound})
+	if m.round != nil {
+		// Something in the last round never answered. Go by the rest.
+		m.evaluate()
+	}
 	m.rounds++
 	m.round = &round{n: m.rounds, listing: true}
 	m.list()
@@ -88,6 +92,14 @@ func (m *Machine) readPeers() {
 		m.ops[n] = op
 		m.emit(core.StoreGet{ID: n, Key: format.AgentKey(id)})
 	}
+	m.endRound()
+}
+
+func (m *Machine) endRound() {
+	if m.round != nil && !m.round.listing && m.round.waiting == 0 {
+		m.round = nil
+		m.evaluate()
+	}
 }
 
 func (m *Machine) peerRead(o op, r core.StoreResult) {
@@ -107,6 +119,7 @@ func (m *Machine) peerRead(o op, r core.StoreResult) {
 	}
 	if m.round != nil && m.round.n == o.round {
 		m.round.waiting--
+		m.endRound()
 	}
 }
 
@@ -121,11 +134,15 @@ func (m *Machine) saw(p *peer, h *format.Heartbeat) {
 		return
 	}
 	if p.last == nil || h.Incarnation != p.last.Incarnation || h.Seq != p.last.Seq {
+		m.claimed(p.last, h)
 		p.last, p.quiet, p.dead = h, 0, false
 		return
 	}
 	if known {
 		p.quiet += min(now-before, m.cfg.Listing*3/2)
 	}
-	p.dead = p.dead || p.quiet >= m.cfg.Lease
+	if !p.dead && p.quiet >= m.cfg.Lease {
+		p.dead = true
+		m.release(p.last, nil)
+	}
 }

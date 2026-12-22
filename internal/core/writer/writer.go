@@ -253,7 +253,9 @@ type Writer struct {
 	// It serves only while that epoch is in effect (ownership.Decide).
 	own uint64
 	// claim: a TakeOver request wants the group even from a live owner.
-	claim     bool
+	claim bool
+	// spare are live agents a claim must not take the group from.
+	spare     []string
 	claimers  []core.ClientRef
 	takeTries int
 	// held are produce requests waiting for a takeover or seal to settle.
@@ -266,6 +268,8 @@ type Writer struct {
 	since     time.Duration
 	successor string
 	handoffs  []core.ClientRef
+
+	told ownership.Holding
 
 	ck   ckState
 	hint hintState
@@ -467,7 +471,7 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 			w.limits(b)
 			w.emit(core.Reply{To: ev.From, Body: LimitsResult{}})
 		case TakeOver:
-			w.takeOverRequest(ev.From)
+			w.takeOverRequest(ev.From, b)
 		case Observe:
 			w.observe(b.Epoch)
 		case HandOff:
@@ -537,6 +541,7 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 	}
 	w.maybeCheckpoint()
 	w.maybeHint()
+	w.tell()
 	out := w.out
 	w.env, w.out = nil, nil
 	return out

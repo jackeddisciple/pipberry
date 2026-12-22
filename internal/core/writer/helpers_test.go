@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +55,11 @@ func newStepper(t *testing.T, cfg Config) *stepper {
 	return &stepper{t: t, w: w, env: env.NewManual(1)}
 }
 
-func (s *stepper) send(ev core.Event) []core.Effect { return s.w.Handle(ev, s.env) }
+// send returns what the writer asks for. What it tells its host is in
+// tell_test.go.
+func (s *stepper) send(ev core.Event) []core.Effect {
+	return slices.DeleteFunc(s.w.Handle(ev, s.env), func(e core.Effect) bool { _, ok := e.(core.Tell); return ok })
+}
 
 func one[T core.Effect](t *testing.T, effects []core.Effect) T {
 	t.Helper()

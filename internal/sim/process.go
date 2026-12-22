@@ -47,6 +47,8 @@ type Wiring struct {
 	// Buggify answers env.Buggify for the machines on node.
 	Buggify func(node, site string) bool
 	Alert   func(node, machine string, a core.Alert)
+	// Tell gets what the machines tell their host.
+	Tell func(machine string, body any)
 	// Plant is the core bug planted in this process's machines, if any.
 	Plant env.Plant
 	// Cost is the time one event takes to handle on a process at full speed.
@@ -328,6 +330,13 @@ func (h *Hosted) handle(ev core.Event) {
 
 func (h *Hosted) exec(eff core.Effect) {
 	p := h.p
+	if t, ok := eff.(core.Tell); ok {
+		// Traced by what the host does about it.
+		if p.w.Tell != nil {
+			p.w.Tell(h.name, t.Body)
+		}
+		return
+	}
 	l := p.line("effect").S("machine", h.name)
 	switch e := eff.(type) {
 	case core.StorePut:

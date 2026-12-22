@@ -30,12 +30,14 @@ type cluster struct {
 	seed uint64
 	// cut agents get no answer from the store.
 	cut map[string]bool
+	// hosted are the writers running, as agent/group.
+	hosted map[string]bool
 }
 
 func newCluster(t *testing.T, seed uint64, agents ...string) *cluster {
 	t.Helper()
 	clock := env.NewManual(seed)
-	c := &cluster{t: t, Driver: coretest.New(memory.New(memory.Config{Clock: clock, Seed: seed}), clock, seed), seed: seed, cut: map[string]bool{}}
+	c := &cluster{t: t, Driver: coretest.New(memory.New(memory.Config{Clock: clock, Seed: seed}), clock, seed), seed: seed, cut: map[string]bool{}, hosted: map[string]bool{}}
 	c.Intercept = func(node string, _ core.Effect) (store.Result, bool) {
 		return store.Result{Outcome: store.Transient, Status: 503}, c.cut[node]
 	}

@@ -34,6 +34,8 @@ type Driver struct {
 	Shuffle bool
 	// OnHandle, when set, sees every Handle call once its effects are queued.
 	OnHandle func(Entry)
+	// OnTell, when set, gets what machines tell their host.
+	OnTell func(node string, body any)
 
 	store   store.Store
 	clock   *env.Manual
@@ -158,6 +160,10 @@ func (d *Driver) Send(name string, ev core.Event) {
 			d.replies[e.To] = e.Body
 		case core.Alert:
 			d.alerts = append(d.alerts, NodeAlert{Node: name, Alert: e})
+		case core.Tell:
+			if d.OnTell != nil {
+				d.OnTell(name, e.Body)
+			}
 		default:
 			panic(fmt.Sprintf("coretest: %s returned unknown effect %T", name, eff))
 		}

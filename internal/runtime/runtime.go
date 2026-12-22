@@ -41,6 +41,9 @@ type Config struct {
 	Trace func(name string, ev core.Event, effects []core.Effect)
 	// OnAlert, when set, sees every Alert on the raising actor's goroutine.
 	OnAlert func(name string, a core.Alert)
+	// OnTell, when set, gets what machines tell their host, on the telling
+	// actor's goroutine. It must not wait for that actor.
+	OnTell func(name string, body any)
 }
 
 // Workers sizes the executor pools. Segment uploads have their own pool so a

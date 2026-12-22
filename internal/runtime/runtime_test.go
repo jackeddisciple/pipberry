@@ -515,6 +515,21 @@ func TestAlertsReachOnAlertWithTheActorName(t *testing.T) {
 	})), nil)
 }
 
+func TestWhatAMachineTellsReachesOnTell(t *testing.T) {
+	got := make(chan string, 1)
+	m := machineFunc(func(ev core.Event, _ env.Env) []core.Effect {
+		if req, ok := ev.(core.Request); ok {
+			return []core.Effect{core.Tell{Body: "news"}, core.Reply{To: req.From}}
+		}
+		return nil
+	})
+	call(t, spawn(t, newRuntime(t, Config{OnTell: func(name string, body any) { got <- name + " " + body.(string) }}), "writer/g0", m), nil)
+	if s := <-got; s != "writer/g0 news" {
+		t.Fatal(s)
+	}
+	call(t, spawn(t, newRuntime(t, Config{}), "x", m), nil)
+}
+
 func TestStopEndsOneActorAndFreesItsName(t *testing.T) {
 	r := newRuntime(t, Config{})
 	a := spawn(t, r, "a", holder())

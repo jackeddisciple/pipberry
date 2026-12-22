@@ -35,6 +35,17 @@ func (a Action) String() string {
 	}
 }
 
+// Holding is what a writer tells its host about its group whenever it
+// changes. It is as old as the writer's last look at the chain.
+type Holding struct {
+	CG, Owner string
+	Epoch     uint64
+	// Serving: this writer's own epoch is in effect and not sealed.
+	Serving   bool
+	Sealed    bool
+	Successor string
+}
+
 type Decision struct {
 	Action Action
 	// Reason goes into the epoch change when Action is TakeOver.

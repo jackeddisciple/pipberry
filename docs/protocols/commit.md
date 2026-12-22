@@ -122,10 +122,11 @@ epoch of the genesis or epoch change this incarnation created (`own`):
 | Sealed for nobody or for this agent | Take over, reason `handoff` |
 | Sealed for another agent | Defer to it |
 | Owner is this agent at an earlier incarnation's epoch | Take over, reason `takeover` |
-| Owner is another agent, and a `TakeOver` was requested | Take over, reason `takeover` |
+| Owner is another agent, and a `TakeOver` was requested that does not spare it | Take over, reason `takeover` |
 | Owner is another agent | Defer: `NOT_OWNER` names it |
 
 A restart is a new incarnation, so it always fences the previous one with an epoch change.
+Which agent asks for a takeover, and when, is up to the [liveness layer](liveness.md).
 
 ## Idempotent producers
 

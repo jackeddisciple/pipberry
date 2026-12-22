@@ -24,9 +24,9 @@ are up, without a coordinator and without adding a second source of truth about 
   restarted, get one lease timeout first.
 - A takeover names the agents to spare. If the chain says one of them owns the group now, the
   takeover is dropped: somebody else was faster, and it costs nobody an epoch.
-- A group moves to a better owner only from an owner that held it for the minimum dwell, while
-  the live set has not changed for a lease timeout, and at most a tenth of an agent's groups at
-  a time. Lost races back off exponentially, and every interval is jittered.
+- A group moves to a better owner only from an owner that held it for the minimum dwell, once
+  no agent came, went or restarted for a lease timeout and a listing, and at most a tenth of an
+  agent's groups at a time. Lost races back off exponentially, and every interval is jittered.
 - An agent that shuts down says `leaving`, seals each group for the agent that ranks next and
   drops the claim. The next owner does not wait for a timeout.
 - An agent whose own heartbeat has not landed for a lease timeout takes nothing over.
@@ -39,7 +39,8 @@ are up, without a coordinator and without adding a second source of truth about 
 - Each agent costs one PUT per heartbeat interval, and one LIST plus one GET per other agent per
   listing interval. Agents gone for long are read every fourth round.
 - Known groups come from heartbeats, also those of dead agents, and from groups opened here. No
-  agent lists `cg/` or `topics/` to find work.
+  agent lists `cg/` or `topics/` to find work. A group whose owner died before its first
+  heartbeat is found by the first request for it, which any agent can lead to its next owner.
 
 ## Alternatives considered
 

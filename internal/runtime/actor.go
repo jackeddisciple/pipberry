@@ -185,6 +185,10 @@ func (a *Actor) perform(effects []core.Effect) {
 			if a.rt.cfg.OnAlert != nil {
 				a.rt.cfg.OnAlert(a.name, e)
 			}
+		case core.Tell:
+			if a.rt.cfg.OnTell != nil {
+				a.rt.cfg.OnTell(a.name, e.Body)
+			}
 		default:
 			panic(fmt.Sprintf("runtime: actor %s: unknown effect %T", a.name, eff))
 		}

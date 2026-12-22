@@ -100,6 +100,13 @@ type Alert struct {
 	Objects []Object
 }
 
+// Tell passes something the machine learned on to its host: a writer tells
+// who owns its group (ownership.Holding), liveness what to do about it. The
+// host may act on it or not, and nothing comes back.
+type Tell struct {
+	Body any
+}
+
 type Object struct {
 	Key  string
 	Body []byte
@@ -132,6 +139,7 @@ func (StoreList) isEffect() {}
 func (SetTimer) isEffect()  {}
 func (Reply) isEffect()     {}
 func (Alert) isEffect()     {}
+func (Tell) isEffect()      {}
 
 // RefusedBy is the alert for a store call refused for good: a budget
 // refusal, or a configuration error such as 403.

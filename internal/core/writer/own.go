@@ -2,6 +2,7 @@ package writer
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
@@ -14,7 +15,11 @@ import (
 // TakeOver asks the writer to own the group: it writes an epoch change at
 // the next slot unless its own epoch is already in effect. It fences a live
 // owner, so it is for operators and liveness, never for routing.
-type TakeOver struct{}
+type TakeOver struct {
+	// Spare are agents known to be alive: one that owns the group by the
+	// time the chain is read keeps it, unless it sealed it.
+	Spare []string
+}
 
 // OwnershipResult answers TakeOver: OK once this writer serves, NOT_OWNER
 // with the winner when another agent's epoch change took the slot first,
@@ -28,7 +33,8 @@ type OwnershipResult struct {
 
 // decide applies the ownership rules to the committed state.
 func (w *Writer) decide() {
-	d := ownership.Decide(w.st, w.cfg.Agent, w.own, w.claim)
+	claim := w.claim && (w.st.Sealed() || !slices.Contains(w.spare, w.st.Owner()))
+	d := ownership.Decide(w.st, w.cfg.Agent, w.own, claim)
 	if env.Planted(w.env, env.PlantServesUnclaimed) && !w.st.Sealed() {
 		d.Action = ownership.Serve
 	}
@@ -41,7 +47,7 @@ func (w *Writer) decide() {
 	case ownership.TakeOver:
 		w.takeOver(d.Reason, d.Why)
 	default:
-		w.phase, w.why, w.owner = fenced, d.Why, d.Hint
+		w.phase, w.why, w.owner, w.claim = fenced, d.Why, d.Hint, false
 		w.failQueued(core.NotOwner)
 		w.answerClaimers(core.NotOwner)
 		w.release()
@@ -107,13 +113,29 @@ func (w *Writer) refresh() bool {
 	return w.rec != nil
 }
 
-func (w *Writer) takeOverRequest(from core.ClientRef) {
+// tell reports a change of who owns the group, once the chain has begun.
+func (w *Writer) tell() {
+	if w.st.Head() == 0 {
+		return
+	}
+	h := ownership.Holding{CG: w.cfg.CG, Owner: w.st.Owner(), Epoch: w.st.Epoch(), Sealed: w.st.Sealed(), Successor: w.st.Successor()}
+	h.Serving = h.Owner == w.cfg.Agent && h.Epoch == w.own && !h.Sealed && w.phase != halted
+	if h != w.told {
+		w.told = h
+		w.emit(core.Tell{Body: h})
+	}
+}
+
+func (w *Writer) takeOverRequest(from core.ClientRef, t TakeOver) {
 	switch w.phase {
 	case halted, sealing:
 		w.emit(core.Reply{To: from, Body: w.ownership(core.Unavailable)})
 	case serving:
 		w.emit(core.Reply{To: from, Body: w.ownership(core.OK)})
 	default:
+		if !w.claim || len(t.Spare) == 0 {
+			w.spare = t.Spare
+		}
 		w.claim = true
 		w.claimers = append(w.claimers, from)
 		if w.phase == fenced {

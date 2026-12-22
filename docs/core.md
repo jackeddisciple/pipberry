@@ -1,6 +1,7 @@
 # Core and runtime
 
-Every protocol component is a state machine in `internal/core`. Machines never do I/O. They
+Every protocol component is a state machine in `internal/core`, and so is
+[liveness](protocols/liveness.md) in `internal/liveness`. Machines never do I/O. They
 take an event and return effects, and a driver carries the effects out. The design is recorded
 in [ADR-002](adr/002-sans-io-core.md).
 
@@ -14,7 +15,7 @@ type Machine interface {
 
 | Events | Effects |
 |---|---|
-| `Start`, `Request{From, Body}`, `StoreResult{ID, Outcome, ...}`, `TimerFired{ID}` | `StorePut`, `StoreGet`, `StoreList`, `SetTimer`, `Reply{To, Body}`, `Alert{Code, Reason, Objects}` |
+| `Start`, `Request{From, Body}`, `StoreResult{ID, Outcome, ...}`, `TimerFired{ID}` | `StorePut`, `StoreGet`, `StoreList`, `SetTimer`, `Reply{To, Body}`, `Alert{Code, Reason, Objects}`, `Tell{Body}` |
 
 - Each store effect and timer carries an ID that comes back with its result. Effects can
   complete in any order.
@@ -23,6 +24,9 @@ type Machine interface {
   violation, a refused store call, an exhausted request budget, a corrupt chain or
   checkpoint, a commit left uncertain. It carries the stored bytes involved so the verifier
   can look at them. Nothing comes back from it.
+- `Tell` passes news to the host: a writer tells who owns its group whenever that changes
+  (`ownership.Holding`), liveness tells what to do about a group (`liveness.Order`). Nothing
+  comes back from it either.
 - A `Request` with `From` 0 is a notice and gets no reply: the agent tells a writer that a
   read saw a newer epoch (`writer.Observe`).
 - `StoreGet.Reserved` marks a read that decides a write already sent. A request budget lets
