@@ -105,9 +105,11 @@ func (c *simClient) send(ctx context.Context, op store.Op, reserved bool, call f
 	switch {
 	case f.Silent:
 		return gaveUp()
-	case f.Hold > 0:
+	case f.Hold >= c.cfg.Timeout:
 		time.AfterFunc(f.Hold, func() { call(context.Background()) })
 		return gaveUp()
+	case f.Hold > 0:
+		time.Sleep(f.Hold)
 	}
 	r := call(ctx)
 	if f.LoseReplies {

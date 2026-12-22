@@ -31,7 +31,7 @@ func runOn(t *testing.T, tgt Target, p Params, ids ...string) map[string]Result 
 func TestEveryBrokenStoreFailsItsSuitesAndNoOthers(t *testing.T) {
 	// The same fault seen from another side: a create right behind another
 	// one still races it, and a stale read hides the winner of a race.
-	also := map[memory.Profile][]string{memory.NonatomicCreate: {"PL-02"}, memory.StaleGet: {"PL-01", "PL-01Q", "PL-02", "PL-03"}}
+	also := map[memory.Profile][]string{memory.NonatomicCreate: {"PL-02", "PL-07"}, memory.StaleGet: {"PL-01", "PL-01Q", "PL-02", "PL-03", "PL-07", "PL-08"}}
 	for profile, broken := range map[memory.Profile][]string{
 		memory.S3Strong:        nil,
 		memory.NonatomicCreate: {"PL-01", "PL-01Q"},
@@ -60,6 +60,20 @@ func TestEveryBrokenStoreFailsItsSuitesAndNoOthers(t *testing.T) {
 				t.Errorf("fails %q, want %q", failed, broken)
 			}
 		})
+	}
+}
+
+// A store that stops looking at conditions has to fail every suite that
+// relies on one, the ones with faults on the wire included.
+func TestAStoreThatIgnoresConditionsFails(t *testing.T) {
+	tgt := Simulated(memory.QuorumSkip, 1)
+	if err := tgt.Degrade(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	for id, r := range runOn(t, tgt, small(), "PL-01", "PL-02", "PL-03", "PL-07", "PL-08") {
+		if r.Status != Fail {
+			t.Errorf("%s: %s %v", id, r.Status, r.Counts)
+		}
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackeddisciple/pipberry/internal/faultproxy"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/s3"
 )
@@ -30,6 +31,13 @@ func minio(t *testing.T, mod func(*BucketConfig)) Target {
 		Endpoint: endpoint, Bucket: "pipberry-lab", PathStyle: true, Prefix: "test/" + time.Now().UTC().Format("20060102T150405.000000000"),
 		AccessKey: getenv("PIPBERRY_S3_ACCESS_KEY", "pipberry"), SecretKey: getenv("PIPBERRY_S3_SECRET_KEY", "pipberry-local-only"),
 	}}
+	upstream, err := faultproxy.UpstreamOf(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Proxy, err = toxiproxy(t).Proxy(context.Background(), "store", upstream); err != nil {
+		t.Fatal(err)
+	}
 	if mod != nil {
 		mod(&c)
 	}
@@ -46,6 +54,25 @@ func minio(t *testing.T, mod func(*BucketConfig)) Target {
 		}
 	}
 	return Bucket(c)
+}
+
+func toxiproxy(t *testing.T) *faultproxy.Server {
+	t.Helper()
+	path, err := faultproxy.Find("")
+	if err != nil {
+		path, err = faultproxy.Find("../../bin/" + faultproxy.Program)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	p, err := faultproxy.Start(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Close)
+	return p
 }
 
 func integrationParams() Params { return Params{Trials: 60, Writers: 8, Seed: 1} }
@@ -78,9 +105,13 @@ func passes(t *testing.T, tgt Target, p Params) {
 	}
 }
 
-func TestIntegrationMinIOPasses(t *testing.T) { passes(t, minio(t, nil), integrationParams()) }
+func TestIntegrationMinIOPasses(t *testing.T) {
+	t.Parallel()
+	passes(t, minio(t, nil), integrationParams())
+}
 
 func TestIntegrationVersionedBucketPasses(t *testing.T) {
+	t.Parallel()
 	tgt := minio(t, func(c *BucketConfig) { c.S3.Bucket, c.Versioned = "pipberry-lab-versioned", true })
 	passes(t, tgt, integrationParams())
 }

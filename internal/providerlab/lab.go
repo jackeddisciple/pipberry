@@ -362,6 +362,13 @@ func (t *trial) race(n int, call func(w int)) {
 
 var errNoProxy = errors.New("no fault proxy")
 
+func needsProxy(tgt Target, _ Params) string {
+	if tgt.Faults == nil {
+		return errNoProxy.Error()
+	}
+	return ""
+}
+
 func body(suite string, i, w int) []byte {
 	return fmt.Appendf(nil, `{"suite":%q,"trial":%d,"writer":%d}`, suite, i, w)
 }
