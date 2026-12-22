@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/offsets"
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/topics"
@@ -50,6 +51,7 @@ type AgentConfig struct {
 	Writer  writer.Config
 	Reader  reader.Config
 	Catalog topics.Config
+	Offsets offsets.Config
 	Workers runtime.Workers
 	// MaxGroupBytes and MaxAgentBytes cap unanswered request bytes.
 	MaxGroupBytes, MaxAgentBytes int64
@@ -69,6 +71,7 @@ type Agent struct {
 	cfg     AgentConfig
 	rt      *runtime.Runtime
 	catalog *runtime.Actor
+	offsets *runtime.Actor
 	log     *slog.Logger
 
 	mu      sync.Mutex
@@ -137,6 +140,11 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
+	cfg.Offsets.Cluster, cfg.Offsets.Agent = cfg.Cluster, cfg.Agent
+	off, err := offsets.New(cfg.Offsets)
+	if err != nil {
+		return nil, err
+	}
 	a := &Agent{cfg: cfg, log: log, topics: map[string]*format.TopicRevision{}, groups: map[string]*group{}, readers: map[string]*runtime.Actor{}, moving: make(chan struct{}, DefaultOpenParallel)}
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.rt = runtime.New(runtime.Config{
@@ -144,6 +152,10 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 		OnAlert: func(actor string, al core.Alert) { logAlert(log, actor, al) }, OnTell: a.told,
 	})
 	if a.catalog, err = a.rt.Spawn("catalog", cat); err != nil {
+		a.Close()
+		return nil, err
+	}
+	if a.offsets, err = a.rt.Spawn("offsets", off); err != nil {
 		a.Close()
 		return nil, err
 	}
@@ -326,6 +338,10 @@ func partitionsOf(rev *format.TopicRevision, p uint32) []format.PartitionRef {
 	return refs
 }
 
+func producerRules(rev *format.TopicRevision) producer.Config {
+	return producer.Config{Window: int(rev.Producers.Window), ExpiryMs: rev.Producers.ExpiryMs}
+}
+
 // open starts the group's writer, which recovers the chain first. A writer
 // that halts while opening is stopped, so the next request tries again; one
 // still recovering at the open timeout keeps going and refuses work until
@@ -342,7 +358,7 @@ func (a *Agent) open(g *group, rev *format.TopicRevision, p uint32) {
 		close(g.ready)
 		a.log.Warn("group open failed", "cg", cg, "reason", why)
 	}
-	rules := producer.Config{Window: int(rev.Producers.Window), ExpiryMs: rev.Producers.ExpiryMs}
+	rules := producerRules(rev)
 	rd, err := a.reader(cg, rules)
 	if err != nil {
 		fail(err.Error())

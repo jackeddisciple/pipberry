@@ -37,6 +37,10 @@ const (
 	LogServiceProduceProcedure = "/pipberry.v1.LogService/Produce"
 	// LogServiceFetchProcedure is the fully-qualified name of the LogService's Fetch RPC.
 	LogServiceFetchProcedure = "/pipberry.v1.LogService/Fetch"
+	// LogServiceCommitOffsetProcedure is the fully-qualified name of the LogService's CommitOffset RPC.
+	LogServiceCommitOffsetProcedure = "/pipberry.v1.LogService/CommitOffset"
+	// LogServiceFetchOffsetProcedure is the fully-qualified name of the LogService's FetchOffset RPC.
+	LogServiceFetchOffsetProcedure = "/pipberry.v1.LogService/FetchOffset"
 	// LogServiceCreateTopicProcedure is the fully-qualified name of the LogService's CreateTopic RPC.
 	LogServiceCreateTopicProcedure = "/pipberry.v1.LogService/CreateTopic"
 	// LogServiceAlterTopicProcedure is the fully-qualified name of the LogService's AlterTopic RPC.
@@ -67,6 +71,12 @@ const (
 type LogServiceClient interface {
 	Produce(context.Context, *connect.Request[v1.ProduceRequest]) (*connect.Response[v1.ProduceResponse], error)
 	Fetch(context.Context, *connect.Request[v1.FetchRequest]) (*connect.Response[v1.FetchResponse], error)
+	// CommitOffset creates the next generation of a consumer group's offset for
+	// one partition. OK once it is in the chain, OFFSET_CONFLICT when another
+	// member committed since on_generation. Any agent takes it.
+	CommitOffset(context.Context, *connect.Request[v1.CommitOffsetRequest]) (*connect.Response[v1.CommitOffsetResponse], error)
+	// FetchOffset reads the newest generation, and sees every earlier commit.
+	FetchOffset(context.Context, *connect.Request[v1.FetchOffsetRequest]) (*connect.Response[v1.FetchOffsetResponse], error)
 	CreateTopic(context.Context, *connect.Request[v1.CreateTopicRequest]) (*connect.Response[v1.CreateTopicResponse], error)
 	AlterTopic(context.Context, *connect.Request[v1.AlterTopicRequest]) (*connect.Response[v1.AlterTopicResponse], error)
 	DescribeTopic(context.Context, *connect.Request[v1.DescribeTopicRequest]) (*connect.Response[v1.DescribeTopicResponse], error)
@@ -105,6 +115,20 @@ func NewLogServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...
 			httpClient,
 			baseURL+LogServiceFetchProcedure,
 			connect.WithSchema(logServiceMethods.ByName("Fetch")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		commitOffset: connect.NewClient[v1.CommitOffsetRequest, v1.CommitOffsetResponse](
+			httpClient,
+			baseURL+LogServiceCommitOffsetProcedure,
+			connect.WithSchema(logServiceMethods.ByName("CommitOffset")),
+			connect.WithIdempotency(connect.IdempotencyIdempotent),
+			connect.WithClientOptions(opts...),
+		),
+		fetchOffset: connect.NewClient[v1.FetchOffsetRequest, v1.FetchOffsetResponse](
+			httpClient,
+			baseURL+LogServiceFetchOffsetProcedure,
+			connect.WithSchema(logServiceMethods.ByName("FetchOffset")),
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
@@ -175,6 +199,8 @@ func NewLogServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...
 type logServiceClient struct {
 	produce           *connect.Client[v1.ProduceRequest, v1.ProduceResponse]
 	fetch             *connect.Client[v1.FetchRequest, v1.FetchResponse]
+	commitOffset      *connect.Client[v1.CommitOffsetRequest, v1.CommitOffsetResponse]
+	fetchOffset       *connect.Client[v1.FetchOffsetRequest, v1.FetchOffsetResponse]
 	createTopic       *connect.Client[v1.CreateTopicRequest, v1.CreateTopicResponse]
 	alterTopic        *connect.Client[v1.AlterTopicRequest, v1.AlterTopicResponse]
 	describeTopic     *connect.Client[v1.DescribeTopicRequest, v1.DescribeTopicResponse]
@@ -194,6 +220,16 @@ func (c *logServiceClient) Produce(ctx context.Context, req *connect.Request[v1.
 // Fetch calls pipberry.v1.LogService.Fetch.
 func (c *logServiceClient) Fetch(ctx context.Context, req *connect.Request[v1.FetchRequest]) (*connect.Response[v1.FetchResponse], error) {
 	return c.fetch.CallUnary(ctx, req)
+}
+
+// CommitOffset calls pipberry.v1.LogService.CommitOffset.
+func (c *logServiceClient) CommitOffset(ctx context.Context, req *connect.Request[v1.CommitOffsetRequest]) (*connect.Response[v1.CommitOffsetResponse], error) {
+	return c.commitOffset.CallUnary(ctx, req)
+}
+
+// FetchOffset calls pipberry.v1.LogService.FetchOffset.
+func (c *logServiceClient) FetchOffset(ctx context.Context, req *connect.Request[v1.FetchOffsetRequest]) (*connect.Response[v1.FetchOffsetResponse], error) {
+	return c.fetchOffset.CallUnary(ctx, req)
 }
 
 // CreateTopic calls pipberry.v1.LogService.CreateTopic.
@@ -245,6 +281,12 @@ func (c *logServiceClient) HandOffPartition(ctx context.Context, req *connect.Re
 type LogServiceHandler interface {
 	Produce(context.Context, *connect.Request[v1.ProduceRequest]) (*connect.Response[v1.ProduceResponse], error)
 	Fetch(context.Context, *connect.Request[v1.FetchRequest]) (*connect.Response[v1.FetchResponse], error)
+	// CommitOffset creates the next generation of a consumer group's offset for
+	// one partition. OK once it is in the chain, OFFSET_CONFLICT when another
+	// member committed since on_generation. Any agent takes it.
+	CommitOffset(context.Context, *connect.Request[v1.CommitOffsetRequest]) (*connect.Response[v1.CommitOffsetResponse], error)
+	// FetchOffset reads the newest generation, and sees every earlier commit.
+	FetchOffset(context.Context, *connect.Request[v1.FetchOffsetRequest]) (*connect.Response[v1.FetchOffsetResponse], error)
 	CreateTopic(context.Context, *connect.Request[v1.CreateTopicRequest]) (*connect.Response[v1.CreateTopicResponse], error)
 	AlterTopic(context.Context, *connect.Request[v1.AlterTopicRequest]) (*connect.Response[v1.AlterTopicResponse], error)
 	DescribeTopic(context.Context, *connect.Request[v1.DescribeTopicRequest]) (*connect.Response[v1.DescribeTopicResponse], error)
@@ -279,6 +321,20 @@ func NewLogServiceHandler(svc LogServiceHandler, opts ...connect.HandlerOption) 
 		LogServiceFetchProcedure,
 		svc.Fetch,
 		connect.WithSchema(logServiceMethods.ByName("Fetch")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	logServiceCommitOffsetHandler := connect.NewUnaryHandler(
+		LogServiceCommitOffsetProcedure,
+		svc.CommitOffset,
+		connect.WithSchema(logServiceMethods.ByName("CommitOffset")),
+		connect.WithIdempotency(connect.IdempotencyIdempotent),
+		connect.WithHandlerOptions(opts...),
+	)
+	logServiceFetchOffsetHandler := connect.NewUnaryHandler(
+		LogServiceFetchOffsetProcedure,
+		svc.FetchOffset,
+		connect.WithSchema(logServiceMethods.ByName("FetchOffset")),
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
@@ -348,6 +404,10 @@ func NewLogServiceHandler(svc LogServiceHandler, opts ...connect.HandlerOption) 
 			logServiceProduceHandler.ServeHTTP(w, r)
 		case LogServiceFetchProcedure:
 			logServiceFetchHandler.ServeHTTP(w, r)
+		case LogServiceCommitOffsetProcedure:
+			logServiceCommitOffsetHandler.ServeHTTP(w, r)
+		case LogServiceFetchOffsetProcedure:
+			logServiceFetchOffsetHandler.ServeHTTP(w, r)
 		case LogServiceCreateTopicProcedure:
 			logServiceCreateTopicHandler.ServeHTTP(w, r)
 		case LogServiceAlterTopicProcedure:
@@ -381,6 +441,14 @@ func (UnimplementedLogServiceHandler) Produce(context.Context, *connect.Request[
 
 func (UnimplementedLogServiceHandler) Fetch(context.Context, *connect.Request[v1.FetchRequest]) (*connect.Response[v1.FetchResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pipberry.v1.LogService.Fetch is not implemented"))
+}
+
+func (UnimplementedLogServiceHandler) CommitOffset(context.Context, *connect.Request[v1.CommitOffsetRequest]) (*connect.Response[v1.CommitOffsetResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pipberry.v1.LogService.CommitOffset is not implemented"))
+}
+
+func (UnimplementedLogServiceHandler) FetchOffset(context.Context, *connect.Request[v1.FetchOffsetRequest]) (*connect.Response[v1.FetchOffsetResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pipberry.v1.LogService.FetchOffset is not implemented"))
 }
 
 func (UnimplementedLogServiceHandler) CreateTopic(context.Context, *connect.Request[v1.CreateTopicRequest]) (*connect.Response[v1.CreateTopicResponse], error) {

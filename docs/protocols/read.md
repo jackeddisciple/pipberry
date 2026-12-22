@@ -91,6 +91,13 @@ re-checked after every refresh and answered as soon as records commit, normally 
 refresh interval. When its wait ends it answers empty with the current high watermark.
 `max_wait` is capped at 30 s.
 
+## Where the log ends
+
+`Reach` asks whether a partition's log is at least so many records long, which is how an agent
+keeps a [consumer offset](offsets.md) from pointing past it. Committed records never go away, so
+a head seen at any time answers yes at no cost; only a no needs a fresh one. It reads no blocks
+and does not start the refresh timer.
+
 ## Results
 
 | Code | When |

@@ -145,6 +145,14 @@ type Result struct {
 	Epoch uint64
 }
 
+// Reach asks whether the partition's log is at least Offset records long,
+// from what is known if that is enough and from a fresh head if not. It is
+// answered OK or OffsetOutOfRange, with the high watermark and no records.
+type Reach struct {
+	Ref    format.PartitionRef
+	Offset uint64
+}
+
 // Acked tells the reader that a writer on the same agent acknowledged
 // offsets below Next. It only makes cached fetches that are behind it wait
 // for a fresh head; what is served still comes from the chain.
@@ -194,6 +202,8 @@ type fetch struct {
 	deadline time.Duration
 	timed    bool
 	done     bool
+	// reach marks a Reach: it wants to know where the log ends, not a record.
+	reach bool
 
 	plan  []planned
 	parts [][]format.Record
@@ -244,11 +254,13 @@ func (r *Reader) Handle(ev core.Event, e env.Env) []core.Effect {
 		switch b := ev.Body.(type) {
 		case Fetch:
 			r.fetch(ev.From, b)
+		case Reach:
+			r.reach(ev.From, b)
 		case Acked:
 			r.acked[b.Ref] = max(r.acked[b.Ref], b.Next)
 			r.emit(core.Reply{To: ev.From, Body: AckedResult{}})
 		default:
-			r.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("reader takes Fetch or Acked, not %T", ev.Body)})
+			r.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("reader takes Fetch, Reach or Acked, not %T", ev.Body)})
 		}
 	case core.StoreResult:
 		if o, ok := r.ops[ev.ID]; ok && !o.timer {
@@ -314,6 +326,16 @@ func (r *Reader) fetch(from core.ClientRef, req Fetch) {
 	r.armRefresh()
 }
 
+// reach leaves the refresh timer alone: nobody is reading.
+func (r *Reader) reach(from core.ClientRef, b Reach) {
+	if format.ValidateID(b.Ref.Topic) != nil {
+		r.reply(from, Result{Code: core.InvalidRequest, Reason: "bad topic"})
+		return
+	}
+	r.clock++
+	r.evaluate(&fetch{from: from, req: Fetch{Topic: b.Ref.Topic, Partition: b.Ref.Partition, Offset: b.Offset, Mode: Fresh}, arrived: r.clock, reach: true})
+}
+
 // current reports whether the known head may answer f. Committed records
 // never change, so only answers that depend on where the chain ends need it.
 func (r *Reader) current(f *fetch) bool {
@@ -341,6 +363,10 @@ func (r *Reader) evaluate(f *fetch) {
 		return
 	}
 	p, ok := r.st.Partition(f.req.Ref())
+	if ok && f.reach && f.req.Offset <= p.Next {
+		r.finish(f, Result{Code: core.OK, HighWatermark: p.Next, LogStart: p.LogStart})
+		return
+	}
 	if ok && f.req.Offset < p.LogStart {
 		r.finish(f, Result{Code: core.OffsetOutOfRange, HighWatermark: p.Next, LogStart: p.LogStart, Reason: "below the log start"})
 		return
@@ -367,6 +393,8 @@ func (r *Reader) evaluate(f *fetch) {
 		r.fail(f, "group "+r.cfg.CG+" has no chain yet")
 	case !ok:
 		r.finish(f, Result{Code: core.TopicNotFound, Reason: fmt.Sprintf("%s/%d is not in group %s", f.req.Topic, f.req.Partition, r.cfg.CG)})
+	case f.reach:
+		r.finish(f, Result{Code: core.OffsetOutOfRange, HighWatermark: p.Next, LogStart: p.LogStart, Reason: fmt.Sprintf("the log ends at offset %d", p.Next)})
 	case r.env.Now() < f.deadline:
 		r.park(f)
 	default:

@@ -9,6 +9,7 @@ Connect protocol, gRPC and gRPC-Web, in binary protobuf or JSON.
 |---|---|
 | `Produce` | Append one producer batch to one partition |
 | `Fetch` | Read a partition from an offset, cached or fresh, with optional long poll |
+| `CommitOffset`, `FetchOffset` | Write and read where a consumer group is in a partition, on any agent |
 | `CreateTopic`, `AlterTopic` | Write the next topic revision (repeating the same request is harmless) |
 | `DescribeTopic`, `ListTopics` | Read topic revisions |
 | `DescribePartition` | Owner, epoch, head generation, next offset, log start, successor, newest checkpoint |
@@ -21,12 +22,12 @@ Connect protocol, gRPC and gRPC-Web, in binary protobuf or JSON.
 
 ## Results
 
-`Produce`, `Fetch`, `TakeOverPartition` and `HandOffPartition` always answer HTTP 200 and
-carry the outcome in `result`, with the same
-codes as the core: `COMMITTED`, `DUPLICATE`, `NOT_OWNER` (with `owner_hint`, and
-`owner_endpoint` when it is known),
-`UNKNOWN_RESULT`, `UNAVAILABLE`, `OUT_OF_ORDER_SEQUENCE`, `UNKNOWN_PRODUCER`,
-`INVALID_REQUEST`, `TOPIC_NOT_FOUND`, `OK`, `OFFSET_OUT_OF_RANGE`. Admin calls use Connect
+`Produce`, `Fetch`, `CommitOffset`, `FetchOffset`, `TakeOverPartition` and `HandOffPartition`
+always answer HTTP 200 and carry the outcome in `result`, with the same codes as the core:
+`COMMITTED`, `DUPLICATE`, `NOT_OWNER` (with `owner_hint`, and `owner_endpoint` when it is
+known), `UNKNOWN_RESULT`, `UNAVAILABLE`, `OUT_OF_ORDER_SEQUENCE`, `UNKNOWN_PRODUCER`,
+`INVALID_REQUEST`, `TOPIC_NOT_FOUND`, `OK`, `OFFSET_OUT_OF_RANGE`, `OFFSET_CONFLICT` (with the
+commit that got there first). Admin calls use Connect
 error codes: `invalid_argument`, `already_exists`, `not_found`, `aborted` (a concurrent alter
 won), `unknown` (outcome not known yet, retry the same request) and `unavailable`.
 `AlterTopic` takes `if_revision`: the change then goes in the revision right after it or
@@ -37,6 +38,10 @@ A client must treat `UNKNOWN_RESULT`, `UNAVAILABLE`, `NOT_OWNER`, timeouts and d
 connections as "maybe written" and resend the identical batch with the same producer ID and
 sequence. The agent answers `DUPLICATE` with the original offsets if it landed. A batch is
 never given a new sequence: see [the SDK rules](sdk.md).
+
+`CommitOffset` takes `on_generation`, the generation the member last saw. The commit goes right
+after it or nowhere, so a repeated commit is harmless and a second member on the same partition
+is found out: see [consumer offsets](protocols/offsets.md).
 
 With `server.forward_to_owner: true` an agent passes a produce for another agent's group on to
 that agent and returns its answer, for clients that can reach only some agents. A request is
@@ -62,6 +67,8 @@ curl -s localhost:9090/pipberry.v1.LogService/Produce -H 'Content-Type: applicat
   -d '{"topic": "orders", "producerId": "AZUAAAAAAAAAAAAAAAAACg==", "records": [{"value": "aGk="}]}'
 curl -s localhost:9090/pipberry.v1.LogService/Fetch -H 'Content-Type: application/json' \
   -d '{"topic": "orders", "mode": "READ_MODE_FRESH"}'
+curl -s localhost:9090/pipberry.v1.LogService/CommitOffset -H 'Content-Type: application/json' \
+  -d '{"group": "billing", "topic": "orders", "offset": "1", "member": "worker-1", "onGeneration": "0"}'
 ```
 
 Bytes fields are base64 and 64-bit integers are strings, as in the protobuf JSON mapping.

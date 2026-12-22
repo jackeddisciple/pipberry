@@ -12,6 +12,16 @@ service LogService {
   rpc Fetch(FetchRequest) returns (FetchResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // CommitOffset creates the next generation of a consumer group's offset for
+  // one partition. OK once it is in the chain, OFFSET_CONFLICT when another
+  // member committed since on_generation. Any agent takes it.
+  rpc CommitOffset(CommitOffsetRequest) returns (CommitOffsetResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // FetchOffset reads the newest generation, and sees every earlier commit.
+  rpc FetchOffset(FetchOffsetRequest) returns (FetchOffsetResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   rpc CreateTopic(CreateTopicRequest) returns (CreateTopicResponse);
   rpc AlterTopic(AlterTopicRequest) returns (AlterTopicResponse);
   rpc DescribeTopic(DescribeTopicRequest) returns (DescribeTopicResponse) {
@@ -136,6 +146,51 @@ message FetchResponse {
   uint64 high_watermark = 3;
   uint64 log_start = 4;
   string reason = 5;
+}
+
+message CommitOffsetRequest {
+  string group = 1;
+  string topic = 2;
+  uint32 partition = 3;
+  // The next offset to read: everything before it is done. At most the
+  // partition's high watermark.
+  uint64 offset = 4;
+  string member = 5;
+  // Up to 4,096 bytes kept with the offset.
+  string metadata = 6;
+  // The generation this member last saw, 0 if there was none. The commit
+  // goes right after it or nowhere. Unset, it goes after the newest one.
+  optional uint64 on_generation = 7;
+}
+
+message CommitOffsetResponse {
+  Result result = 1;
+  // With OK the commit itself, with OFFSET_CONFLICT the newest one.
+  CommittedOffset committed = 2;
+  string reason = 3;
+}
+
+message FetchOffsetRequest {
+  string group = 1;
+  string topic = 2;
+  uint32 partition = 3;
+}
+
+message FetchOffsetResponse {
+  Result result = 1;
+  // Unset when the group never committed for this partition.
+  CommittedOffset committed = 2;
+  string reason = 3;
+}
+
+message CommittedOffset {
+  uint64 offset = 1;
+  uint64 generation = 2;
+  string member = 3;
+  string metadata = 4;
+  // The agent that wrote the record.
+  string agent = 5;
+  int64 created_ms = 6;
 }
 
 message TopicConfig {
