@@ -44,6 +44,12 @@ func with(id string, s Status) func(map[string]*Result) {
 	}
 }
 
+func only(s Source, id string) Source {
+	res, _ := s.Result(id)
+	s.Results = []Result{res}
+	return s
+}
+
 func collected(t *testing.T, s ...Source) []Runs {
 	t.Helper()
 	runs, err := Collect(s)
@@ -59,20 +65,22 @@ func TestAVerdictTakesTwoRunsThatAgree(t *testing.T) {
 		want store.Verdict
 		why  string
 	}{
-		"two agree":                   {[]Source{ran(1, "", nil), ran(2, "", nil)}, store.Supported, "2 runs agree"},
-		"one run":                     {[]Source{ran(1, "", nil)}, store.Experimental, "it takes two"},
-		"C1 broken once":              {[]Source{ran(1, "", nil), ran(2, "", with("PL-01", Fail))}, store.Unsupported, "failed PL-01 on minio"},
-		"C2 broken":                   {[]Source{ran(1, "", with("PL-04", Fail)), ran(2, "", nil)}, store.Unsupported, "PL-04"},
-		"the log lost records":        {[]Source{ran(1, "", with("PL-15", Fail)), ran(2, "", nil)}, store.Unsupported, "PL-15"},
-		"C1 broken on a variant":      {[]Source{ran(1, "", nil), ran(2, "", nil), ran(3, "versioned", with("PL-02", Fail))}, store.Unsupported, "PL-02 on minio, versioned"},
-		"broken below quorum":         {[]Source{ran(1, "", nil), ran(2, "", nil), ran(3, "four nodes", with("PL-01Q", Fail))}, store.Unsupported, "PL-01Q on minio, four nodes"},
-		"no answer once":              {[]Source{ran(1, "", nil), ran(2, "", with("PL-05", Inconclusive))}, store.Experimental, "PL-05 inconclusive"},
-		"no fault proxy":              {[]Source{ran(1, "", with("PL-07", Skipped)), ran(2, "", with("PL-07", Skipped))}, store.Experimental, "PL-07 skipped"},
-		"skipped once":                {[]Source{ran(1, "", with("PL-15", Skipped)), ran(2, "", nil)}, store.Experimental, "disagree on PL-15"},
-		"LIST lags":                   {[]Source{ran(1, "", with("PL-06", Fail)), ran(2, "", with("PL-06", Fail))}, store.Supported, "2 runs agree"},
-		"no conditional multipart":    {[]Source{ran(1, "", with("PL-09", Recorded)), ran(2, "", with("PL-09", Recorded))}, store.Supported, "2 runs agree"},
-		"only a variant":              {[]Source{ran(1, "versioned", nil)}, store.NotTested, "no run on a plain bucket"},
-		"they differ on what is left": {[]Source{ran(1, "", with("PL-06", Fail)), ran(2, "", nil)}, store.Experimental, "disagree on PL-06"},
+		"two agree":                     {[]Source{ran(1, "", nil), ran(2, "", nil)}, store.Supported, "2 runs agree"},
+		"one run":                       {[]Source{ran(1, "", nil)}, store.Experimental, "it takes two"},
+		"half of the second is missing": {[]Source{ran(1, "", nil), only(ran(2, "", nil), "PL-15")}, store.Experimental, "run once, and it takes two that agree: PL-01, PL-02"},
+		"a third for the chaos run":     {[]Source{ran(1, "", nil), ran(2, "", nil), only(ran(3, "", nil), "PL-15")}, store.Supported, "3 runs agree"},
+		"C1 broken once":                {[]Source{ran(1, "", nil), ran(2, "", with("PL-01", Fail))}, store.Unsupported, "failed PL-01 on minio"},
+		"C2 broken":                     {[]Source{ran(1, "", with("PL-04", Fail)), ran(2, "", nil)}, store.Unsupported, "PL-04"},
+		"the log lost records":          {[]Source{ran(1, "", with("PL-15", Fail)), ran(2, "", nil)}, store.Unsupported, "PL-15"},
+		"C1 broken on a variant":        {[]Source{ran(1, "", nil), ran(2, "", nil), ran(3, "versioned", with("PL-02", Fail))}, store.Unsupported, "PL-02 on minio, versioned"},
+		"broken below quorum":           {[]Source{ran(1, "", nil), ran(2, "", nil), ran(3, "four nodes", with("PL-01Q", Fail))}, store.Unsupported, "PL-01Q on minio, four nodes"},
+		"no answer once":                {[]Source{ran(1, "", nil), ran(2, "", with("PL-05", Inconclusive))}, store.Experimental, "PL-05 inconclusive"},
+		"no fault proxy":                {[]Source{ran(1, "", with("PL-07", Skipped)), ran(2, "", with("PL-07", Skipped))}, store.Experimental, "PL-07 skipped"},
+		"skipped once":                  {[]Source{ran(1, "", with("PL-15", Skipped)), ran(2, "", nil)}, store.Experimental, "it takes two that agree: PL-15"},
+		"LIST lags":                     {[]Source{ran(1, "", with("PL-06", Fail)), ran(2, "", with("PL-06", Fail))}, store.Supported, "2 runs agree"},
+		"no conditional multipart":      {[]Source{ran(1, "", with("PL-09", Recorded)), ran(2, "", with("PL-09", Recorded))}, store.Supported, "2 runs agree"},
+		"only a variant":                {[]Source{ran(1, "versioned", nil)}, store.NotTested, "no run on a plain bucket"},
+		"they differ on what is left":   {[]Source{ran(1, "", with("PL-06", Fail)), ran(2, "", nil)}, store.Experimental, "disagree on PL-06"},
 	} {
 		if v, why := Verdict(collected(t, c.runs...)); v != c.want || !strings.Contains(why, c.why) {
 			t.Errorf("%s: %s, %q; want %s, %q", name, v, why, c.want, c.why)

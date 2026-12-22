@@ -15,6 +15,7 @@ BASE          ?= main
 MODULES       := . verifier
 FUZZTIME      ?= 1m
 MINIO_PORT    ?= 19000
+QUORUM_PORT   ?= 19100
 COMPOSE       := docker compose -f deploy/docker-compose.yml
 VERSION       ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS       := -s -w -X main.version=$(VERSION)
@@ -121,6 +122,15 @@ minio-up: ## Start MinIO on 127.0.0.1:$(MINIO_PORT) and wait until it is ready
 minio-down: ## Stop MinIO and drop its data
 	@$(COMPOSE) down -v
 
+.PHONY: quorum-up
+quorum-up: ## Start four MinIO nodes on 127.0.0.1:$(QUORUM_PORT) that can lose their quorum
+	@PIPBERRY_QUORUM_PORT=$(QUORUM_PORT) $(COMPOSE) --profile quorum up -d quorum1 quorum2 quorum3 quorum4
+	@PIPBERRY_QUORUM_PORT=$(QUORUM_PORT) scripts/quorum.sh off
+
+.PHONY: quorum-down
+quorum-down: ## Stop the four nodes and drop their data
+	@$(COMPOSE) --profile quorum rm -fsv quorum1 quorum2 quorum3 quorum4
+
 # Built from its pinned module and never linked in, so go.mod stays as it is.
 bin/toxiproxy-server:
 	@mkdir -p bin/_toxiproxy
@@ -130,6 +140,28 @@ bin/toxiproxy-server:
 .PHONY: test-int
 test-int: minio-up bin/toxiproxy-server ## Store conformance, faults on the wire, end to end, the API, the SDK and CLI scripts against MinIO
 	@PIPBERRY_S3_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) $(GO) test -tags integration -count=1 -run Integration ./internal/faultproxy/ ./internal/providerlab/ ./internal/store/s3/ ./internal/e2e/ ./internal/server/ ./sdk/go/ ./cmd/pipberry/
+
+## ---- provider lab -----------------------------------------------------------
+
+LAB_OUT   ?= lab-out
+LAB_ARGS  ?=
+LAB_NOTE  := $(shell sed -n 's/.*image: *//p' deploy/docker-compose.yml | head -1)
+EVIDENCE  := docs/evidence/providers
+LAB       := PIPBERRY_S3_ACCESS_KEY=pipberry PIPBERRY_S3_SECRET_KEY=pipberry-local-only bin/pipberry provider test --profile minio --create-bucket --note '$(LAB_NOTE)'
+
+# A paid or remote provider is never a target here: that takes a human and
+# pipberry provider test --allow-spend.
+.PHONY: lab
+lab: build minio-up quorum-up bin/toxiproxy-server ## Every provider suite on MinIO: a plain and a versioned bucket, and four nodes that lose their quorum
+	@mkdir -p $(LAB_OUT) && rm -f $(LAB_OUT)/*.json
+	@$(LAB) --endpoint http://127.0.0.1:$(MINIO_PORT) --bucket pipberry-lab $(LAB_ARGS) --out $(LAB_OUT)/minio.json
+	@$(LAB) --endpoint http://127.0.0.1:$(MINIO_PORT) --bucket pipberry-lab-versioned --versioned $(LAB_ARGS) --out $(LAB_OUT)/minio-versioned.json
+	@PIPBERRY_QUORUM_PORT=$(QUORUM_PORT) $(LAB) --endpoint http://127.0.0.1:$(QUORUM_PORT) --bucket pipberry-lab --variant 'four nodes' --degrade scripts/quorum.sh --suites PL-01,PL-01Q,PL-02,PL-04,PL-05 --trials 200 --out $(LAB_OUT)/minio-four-nodes.json
+	@bin/pipberry provider report $(LAB_OUT) --doc $(LAB_OUT)/providers.md
+
+.PHONY: provider-evidence
+provider-evidence: bin/pipberry ## Rewrite docs/evidence/providers.md and the profiles from the raw results
+	@bin/pipberry provider report $(EVIDENCE) --doc docs/evidence/providers.md --profiles profiles
 
 .PHONY: acceptance
 acceptance: minio-up ## Append, read, kill -9, restart, read on MinIO through the CLI
@@ -212,7 +244,7 @@ verify-bench: minio-up bin/pipberry-verify ## B-11: objects/s, requests and cost
 
 ## ---- not built yet: these succeed so CI wiring can land first ------------------
 
-NOT_YET := bench lab ts-check web
+NOT_YET := bench ts-check web
 .PHONY: $(NOT_YET)
 $(NOT_YET): ## Placeholder until the subsystem exists
 	@echo "make $@: not yet implemented"

@@ -14,3 +14,9 @@ grep '"verifier_errors": 0' run.json
 ! exec pipberry provider test --profile minio --endpoint $PIPBERRY_S3_ENDPOINT --bucket pipberry-lab --max-class-a 100
 stderr 'more than its caps of 100'
 ! stdout '^  PL-01'
+
+# Wrong credentials end a run at its first request.
+env PIPBERRY_S3_SECRET_KEY=wrong
+! exec pipberry provider test --profile minio --endpoint $PIPBERRY_S3_ENDPOINT --bucket pipberry-lab
+stderr 'cannot list the bucket: fatal status=403'
+! stdout '^  PL-01'

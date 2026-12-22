@@ -66,7 +66,7 @@ func TestARampWithoutAThresholdSaysHowFarItWent(t *testing.T) {
 func TestLatencyIsKeptAsQuantiles(t *testing.T) {
 	t.Parallel()
 	r := runOn(t, Simulated(memory.S3Strong, 1), Params{Trials: 50, Writers: 2}, "PL-14")["PL-14"]
-	for what, n := range map[string]int{"put_small": 10, "get_small": 10, "get_missing": 10, "list": 10, "put_if_match": 10, "put_large": 5, "get_large": 5} {
+	for what, n := range map[string]int{"put_small": 25, "get_small": 25, "get_missing": 25, "list": 25, "put_if_match": 25, "put_large": 5, "get_large": 5} {
 		if d := r.Latency[what]; d.N != n || !slices.IsSorted(d.Us[:]) {
 			t.Errorf("%s: %+v", what, d)
 		}

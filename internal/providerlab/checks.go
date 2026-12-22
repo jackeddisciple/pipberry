@@ -176,12 +176,12 @@ func (t *trial) refusal(r store.Result) store.Result {
 var etags = Suite{
 	ID: "PL-13", Name: "ETag behavior", Criterion: "recorded, and stable enough for If-Match",
 	Project: func(p Params) store.Usage {
-		n := uint64(p.part(200))
+		n := uint64(p.part(20))
 		return store.Usage{Put: 7 * n, Get: n, Head: n, List: n}
 	},
 	run: func(t *trial) {
 		s := t.client(ClientConfig{})
-		for i := range t.p.part(200) {
+		for i := range t.p.part(20) {
 			key, a, b := fmt.Sprintf("tagged/%04d.json", i), body("PL-13", i, 0), body("PL-13", i, 1)
 			put := func(b []byte, c store.Condition) store.Result {
 				return t.put(s, store.PutRequest{Key: key, Body: b, Cond: c})

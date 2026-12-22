@@ -80,6 +80,10 @@ func (t *trial) judge(key string, entries []entry, reader Client) {
 
 // Replicas go away once, all attempts are made, and only then do they come
 // back, since taking down a real cluster is slow.
+// belowQuorumFor is how long a create may take while replicas are gone.
+// MinIO sends no answer at all, however long one waits.
+const belowQuorumFor = 3 * time.Second
+
 var createUnderQuorumLoss = Suite{
 	ID: "PL-01Q", Name: "create-if-absent under quorum loss", Criterion: "no create over a present key, at most one winner per race",
 	Project: func(p Params) store.Usage {
@@ -95,7 +99,7 @@ var createUnderQuorumLoss = Suite{
 	run: func(t *trial) {
 		clients := make([]Client, t.p.Writers)
 		for i := range clients {
-			clients[i] = t.client(ClientConfig{Timeout: 3 * time.Second})
+			clients[i] = t.client(ClientConfig{Timeout: belowQuorumFor})
 		}
 		n := t.p.part(20)
 		held, open := func(i int) string { return fmt.Sprintf("held/%04d.json", i) }, func(i int) string { return fmt.Sprintf("open/%04d.json", i) }
@@ -116,7 +120,7 @@ var createUnderQuorumLoss = Suite{
 		raced := make([][]store.Result, n)
 		func() {
 			defer heal()
-			t.each(n, 4, func(i int) {
+			t.each(n, 16, func(i int) {
 				over[i] = clients[0].Put(t.ctx, store.PutRequest{Key: held(i), Body: body("PL-01Q", i, 0)})
 				raced[i] = make([]store.Result, len(clients))
 				t.race(len(clients), func(w int) {
@@ -125,9 +129,13 @@ var createUnderQuorumLoss = Suite{
 			})
 		}()
 		t.settleAfterLoss(clients[0])
+		said := map[string]int{}
 		for i := range n {
 			t.tried()
 			t.count("over_"+over[i].Outcome.String(), 1)
+			for _, r := range append(raced[i], over[i]) {
+				said[belowQuorum(r)]++
+			}
 			if over[i].Outcome == store.OK {
 				t.violated("%s: created over a present key", held(i))
 			}
@@ -150,6 +158,7 @@ var createUnderQuorumLoss = Suite{
 				t.violated("%s: writer %d won, and the key holds %q", open(i), won, got.Body)
 			}
 		}
+		t.fact("creates_below_quorum", "%d accepted, %d refused, %d without an answer after %v", said["accepted"], said["refused"], said["silent"], belowQuorumFor)
 	},
 }
 
@@ -207,4 +216,15 @@ var ifMatchRace = Suite{
 		})
 		t.count("writers", t.p.Writers)
 	},
+}
+
+func belowQuorum(r store.Result) string {
+	switch {
+	case r.Outcome == store.OK:
+		return "accepted"
+	case r.Status == 0:
+		return "silent"
+	default:
+		return "refused"
+	}
 }

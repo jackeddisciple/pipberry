@@ -8,6 +8,7 @@
 # Test artifacts
 **/testdata/rapid/
 /sim-out/
+/lab-out/
 
 # Coverage
 coverage.html

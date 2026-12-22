@@ -192,7 +192,8 @@ func TestAnInterruptedSuiteIsNotAPass(t *testing.T) {
 				defer cancel()
 				p := Params{Trials: 50_000, Writers: 8, Ramp: 10_000, Seed: 1}
 				r := Run(ctx, Simulated(memory.S3Strong, 1), p, s, "lab")
-				done := r.Used == r.Projected && r.TookMs < 30
+				// A small suite may get everything done just in time.
+				done := r.Status == Pass && r.Used == r.Projected
 				if r.Status != Inconclusive && r.Status != Skipped && !done {
 					t.Errorf("%s: %+v", s.ID, r)
 				}

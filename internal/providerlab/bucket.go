@@ -1,11 +1,15 @@
 package providerlab
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/audit"
 	"github.com/jackeddisciple/pipberry/internal/faultproxy"
@@ -19,6 +23,10 @@ type BucketConfig struct {
 	// S3 names the bucket and the credentials. Its prefix goes in front of
 	// every suite's.
 	S3 s3.Config
+	// Variant tells results apart from those of a plain bucket.
+	Variant string
+	// Degrade, if set, takes the store below its quorum and back.
+	Degrade func(ctx context.Context, on bool) error
 	// Budget caps the requests of the whole run, cleaning up included.
 	Budget store.Budget
 	// Proxy forwards to the endpoint, if a fault proxy runs.
@@ -39,8 +47,8 @@ func Bucket(c BucketConfig) Target {
 		cfg.Prefix, cfg.Meter = strings.Trim(c.S3.Prefix+"/"+prefix, "/"), meter
 		return cfg
 	}
-	t := Target{Provider: c.Provider, Endpoint: c.S3.Endpoint, Local: s3.Local(c.S3.Endpoint), Meter: meter}
-	if c.Versioned {
+	t := Target{Provider: c.Provider, Endpoint: c.S3.Endpoint, Local: s3.Local(c.S3.Endpoint), Meter: meter, Variant: c.Variant, Degrade: c.Degrade}
+	if c.Versioned && t.Variant == "" {
 		t.Variant = "versioned"
 	}
 	if c.Proxy != nil {
@@ -83,9 +91,38 @@ func Bucket(c BucketConfig) Target {
 	return t
 }
 
-// clean deletes everything in s, a page at a time, and returns how much
-// would not go.
-func clean(ctx context.Context, s store.Store) (int, error) {
+// Degrader runs a program with "on" or "off" to take replicas of a store
+// away and to bring them back. It returns once the store has noticed.
+func Degrader(program string) func(ctx context.Context, on bool) error {
+	return func(ctx context.Context, on bool) error {
+		arg := map[bool]string{true: "on", false: "off"}[on]
+		out, err := exec.CommandContext(ctx, program, arg).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%s %s: %w: %s", program, arg, err, bytes.TrimSpace(out))
+		}
+		return nil
+	}
+}
+
+// clean empties s and returns how much would not go. A store that has just
+// got its replicas back may refuse a delete or two at first.
+func clean(ctx context.Context, s store.Store) (left int, err error) {
+	for pass := range 5 {
+		if pass > 0 {
+			select {
+			case <-ctx.Done():
+				return left, err
+			case <-time.After(time.Duration(pass) * time.Second):
+			}
+		}
+		if left, err = cleanOnce(ctx, s); left == 0 && err == nil {
+			return 0, nil
+		}
+	}
+	return left, err
+}
+
+func cleanOnce(ctx context.Context, s store.Store) (int, error) {
 	left := 0
 	for after := ""; ; {
 		page := s.List(ctx, store.ListRequest{StartAfter: after})

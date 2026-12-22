@@ -22,13 +22,16 @@ import (
 //go:embed *.go
 var sources embed.FS
 
+// reporting is the code that reads results and does not make them.
+var reporting = []string{"record.go", "report.go", "evidence.go", "doc.go"}
+
 // Revision names this version of the suites: results of two revisions are
 // not the same experiment.
 func Revision() string {
 	h := sha256.New()
 	names, _ := fs.Glob(sources, "*.go")
 	for _, n := range names {
-		if strings.HasSuffix(n, "_test.go") {
+		if strings.HasSuffix(n, "_test.go") || slices.Contains(reporting, n) {
 			continue
 		}
 		b, _ := sources.ReadFile(n)

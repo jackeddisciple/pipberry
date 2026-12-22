@@ -132,7 +132,9 @@ func TestTheRevisionIsAboutTheSuites(t *testing.T) {
 	if r := Revision(); len(r) != 7 || r != Revision() {
 		t.Fatalf("revision %q", r)
 	}
-	if _, err := sources.ReadFile("create.go"); err != nil {
-		t.Fatal(err)
+	for _, name := range append([]string{"create.go"}, reporting...) {
+		if _, err := sources.ReadFile(name); err != nil {
+			t.Error(err)
+		}
 	}
 }

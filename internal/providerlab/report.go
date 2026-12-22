@@ -97,8 +97,20 @@ func (r Runs) Status(suite string) (s Status, trials uint64) {
 	return s, trials
 }
 
+// tried is how many runs have a result for a suite.
+func (r Runs) tried(suite string) int {
+	n := 0
+	for _, src := range r.Sources {
+		if res, ok := src.Result(suite); ok && res.Status != Skipped {
+			n++
+		}
+	}
+	return n
+}
+
 // Disagreements lists the suites on which runs differ. Runs that differ, or
-// a single run, prove nothing about a provider.
+// a single run, prove nothing about a provider. A run that was not asked
+// about a suite has no say in it.
 func (r Runs) Disagreements() []string {
 	var out []string
 	for _, s := range Suites() {
@@ -106,7 +118,7 @@ func (r Runs) Disagreements() []string {
 		for _, src := range r.Sources {
 			res, ok := src.Result(s.ID)
 			if !ok {
-				res.Status = Skipped
+				continue
 			}
 			if first == "" {
 				first = res.Status
@@ -156,16 +168,23 @@ func Verdict(all []Runs) (store.Verdict, string) {
 	if plain == nil {
 		return store.NotTested, "no run on a plain bucket"
 	}
-	for _, id := range slices.Concat([]string{"PL-01", "PL-02"}, readSuites, resultSuites) {
+	needed := slices.Concat([]string{"PL-01", "PL-02"}, readSuites, resultSuites)
+	for _, id := range needed {
 		if s, _ := plain.Status(id); s != Pass {
 			missing = append(missing, id+" "+string(s))
+		}
+	}
+	var once []string
+	for _, id := range needed {
+		if plain.tried(id) < 2 {
+			once = append(once, id)
 		}
 	}
 	switch diff := plain.Disagreements(); {
 	case len(missing) > 0:
 		return store.Experimental, "without a pass: " + strings.Join(missing, ", ")
-	case len(plain.Sources) < 2:
-		return store.Experimental, "one run, and it takes two that agree"
+	case len(once) > 0:
+		return store.Experimental, "run once, and it takes two that agree: " + strings.Join(once, ", ")
 	case len(diff) > 0:
 		return store.Experimental, "runs disagree on " + strings.Join(diff, ", ")
 	}

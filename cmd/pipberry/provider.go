@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,12 +31,12 @@ import (
 const exitInconclusive = 3
 
 type labFlags struct {
-	memory, profile, endpoint, region, bucket, prefix, toxiproxy, note, out string
-	pathStyle, versioned, create, dryRun                                    bool
-	suites                                                                  []string
-	params                                                                  providerlab.Params
-	caps                                                                    store.Budget
-	spend                                                                   *float64
+	memory, profile, endpoint, region, bucket, prefix, toxiproxy, variant, degrade, note, out string
+	pathStyle, versioned, create, dryRun                                                      bool
+	suites                                                                                    []string
+	params                                                                                    providerlab.Params
+	caps                                                                                      store.Budget
+	spend                                                                                     *float64
 }
 
 func (c *cli) providerCmd() *cobra.Command {
@@ -103,6 +104,8 @@ func (c *cli) providerTestCmd() *cobra.Command {
 	flags.DurationVar(&f.params.EndToEnd, "end-to-end", f.params.EndToEnd, "how long PL-15 keeps breaking things, 0 to skip it")
 	flags.Uint64Var(&f.params.Seed, "seed", f.params.Seed, "seed for what the lab picks at random")
 	flags.StringVar(&f.toxiproxy, "toxiproxy", c.getenv("PIPBERRY_TOXIPROXY", ""), "path of toxiproxy-server (default: next to pipberry, then PATH); or set PIPBERRY_TOXIPROXY")
+	flags.StringVar(&f.degrade, "degrade", "", "`program` that takes replicas of the store away when run with on, and brings them back with off")
+	flags.StringVar(&f.variant, "variant", "", "what sets this store apart from a plain bucket of the provider (default versioned with --versioned)")
 	flags.Func("allow-spend", "the most `usd` this run may cost on a store that is not local; 0 is fine if the free tier covers it", func(s string) error {
 		v, err := strconv.ParseFloat(s, 64)
 		if err != nil || !(v >= 0) {
@@ -177,6 +180,14 @@ func (c *cli) providerTest(cmd *cobra.Command, f labFlags) error {
 		Schema: providerlab.RecordSchema, Run: runID(), Provider: l.target.Provider, Variant: l.target.Variant, Endpoint: l.target.Endpoint, Simulated: l.target.Simulated,
 		Note: f.note, Engine: version, SuiteRevision: providerlab.Revision(), Started: time.Now().UTC().Truncate(time.Second), Params: f.params, Projected: projected,
 	}
+	// One request that has to work, before the suites blame the provider.
+	first, err := l.target.Open(ctx, providerlab.ClientConfig{Prefix: "provider-lab/" + rec.Run})
+	if err != nil {
+		return err
+	}
+	if r := first.List(ctx, store.ListRequest{Max: 1}); r.Outcome != store.OK {
+		return exitError{code: exitInconclusive, msg: fmt.Sprintf("pipberry provider test: cannot list the bucket: %v", r)}
+	}
 	start := time.Now()
 	for _, s := range suites {
 		if ctx.Err() != nil {
@@ -249,6 +260,14 @@ func (c *cli) labBucket(cmd *cobra.Command, f *labFlags) (*lab, error) {
 			Endpoint: endpoint, Region: f.region, Bucket: f.bucket, Prefix: f.prefix, PathStyle: f.pathStyle || local,
 			AccessKey: c.getenv("PIPBERRY_S3_ACCESS_KEY", ""), SecretKey: c.getenv("PIPBERRY_S3_SECRET_KEY", ""),
 		},
+	}
+	cfg.Variant = f.variant
+	if f.degrade != "" {
+		program, err := exec.LookPath(f.degrade)
+		if err != nil {
+			return nil, usageError{err}
+		}
+		cfg.Degrade = providerlab.Degrader(program)
 	}
 	l := &lab{profile: p, name: p.Provider + " at " + cmp.Or(endpoint, "the AWS default endpoint")}
 	verifier, noVerifier := audit.Find(c.getenv("PIPBERRY_VERIFY", ""))

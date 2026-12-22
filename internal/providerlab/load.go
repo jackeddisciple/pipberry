@@ -140,7 +140,7 @@ const (
 var latency = Suite{
 	ID: "PL-14", Name: "latency distributions", Criterion: "distributions exported to the simulator",
 	Project: func(p Params) store.Usage {
-		n, l := uint64(p.part(5)), uint64(p.part(20))
+		n, l := uint64(p.part(2)), uint64(p.part(20))
 		return store.Usage{Put: 2*n + l, Get: 2*n + l + 1, List: n}
 	},
 	run: func(t *trial) {
@@ -170,7 +170,7 @@ var latency = Suite{
 			return func() store.Result { return s.Get(t.ctx, store.GetRequest{Key: key}) }
 		}
 		t.warm(s)
-		for i := range t.p.part(5) {
+		for i := range t.p.part(2) {
 			key := fmt.Sprintf("timed/%05d.json", i)
 			made := timed("put_small", store.OK, put(key, pad(i, smallBytes), store.IfAbsent()))
 			timed("get_small", store.OK, get(key))
