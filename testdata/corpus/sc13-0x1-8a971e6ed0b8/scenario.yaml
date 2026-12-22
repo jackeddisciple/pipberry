@@ -1,0 +1,12 @@
+id: SC-13
+name: consumer-offsets
+about: consumer group members sharing partitions race offset commits, crash and resume from the chain, beside cached and fresh readers
+invariants: [INV-14]
+cluster:
+  agents: 1
+  topics: [{name: orders, partitions: 1, cg_size: 1}]
+workload:
+  records: 1
+  groups: 1
+  members: 1
+active: 1ms

@@ -1,0 +1,52 @@
+{
+  "bundle": 1,
+  "id": "8a971e6ed0b8",
+  "build": {
+    "commit": "0d554e5e3e6da9cfcb4177b88627b6775d439c88",
+    "go": "go1.27.5",
+    "sim": "0.0.9",
+    "dirty": true
+  },
+  "scenario": {
+    "id": "SC-13",
+    "name": "consumer-offsets",
+    "file": "scenario.yaml",
+    "sha256": "793b844c2ef5eeb75b453d639adc7ec396221ec97ed803984250ec9acbe306f7",
+    "params": {
+      "active_ms": 1,
+      "agents": 1,
+      "consumers": 0,
+      "features": [
+        "workload.groups"
+      ],
+      "groups": 1,
+      "partitions": 1,
+      "producers": 0,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x1",
+  "plant": "offsets-past-log",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 0,
+  "violation": {
+    "invariant": "INV-14",
+    "at_event": 64,
+    "virtual_ms": 274,
+    "detail": "group-0: generation 1 commits offset 2 past the log's 1 records"
+  },
+  "events": 64,
+  "virtual_ms": 274,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "9e7612475820f4325d05abfd4a18560101d616f5ea8fb4a2b14bf28e4432a743",
+  "minimized": {
+    "events": 64,
+    "faults": 0,
+    "from_events": 3584
+  },
+  "note": "a consumer group commits one offset past the end of the log"
+}

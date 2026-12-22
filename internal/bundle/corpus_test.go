@@ -6,7 +6,7 @@ import (
 )
 
 // Every bundle in testdata/corpus replays on every build: planted bugs are
-// still caught, fixed ones stay fixed.
+// still caught, also once minimized, and fixed ones stay fixed.
 func TestCorpusReplays(t *testing.T) {
 	dirs, err := Corpus(filepath.Join("..", "..", "testdata", "corpus"))
 	if err != nil {
@@ -15,7 +15,7 @@ func TestCorpusReplays(t *testing.T) {
 	if len(dirs) < 3 {
 		t.Fatalf("%d bundles in the corpus", len(dirs))
 	}
-	fixed, planted := 0, 0
+	fixed, planted, small := 0, 0, 0
 	for _, dir := range dirs {
 		t.Run(filepath.Base(dir), func(t *testing.T) {
 			outs, err := ReplayCorpus(dir, CurrentBuild("test"))
@@ -29,12 +29,18 @@ func TestCorpusReplays(t *testing.T) {
 			if b.Manifest.Plant != "" {
 				planted++
 			}
+			if m := b.Manifest.Minimized; m != nil {
+				small++
+				if m.Events > 100 || m.Events*10 > m.FromEvents {
+					t.Errorf("minimized, yet %d events of %d", m.Events, m.FromEvents)
+				}
+			}
 			if len(outs) == 0 {
 				t.Fatal("not replayed")
 			}
 		})
 	}
-	if fixed == 0 || planted == 0 {
-		t.Fatalf("%d fixed and %d planted bundles; the corpus needs both", fixed, planted)
+	if fixed == 0 || planted == 0 || small == 0 {
+		t.Fatalf("%d fixed, %d planted and %d minimized bundles; the corpus needs each", fixed, planted, small)
 	}
 }

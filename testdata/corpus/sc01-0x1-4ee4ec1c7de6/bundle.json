@@ -1,0 +1,50 @@
+{
+  "bundle": 1,
+  "id": "4ee4ec1c7de6",
+  "build": {
+    "commit": "0d554e5e3e6da9cfcb4177b88627b6775d439c88",
+    "go": "go1.27.5",
+    "sim": "0.0.9",
+    "dirty": true
+  },
+  "scenario": {
+    "id": "SC-01",
+    "name": "single-writer-happy-path",
+    "file": "scenario.yaml",
+    "sha256": "1cba7c1b22aabdb433bebb4b19f28ce679669c816c52635d81f69701835055d0",
+    "params": {
+      "active_ms": 151,
+      "agents": 1,
+      "consumers": 0,
+      "features": null,
+      "groups": 0,
+      "partitions": 1,
+      "producers": 1,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x1",
+  "plant": "admits-any-store",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 0,
+  "violation": {
+    "invariant": "INV-16",
+    "at_event": 32,
+    "virtual_ms": 150,
+    "detail": "agent-a acknowledged producer-0 seq 0: store: provider is unsupported for authoritative mode: stale-get"
+  },
+  "events": 32,
+  "virtual_ms": 150,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "8c976bb8f114f5730783c00e8ac51148cb574aaa1b0ab4f187d23dafb56a5e4a",
+  "minimized": {
+    "events": 32,
+    "faults": 0,
+    "from_events": 1397
+  },
+  "note": "an agent starts on a store that serves stale reads, with nobody having allowed it"
+}
