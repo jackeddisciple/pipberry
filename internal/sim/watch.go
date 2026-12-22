@@ -2,13 +2,13 @@ package sim
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/chain"
 	"github.com/jackeddisciple/pipberry/internal/core/coretest"
+	"github.com/jackeddisciple/pipberry/internal/core/offsets"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
@@ -24,7 +24,7 @@ type watcher struct {
 	segs map[string][]byte
 	// ckpts holds the checkpoints that agreed with replay as they landed.
 	ckpts   map[string][]byte
-	offsets map[string]*offsetWatch
+	offsets map[format.OffsetChain]*offsetWatch
 	// blamed clients already have a violation; one each is enough.
 	blamed map[string]bool
 	// unsafe: a write was acknowledged that no agent should have taken.
@@ -33,13 +33,14 @@ type watcher struct {
 
 // offsetWatch follows one consumer group's offset chain.
 type offsetWatch struct {
-	g           *ConsumerGroup
-	gen, offset uint64
-	broken      bool
+	g      *ConsumerGroup
+	recs   []*format.OffsetCommit
+	last   []byte
+	broken bool
 }
 
 func newWatcher(w *World) *watcher {
-	o := &watcher{w: w, segs: map[string][]byte{}, ckpts: map[string][]byte{}, offsets: map[string]*offsetWatch{}, blamed: map[string]bool{}}
+	o := &watcher{w: w, segs: map[string][]byte{}, ckpts: map[string][]byte{}, offsets: map[format.OffsetChain]*offsetWatch{}, blamed: map[string]bool{}}
 	o.l = newLedger(w.cfg.Writer.Producers, func(key string) ([]byte, bool) { b, ok := o.segs[key]; return b, ok }, w.violate)
 	o.l.landed = o.trace
 	return o
@@ -54,7 +55,7 @@ func (o *watcher) trace(c *format.Commit) {
 }
 
 func (o *watcher) follow(g *ConsumerGroup) {
-	o.offsets[offsetPrefix(g.name, g.ref)] = &offsetWatch{g: g}
+	o.offsets[g.chain] = &offsetWatch{g: g}
 }
 
 // landed sees every object a put stores, at the moment it does.
@@ -111,35 +112,70 @@ func (o *watcher) opened(agent, cg string, wr *writer.Writer) {
 	}
 }
 
+func (x *offsetWatch) offset() uint64 {
+	if len(x.recs) == 0 {
+		return 0
+	}
+	return x.recs[len(x.recs)-1].Offset
+}
+
+func (o *watcher) badOffsets(x *offsetWatch, f string, args ...any) {
+	x.broken = true
+	o.w.violate("INV-14", x.g.name+": "+fmt.Sprintf(f, args...))
+}
+
 // offset is INV-14 as a commit to a group's offset chain lands.
 func (o *watcher) offset(key string, body []byte) {
-	prefix, _, _ := strings.Cut(key, "/log/")
-	x := o.offsets[prefix+"/log/"]
-	if x == nil || x.broken {
+	chain, gen, err := format.ParseOffsetKey(key)
+	x := o.offsets[chain]
+	if err != nil || x == nil || x.broken {
 		return
 	}
-	bad := func(f string, args ...any) {
-		x.broken = true
-		o.w.violate("INV-14", x.g.name+": "+fmt.Sprintf(f, args...))
-	}
-	gen, ok := parseOffsetGen(prefix+"/log/", key)
-	var c OffsetCommit
-	switch err := json.Unmarshal(body, &c); {
-	case !ok || gen != x.gen+1:
-		bad("%s landed on an offset chain that ends at %d", key, x.gen)
-		return
-	case err != nil || c.Gen != gen:
-		bad("generation %d does not decode: %q", gen, body)
-		return
-	case c.Offset < x.offset:
-		bad("generation %d moves the offset back from %d to %d", gen, x.offset, c.Offset)
+	if next := uint64(len(x.recs)) + 1; gen != next {
+		o.badOffsets(x, "%s landed on an offset chain that ends at %d", key, next-1)
 		return
 	}
-	if limit := uint64(len(o.l.logs[x.g.ref])); c.Offset > limit && !o.brokenAt(x.g.ref) {
-		bad("generation %d commits offset %d past the log's %d records", gen, c.Offset, limit)
+	c, why := offsetProblem(chain, gen, body, x.last)
+	switch limit := uint64(len(o.l.logs[x.g.ref])); {
+	case why != "":
+		o.badOffsets(x, "%s", why)
+		return
+	case c.Offset < x.offset():
+		o.badOffsets(x, "generation %d moves the offset back from %d to %d", gen, x.offset(), c.Offset)
+		return
+	case c.Offset > limit && !o.brokenAt(x.g.ref):
+		o.badOffsets(x, "generation %d commits offset %d past the log's %d records", gen, c.Offset, limit)
 		return
 	}
-	x.gen, x.offset = gen, c.Offset
+	x.recs, x.last = append(x.recs, c), body
+}
+
+// offsetTold is INV-14 as a member hears about its group's offset: the
+// answer names a generation that is in the chain, no older than any known
+// before the request, and does not deny or claim a commit wrongly.
+func (o *watcher) offsetTold(m *Member, q *question, from string, res *offsets.Result) {
+	x := o.offsets[m.g.chain]
+	if x.broken {
+		return
+	}
+	gen := uint64(0)
+	if res.Commit != nil {
+		gen = res.Commit.Gen
+	}
+	c, commits := q.body.(offsets.Commit)
+	mine := func(gen uint64) bool {
+		return gen > 0 && gen <= uint64(len(x.recs)) && sameCommit(x.recs[gen-1], &format.OffsetCommit{Offset: c.Offset, Member: c.Member, Metadata: c.Metadata})
+	}
+	switch {
+	case gen > uint64(len(x.recs)) || gen > 0 && !sameCommit(x.recs[gen-1], res.Commit):
+		o.badOffsets(x, "%s told %s of a generation %d that the chain does not hold", from, m.name, gen)
+	case commits && res.Code == core.OK && !mine(gen):
+		o.badOffsets(x, "%s told %s that its commit is generation %d, which is another one", from, m.name, gen)
+	case commits && res.Code != core.OK && mine(*c.On+1):
+		o.badOffsets(x, "%s told %s that its commit lost generation %d, which it holds", from, m.name, *c.On+1)
+	case (!commits || res.Code != core.OK) && gen < q.floor:
+		o.badOffsets(x, "%s told %s that generation %d is the newest, after %d was known", from, m.name, gen, q.floor)
+	}
 }
 
 func (o *watcher) brokenAt(ref format.PartitionRef) bool {

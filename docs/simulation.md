@@ -71,8 +71,10 @@ fixed time, `throttle`, `budget`), `network`,
 - **Producers** retry each batch with identical bytes, follow owner hints and switch between
   steady, burst and slow sending.
 - **Consumers** read cached or fresh and check every answer is contiguous.
-- **Consumer groups** share a partition, commit offsets by create-if-absent on their own
-  chain, race each other, crash and resume from the chain (INV-14).
+- **Consumer groups** share a partition and commit their [offsets](protocols/offsets.md)
+  through whichever agent answers, as the SDK does: the same commit again until it is settled,
+  and again on top of a conflict only if the member is still ahead. They race each other, crash
+  and resume from the chain. Every answer is held against the chain as it is heard (INV-14).
 - **The admin** creates topics, grows them and changes retention through crashing agents,
   retrying through unknown outcomes on the revision it last saw. Every new partition gets a
   producer. Topic chains must end where the admin was told they did.
@@ -152,7 +154,7 @@ against it that a test requires it to catch.
 | INV-11 | A recovered writer equals the reference model | recovery ends | `recovery-skips-producers` |
 | INV-12 | A checkpoint equals replay up to it | a checkpoint lands | `checkpoint-skips-producers` |
 | INV-13 | No two agents commit at one epoch | a record lands | `serves-unclaimed` |
-| INV-14 | Offset chains are contiguous, never go back or past the log | an offset commit lands | `offsets-past-log` |
+| INV-14 | Offset chains are contiguous, never go back or past the log, and members are told the truth about them | an offset commit lands, a member gets an answer | `offsets-past-log` |
 | INV-15 | Once faults stop, every group finds an owner unasked, takes a write and every request is answered | the quiet period | `forgets-retry`, `skips-failover` |
 | INV-16 | Nothing is acknowledged on a store that breaks C1 or C2 | a client is told | `admits-any-store` |
 

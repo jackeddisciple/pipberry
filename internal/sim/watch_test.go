@@ -225,20 +225,19 @@ func TestWatcherChecksAnAckAsItIsHeard(t *testing.T) {
 
 func TestWatcherChecksOffsetCommitsAsTheyLand(t *testing.T) {
 	for name, tc := range map[string]struct {
-		gen uint64
-		c   OffsetCommit
-		ok  bool
+		slot, gen, offset uint64
+		ok                bool
 	}{
-		"the next one":   {1, OffsetCommit{Gen: 1, Offset: 1}, true},
-		"a skipped slot": {2, OffsetCommit{Gen: 2, Offset: 1}, false},
-		"another slot's": {1, OffsetCommit{Gen: 2, Offset: 1}, false},
-		"past the log":   {1, OffsetCommit{Gen: 1, Offset: 1 << 40}, false},
+		"the next one":   {1, 1, 1, true},
+		"a skipped slot": {2, 2, 1, false},
+		"another slot's": {1, 2, 1, false},
+		"past the log":   {1, 1, 1 << 40, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, _, g := checkedGroups(t)
 			// The group starts over, on the same log.
 			w.watch.follow(g)
-			w.watch.landed(format.OffsetKey(g.name, g.ref.Topic, g.ref.Partition, tc.gen), tc.c.encode())
+			w.watch.landed(g.chain.Key(tc.slot), offsetRecord(t, g, tc.gen, tc.offset, nil))
 			if tc.ok != (len(w.violations) == 0) {
 				t.Fatalf("%v", w.violations)
 			}
@@ -248,7 +247,8 @@ func TestWatcherChecksOffsetCommitsAsTheyLand(t *testing.T) {
 		})
 	}
 	w, _, g := checkedGroups(t)
-	x := w.watch.offsets[offsetPrefix(g.name, g.ref)]
-	w.watch.landed(format.OffsetKey(g.name, g.ref.Topic, g.ref.Partition, x.gen+1), OffsetCommit{Gen: x.gen + 1, Offset: x.offset - 1}.encode())
+	x := w.watch.offsets[g.chain]
+	n := uint64(len(x.recs))
+	w.watch.landed(g.chain.Key(n+1), offsetRecord(t, g, n+1, x.offset()-1, x.last))
 	caught(t, w.violations, "INV-14")
 }

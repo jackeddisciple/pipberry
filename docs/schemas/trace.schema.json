@@ -1089,7 +1089,7 @@
         "f": {
           "properties": {
             "kind": {
-              "description": "produce, fetch, ownership, admin or reply",
+              "description": "produce, fetch, commit_offset, fetch_offset, ownership, admin or reply",
               "type": "string"
             },
             "m": {

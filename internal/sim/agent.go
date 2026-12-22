@@ -2,6 +2,7 @@ package sim
 
 import (
 	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/offsets"
 	"github.com/jackeddisciple/pipberry/internal/core/ownership"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/topics"
@@ -220,15 +221,7 @@ func (a *Agent) start(g *group, t Topic, p uint32) {
 	if err != nil {
 		panic(err)
 	}
-	if g.reader = a.p.Hosted("reader/" + g.cg); g.reader == nil {
-		rc := a.w.cfg.Reader
-		rc.Cluster, rc.CG = a.w.cfg.Cluster, g.cg
-		rd, err := reader.New(rc)
-		if err != nil {
-			panic(err)
-		}
-		g.reader = a.p.Host("reader/"+g.cg, rd)
-	}
+	g.reader = a.reader(g.cg)
 	g.writer = a.p.Host("writer/"+g.cg, wr)
 	g.writer.Call(writer.Describe{}, func(b any) {
 		st := b.(writer.Status)
@@ -248,6 +241,33 @@ func (a *Agent) start(g *group, t Topic, p uint32) {
 	})
 }
 
+// reader is the group's reader, which outlives a writer that did not open.
+func (a *Agent) reader(cg string) *Hosted {
+	if h := a.p.Hosted("reader/" + cg); h != nil {
+		return h
+	}
+	rc := a.w.cfg.Reader
+	rc.Cluster, rc.CG = a.w.cfg.Cluster, cg
+	rd, err := reader.New(rc)
+	if err != nil {
+		panic(err)
+	}
+	return a.p.Host("reader/"+cg, rd)
+}
+
+// offsets keeps consumer offsets. It is hosted on first use, so that runs
+// without consumer groups spend nothing on it.
+func (a *Agent) offsets() *Hosted {
+	if h := a.p.Hosted("offsets"); h != nil {
+		return h
+	}
+	m, err := offsets.New(offsets.Config{Cluster: a.w.cfg.Cluster, Agent: a.p.name})
+	if err != nil {
+		panic(err)
+	}
+	return a.p.Host("offsets", m)
+}
+
 // receive takes a client's request off the network.
 func (a *Agent) receive(from string, call uint64, body any) {
 	a.p.Deliver(func() {
@@ -261,6 +281,32 @@ func (a *Agent) receive(from string, call uint64, body any) {
 			a.ownership(b, reply)
 		case AdminRequest:
 			a.admin(b, reply)
+		case offsets.Commit:
+			a.commitOffset(b, reply)
+		case offsets.Read:
+			a.offsets().Call(b, reply)
+		}
+	})
+}
+
+// commitOffset checks that the log reaches the offset before it commits it,
+// as the server does.
+func (a *Agent) commitOffset(c offsets.Commit, reply func(any)) {
+	ref := format.PartitionRef{Topic: c.Chain.Topic, Partition: c.Chain.Partition}
+	a.resolve(ref.Topic, ref.Partition, func(t Topic, code core.Code) {
+		switch {
+		case code != core.OK:
+			reply(offsets.Result{Code: code, Reason: "no such partition"})
+		case c.Offset == 0 || a.w.cfg.Plant == PlantOffsetsPastLog:
+			a.offsets().Call(c, reply)
+		default:
+			a.reader(t.group(ref.Partition)).Call(reader.Reach{Ref: ref, Offset: c.Offset}, func(b any) {
+				if res := b.(reader.Result); res.Code != core.OK {
+					reply(offsets.Result{Code: res.Code, Reason: res.Reason})
+					return
+				}
+				a.offsets().Call(c, reply)
+			})
 		}
 	})
 }

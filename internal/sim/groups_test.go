@@ -1,11 +1,13 @@
 package sim
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/coretest"
+	"github.com/jackeddisciple/pipberry/internal/core/offsets"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
@@ -50,9 +52,9 @@ func TestConsumerGroupsCommitRaceAndResume(t *testing.T) {
 			if len(g.acked) == 0 {
 				t.Fatalf("seed %d: %s committed nothing", seed, g.name)
 			}
-			last := keys(b, offsetPrefix(g.name, g.ref))
-			var final OffsetCommit
-			if err := jsonDecode(b[last[len(last)-1]], &final); err != nil {
+			last := keys(b, g.prefix())
+			final, err := format.DecodeOffsetCommit(b[last[len(last)-1]])
+			if err != nil {
 				t.Fatal(err)
 			}
 			if n := int(final.Offset); n != logs[g.ref] && n != logs[g.ref]+probes[g.ref] {
@@ -75,7 +77,7 @@ func checkedGroups(t *testing.T) (*World, coretest.Bucket, *ConsumerGroup) {
 	}
 	b := coretest.Bucket(w.Store().Memory().Snapshot())
 	for _, g := range w.consumerGroups {
-		if len(keys(b, offsetPrefix(g.name, g.ref))) >= 3 {
+		if len(keys(b, g.prefix())) >= 3 {
 			return w, b, g
 		}
 	}
@@ -83,28 +85,131 @@ func checkedGroups(t *testing.T) (*World, coretest.Bucket, *ConsumerGroup) {
 	return nil, nil, nil
 }
 
+// offsetRecord is gen of g's chain on top of whatever prev holds.
+func offsetRecord(t *testing.T, g *ConsumerGroup, gen, offset uint64, prev []byte) []byte {
+	t.Helper()
+	c := &format.OffsetCommit{Format: 1, Cluster: "sim", Group: g.name, Topic: g.ref.Topic, Partition: g.ref.Partition, Gen: gen, Offset: offset, Member: "x", Agent: "agent-a"}
+	if gen > 1 {
+		c.Prev = &format.PrevLink{Gen: gen - 1, SHA256: format.SumSHA256(prev)}
+	}
+	raw, err := format.EncodeOffsetCommit(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
 func TestCheckCatchesBrokenOffsetChains(t *testing.T) {
-	put := func(b coretest.Bucket, key string, c OffsetCommit) { b[key] = c.encode() }
 	for name, damage := range map[string]func(coretest.Bucket, *ConsumerGroup, []string){
 		"a hole": func(b coretest.Bucket, _ *ConsumerGroup, ks []string) { delete(b, ks[1]) },
-		"past the log": func(b coretest.Bucket, _ *ConsumerGroup, ks []string) {
-			put(b, ks[len(ks)-1], OffsetCommit{Gen: uint64(len(ks)), Offset: 1 << 40, Member: "x"})
+		"past the log": func(b coretest.Bucket, g *ConsumerGroup, ks []string) {
+			n := uint64(len(ks))
+			b[ks[n-1]] = offsetRecord(t, g, n, 1<<40, b[ks[n-2]])
 		},
 		"backwards": func(b coretest.Bucket, g *ConsumerGroup, ks []string) {
-			put(b, format.OffsetKey(g.name, g.ref.Topic, g.ref.Partition, uint64(len(ks)+1)), OffsetCommit{Gen: uint64(len(ks) + 1), Member: "x"})
+			n := uint64(len(ks))
+			b[g.chain.Key(n+1)] = offsetRecord(t, g, n+1, 0, b[ks[n-1]])
 		},
-		"garbled":       func(b coretest.Bucket, _ *ConsumerGroup, ks []string) { b[ks[0]] = []byte("{") },
-		"a stray key":   func(b coretest.Bucket, g *ConsumerGroup, _ []string) { b[offsetPrefix(g.name, g.ref)+"7.json"] = nil },
-		"acked missing": func(b coretest.Bucket, g *ConsumerGroup, _ []string) { b[g.acked[0].Key] = []byte(`{"gen":1}`) },
+		"another history": func(b coretest.Bucket, g *ConsumerGroup, ks []string) {
+			b[g.chain.Key(uint64(len(ks)+1))] = offsetRecord(t, g, uint64(len(ks)+1), 1<<20, nil)
+		},
+		"another chain": func(b coretest.Bucket, g *ConsumerGroup, ks []string) {
+			o := *g
+			o.name = "other"
+			b[ks[0]] = offsetRecord(t, &o, 1, 1, nil)
+		},
+		"garbled":     func(b coretest.Bucket, _ *ConsumerGroup, ks []string) { b[ks[0]] = []byte("{") },
+		"a stray key": func(b coretest.Bucket, g *ConsumerGroup, _ []string) { b[g.prefix()+"7.json"] = nil },
+		"acked missing": func(b coretest.Bucket, _ *ConsumerGroup, ks []string) {
+			for _, k := range ks {
+				delete(b, k)
+			}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, b, g := checkedGroups(t)
 			if v := w.check(b); len(v) != 0 {
 				t.Fatalf("clean: %v", v)
 			}
-			damage(b, g, keys(b, offsetPrefix(g.name, g.ref)))
+			damage(b, g, keys(b, g.prefix()))
 			caught(t, w.check(b), "INV-14")
 		})
+	}
+}
+
+// What members are told is checked as they hear it, against the chain.
+func TestWatcherChecksWhatMembersAreTold(t *testing.T) {
+	type told struct {
+		body  any
+		floor uint64
+		res   offsets.Result
+	}
+	for name, tc := range map[string]struct {
+		make func(g *ConsumerGroup, recs []*format.OffsetCommit) told
+		ok   bool
+	}{
+		"the newest": {func(g *ConsumerGroup, recs []*format.OffsetCommit) told {
+			return told{offsets.Read{Chain: g.chain}, uint64(len(recs)), offsets.Result{Code: core.OK, Commit: recs[len(recs)-1]}}
+		}, true},
+		"an old one": {func(g *ConsumerGroup, recs []*format.OffsetCommit) told {
+			return told{offsets.Read{Chain: g.chain}, uint64(len(recs)), offsets.Result{Code: core.OK, Commit: recs[0]}}
+		}, false},
+		"nothing": {func(g *ConsumerGroup, _ []*format.OffsetCommit) told {
+			return told{offsets.Read{Chain: g.chain}, 1, offsets.Result{Code: core.OK}}
+		}, false},
+		"one that never was": {func(g *ConsumerGroup, recs []*format.OffsetCommit) told {
+			c := *recs[0]
+			c.Gen = uint64(len(recs)) + 1
+			return told{offsets.Read{Chain: g.chain}, 0, offsets.Result{Code: core.OK, Commit: &c}}
+		}, false},
+		"it landed": {func(g *ConsumerGroup, recs []*format.OffsetCommit) told {
+			return told{commitOf(g, recs[0], 0), 9, offsets.Result{Code: core.OK, Commit: recs[0]}}
+		}, true},
+		"another's landed": {func(g *ConsumerGroup, recs []*format.OffsetCommit) told {
+			return told{commitOf(g, recs[0], 0), 0, offsets.Result{Code: core.OK, Commit: recs[1]}}
+		}, false},
+		"it lost, but landed": {func(g *ConsumerGroup, recs []*format.OffsetCommit) told {
+			return told{commitOf(g, recs[1], 1), 0, offsets.Result{Code: core.OffsetConflict, Commit: recs[len(recs)-1]}}
+		}, false},
+		"it lost": {func(g *ConsumerGroup, recs []*format.OffsetCommit) told {
+			c := commitOf(g, recs[1], 1)
+			c.Metadata = "another"
+			return told{c, 0, offsets.Result{Code: core.OffsetConflict, Commit: recs[len(recs)-1]}}
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, _, g := checkedGroups(t)
+			x := tc.make(g, w.watch.offsets[g.chain].recs)
+			w.watch.offsetTold(g.members[0], &question{body: x.body, floor: x.floor}, "agent-a", &x.res)
+			if tc.ok != (len(w.violations) == 0) {
+				t.Fatalf("%v", w.violations)
+			}
+			if !tc.ok {
+				caught(t, w.violations, "INV-14")
+			}
+		})
+	}
+}
+
+func commitOf(g *ConsumerGroup, rec *format.OffsetCommit, on uint64) offsets.Commit {
+	return offsets.Commit{Chain: g.chain, Offset: rec.Offset, Member: rec.Member, Metadata: rec.Metadata, On: &on}
+}
+
+// An agent refuses an offset the log does not reach, as the server does.
+func TestAgentsRefuseOffsetsPastTheLog(t *testing.T) {
+	w, _, g := checkedGroups(t)
+	end := uint64(len(w.watch.l.logs[g.ref]))
+	got := map[uint64]core.Code{}
+	for _, off := range []uint64{0, end, end + 1} {
+		a := w.agents[1]
+		a.p.Deliver(func() {
+			a.commitOffset(offsets.Commit{Chain: format.OffsetChain{Group: "fresh", Topic: g.ref.Topic, Partition: g.ref.Partition}, Offset: off, Member: "x"},
+				func(b any) { got[off] = b.(offsets.Result).Code })
+		})
+		w.s.Run(func() bool { return got[off] != 0 }, Limits{Events: 1 << 40, Time: time.Hour})
+	}
+	if got[0] != core.OK || got[end] != core.OK || got[end+1] != core.OffsetOutOfRange {
+		t.Fatalf("%v with %d records", got, end)
 	}
 }
 
@@ -126,18 +231,3 @@ func TestProducersChangeRate(t *testing.T) {
 		}
 	}
 }
-
-func TestOffsetKeysParse(t *testing.T) {
-	ref := format.PartitionRef{Topic: "orders", Partition: 3}
-	p := offsetPrefix("g", ref)
-	if g, ok := parseOffsetGen(p, format.OffsetKey("g", "orders", 3, 42)); !ok || g != 42 || !strings.HasPrefix(format.OffsetKey("g", "orders", 3, 42), p) {
-		t.Fatalf("%d %v", g, ok)
-	}
-	for _, k := range []string{p + "1.json", p + "00000000000000000000.json", p + "0000000000000000000x.json", "groups/h/orders/3/log/00000000000000000001.json"} {
-		if _, ok := parseOffsetGen(p, k); ok {
-			t.Fatalf("%s parsed", k)
-		}
-	}
-}
-
-func jsonDecode(b []byte, v any) error { return json.Unmarshal(b, v) }

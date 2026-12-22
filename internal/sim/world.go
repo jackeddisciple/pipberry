@@ -9,6 +9,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/check/history"
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/coretest"
+	"github.com/jackeddisciple/pipberry/internal/core/offsets"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
@@ -365,6 +366,10 @@ func kindOf(body any) string {
 		return "ownership"
 	case AdminRequest:
 		return "admin"
+	case offsets.Commit:
+		return "commit_offset"
+	case offsets.Read:
+		return "fetch_offset"
 	default:
 		return fmt.Sprintf("%T", body)
 	}

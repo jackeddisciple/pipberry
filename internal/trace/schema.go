@@ -95,7 +95,7 @@ var Kinds = []Kind{
 	{"net.drop", LaneAny, "a message was lost", []FieldSpec{str("to", "receiver"), message, str("reason", "drop, half_open or partition")}},
 	{"net.dup", LaneAny, "a message will arrive twice", []FieldSpec{str("to", "receiver"), message}},
 	{"net.recv", LaneAny, "a message arrived", []FieldSpec{str("from", "sender"), message}},
-	{"net.send", LaneAny, "a message was sent", []FieldSpec{str("to", "receiver"), str("kind", "produce, fetch, ownership, admin or reply"), message}},
+	{"net.send", LaneAny, "a message was sent", []FieldSpec{str("to", "receiver"), str("kind", "produce, fetch, commit_offset, fetch_offset, ownership, admin or reply"), message}},
 	{"offsets.commit", LaneClient, "a member's offset commit landed", []FieldSpec{num("gen", "the generation"), num("offset", "the offset")}},
 	{"offsets.loaded", LaneClient, "a member read its group's offset", []FieldSpec{num("gen", "the generation"), num("offset", "the offset")}},
 	{"offsets.raced", LaneClient, "another member took the generation", []FieldSpec{num("gen", "the generation")}},

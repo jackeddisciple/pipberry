@@ -6,7 +6,8 @@ cluster:
   agents: 1
   topics: [{name: orders, partitions: 1, cg_size: 1}]
 workload:
+  producers: 1
   records: 1
   groups: 1
   members: 1
-active: 1ms
+active: 255ms

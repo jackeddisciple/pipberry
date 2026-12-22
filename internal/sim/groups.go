@@ -1,8 +1,6 @@
 package sim
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -11,72 +9,34 @@ import (
 
 	"github.com/jackeddisciple/pipberry/internal/check/history"
 	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/offsets"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/format"
-	"github.com/jackeddisciple/pipberry/internal/store"
 )
 
 // ConsumerGroup is a set of members reading one partition and committing
-// the next offset to read to the group's offset chain, as the protocol for
-// consumer offsets describes: each commit creates the next generation with
-// create-if-absent, a 412 means another member got there first, and the
-// latest generation is the group's offset. Members share the partition, so
-// their commits race.
-//
-// The chain lives in the simulated store under the offset keys. Its body is
-// a stand-in until the offset record format exists.
+// the next offset to read to the group's offset chain, each through the
+// agent it talks to. Members share the partition, so their commits race.
 type ConsumerGroup struct {
 	w       *World
 	name    string
 	ref     format.PartitionRef
+	chain   format.OffsetChain
 	members []*Member
-	// acked holds the commits members were told landed.
+	// acked holds the commits members were told landed, and told is the
+	// newest generation any of them heard of.
 	acked []OffsetAck
-}
-
-// OffsetCommit is the body of one generation of a group's offset chain.
-type OffsetCommit struct {
-	Gen    uint64 `json:"gen"`
-	Offset uint64 `json:"offset"`
-	Member string `json:"member"`
-	Inc    uint64 `json:"inc"`
-	Nonce  uint64 `json:"nonce"`
-}
-
-func (c OffsetCommit) encode() []byte {
-	b, err := json.Marshal(c)
-	if err != nil {
-		panic(err)
-	}
-	return b
+	told  uint64
 }
 
 type OffsetAck struct {
 	Member string
-	Key    string
-	Body   []byte
-}
-
-func offsetPrefix(group string, ref format.PartitionRef) string {
-	return "groups/" + group + "/" + ref.Topic + "/" + strconv.FormatUint(uint64(ref.Partition), 10) + "/log/"
-}
-
-// parseOffsetGen reads the generation out of an offset chain key.
-func parseOffsetGen(prefix, key string) (uint64, bool) {
-	rest, ok := strings.CutPrefix(key, prefix)
-	if !ok {
-		return 0, false
-	}
-	digits, ok := strings.CutSuffix(rest, ".json")
-	if !ok || len(digits) != 20 {
-		return 0, false
-	}
-	g, err := strconv.ParseUint(digits, 10, 64)
-	return g, err == nil && g > 0
+	Commit *format.OffsetCommit
 }
 
 func newConsumerGroup(w *World, i int, ref format.PartitionRef, members int) *ConsumerGroup {
 	g := &ConsumerGroup{w: w, name: clientName("group", i), ref: ref}
+	g.chain = format.OffsetChain{Group: g.name, Topic: ref.Topic, Partition: ref.Partition}
 	for j := range members {
 		g.members = append(g.members, newMember(w, g, g.name+"-m"+strconv.Itoa(j)))
 	}
@@ -100,11 +60,23 @@ type Member struct {
 	call                   uint64
 	op                     *history.Op
 	tries, polls, every    int
-	// pending is a commit in flight; nonce numbers this member's commits.
-	pending  *OffsetCommit
+	// asking is the offset request in flight, one at a time; nonce numbers
+	// this member's commits.
+	asking   *question
 	nonce    uint64
 	draining bool
 	done     bool
+}
+
+// question is an offset request a member repeats, to one agent after the
+// other, until it is answered, as the SDK does.
+type question struct {
+	body  any
+	call  uint64
+	tries int
+	// floor is the newest generation anyone knew of when it was first sent.
+	floor uint64
+	done  func(offsets.Result)
 }
 
 func newMember(w *World, g *ConsumerGroup, name string) *Member {
@@ -135,7 +107,7 @@ func (m *Member) alive(fn func()) func() {
 }
 
 func (m *Member) boot() {
-	m.next, m.known, m.committed, m.polls, m.pending, m.draining = 0, 0, 0, 0, nil, false
+	m.next, m.known, m.committed, m.polls, m.asking, m.draining = 0, 0, 0, 0, nil, false
 	m.every = 1 + m.r.IntN(5)
 	m.load(func() {
 		m.next = m.committed
@@ -143,36 +115,65 @@ func (m *Member) boot() {
 	})
 }
 
-func (m *Member) key(gen uint64) string {
-	return format.OffsetKey(m.g.name, m.g.ref.Topic, m.g.ref.Partition, gen)
+// load asks where the group is. It never moves the read position: a poll
+// may be in flight.
+func (m *Member) load(then func()) {
+	m.ask(offsets.Read{Chain: m.g.chain}, func(res offsets.Result) {
+		m.saw(res.Commit)
+		m.w.tr.Line(m.name, "offsets.loaded").U("gen", m.known).U("offset", m.committed).End()
+		then()
+	})
 }
 
-// load probes the chain past the newest generation seen until a slot is
-// empty. It never moves the read position: a poll may be in flight.
-func (m *Member) load(then func()) {
-	gen, ok := m.known+1, m.live()
-	m.w.st.Do(m.name, core.StoreGet{Key: m.key(gen)}, func(r store.Result) {
-		if !ok() {
-			return
+func (m *Member) saw(c *format.OffsetCommit) {
+	if c != nil {
+		m.known, m.committed = c.Gen, c.Offset
+	}
+}
+
+func (m *Member) ask(body any, done func(offsets.Result)) {
+	m.asking = &question{body: body, floor: m.g.told, done: done}
+	m.send()
+}
+
+func (m *Member) send() {
+	q := m.asking
+	q.call = m.w.call(m.name, m.target, q.body, func(call uint64, from string, body any) {
+		if m.asking == q && call == q.call {
+			m.heard(q, from, body.(offsets.Result))
 		}
-		switch r.Outcome {
-		case store.OK:
-			var c OffsetCommit
-			if err := json.Unmarshal(r.Body, &c); err != nil || c.Gen != gen {
-				m.w.violate("INV-14", fmt.Sprintf("%s read %s: %q", m.name, m.key(gen), r.Body))
-				m.finish()
-				return
-			}
-			m.known, m.committed = gen, c.Offset
-			m.load(then)
-		case store.NotFound:
-			m.w.tr.Line(m.name, "offsets.loaded").U("gen", m.known).U("offset", m.committed).End()
-			then()
-		default:
-			m.tries++
-			m.w.s.After(backoff(m.r, m.tries-1), m.alive(func() { m.load(then) }))
+	}, func(call uint64) {
+		if m.asking == q && call == q.call {
+			m.again(q)
 		}
 	})
+}
+
+func (m *Member) again(q *question) {
+	m.target = m.w.nextAgent(m.target)
+	q.tries, q.call = q.tries+1, 0
+	m.w.s.After(backoff(m.r, q.tries-1), func() {
+		if m.asking == q {
+			m.send()
+		}
+	})
+}
+
+func (m *Member) heard(q *question, from string, res offsets.Result) {
+	switch res.Code {
+	case core.OK, core.OffsetConflict:
+		m.w.watch.offsetTold(m, q, from, &res)
+		if res.Commit != nil {
+			m.g.told = max(m.g.told, res.Commit.Gen)
+		}
+		m.asking = nil
+		q.done(res)
+	case core.UnknownResult, core.Unavailable:
+		m.again(q)
+	default:
+		m.w.violate("INV-14", fmt.Sprintf("%s: %s answered %+v with %v: %s", m.name, from, q.body, res.Code, res.Reason))
+		m.finish()
+	}
 }
 
 func (m *Member) poll() {
@@ -225,7 +226,7 @@ func (m *Member) reply(from string, mode reader.Mode, res reader.Result) {
 	case caughtUp:
 		m.draining = true
 		m.commit()
-	case m.polls%m.every == 0 && m.next > m.committed && m.pending == nil:
+	case m.polls%m.every == 0 && m.next > m.committed && m.asking == nil:
 		m.commit()
 		m.w.s.After(m.r.Between(0, 20*time.Millisecond), m.alive(m.poll))
 	default:
@@ -251,10 +252,9 @@ func (m *Member) crash() {
 	m.w.s.After(m.r.Between(100*time.Millisecond, 2*time.Second), m.alive(m.boot))
 }
 
-// commit writes this member's position at the slot past the newest
-// generation it has seen, unless the chain is already there.
+// commit puts the group at this member's position, unless it is there.
 func (m *Member) commit() {
-	if m.pending != nil {
+	if m.asking != nil {
 		return
 	}
 	if m.next <= m.committed {
@@ -262,76 +262,29 @@ func (m *Member) commit() {
 		return
 	}
 	m.nonce++
-	m.pending = &OffsetCommit{Gen: m.known + 1, Offset: m.next, Member: m.name, Inc: m.inc, Nonce: m.nonce}
+	on := m.known
+	c := offsets.Commit{Chain: m.g.chain, Offset: m.next, Member: m.name, Metadata: fmt.Sprintf("%d.%d", m.inc, m.nonce), On: &on}
 	if m.w.cfg.Plant == PlantOffsetsPastLog {
-		m.pending.Offset++
+		c.Offset++
 	}
-	m.send()
-}
-
-func (m *Member) send() {
-	c, ok := m.pending, m.live()
-	key, body := m.key(c.Gen), c.encode()
-	m.w.st.Do(m.name, core.StorePut{Key: key, Body: body, Cond: store.IfAbsent()}, func(r store.Result) {
-		if !ok() || m.pending != c {
-			return
+	m.ask(c, func(res offsets.Result) {
+		m.saw(res.Commit)
+		if res.Code == core.OK {
+			m.g.acked = append(m.g.acked, OffsetAck{Member: m.name, Commit: res.Commit})
+			m.w.tr.Line(m.name, "offsets.commit").U("gen", m.known).U("offset", m.committed).End()
+		} else {
+			// Another member took the slot. This one commits again only if it
+			// is still ahead of the group.
+			m.w.tr.Line(m.name, "offsets.raced").U("gen", on+1).End()
 		}
-		switch r.Outcome {
-		case store.OK:
-			m.landed(c, key, body)
-		case store.PreconditionFailed:
-			m.raced()
-		default:
-			m.readBack(c, key, body)
-		}
+		m.settled()
 	})
-}
-
-// readBack decides a commit whose answer proved nothing: the slot holds
-// our bytes, someone else's, or nothing, in which case the identical
-// bytes go again.
-func (m *Member) readBack(c *OffsetCommit, key string, body []byte) {
-	m.tries++
-	m.w.s.After(backoff(m.r, m.tries-1), m.alive(func() {
-		ok := m.live()
-		m.w.st.Do(m.name, core.StoreGet{Key: key, Reserved: true}, func(r store.Result) {
-			if !ok() || m.pending != c {
-				return
-			}
-			switch {
-			case r.Outcome == store.OK && bytes.Equal(r.Body, body):
-				m.landed(c, key, body)
-			case r.Outcome == store.OK:
-				m.raced()
-			case r.Outcome == store.NotFound:
-				m.send()
-			default:
-				m.readBack(c, key, body)
-			}
-		})
-	}))
-}
-
-func (m *Member) landed(c *OffsetCommit, key string, body []byte) {
-	m.tries, m.pending = 0, nil
-	m.known, m.committed = c.Gen, c.Offset
-	m.g.acked = append(m.g.acked, OffsetAck{Member: m.name, Key: key, Body: body})
-	m.w.tr.Line(m.name, "offsets.commit").U("gen", c.Gen).U("offset", c.Offset).End()
-	m.settled()
-}
-
-// raced: another member took the slot. Reload, and commit again only if
-// this member is still ahead of the chain.
-func (m *Member) raced() {
-	m.pending = nil
-	m.w.tr.Line(m.name, "offsets.raced").U("gen", m.known+1).End()
-	m.load(m.settled)
 }
 
 // settled finishes a draining member once the chain holds its position,
 // committing again if it does not.
 func (m *Member) settled() {
-	if !m.draining || m.pending != nil {
+	if !m.draining || m.asking != nil {
 		return
 	}
 	if m.next > m.committed {
@@ -342,52 +295,80 @@ func (m *Member) settled() {
 }
 
 func (m *Member) finish() {
-	m.done = true
+	m.done, m.asking = true, nil
 	m.w.tr.Line(m.name, "member.done").U("next", m.next).U("committed", m.committed).End()
+}
+
+// offsetProblem is what is wrong with raw as generation gen of a group's
+// chain, after prev, the bytes of the one before.
+func offsetProblem(chain format.OffsetChain, gen uint64, raw, prev []byte) (*format.OffsetCommit, string) {
+	c, err := format.DecodeOffsetCommit(raw)
+	switch {
+	case err != nil:
+		return nil, fmt.Sprintf("generation %d does not decode: %v", gen, err)
+	case c.Gen != gen || c.Chain() != chain:
+		return nil, fmt.Sprintf("generation %d says it is %v generation %d", gen, c.Chain(), c.Gen)
+	case gen > 1 && c.Prev.SHA256 != format.SumSHA256(prev):
+		return nil, fmt.Sprintf("generation %d does not link to the one before", gen)
+	}
+	return c, ""
 }
 
 // checkOffsets is INV-14 over the final bucket: each group's chain has no
 // holes, its offsets never go back and stay within the partition's log,
-// and every commit a member was told landed is there with its bytes.
+// and every commit a member was told landed is there. Members only ever
+// commit past the generation they build on, so going back is a bug here.
 func (c *checker) checkOffsets() {
 	for _, g := range c.w.consumerGroups {
-		prefix := offsetPrefix(g.name, g.ref)
+		prefix := g.prefix()
 		l := c.ledger(g.ref)
-		if l == nil || c.w.watch.offsets[prefix].broken {
+		if l == nil || c.w.watch.offsets[g.chain].broken {
 			continue
 		}
-		var prev, gen uint64
+		var recs []*format.OffsetCommit
+		var last []byte
+		offset := uint64(0)
 		lo, _ := slices.BinarySearch(c.keys, prefix)
 		for _, key := range c.keys[lo:] {
 			if !strings.HasPrefix(key, prefix) {
 				break
 			}
-			at, ok := parseOffsetGen(prefix, key)
-			if !ok {
+			_, at, err := format.ParseOffsetKey(key)
+			if err != nil {
 				c.fail("INV-14", "%s is not an offset chain key", key)
 				continue
 			}
-			if gen++; at != gen {
+			gen := uint64(len(recs)) + 1
+			if at != gen {
 				c.fail("INV-14", "%s: generation %d is missing below %d", g.name, gen, at)
 				break
 			}
-			var oc OffsetCommit
-			if err := json.Unmarshal(c.b[key], &oc); err != nil || oc.Gen != gen {
-				c.fail("INV-14", "%s: generation %d does not decode: %q", g.name, gen, c.b[key])
+			rec, why := offsetProblem(g.chain, gen, c.b[key], last)
+			if why != "" {
+				c.fail("INV-14", "%s: %s", g.name, why)
 				break
 			}
-			if oc.Offset < prev {
-				c.fail("INV-14", "%s: generation %d moves the offset back from %d to %d", g.name, gen, prev, oc.Offset)
+			if rec.Offset < offset {
+				c.fail("INV-14", "%s: generation %d moves the offset back from %d to %d", g.name, gen, offset, rec.Offset)
 			}
-			if limit := uint64(len(l.logs[g.ref])); oc.Offset > limit {
-				c.fail("INV-14", "%s: generation %d commits offset %d past the log's %d records", g.name, gen, oc.Offset, limit)
+			if limit := uint64(len(l.logs[g.ref])); rec.Offset > limit {
+				c.fail("INV-14", "%s: generation %d commits offset %d past the log's %d records", g.name, gen, rec.Offset, limit)
 			}
-			prev = oc.Offset
+			recs, last, offset = append(recs, rec), c.b[key], rec.Offset
 		}
 		for _, a := range g.acked {
-			if raw, ok := c.b[a.Key]; !ok || !bytes.Equal(raw, a.Body) {
-				c.fail("INV-14", "%s was told %s landed and the chain does not hold it", a.Member, a.Key)
+			if a.Commit.Gen > uint64(len(recs)) || !sameCommit(recs[a.Commit.Gen-1], a.Commit) {
+				c.fail("INV-14", "%s was told generation %d of %s landed and the chain does not hold it", a.Member, a.Commit.Gen, g.name)
 			}
 		}
 	}
+}
+
+func (g *ConsumerGroup) prefix() string {
+	key := g.chain.Key(1)
+	return key[:strings.LastIndexByte(key, '/')+1]
+}
+
+func sameCommit(a, b *format.OffsetCommit) bool {
+	return a.Offset == b.Offset && a.Member == b.Member && a.Metadata == b.Metadata
 }
