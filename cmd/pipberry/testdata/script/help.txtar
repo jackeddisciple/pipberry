@@ -12,8 +12,8 @@ stderr 'unknown command "frobnicate"'
 # Commands still to come say so, with exit status 2.
 ! exec pipberry gc plan
 stderr 'pipberry gc: not yet implemented'
-! exec pipberry verify ./snap
-stderr 'pipberry verify: not yet implemented'
+! exec pipberry provider
+stderr 'pipberry provider: not yet implemented'
 
 -- help.golden --
 An object storage native distributed log
@@ -43,7 +43,7 @@ Operate:
   provider    Run the provider lab
   sim         Run deterministic simulations
   storage     Check that a bucket gives Pipberry the guarantees it needs
-  verify      Audit a bucket or snapshot
+  verify      Audit a bucket or snapshot from storage alone
 
 Additional Commands:
   help        Help about any command

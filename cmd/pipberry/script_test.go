@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/rogpeppe/go-internal/testscript"
+
+	"github.com/jackeddisciple/pipberry/internal/audit/audittest"
 )
 
 func TestMain(m *testing.M) {
@@ -26,12 +28,14 @@ func scripts(t *testing.T, dir string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	verify := audittest.Program(t)
 	testscript.Run(t, testscript.Params{
 		Dir:                 dir,
 		RequireExplicitExec: true,
 		UpdateScripts:       os.Getenv("UPDATE_GOLDEN") != "",
 		Setup: func(e *testscript.Env) error {
 			e.Setenv("REPO", root)
+			e.Setenv("PIPBERRY_VERIFY", verify)
 			for k, def := range map[string]string{"PIPBERRY_S3_ENDPOINT": devMinIO, "PIPBERRY_S3_ACCESS_KEY": devAccessKey, "PIPBERRY_S3_SECRET_KEY": devSecretKey} {
 				e.Setenv(k, cmpOr(os.Getenv(k), def))
 			}
@@ -144,7 +148,7 @@ func TestScriptsMatchTheREADME(t *testing.T) {
 		var got []string
 		for line := range strings.Lines(string(script)) {
 			line = strings.TrimPrefix(strings.TrimSpace(line), "! ")
-			if cmd, ok := strings.CutPrefix(line, "exec "); ok && !strings.HasPrefix(cmd, "pipberry verify") {
+			if cmd, ok := strings.CutPrefix(line, "exec "); ok {
 				got = append(got, strings.TrimSuffix(cmd, " &"))
 			}
 		}

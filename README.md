@@ -20,6 +20,7 @@ pipberry consume orders --partition 0 --group billing   # run it again: it resum
 pipberry partition describe orders 0
 pipberry sim run --scenario delayed-apply --seed 42 --dump ./snap   # a simulated cluster
 pipberry debug chain orders.g0 --dir ./snap
+pipberry verify ./snap --deep                    # audit it from storage alone
 ```
 
 `pipberry dev --minio` runs the same agent on local MinIO (`make minio-up`). From Go:

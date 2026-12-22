@@ -1,0 +1,42 @@
+# The verifier through the CLI: exit codes, reports, damage and resuming.
+exec pipberry sim run --scenario SC-11 --seed 5 --dump snap
+exec pipberry verify snap --quick
+stdout '^mode +quick, cluster sim'
+exec pipberry verify snap --strict
+stdout '^result +ok$'
+exec pipberry verify snap --deep --json
+stdout '"complete": true'
+exec pipberry verify checks
+stdout 'V-05 +error'
+
+# A second audit with a state file starts where the first ended.
+exec pipberry verify snap --state state.json
+stdout '^checked .* [1-9][0-9]+ records'
+exec pipberry verify snap --state state.json
+stdout '^checked .* 0 records'
+
+# Damage on disk is found, named and turned into an exit code.
+cp snap/cg/orders.g0/log/00000000000000000003.json keep.json
+cp junk.txt snap/cg/orders.g0/log/00000000000000000003.json
+! exec pipberry verify snap --report report.json
+stdout '^error V-22 orders.g0 @3'
+grep 'untrusted|cannot be read' report.json
+cp keep.json snap/cg/orders.g0/log/00000000000000000003.json
+rm snap/cg/orders.g0/log/00000000000000000003.json
+! exec pipberry verify snap
+stdout '^error V-03 orders.g0 @3'
+cp keep.json snap/cg/orders.g0/log/00000000000000000003.json
+exec pipberry verify snap
+cp junk.txt snap/notes.txt
+exec pipberry verify snap
+stdout '^warning V-19'
+! exec pipberry verify snap --strict
+
+# What cannot be audited says why.
+! exec pipberry verify nowhere
+stderr 'no such file'
+! exec pipberry verify s3://bucket/prefix
+stderr 'pass --allow-spend'
+
+-- junk.txt --
+not a record

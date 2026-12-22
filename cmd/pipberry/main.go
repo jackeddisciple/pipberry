@@ -107,9 +107,8 @@ func (c *cli) root() *cobra.Command {
 	}
 	add("run", c.devCmd(), c.serverCmd(), c.versionCmd())
 	add("data", c.topicCmd(), c.produceCmd(), c.consumeCmd(), c.groupCmd(), c.partitionCmd(), c.statusCmd())
-	add("ops", c.storageCmd(), c.debugCmd(), c.simCmd())
+	add("ops", c.storageCmd(), c.debugCmd(), c.simCmd(), c.verifyCmd())
 	for _, nyi := range []struct{ name, short string }{
-		{"verify", "Audit a bucket or snapshot"},
 		{"provider", "Run the provider lab"},
 		{"bench", "Run benchmarks"},
 		{"budget", "Show and manage the request budget"},

@@ -1,5 +1,5 @@
 # The README quickstart, verbatim, on a free port, then a simulated run dumped
-# for the debug tools. verify answers "not yet implemented" until it lands.
+# for the debug tools and audited by the verifier.
 freeport PORT
 env PIPBERRY_SERVER_LISTEN=127.0.0.1:$PORT
 env PIPBERRY_SERVER=http://127.0.0.1:$PORT
@@ -19,8 +19,8 @@ exec pipberry sim run --scenario delayed-apply --seed 42 --dump ./snap
 stdout 'result +ok'
 exec pipberry debug chain orders.g0 --dir ./snap
 stdout 'genesis'
-! exec pipberry verify ./snap --deep
-stderr 'not yet implemented'
+exec pipberry verify ./snap --deep
+stdout '^result +ok$'
 
 -- create.golden --
 created topic orders with 4 partitions
