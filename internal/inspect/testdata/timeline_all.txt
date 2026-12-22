@@ -1,0 +1,62 @@
+bundle      0123456789ab
+run         SC-11 retention-and-gc seed 0x2a, plant gc-skips-slot-check
+violation   INV-10 at event 31, 505ms: a segment was deleted while orders.g0 record 2 references it
+size        44 events over 5.2s, 3 faults, minimized from 7311 events
+shown       45 of 48 trace lines
+marks       ✗ violation  ◆ new epoch  ■ commit  □ write  ✓ ack  ! fault  ▲ node  ● other
+
+             agent-a
+             │ agent-b
+             │ │ consumer-0
+             │ │ │ producer-0
+             │ │ │ │ store
+             │ │ │ │ │ net
+             │ │ │ │ │ │ operator
+             │ │ │ │ │ │ │ gc
+             │ │ │ │ │ │ │ │ world
+             │ │ │ │ │ │ │ │ │ check
+    0.000000 │ │ │ │ │ │ ● │ │ │  operator    keeps agent-c down until 900ms
+    0.001000 ● │ │ │ │ │ │ │ │ │  agent-a     writer/orders.g0 handles start
+    0.001000 ● │ │ │ │ │ │ │ │ │  agent-a     writer/orders.g0 asks for put orders.g0 record 1
+    0.001000 ● │ │ │ │ │ │ │ │ │  agent-a     sends put orders.g0 record 1
+    0.011000 │ │ │ │ ■ │ │ │ │ │  store       agent-a put orders.g0 record 1: ok, genesis at epoch 1
+    0.021000 ● │ │ │ │ │ │ │ │ │  agent-a     hears ok for its put orders.g0 record 1
+    0.021000 ▲ │ │ │ │ │ │ │ │ │  agent-a     opens orders.g0: serving at record 1, epoch 1
+    0.030000 │ │ │ ● │ │ │ │ │ │  producer-0  sends produce to agent-a
+    0.030000 │ │ │ ! │ │ │ │ │ │  producer-0  its produce to agent-a goes out twice
+    0.031000 ● │ │ │ │ │ │ │ │ │  agent-a     gets produce from producer-0
+    0.031000 ● │ │ │ │ │ │ │ │ │  agent-a     sends put segment agent-a-1…N8KVFN
+    0.041000 │ │ │ │ □ │ │ │ │ │  store       agent-a put segment agent-a-1…N8KVFN: ok
+    0.051000 ● │ │ │ │ │ │ │ │ │  agent-a     hears ok for its put segment agent-a-1…N8KVFN
+    0.051000 ● │ │ │ │ │ │ │ │ │  agent-a     sends put orders.g0 record 2
+    0.061000 │ │ │ │ ! │ │ │ │ │  store       lost_reply hits agent-a's put orders.g0 record 2
+    0.061000 │ │ │ │ ■ │ │ │ │ │  store       agent-a put orders.g0 record 2: ok, 3 records at epoch 1, and the answer is lost
+    0.100000 │ │ │ │ │ ! │ │ │ │  net         splits agent-a from agent-b,agent-c
+    0.100000 │ │ │ │ │ ! │ │ │ │  net         cuts agent-a off from agent-b
+    0.120000 │ │ │ ● │ │ │ │ │ │  producer-0  sends produce to agent-b
+    0.120000 │ │ │ ! │ │ │ │ │ │  producer-0  its produce to agent-b is lost (partition)
+    0.150000 ▲ │ │ │ │ │ │ │ │ │  agent-a     pauses
+    0.200000 │ ● │ │ │ │ │ │ │ │  agent-b     sends get orders.g0 record 3
+    0.210000 │ │ │ │ ● │ │ │ │ │  store       agent-b get orders.g0 record 3: not_found
+    0.220000 │ ● │ │ │ │ │ │ │ │  agent-b     hears not_found for its get orders.g0 record 3
+    0.220000 │ ● │ │ │ │ │ │ │ │  agent-b     sends put orders.g0 record 3
+    0.230000 │ │ │ │ ◆ │ │ │ │ │  store       agent-b put orders.g0 record 3: ok, epoch 2 begins, agent-b owns it, but its sender hears transient
+    0.240000 │ ● │ │ │ │ │ │ │ │  agent-b     hears transient for its put orders.g0 record 3
+    0.250000 │ │ │ │ │ │ ● │ │ │  operator    agent-b answers OK: agent-b owns epoch 2
+    0.300000 │ │ │ │ │ ▲ │ │ │ │  net         heals
+    0.310000 ▲ │ │ │ │ │ │ │ │ │  agent-a     runs again
+    0.310000 ▲ │ │ │ │ │ │ │ │ │  agent-a     clock jumps by -250ms
+    0.400000 │ │ │ ✓ │ │ │ │ │ │  producer-0  batch 0 is committed: orders/0 offsets 0..2, says agent-b
+    0.410000 │ │ ● │ │ │ │ │ │ │  consumer-0  cached read of orders/0 at 0: 0 records, end 0, says agent-b
+    0.420000 │ │ ● │ │ │ │ │ │ │  consumer-0  fresh read of orders/0 at 0: 1 record, end 1, says agent-b
+    0.500000 │ │ │ │ │ │ │ ● │ │  gc          looks for orphans older than 0s
+    0.500000 │ │ │ │ │ │ │ □ │ │  gc          deletes segment agent-a-1…N8KVFN
+    0.500000 │ │ │ │ │ │ │ ● │ │  gc          sends delete segment agent-a-1…N8KVFN
+    0.505000 │ │ │ │ □ │ │ │ │ │  store       gc delete segment agent-a-1…N8KVFN: ok
+    0.505000 │ │ │ │ │ │ │ │ │ ✗  check       INV-10 a segment was deleted while orders.g0 record 2 references it
+    0.600000 ▲ │ │ │ │ │ │ │ │ │  agent-a     crashes
+    0.700000 ▲ │ │ │ │ │ │ │ │ │  agent-a     restarts
+    0.900000 │ │ │ │ │ │ │ │ ▲ │  world       faults stop, and whatever is down restarts
+    5.051000 ! │ │ │ │ │ │ │ │ │  agent-a     gives up waiting on its put orders.g0 record 2
+    5.100000 │ │ ● │ │ │ │ │ │ │  consumer-0  is done at offset 3
+    5.200000 │ │ │ ● │ │ │ │ │ │  producer-0  is done, 1 batch acknowledged

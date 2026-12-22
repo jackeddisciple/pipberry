@@ -71,6 +71,7 @@ golden: ## Regenerate golden files and trace hashes (review the diff before comm
 	@$(GO) test ./internal/format/ -run Golden -update
 	@$(GO) test ./internal/campaign/ -run Golden -update
 	@$(GO) test ./internal/trace/ -run Schema -update
+	@$(GO) test ./internal/inspect/ -run Golden -update
 
 .PHONY: evidence
 evidence: ## Regenerate docs/evidence from the tests that hold it

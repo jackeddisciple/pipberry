@@ -1,0 +1,47 @@
+package inspect
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+)
+
+var marks = map[Class]string{
+	Violation: "✗", Epoch: "◆", Commit: "■", Write: "□", Ack: "✓", Fault: "!", Node: "▲",
+}
+
+const legend = "✗ violation  ◆ new epoch  ■ commit  □ write  ✓ ack  ! fault  ▲ node  ● other"
+
+func markOf(c Class) string {
+	if m, ok := marks[c]; ok {
+		return m
+	}
+	return "●"
+}
+
+func seconds(d time.Duration) string { return fmt.Sprintf("%.6f", d.Seconds()) }
+
+// Text draws the timeline for a terminal: a column per lane, and each entry
+// marked on its own.
+func (t *Timeline) Text(out io.Writer) error {
+	w := bufio.NewWriter(out)
+	for _, f := range t.Facts {
+		fmt.Fprintf(w, "%-11s %s\n", f.Name, f.Text)
+	}
+	fmt.Fprintf(w, "%-11s %d of %d trace lines\n", "shown", len(t.Entries), t.Lines)
+	fmt.Fprintf(w, "%-11s %s\n\n", "marks", legend)
+	wide := 0
+	for i, l := range t.Lanes {
+		fmt.Fprintf(w, "%12s %s%s\n", "", strings.Repeat("│ ", i), l)
+		wide = max(wide, len(l))
+	}
+	for i := range t.Entries {
+		e := &t.Entries[i]
+		at := slices.Index(t.Lanes, e.Lane)
+		fmt.Fprintf(w, "%12s %s%s %s %-*s  %s\n", seconds(e.At), strings.Repeat("│ ", at), markOf(e.Class), strings.Repeat("│ ", len(t.Lanes)-at-1), wide, e.Lane, e.Text)
+	}
+	return w.Flush()
+}
