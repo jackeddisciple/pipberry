@@ -267,6 +267,14 @@ func plain(e *trace.Event) (Class, string, bool) {
 		return f(Node, "%s", text)
 	case "crash":
 		return f(Node, "crashes")
+	case "death":
+		return f(Node, "dies for good")
+	case "order":
+		text := fmt.Sprintf("liveness orders %s of %s", e.Str("action"), e.Str("cg"))
+		if e.Has("to") {
+			text += " to " + e.Str("to")
+		}
+		return f(Node, "%s", text)
 	case "restart":
 		return f(Node, "restarts")
 	case "pause":

@@ -70,9 +70,10 @@ var Kinds = []Kind{
 	{"buggify", LaneAny, "a rare path was forced", []FieldSpec{str("site", "where")}},
 	{"consumer.done", LaneClient, "a consumer read to the end", []FieldSpec{num("next", "the offset after the last it read")}},
 	{"crash", LaneAgent, "the process died and lost its memory", []FieldSpec{num("inc", "the incarnation that died")}},
+	{"death", LaneAgent, "the process will never come back", nil},
 	{"drift", LaneAgent, "the clock's rate changed", []FieldSpec{str("ppm", "parts per million, signed")}},
 	{"effect", LaneAgent, "a machine returned an effect", []FieldSpec{
-		str("machine", "writer/<group>, reader/<group> or catalog"), str("eff", "put, get, list, timer, reply or alert"),
+		str("machine", "writer/<group>, reader/<group>, catalog or liveness"), str("eff", "put, get, list, timer, reply or alert"),
 		opt(num("id", "of a request or timer")), opt(str("key", "of a put or get")), opt(str("prefix", "of a list")), opt(nanos("after", "of a timer")),
 		opt(num("to", "the client a reply goes to")), opt(str("body", "the reply's type")), opt(str("code", "of an alert")), opt(str("reason", "of an alert")),
 	}},
@@ -82,7 +83,7 @@ var Kinds = []Kind{
 	{"group.open", LaneAgent, "a writer recovered its group", []FieldSpec{str("cg", "the commit group"), str("phase", "the writer's phase"), num("head", "the newest generation"), num("epoch", "the epoch in effect"), str("owner", "its owner")}},
 	{"half_open", LaneNet, "messages one way began to vanish", []FieldSpec{str("from", "sender"), str("to", "receiver")}},
 	{"handle", LaneAgent, "a machine was handed an event", []FieldSpec{
-		str("machine", "writer/<group>, reader/<group> or catalog"), str("ev", "start, request, store or timer"),
+		str("machine", "writer/<group>, reader/<group>, catalog or liveness"), str("ev", "start, request, store or timer"),
 		opt(num("id", "of a store result or timer")), opt(outcome), opt(num("from", "the client asking")), opt(str("body", "the request's type")),
 	}},
 	{"heal", LaneNet, "every partition healed", nil},
@@ -98,6 +99,7 @@ var Kinds = []Kind{
 	{"offsets.commit", LaneClient, "a member's offset commit landed", []FieldSpec{num("gen", "the generation"), num("offset", "the offset")}},
 	{"offsets.loaded", LaneClient, "a member read its group's offset", []FieldSpec{num("gen", "the generation"), num("offset", "the offset")}},
 	{"offsets.raced", LaneClient, "another member took the generation", []FieldSpec{num("gen", "the generation")}},
+	{"order", LaneAgent, "liveness decided what to do about a group", []FieldSpec{str("action", "open, take, hand or check"), str("cg", "the commit group"), opt(str("to", "who it is handed to"))}},
 	{"ownership", LaneOperator, "a takeover or handoff was answered", []FieldSpec{str("agent", "who answered"), str("code", "the answer"), str("owner", "the owner now"), num("epoch", "the epoch now")}},
 	{"partition", LaneNet, "messages between two nodes began to fail", []FieldSpec{str("from", "one side"), str("to", "the other"), str("one_way", "true or false")}},
 	{"pause", LaneAgent, "the process stopped running", nil},

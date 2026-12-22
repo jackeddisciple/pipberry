@@ -1,10 +1,10 @@
 id: SC-07
 name: paused-owner
-about: an owner frozen for 5 to 60 seconds right after sending a commit create, often taken over meanwhile, waking to replies from another epoch
+about: an owner frozen for 5 to 60 seconds right after sending a commit create, taken over by the others or an operator meanwhile, waking to replies from another epoch
 invariants: [INV-07]
 
 cluster:
-  agents: [2, 3]
+  agents: 5
   topics:
     - {name: orders, partitions: [1, 4], cg_size: [1, 2]}
 
@@ -17,6 +17,8 @@ workload:
   think: [0s, 50ms]
 
 active: [20s, 40s]
+
+liveness: {heartbeat: [300ms, 1s], listing: [500ms, 2s], lease: [2s, 5s], min_dwell: [1s, 10s]}
 
 chaos:
   pause: {every: [3s, 10s], for: [5s, 60s], takeover: 70}

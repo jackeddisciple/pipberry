@@ -110,6 +110,9 @@ func (m *Machine) group(cg string) *group {
 	return g
 }
 
+// Knows reports whether this agent has heard of the group.
+func (m *Machine) Knows(cg string) bool { return m.groups[cg] != nil }
+
 func (m *Machine) order(o Order) { m.emit(core.Tell{Body: o}) }
 
 // holding takes note of what the local writer says about its group.
@@ -239,8 +242,16 @@ func (m *Machine) evaluate() {
 		if !g.idling {
 			g.idling, g.idle = true, now
 		}
-		free := g.released || g.held.Sealed || m.gone(g.held.Owner)
-		if m.leaving || winner != m.cfg.Agent || g.busy || now < g.after || !free && now-g.idle < m.cfg.Lease {
+		if m.leaving || !m.alive() || g.busy || now < g.after {
+			continue
+		}
+		// The agent the group belongs to may never have heard of it, or be
+		// unable to take it. The next in line then steps in.
+		wait := m.cfg.Lease * time.Duration(rank(cg, m.cfg.Agent, live))
+		if !g.released && !g.held.Sealed && !m.gone(g.held.Owner) {
+			wait += m.cfg.Lease
+		}
+		if now-g.idle < wait {
 			continue
 		}
 		o := Order{Action: Take, CG: cg}

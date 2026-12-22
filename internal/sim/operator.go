@@ -63,13 +63,17 @@ func (w *World) retire(name string, s *Stream, leave bool) {
 		kind = "leave"
 	}
 	w.tr.Line("operator", kind).S("agent", name).End()
+	drain, down := s.Between(500*time.Millisecond, 2*time.Second), s.Between(100*time.Millisecond, time.Second)
+	if w.cfg.LivenessOn() {
+		w.leave(a, down, leave)
+		return
+	}
 	successor := w.nextAgent(name)
 	for _, ref := range w.groupRefs() {
 		if w.Owner(w.groupOf(ref)) == a {
 			w.operator.Send(name, Ownership{Topic: ref.Topic, Partition: ref.Partition, Body: writer.HandOff{Successor: successor, Force: true}})
 		}
 	}
-	drain, down := s.Between(500*time.Millisecond, 2*time.Second), s.Between(100*time.Millisecond, time.Second)
 	w.During(w.s.Now()+drain, func() {
 		a.p.Crash()
 		if !leave {
@@ -77,6 +81,30 @@ func (w *World) retire(name string, s *Stream, leave bool) {
 		}
 	})
 }
+
+// leave has the agent hand its groups over to whom it thinks best and stops
+// it when it is done. It has given up serving by then, so it must stop even
+// if the quiet has begun, and is back at once in that case.
+func (w *World) leave(a *Agent, down time.Duration, forGood bool) {
+	inc := a.p.Incarnation()
+	stop := func() {
+		if a.p.Incarnation() != inc {
+			return
+		}
+		a.p.Crash()
+		switch {
+		case w.quiet:
+			a.p.Restart()
+		case !forGood:
+			w.During(w.s.Now()+down, a.p.Restart)
+		}
+	}
+	a.leave(func() { w.s.After(0, stop) })
+	w.s.After(leaveTimeout, stop)
+}
+
+// leaveTimeout is how long serve gives an agent to hand its groups over.
+const leaveTimeout = 10 * time.Second
 
 // groupRefs names each group by its first partition.
 func (w *World) groupRefs() []format.PartitionRef {

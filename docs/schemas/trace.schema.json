@@ -313,6 +313,36 @@
       "type": "object"
     },
     {
+      "description": "the process will never come back",
+      "properties": {
+        "ev": {
+          "const": "death"
+        },
+        "f": {
+          "properties": {},
+          "required": [],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "death",
+      "type": "object"
+    },
+    {
       "description": "the clock's rate changed",
       "properties": {
         "ev": {
@@ -382,7 +412,7 @@
               "type": "string"
             },
             "machine": {
-              "description": "writer/<group>, reader/<group> or catalog",
+              "description": "writer/<group>, reader/<group>, catalog or liveness",
               "type": "string"
             },
             "prefix": {
@@ -659,7 +689,7 @@
               "type": "integer"
             },
             "machine": {
-              "description": "writer/<group>, reader/<group> or catalog",
+              "description": "writer/<group>, reader/<group>, catalog or liveness",
               "type": "string"
             },
             "outcome": {
@@ -1216,6 +1246,52 @@
         "f"
       ],
       "title": "offsets.raced",
+      "type": "object"
+    },
+    {
+      "description": "liveness decided what to do about a group",
+      "properties": {
+        "ev": {
+          "const": "order"
+        },
+        "f": {
+          "properties": {
+            "action": {
+              "description": "open, take, hand or check",
+              "type": "string"
+            },
+            "cg": {
+              "description": "the commit group",
+              "type": "string"
+            },
+            "to": {
+              "description": "who it is handed to",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "cg"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "order",
       "type": "object"
     },
     {

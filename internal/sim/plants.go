@@ -29,12 +29,15 @@ const (
 	// PlantAdmitsAnyStore runs on a store with stale reads, and agents that
 	// start on it although nobody allowed unsafe.
 	PlantAdmitsAnyStore = "admits-any-store"
+	// PlantSkipsFailover has agents see others die and leave it at that.
+	PlantSkipsFailover = "skips-failover"
 )
 
 var plants = []Plant{
 	{Name: PlantGCSkipsSlotCheck, Invariant: "INV-10", Scenario: "SC-11", About: "the gc deletes segments whose intent slots are still open"},
 	{Name: PlantOffsetsPastLog, Invariant: "INV-14", Scenario: "SC-13", About: "consumer groups commit an offset past what they read"},
 	{Name: PlantAdmitsAnyStore, Invariant: "INV-16", Scenario: "SC-01", About: "agents start on a store whose profile is unsupported"},
+	{Name: PlantSkipsFailover, Invariant: "INV-15", Scenario: "SC-05", About: "agents do not take over the groups of a dead agent"},
 	corePlant(env.PlantAckOnTimeout, "INV-01", "SC-03", "a commit that timed out is acknowledged"),
 	corePlant(env.PlantOffsetsAtSeal, "INV-02", "SC-02", "offsets are assigned before the commit ahead lands"),
 	corePlant(env.PlantSkipsHeadProbe, "INV-03", "SC-04", "a fresh fetch is answered from a cached head"),

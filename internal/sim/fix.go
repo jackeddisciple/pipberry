@@ -75,6 +75,19 @@ func (sp *Spec) Fix(seed uint64) *Spec {
 	ch.Clocks = drawn(s, ch.Clocks, func(c *ClockSpec) **Pct { return &c.On })
 	ch.Slow = drawn(s, ch.Slow, func(c *SlowSpec) **Pct { return &c.On })
 
+	s = e.Stream("scenario/deaths")
+	if ch.Deaths = drawn(s, ch.Deaths, func(c *DeathSpec) **Pct { return &c.On }); ch.Deaths != nil {
+		ch.Deaths.Count = ch.Deaths.Count.fix(s)
+	}
+
+	s = e.Stream("scenario/liveness")
+	if out.Liveness = drawn(s, out.Liveness, func(l *LivenessSpec) **Pct { return &l.On }); out.Liveness != nil {
+		l := out.Liveness
+		l.Heartbeat, l.Listing, l.Lease, l.MinDwell = l.Heartbeat.fix(s), l.Listing.fix(s), l.Lease.fix(s), l.MinDwell.fix(s)
+	} else {
+		ch.Deaths = nil
+	}
+
 	s = e.Stream("scenario/network")
 	if out.Network = drawn(s, out.Network, func(n *NetworkSpec) **Pct { return &n.On }); out.Network != nil {
 		n := out.Network

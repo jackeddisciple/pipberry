@@ -2,11 +2,13 @@ package sim
 
 import (
 	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/ownership"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/topics"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/liveness"
 	"github.com/jackeddisciple/pipberry/internal/runtime"
 )
 
@@ -68,7 +70,7 @@ type group struct {
 
 func newAgent(w *World, name string, eager bool) *Agent {
 	a := &Agent{w: w, p: NewProcess(w.s, name), eager: eager}
-	a.p.Wire(Wiring{Store: w.st, Trace: w.tr, Entropy: w.e, Budget: w.cfg.Budget, Buggify: w.buggify, Alert: w.alert, Cost: w.cfg.Cost, Plant: env.Plant(w.cfg.Plant)})
+	a.p.Wire(Wiring{Tell: a.told, Store: w.st, Trace: w.tr, Entropy: w.e, Budget: w.cfg.Budget, Buggify: w.buggify, Alert: w.alert, Cost: w.cfg.Cost, Plant: env.Plant(w.cfg.Plant)})
 	a.p.Boot(a.boot)
 	return a
 }
@@ -98,6 +100,15 @@ func (a *Agent) boot() {
 			panic(err)
 		}
 		a.p.Host("catalog", cat)
+	}
+	if a.w.cfg.LivenessOn() {
+		lc := a.w.cfg.Liveness
+		lc.Cluster, lc.Agent = a.w.cfg.Cluster, a.p.name
+		m, err := liveness.New(lc)
+		if err != nil {
+			panic(err)
+		}
+		a.p.Host("liveness", m)
 	}
 	if !a.eager {
 		return
@@ -264,7 +275,38 @@ func (a *Agent) produce(req writer.Produce, reply func(any)) {
 	})
 }
 
+// produceTo appends, or says who to ask instead. As in the server, an agent
+// that is asked for a group that belongs to it takes it over first.
 func (a *Agent) produceTo(t Topic, req writer.Produce, reply func(any)) {
+	a.append(t, req, func(b any) {
+		res, live := b.(writer.Result), a.p.Hosted("liveness")
+		if res.Code != core.NotOwner || live == nil {
+			reply(res)
+			return
+		}
+		live.Call(liveness.Locate{CG: t.group(req.Partition), Owner: res.Owner}, func(b any) {
+			at := b.(liveness.Location)
+			res.Owner = at.Agent
+			if !at.Self || a.w.cfg.Plant == PlantSkipsFailover {
+				reply(res)
+				return
+			}
+			a.ownership(Ownership{Topic: req.Topic, Partition: req.Partition, Body: writer.TakeOver{Spare: at.Spare}}, func(b any) {
+				switch own := b.(writer.OwnershipResult); own.Code {
+				case core.OK:
+					a.append(t, req, reply)
+					return
+				case core.NotOwner:
+					res.Owner = own.Owner
+				default:
+				}
+				reply(res)
+			})
+		})
+	})
+}
+
+func (a *Agent) append(t Topic, req writer.Produce, reply func(any)) {
 	a.withGroup(t, req.Partition, func(g *group) {
 		if g.writer == nil {
 			reply(writer.Result{Code: core.Unavailable, Reason: "group did not open"})
@@ -316,6 +358,78 @@ func (a *Agent) fetch(from string, f reader.Fetch, reply func(any)) {
 			})
 		})
 	})
+}
+
+// told is what the server does with what its machines tell it.
+func (a *Agent) told(_ string, body any) {
+	switch b := body.(type) {
+	case ownership.Holding:
+		if live := a.p.Hosted("liveness"); live != nil {
+			live.Notify(b)
+		}
+	case liveness.Order:
+		l := a.p.line("order").S("action", b.Action.String()).S("cg", b.CG)
+		if b.Successor != "" {
+			l = l.S("to", b.Successor)
+		}
+		l.End()
+		a.p.Deliver(func() { a.carryOut(b) })
+	}
+}
+
+func (a *Agent) carryOut(o liveness.Order) {
+	live := a.p.Hosted("liveness")
+	report := func(code core.Code, owner string) {
+		if o.Action == liveness.Take || o.Action == liveness.Hand {
+			live.Notify(liveness.Done{CG: o.CG, Code: code, Owner: owner})
+		}
+	}
+	name, index, err := format.ParseGroupID(o.CG)
+	if err != nil {
+		panic(err)
+	}
+	a.resolve(name, 0, func(t Topic, code core.Code) {
+		if code != core.OK {
+			report(core.Unavailable, "")
+			return
+		}
+		p := index * max(t.CGSize, 1)
+		move := func(body any) {
+			a.ownership(Ownership{Topic: name, Partition: p, Body: body}, func(b any) {
+				res := b.(writer.OwnershipResult)
+				report(res.Code, res.Owner)
+			})
+		}
+		switch o.Action {
+		case liveness.Open:
+			a.withGroup(t, p, func(*group) {})
+		case liveness.Check:
+			a.withGroup(t, p, func(g *group) {
+				if g.writer != nil {
+					g.writer.Notify(writer.Observe{Epoch: o.Epoch})
+				}
+			})
+		case liveness.Take:
+			if a.w.cfg.Plant != PlantSkipsFailover {
+				move(writer.TakeOver{Spare: o.Spare})
+			}
+		case liveness.Hand:
+			move(writer.HandOff{Successor: o.Successor, Force: o.Force})
+		}
+	})
+}
+
+// knows reports whether the agent is up and has heard of the group.
+func (a *Agent) knows(cg string) bool {
+	live := a.p.Hosted("liveness")
+	return live != nil && live.Machine().(*liveness.Machine).Knows(cg)
+}
+
+// leave hands the agent's groups over and runs fn once none are left.
+func (a *Agent) leave(fn func()) {
+	if live := a.p.Hosted("liveness"); live != nil {
+		live.Call(liveness.Leave{}, func(any) { fn() })
+	}
 }
 
 func (a *Agent) ownership(o Ownership, reply func(any)) {

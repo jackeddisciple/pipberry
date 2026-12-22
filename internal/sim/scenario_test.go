@@ -206,13 +206,21 @@ func TestEveryScenarioDoesWhatItSays(t *testing.T) {
 			n["producers per commit"] = max(n["producers per commit"], mostProducersInOneCommit(r.w))
 			n["rate changes"] += r.count(" producer.rate ")
 		},
+		"SC-05": func(r scenarioRun, n tally) {
+			n["deaths"] += r.count(" death\n")
+			n["failovers"] += r.count(" order action=take ")
+			n["handoffs"] += r.count(" order action=hand ")
+			n["rolling restarts"] += r.count(" operator roll ")
+		},
 		"SC-06": func(r scenarioRun, n tally) {
+			n["failovers"] += r.count(" order action=take ")
 			n["splits"] += r.count(" net split ")
 			n["refused"] += r.count("reason=partition")
 			n["takeovers"] += r.Takeovers
 		},
 		"SC-07": func(r scenarioRun, n tally) {
 			n["pauses"] += r.count(" pause\n")
+			n["failovers"] += r.count(" order action=take ")
 			n["takeovers"] += r.Takeovers
 		},
 		"SC-08": func(r scenarioRun, n tally) {

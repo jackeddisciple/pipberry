@@ -38,7 +38,12 @@ computes this for itself. When one leaves, only its groups move, spread over all
 | was served by an agent now dead | at once |
 | a live agent no longer claims, or sealed | at once |
 | nobody claims, for no known reason | after a lease timeout |
+| nobody claims, not even the agent it belongs to | by the next in line, one more lease timeout each |
 | a live agent claims | never: that agent hands it over |
+
+The line is the order of the hashes. It matters when the agent a group belongs to does not know
+the group exists: one that handed everything over and is back before anyone looked starts out
+empty and is the best owner again.
 
 A takeover spares every other live agent: if the chain names one of them as the owner by then,
 nothing is written. Only when that owner still does not claim the group a lease timeout later

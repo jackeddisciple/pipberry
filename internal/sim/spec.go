@@ -17,6 +17,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/liveness"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
@@ -39,8 +40,18 @@ type Spec struct {
 	Operator   OperatorSpec      `yaml:"operator,omitempty"`
 	Network    *NetworkSpec      `yaml:"network,omitempty,flow"`
 	Writer     WriterSpec        `yaml:"writer,omitempty,flow"`
+	Liveness   *LivenessSpec     `yaml:"liveness,omitempty,flow"`
 	// Plant turns on a planted bug, for scenarios that prove a check works.
 	Plant string `yaml:"plant,omitempty"`
+}
+
+// LivenessSpec has agents watch each other and move groups by themselves.
+type LivenessSpec struct {
+	Heartbeat DurRange `yaml:"heartbeat"`
+	Listing   DurRange `yaml:"listing"`
+	Lease     DurRange `yaml:"lease"`
+	MinDwell  DurRange `yaml:"min_dwell,omitempty"`
+	On        *Pct     `yaml:"on,omitempty"`
 }
 
 // OperatorSpec is the operator's work: rolling restarts with handoffs,
@@ -176,6 +187,14 @@ type ChaosSpec struct {
 	Pause      *PauseSpec   `yaml:"pause,omitempty,flow"`
 	Clocks     *ClockSpec   `yaml:"clocks,omitempty,flow"`
 	Slow       *SlowSpec    `yaml:"slow,omitempty,flow"`
+	Deaths     *DeathSpec   `yaml:"deaths,omitempty,flow"`
+}
+
+// DeathSpec has Count agents die for good, though never the last one, in the
+// seeds that have liveness on.
+type DeathSpec struct {
+	Count IntRange `yaml:"count"`
+	On    *Pct     `yaml:"on,omitempty"`
 }
 
 // SplitSpec cuts the cluster in two every so often, each cut lasting Last.
@@ -584,6 +603,24 @@ func (sp *Spec) Validate() error {
 			bad("slow every must be positive")
 		}
 	}
+	if c := sp.Chaos.Deaths; c != nil {
+		ints("deaths count", c.Count, 0, 7)
+		if sp.Liveness == nil {
+			bad("deaths need liveness: nobody else replaces the dead")
+		}
+	}
+	if l := sp.Liveness; l != nil {
+		durs("liveness heartbeat", l.Heartbeat, time.Minute)
+		durs("liveness listing", l.Listing, time.Minute)
+		durs("liveness lease", l.Lease, 5*time.Minute)
+		durs("liveness min_dwell", l.MinDwell, time.Hour)
+		if l.Heartbeat[0] <= 0 || l.Listing[0] <= 0 {
+			bad("liveness heartbeat and listing must be positive")
+		}
+		if l.Lease[0] < 2*l.Heartbeat[1] {
+			bad("liveness lease %v must be at least twice the heartbeat %v", l.Lease, l.Heartbeat)
+		}
+	}
 	for _, site := range core.SortedKeys(sp.Buggify) {
 		if !slices.Contains(env.Sites(), site) {
 			bad("unknown buggify site %q", site)
@@ -698,6 +735,12 @@ func (sp *Spec) Build(seed uint64) Config {
 	}
 	if c := sp.Chaos.Slow; c != nil {
 		cfg.Slow = SlowNodes{Every: c.Every, For: c.For, Factor: c.Factor}
+	}
+	if c := sp.Chaos.Deaths; c != nil {
+		cfg.Deaths = Deaths(c.Count[0])
+	}
+	if l := sp.Liveness; l != nil {
+		cfg.Liveness = liveness.Config{Heartbeat: l.Heartbeat[0], Listing: l.Listing[0], Lease: l.Lease[0], MinDwell: l.MinDwell[0]}
 	}
 	if n := sp.Network; n != nil {
 		cfg.Links = DefaultLinkConfig()

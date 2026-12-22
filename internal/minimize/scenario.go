@@ -68,6 +68,8 @@ func sections(r *result) []edit {
 	spec(func(s *sim.Spec) bool { return drop(&s.Chaos.Pause) })
 	spec(func(s *sim.Spec) bool { return drop(&s.Chaos.Clocks) })
 	spec(func(s *sim.Spec) bool { return drop(&s.Chaos.Slow) })
+	spec(func(s *sim.Spec) bool { return drop(&s.Chaos.Deaths) })
+	spec(func(s *sim.Spec) bool { return s.Chaos.Deaths == nil && drop(&s.Liveness) })
 	spec(func(s *sim.Spec) bool { return drop(&s.Store.Throttle) })
 	spec(func(s *sim.Spec) bool { return drop(&s.Store.Budget) })
 	spec(func(s *sim.Spec) bool { return clear(&s.Writer) })
@@ -171,6 +173,12 @@ func amounts(r *result) []edit {
 	bounds(1, func(s *sim.Spec) *sim.Bounds { return &s.Workload.Records })
 	bounds(0, func(s *sim.Spec) *sim.Bounds { return &s.Workload.ValueBytes })
 	bounds(1, func(s *sim.Spec) *sim.Bounds { return &s.Workload.Members })
+	each(0, func(s *sim.Spec) *sim.IntRange {
+		if s.Chaos.Deaths == nil {
+			return nil
+		}
+		return &s.Chaos.Deaths.Count
+	})
 	each(0, func(s *sim.Spec) *sim.IntRange { return &s.Operator.Joins })
 	each(0, func(s *sim.Spec) *sim.IntRange { return &s.Operator.Leaves })
 	admin := func(get func(*sim.AdminSpec) *sim.Bounds) func(*sim.Spec) *sim.Bounds {
@@ -218,6 +226,14 @@ func delays(r *result) []edit {
 		}
 		for _, to := range []time.Duration{0, now[1] / 4, now[1] / 2} {
 			out = append(out, func(in *input) bool { return shorten(at(in.spec), to.Truncate(time.Microsecond)) })
+		}
+	}
+	if l := r.spec.Liveness; l != nil {
+		// A lease has to outlast two heartbeats.
+		for _, to := range []time.Duration{2 * l.Heartbeat[1], l.Lease[1] / 2} {
+			if to >= 2*l.Heartbeat[1] {
+				out = append(out, func(in *input) bool { return in.spec.Liveness != nil && shorten(&in.spec.Liveness.Lease, to) })
+			}
 		}
 	}
 	each(func(s *sim.Spec) *sim.DurRange { return &s.Workload.Think })

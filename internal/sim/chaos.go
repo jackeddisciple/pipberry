@@ -59,6 +59,28 @@ func (d Disruption) schedule(w *World) {
 	}
 }
 
+// Deaths kill this many agents for good, though never the last one, at
+// random in the last three quarters of the active phase.
+type Deaths int
+
+func (d Deaths) On() bool { return d > 0 }
+
+func (d Deaths) schedule(w *World) {
+	s := w.e.Stream("faults/deaths")
+	left := slices.Clone(w.agents)
+	for range d {
+		i, at := s.IntN(len(left)), s.Between(w.cfg.Active/4, w.cfg.Active)
+		if len(left) == 1 {
+			return
+		}
+		a := left[i]
+		left = slices.Delete(left, i, i+1)
+		if s.Decide("chaos.death", Certain) {
+			w.During(at, a.p.Kill)
+		}
+	}
+}
+
 // SplitBrain cuts the cluster in two every so often: agents on each side,
 // and each client with its side, while every agent still reaches the
 // store. An operator on each side, believing the other dead, takes groups
@@ -294,6 +316,8 @@ func (c Config) Features() []string {
 	add(c.Pause.On(), "chaos.pause")
 	add(c.Clocks.On(), "chaos.clocks")
 	add(c.Slow.On(), "chaos.slow")
+	add(c.Deaths.On(), "chaos.deaths")
+	add(c.LivenessOn(), "liveness")
 	add(c.Operator.Rolling[1] > 0, "operator.rolling")
 	add(c.Operator.Joins > 0, "operator.join")
 	add(c.Operator.Leaves > 0, "operator.leave")

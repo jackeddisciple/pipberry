@@ -12,6 +12,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/liveness"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
@@ -82,6 +83,10 @@ type Config struct {
 	Pause   PauseOwner
 	Clocks  ClockChaos
 	Slow    SlowNodes
+	Deaths  Deaths
+	// Liveness has agents watch each other and move groups by themselves.
+	// Its zero value leaves that to clients and the operator.
+	Liveness liveness.Config
 	// Chaos schedules more faults once the world is built, for tests.
 	Chaos func(*World)
 	// Record keeps the decision log. Driven replays Decisions instead of
@@ -91,6 +96,8 @@ type Config struct {
 	// Keep keeps the trace text.
 	Keep bool
 }
+
+func (c Config) LivenessOn() bool { return c.Liveness.Heartbeat > 0 }
 
 func (c Config) withDefaults() Config {
 	if c.Cluster == "" {
@@ -147,12 +154,16 @@ func (c Config) withDefaults() Config {
 	}
 	if c.MaxEvents == 0 {
 		c.MaxEvents = MaxEvents
+		if c.LivenessOn() {
+			c.MaxEvents *= 2
+		}
 	}
 	return c
 }
 
 // A run that has not settled after MaxEvents events or MaxVirtual of
 // virtual time fails INV-15. The worst scenario seeds use a third of each.
+// Heartbeats never stop, so runs with liveness get twice the events.
 const (
 	MaxEvents  = 50_000
 	MaxVirtual = 10 * time.Minute
@@ -177,6 +188,7 @@ type World struct {
 	gc             *GC
 	operator       *Operator
 	watch          *watcher
+	probing        bool
 	quiet          bool
 	quietAt        time.Duration
 
@@ -457,12 +469,43 @@ func (w *World) heal() {
 	if w.admin != nil {
 		w.admin.settle()
 	}
+	w.awaitOwners()
+}
+
+// awaitOwners holds the probe back until every group an agent knows of has
+// an owner that is up. A probe would only make it look so: an agent that is
+// asked for a group takes it. Ten leases cover the last of five agents in
+// line stepping in, and a backoff before that.
+func (w *World) awaitOwners() {
+	within := min(10*w.cfg.Liveness.Lease, w.cfg.LiveWithin)
+	cg := ""
+	if w.cfg.LivenessOn() {
+		cg = w.orphan()
+	}
+	if cg != "" && w.s.Now()-w.quietAt <= within {
+		w.s.After(100*time.Millisecond, w.awaitOwners)
+		return
+	}
+	if cg != "" {
+		w.violate("INV-15", fmt.Sprintf("nobody took %s over within %v of the faults stopping", cg, within))
+	}
 	w.probe()
+}
+
+// orphan names a group that an agent knows of and none serves.
+func (w *World) orphan() string {
+	for _, cg := range w.groups() {
+		if w.Owner(cg) == nil && slices.ContainsFunc(w.agents, func(a *Agent) bool { return a.knows(cg) }) {
+			return cg
+		}
+	}
+	return ""
 }
 
 // probe writes one batch to every group as the quiet begins. Whatever the
 // faults left behind, each group must find an owner and acknowledge it.
 func (w *World) probe() {
+	w.probing = true
 	for _, t := range w.topics() {
 		for p := uint32(0); p < t.Partitions; p += max(t.CGSize, 1) {
 			c := newProducer(w, "probe-"+t.group(p), format.PartitionRef{Topic: t.Name, Partition: p}, 1)
@@ -473,7 +516,7 @@ func (w *World) probe() {
 }
 
 func (w *World) probed() bool {
-	return !slices.ContainsFunc(w.probes, func(p *Producer) bool { return !p.done })
+	return w.probing && !slices.ContainsFunc(w.probes, func(p *Producer) bool { return !p.done })
 }
 
 // owed names a live machine that has not answered a request, if any has not.
@@ -508,7 +551,7 @@ func (w *World) Run() *Result {
 	for _, c := range []interface {
 		On() bool
 		schedule(*World)
-	}{w.cfg.Clocks, w.cfg.Disrupt, w.cfg.Split, w.cfg.Pause, w.cfg.Slow} {
+	}{w.cfg.Clocks, w.cfg.Disrupt, w.cfg.Split, w.cfg.Pause, w.cfg.Slow, w.cfg.Deaths} {
 		if c.On() {
 			c.schedule(w)
 		}

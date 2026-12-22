@@ -1,10 +1,10 @@
 id: SC-06
 name: split-brain
-about: the cluster cut in two, each side with its clients and an operator taking groups over, while every agent still reaches the store
+about: the cluster cut in two, each side with its clients and an operator taking groups over, while every agent still reaches the store and sees the others alive there
 invariants: [INV-07, INV-13]
 
 cluster:
-  agents: [2, 4]
+  agents: 5
   topics:
     - {name: orders, partitions: [1, 4], cg_size: [1, 2]}
 
@@ -18,8 +18,11 @@ workload:
 
 active: [10s, 20s]
 
+liveness: {heartbeat: [300ms, 1s], listing: [500ms, 2s], lease: [2s, 5s], min_dwell: [1s, 10s]}
+
 chaos:
   split_brain: {every: [1s, 4s], last: [2s, 8s]}
+  deaths: {count: [0, 2], on: 50}
 
 buggify:
   owner.idle_probe: {on: 50, p: [1, 20]}

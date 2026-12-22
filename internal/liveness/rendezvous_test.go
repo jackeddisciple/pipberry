@@ -52,6 +52,17 @@ func TestAnAgentThatLeavesMovesOnlyItsOwnGroups(t *testing.T) {
 	}
 }
 
+func TestRankOrdersAgentsAsTheyWouldInherit(t *testing.T) {
+	left := names("agent-", 6)
+	for want := 0; len(left) > 0; want++ {
+		w := Winner("orders.g3", left)
+		if got := rank("orders.g3", w, names("agent-", 6)); got != want {
+			t.Fatalf("%s has rank %d, want %d", w, got, want)
+		}
+		left = slices.DeleteFunc(left, func(a string) bool { return a == w })
+	}
+}
+
 func TestGroupsSpreadEvenly(t *testing.T) {
 	const groups = 10_000
 	for _, n := range []int{2, 3, 5, 16} {

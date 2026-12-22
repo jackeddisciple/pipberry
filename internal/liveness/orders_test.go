@@ -271,6 +271,44 @@ func TestAnAgentThatLeavesHandsItsGroupsOverFirst(t *testing.T) {
 	}
 }
 
+// The agent is back before anyone looked, so its groups belong to it again.
+// But the new process never heard of them, and the ones who did are not the
+// ones to take them. Somebody has to.
+func TestGroupsOfALeaverThatIsBackAtOnceAreNotForgotten(t *testing.T) {
+	f := newFarm(t, 8, "a", "b", "c")
+	groups := f.create("a", "orders", 12)
+	f.Advance(3 * list)
+	f.Call("a", Leave{})
+	f.Settle()
+	f.crash("a")
+	f.boot("a")
+	f.Advance(noticed + 2*DefaultLease)
+	for _, cg := range groups {
+		if st := f.chain(cg); st.Sealed || st.Epoch < 2 {
+			t.Fatalf("%s has no owner: %+v", cg, st)
+		}
+	}
+	f.Advance(5 * time.Minute)
+	for _, cg := range groups {
+		if st, want := f.chain(cg), Winner(cg, []string{"a", "b", "c"}); st.Owner != want {
+			t.Fatalf("%s: %+v, want %s in the end", cg, st, want)
+		}
+	}
+}
+
+func TestEachMoveIsOrderedOnce(t *testing.T) {
+	f := newFarm(t, 9, "a", "b")
+	groups := f.create("a", "orders", 8)
+	f.Advance(3 * list)
+	f.Call("a", Leave{})
+	f.Settle()
+	f.crash("a")
+	f.Advance(noticed)
+	if h, k := f.count(Hand), f.count(Take); h != len(groups) || k != len(groups) {
+		t.Fatalf("%d groups handed over with %d orders and taken with %d:\n%s", len(groups), h, k, strings.Join(f.orders, "\n"))
+	}
+}
+
 func TestTheLastAgentLeavesWithoutSealing(t *testing.T) {
 	f := newFarm(t, 5, "a")
 	groups := f.create("a", "orders", 3)

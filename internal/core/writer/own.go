@@ -113,7 +113,9 @@ func (w *Writer) refresh() bool {
 	return w.rec != nil
 }
 
-// tell reports a change of who owns the group, once the chain has begun.
+// tell reports a change of who owns the group, once the chain has begun. It
+// goes ahead of the answers of the same step: whoever hears one of those
+// finds the host informed.
 func (w *Writer) tell() {
 	if w.st.Head() == 0 {
 		return
@@ -122,7 +124,7 @@ func (w *Writer) tell() {
 	h.Serving = h.Owner == w.cfg.Agent && h.Epoch == w.own && !h.Sealed && w.phase != halted
 	if h != w.told {
 		w.told = h
-		w.emit(core.Tell{Body: h})
+		w.out = slices.Insert(w.out, 0, core.Effect(core.Tell{Body: h}))
 	}
 }
 

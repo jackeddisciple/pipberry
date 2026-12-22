@@ -1,10 +1,10 @@
 id: SC-05
 name: takeover-storm
-about: owners crashing and restarting every few seconds, operator takeovers and handoffs racing them
-invariants: [INV-07, INV-11, INV-13]
+about: owners crashing every few seconds, some for good, while the survivors replace them and operator takeovers and handoffs race them
+invariants: [INV-07, INV-11, INV-13, INV-15]
 
 cluster:
-  agents: [2, 4]
+  agents: 5
   topics:
     - {name: orders, partitions: [1, 4], cg_size: [1, 2]}
 
@@ -18,6 +18,8 @@ workload:
 
 active: [10s, 20s]
 
+liveness: {heartbeat: [300ms, 1s], listing: [500ms, 2s], lease: [2s, 5s], min_dwell: [1s, 10s]}
+
 store:
   faults:
     - {kind: lost_reply, op: put, match: /log/, p: [1, 5], on: 30}
@@ -29,3 +31,7 @@ buggify:
 
 chaos:
   disrupt: {every: [300ms, 3s], down: [50ms, 3s], crash: 70, takeover: 20, handoff: 10, stay: 20}
+  deaths: {count: [0, 4]}
+
+operator:
+  rolling: [3s, 8s]

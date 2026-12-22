@@ -12,6 +12,17 @@ func Winner(cg string, agents []string) string {
 	return best
 }
 
+// rank is how many of agents come before agent in line for cg.
+func rank(cg, agent string, agents []string) int {
+	n, own := 0, score(cg, agent)
+	for _, a := range agents {
+		if s := score(cg, a); s > own || s == own && a < agent {
+			n++
+		}
+	}
+	return n
+}
+
 // score is FNV-1a over both names, then a finalizer: FNV alone spreads the
 // last bytes of similar agent names too little to share groups evenly.
 func score(cg, agent string) uint64 {

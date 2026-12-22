@@ -25,13 +25,13 @@ make sim-smoke | sim-campaign SHARD=1/4 | sim-nightly | sim-double | sim-bench |
 |---|---|
 | Entropy | A tree of splitmix64 streams named off the seed (`store/latency`, `net/<node>`, `faults/split`, `buggify/<node>`, ...). Adding a stream never shifts another. Probabilities are integer parts per million, so runs agree across architectures. |
 | Decisions | Every draw that changes a run (a fault firing, a chosen delay, a chaos action) is keyed by stream, site and call number. A run can be driven from a decision log instead of the seed. |
-| Scheduler | Events ordered by virtual time, then a seeded tie break, then insertion. A run stops when done, or fails INV-15 at 50,000 events or 10 virtual minutes. |
+| Scheduler | Events ordered by virtual time, then a seeded tie break, then insertion. A run stops when done, or fails INV-15 at 50,000 events (twice that with liveness) or 10 virtual minutes. |
 | Trace | One JSON line per step, each event of one [documented shape](formats.md#simulation-traces); the trace hash is the SHA-256 of those lines. `--trace` prints them as text. |
 | Clocks | Each node has a monotonic clock with drift (up to ±10%) and a wall clock that can be skewed and jump. Timers fire on the node's clock and never early. |
 | Store | The memory store's semantics behind a scheduled component: latency per operation and size, a caller timeout, requests that keep going after their caller gave up, and deletes for the GC. |
 | Network | FIFO links with delay, drops, duplicates and reorders; partitions and half-open links. |
 | Processes | One event at a time, so a machine is never re-entered. Crash, restart with recovery, pause, slow node, and the production request budget. |
-| Agents | The server agent's glue, including the topic catalog: topics resolve as the server resolves them, and a new partition's group opens on first use. |
+| Agents | The server agent's glue, including the topic catalog and [liveness](protocols/liveness.md): topics resolve as the server resolves them, a new partition's group opens on first use, and agents replace each other as they do in production. |
 
 ## Scenarios are YAML
 
@@ -62,8 +62,8 @@ chaos:
 Sections: `cluster`, `workload` (producers with rate changes, consumers, consumer `groups`,
 an `admin`), `store` (`profile`, `allow_unsafe`, `faults` rules, `windows` at random or `at` a
 fixed time, `throttle`, `budget`), `network`,
-`buggify`, `chaos` (`disrupt`, `split_brain`, `pause`, `clocks`, `slow`), `operator`
-(`rolling` restarts, `joins`, `leaves`, `gc`), `writer` overrides and `plant`. Anything with
+`buggify`, `chaos` (`disrupt`, `split_brain`, `pause`, `clocks`, `slow`, `deaths`), `operator`
+(`rolling` restarts, `joins`, `leaves`, `gc`), `writer` overrides, `liveness` and `plant`. Anything with
 `on: <pct>` is switched on for that share of seeds.
 
 ## Workloads
@@ -77,7 +77,8 @@ fixed time, `throttle`, `budget`), `network`,
   retrying through unknown outcomes on the revision it last saw. Every new partition gets a
   producer. Topic chains must end where the admin was told they did.
 - **The operator** takes over and hands off groups, rolls restarts that hand groups off
-  first, starts agents late and retires others early, and runs the GC.
+  first, starts agents late and retires others early, and runs the GC. With liveness on, an
+  agent that is told to stop decides itself who gets its groups.
 - **The GC** deletes a segment only once every slot its intents name is filled and no record
   in those slots references it. INV-10 is checked the moment each delete lands.
 
@@ -90,7 +91,7 @@ budgets that run out (lifted when the world goes quiet, with the agents they sto
 restarted). Network: delay, drop, duplicate, reorder. Chaos: owner crashes, takeovers and
 handoffs; split brain, with clients cut to one side and an operator taking groups over on
 each; owners paused right after sending a commit create; clock skew up to ±10 minutes, drift
-up to ±10% and jumps; slow agents.
+up to ±10% and jumps; slow agents; agents that die for good, though never the last one.
 
 A run has an active phase and a quiet one. When the world goes quiet, faults stop, links
 heal, crashed agents restart, paused ones resume and buggify turns off. The run ends when
@@ -116,9 +117,9 @@ every client is done and every write has landed.
 | SC-02 | concurrent-producers | many producers per partition sharing commit groups | INV-02, INV-06 |
 | SC-03 | ambiguous-commit | lost replies, errors, 409s and hangs on commit creates | INV-01, INV-06 |
 | SC-04 | delayed-apply | creates landing long after timeouts, across crashes and takeovers | INV-07, INV-10 |
-| SC-05 | takeover-storm | owner crashes every few seconds, takeovers and handoffs racing them | INV-07, INV-11, INV-13 |
-| SC-06 | split-brain | the cluster cut in two with an operator taking over on each side | INV-07, INV-13 |
-| SC-07 | paused-owner | an owner frozen 5 to 60 s right after sending a commit create | INV-07 |
+| SC-05 | takeover-storm | 5 agents crashing every few seconds, up to 4 for good, replaced by the rest while an operator races them | INV-07, INV-11, INV-13, INV-15 |
+| SC-06 | split-brain | 5 agents cut in two with an operator taking over on each side | INV-07, INV-13 |
+| SC-07 | paused-owner | 5 agents, an owner frozen 5 to 60 s right after sending a commit create and replaced meanwhile | INV-07 |
 | SC-08 | clock-chaos | skew up to ±10 min, drift up to ±10%, wall jumps | all safety |
 | SC-09 | slow-and-throttled-store | latency spikes, 503 bursts, slow agents | INV-15 |
 | SC-10 | store-outage | the store failing or hanging up to a minute, budgets running out | INV-01, INV-15 |
@@ -152,11 +153,11 @@ against it that a test requires it to catch.
 | INV-12 | A checkpoint equals replay up to it | a checkpoint lands | `checkpoint-skips-producers` |
 | INV-13 | No two agents commit at one epoch | a record lands | `serves-unclaimed` |
 | INV-14 | Offset chains are contiguous, never go back or past the log | an offset commit lands | `offsets-past-log` |
-| INV-15 | Once faults stop, every group takes a write and every request is answered | the quiet period | `forgets-retry` |
+| INV-15 | Once faults stop, every group finds an owner unasked, takes a write and every request is answered | the quiet period | `forgets-retry`, `skips-failover` |
 | INV-16 | Nothing is acknowledged on a store that breaks C1 or C2 | a client is told | `admits-any-store` |
 
-When the quiet begins, a probe writes one batch to every group, so a group left without an owner
-shows up. At the end the store's contents must still be what landed, topic chains must match
+When the quiet begins, agents with liveness get ten lease timeouts to find an owner for every
+group they know of. Then a probe writes one batch to every group, so a group left without an owner shows up. At the end the store's contents must still be what landed, topic chains must match
 the admin (TOPIC), and no alert may be unexpected (ALERT).
 
 **Histories.** Each client's calls and answers are recorded with when it asked and heard. An
@@ -167,8 +168,8 @@ calls that never returned taking effect later or never. Cached reads must be a p
 log, and how stale they were is reported. A check that runs out of its budget (2,000 operations, 10 s) is inconclusive, which
 fails the command: it is not a pass.
 
-**Planted bugs.** `--plant <name>` turns one on. `gc-skips-slot-check`, `offsets-past-log` and
-`admits-any-store` are in every build; the others are in the core and need
+**Planted bugs.** `--plant <name>` turns one on. `gc-skips-slot-check`, `offsets-past-log`,
+`admits-any-store` and `skips-failover` are in every build; the others are in the core and need
 `go build -tags planted`. Release builds hold none of them. How often each is caught and how
 small it gets is in [evidence/planted-bugs.md](evidence/planted-bugs.md).
 

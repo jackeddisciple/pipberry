@@ -22,6 +22,8 @@ type Process struct {
 	inc    uint64
 	down   bool
 	paused bool
+	// dead processes never come back.
+	dead   bool
 	queue  []func()
 	armed  bool
 	busy   time.Duration
@@ -219,9 +221,18 @@ func (p *Process) Crash() {
 	p.inc++
 }
 
+// Kill crashes the process for good: it ignores Restart.
+func (p *Process) Kill() {
+	p.dead = true
+	p.line("death").End()
+	p.Crash()
+}
+
+func (p *Process) Dead() bool { return p.dead }
+
 // Restart boots a new incarnation with a fresh uptime and budget.
 func (p *Process) Restart() {
-	if !p.down {
+	if !p.down || p.dead {
 		return
 	}
 	p.down = false

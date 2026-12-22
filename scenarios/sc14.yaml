@@ -4,7 +4,7 @@ about: a random subset of every fault, chaos and buggify site at random intensit
 invariants: [INV-01, INV-02, INV-04, INV-05, INV-06, INV-07, INV-08, INV-09, INV-10, INV-11, INV-12, INV-13, INV-14, INV-15]
 
 cluster:
-  agents: [1, 4]
+  agents: [1, 5]
   topics:
     - {name: orders, partitions: [1, 4], cg_size: [1, 2]}
 
@@ -22,6 +22,8 @@ workload:
   admin: {every: [1s, 5s], topics: [0, 2], partitions: [1, 2], grow: [1, 2], batches: [2, 6]}
 
 active: [10s, 25s]
+
+liveness: {heartbeat: [300ms, 1s], listing: [500ms, 2s], lease: [2s, 5s], min_dwell: [1s, 10s], on: 50}
 
 store:
   max_apply_delay: [5s, 120s]
@@ -65,6 +67,7 @@ chaos:
   pause: {every: [3s, 10s], for: [5s, 30s], takeover: 50, on: 30}
   clocks: {skew: [-10m, 10m], drift_ppm: [-100000, 100000], jump_every: [2s, 8s], jump: [-2m, 2m], on: 30}
   slow: {every: [1s, 5s], for: [500ms, 3s], factor: [2, 20], on: 30}
+  deaths: {count: [1, 3], on: 30}
 
 operator:
   rolling: [3s, 8s]
