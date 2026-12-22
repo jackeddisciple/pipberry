@@ -91,3 +91,9 @@ func FuzzParseKey(f *testing.F) {
 		}
 	})
 }
+
+func TestSegmentsKnowWhenTheyWereMade(t *testing.T) {
+	if got := SegmentCreated(goldenSegment); got != 1765411200000 {
+		t.Errorf("got %d", got)
+	}
+}

@@ -88,7 +88,7 @@ func steps(runs []span, checkpoints []uint64) iter.Seq[step] {
 func (a *audit) load(ctx context.Context, cg string, s step) (step, error) {
 	var err error
 	if s.record {
-		s.raw, err = a.get(ctx, wire.CommitName(cg, s.gen))
+		s.raw, err = a.get(ctx, wire.CommitName(cg, s.gen), 0, 0)
 		if s.missing = errors.Is(err, ErrNotFound); !s.missing && err != nil {
 			return s, err
 		}
@@ -98,7 +98,7 @@ func (a *audit) load(ctx context.Context, cg string, s step) (step, error) {
 		}
 	}
 	if s.checkpoint {
-		s.rawCkpt, err = a.get(ctx, checkpointName(cg, s.gen))
+		s.rawCkpt, err = a.get(ctx, checkpointName(cg, s.gen), 0, 0)
 		if err != nil {
 			s.checkpoint = false
 			if errors.Is(err, ErrNotFound) {
@@ -279,7 +279,7 @@ func (a *audit) members(ctx context.Context, c *chain) error {
 
 func (a *audit) hint(ctx context.Context, c *chain) error {
 	key := wire.Key{Kind: wire.HintKey, CG: c.cg}.String()
-	raw, err := a.get(ctx, key)
+	raw, err := a.get(ctx, key, 0, 0)
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}

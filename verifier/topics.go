@@ -51,7 +51,7 @@ func (a *audit) revisions(ctx context.Context, name string, t *topic) error {
 	var sum wire.Hash
 	next := uint64(1)
 	return inOrder(ctx, a.opts.Parallel, slices.Values(revs), func(ctx context.Context, rev uint64) (revision, error) {
-		raw, err := a.get(ctx, wire.Key{Kind: wire.TopicKey, Topic: name, Gen: rev}.String())
+		raw, err := a.get(ctx, wire.Key{Kind: wire.TopicKey, Topic: name, Gen: rev}.String(), 0, 0)
 		return revision{rev, raw}, err
 	}, func(r revision) error {
 		t.exists = true
@@ -114,7 +114,7 @@ func (a *audit) consumer(ctx context.Context, id consumerKey) error {
 		raw []byte
 	}
 	return inOrder(ctx, a.opts.Parallel, generations(runs), func(ctx context.Context, gen uint64) (stored, error) {
-		raw, err := a.get(ctx, key(gen))
+		raw, err := a.get(ctx, key(gen), 0, 0)
 		return stored{gen, raw}, err
 	}, func(s stored) error {
 		f := Finding{Code: ConsumerOffsets, Gen: s.gen, Keys: []string{key(s.gen)}}

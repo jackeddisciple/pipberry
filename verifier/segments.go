@@ -31,18 +31,25 @@ func (a *audit) segments(ctx context.Context) error {
 		}
 	}
 	return each(ctx, a.opts.Parallel, slices.Values(slices.Sorted(maps.Keys(missing))), func(ctx context.Context, key string) error {
-		r := missing[key]
 		// It may have been uploaded after its key was passed.
 		if ok, err := a.exists(ctx, key); ok || err != nil {
 			return err
 		}
-		if trimmed, err := a.trimmedSince(ctx, r); trimmed || err != nil {
-			return err
+		f, err := a.gone(ctx, key, missing[key])
+		if err == nil && f != nil {
+			a.found.add(*f)
 		}
-		a.found.add(Finding{Code: SegmentMissing, CG: r.cg, Gen: r.gen, Keys: []string{key},
-			Message: fmt.Sprintf("the segment that holds %s up to offset %d is gone", nameOf(r.Partition), r.last)})
-		return nil
+		return err
 	})
+}
+
+// gone judges a segment that is not there and that r needs.
+func (a *audit) gone(ctx context.Context, key string, r ref) (*Finding, error) {
+	if trimmed, err := a.trimmedSince(ctx, r); trimmed || err != nil {
+		return nil, err
+	}
+	return &Finding{Code: SegmentMissing, CG: r.cg, Gen: r.gen, Keys: []string{key},
+		Message: fmt.Sprintf("the segment that holds %s up to offset %d is gone", nameOf(r.Partition), r.last)}, nil
 }
 
 // trimmedSince follows a chain past where it was listed, for a trim that
@@ -53,7 +60,7 @@ func (a *audit) trimmedSince(ctx context.Context, r ref) (bool, error) {
 		return false, err
 	}
 	for gen := c.head + 1; ; gen++ {
-		raw, err := a.get(ctx, wire.CommitName(r.cg, gen))
+		raw, err := a.get(ctx, wire.CommitName(r.cg, gen), 0, 0)
 		if errors.Is(err, ErrNotFound) {
 			return false, nil
 		}

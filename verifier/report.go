@@ -27,9 +27,11 @@ type Summary struct {
 	Topics      uint64 `json:"topics"`
 	Consumers   uint64 `json:"consumers"`
 	Segments    uint64 `json:"segments"`
-	Errors      uint64 `json:"errors"`
-	Warnings    uint64 `json:"warnings"`
-	Info        uint64 `json:"info"`
+	// SegmentsRead is how many of them a deep audit looked into.
+	SegmentsRead uint64 `json:"segments_read"`
+	Errors       uint64 `json:"errors"`
+	Warnings     uint64 `json:"warnings"`
+	Info         uint64 `json:"info"`
 }
 
 // Report is the result of an audit.
@@ -46,7 +48,11 @@ type Report struct {
 	Complete bool   `json:"complete"`
 	Reason   string `json:"reason,omitempty"`
 
+	// Sample is the share of segments a deep audit read, if not all.
+	Sample float64 `json:"sample,omitempty"`
+
 	ObjectsRead      uint64    `json:"objects_read"`
+	BytesRead        uint64    `json:"bytes_read"`
 	Requests         Requests  `json:"requests"`
 	EstimatedCostUSD float64   `json:"estimated_cost_usd"`
 	Summary          Summary   `json:"summary"`
@@ -76,13 +82,27 @@ type Options struct {
 	Parallel int
 	// MaxSkew is how far commit times may run backwards.
 	MaxSkew time.Duration
+	// Sample is the share of segments that Deep reads, 0 for all of them.
+	// SampleSeed picks which.
+	Sample     float64
+	SampleSeed uint64
+	// Grace is the age below which garbage collection leaves a segment
+	// alone, and Now is what ages are measured against.
+	Grace time.Duration
+	Now   time.Time
 	// Version and Target are copied to the report.
 	Version, Target string
+
+	// whole is the largest segment read in one piece.
+	whole int64
 }
 
 const (
 	DefaultParallel = 64
 	DefaultMaxSkew  = time.Minute
+	DefaultGrace    = 24 * time.Hour
+
+	defaultWhole = 8 << 20
 )
 
 func (o Options) withDefaults() Options {
@@ -94,6 +114,15 @@ func (o Options) withDefaults() Options {
 	}
 	if o.MaxSkew <= 0 {
 		o.MaxSkew = DefaultMaxSkew
+	}
+	if o.Grace <= 0 {
+		o.Grace = DefaultGrace
+	}
+	if o.Now.IsZero() {
+		o.Now = time.Now()
+	}
+	if o.whole <= 0 {
+		o.whole = defaultWhole
 	}
 	return o
 }

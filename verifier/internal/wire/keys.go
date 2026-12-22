@@ -152,3 +152,17 @@ func cutLast(s string) (before, after string, ok bool) {
 	}
 	return s[:i], s[i+1:], true
 }
+
+// SegmentCreated is the time in a segment key's ULID, in milliseconds.
+func SegmentCreated(key string) int64 {
+	const digits = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	id := strings.TrimSuffix(key, ".seg")
+	if len(id) < 26 {
+		return 0
+	}
+	var ms int64
+	for _, c := range id[len(id)-26:][:10] {
+		ms = ms<<5 | int64(strings.IndexRune(digits, c))
+	}
+	return ms
+}

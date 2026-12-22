@@ -31,9 +31,12 @@ type audit struct {
 	topics   map[string]*topic
 	chains   map[string]*chain
 	read     atomic.Uint64
+	bytes    atomic.Uint64
 	records  atomic.Uint64
 	ckpts    atomic.Uint64
 	unjudged atomic.Uint64
+
+	segmentsRead uint64
 }
 
 // Run audits a bucket. Whatever keeps it from finishing is in the report.
@@ -46,10 +49,10 @@ func Run(ctx context.Context, src Source, opts Options) *Report {
 	rep := &Report{
 		Verifier: opts.Version, Mode: opts.Mode, Target: opts.Target, Cluster: a.cluster,
 		Started: started.UTC().Format(time.RFC3339), TookMs: time.Since(started).Milliseconds(),
-		Complete: true, ObjectsRead: a.read.Load(), Findings: a.found.sorted(), unjudged: a.unjudged.Load(),
+		Complete: true, Sample: opts.Sample, ObjectsRead: a.read.Load(), BytesRead: a.bytes.Load(), Findings: a.found.sorted(), unjudged: a.unjudged.Load(),
 		Summary: Summary{
 			Groups: uint64(len(a.chains)), Records: a.records.Load(), Checkpoints: a.ckpts.Load(), Topics: a.topicCount(),
-			Consumers: uint64(len(a.inv.consumers)), Segments: uint64(len(a.inv.segments)),
+			Consumers: uint64(len(a.inv.consumers)), Segments: uint64(len(a.inv.segments)), SegmentsRead: a.segmentsRead,
 			Errors: a.found.counts[Error], Warnings: a.found.counts[Warning], Info: a.found.counts[Info],
 		},
 	}
@@ -96,32 +99,31 @@ func (a *audit) run(ctx context.Context) error {
 	if err := each(ctx, a.opts.Parallel, slices.Values(a.inv.heartbeats), a.heartbeat); err != nil {
 		return err
 	}
-	return a.segments(ctx)
+	if err := a.segments(ctx); err != nil || a.opts.Mode != Deep {
+		return err
+	}
+	return a.deep(ctx)
 }
 
-// get reads an object whole.
-func (a *audit) get(ctx context.Context, key string) ([]byte, error) {
-	return a.start(ctx, key, 0)
-}
-
-// start reads the first size bytes of an object, or all of it for 0, within
-// the limit on reads in flight.
-func (a *audit) start(ctx context.Context, key string, size int64) ([]byte, error) {
+// get reads size bytes of an object from offset, or all of it for 0 and 0,
+// within the limit on reads in flight.
+func (a *audit) get(ctx context.Context, key string, offset, size int64) ([]byte, error) {
 	select {
 	case a.slots <- struct{}{}:
 	case <-ctx.Done():
 		return nil, context.Cause(ctx)
 	}
 	defer func() { <-a.slots }()
-	b, err := a.src.Get(ctx, key, 0, size)
+	b, err := a.src.Get(ctx, key, offset, size)
 	if err == nil {
 		a.read.Add(1)
+		a.bytes.Add(uint64(len(b)))
 	}
 	return b, err
 }
 
 func (a *audit) exists(ctx context.Context, key string) (bool, error) {
-	_, err := a.start(ctx, key, 1)
+	_, err := a.get(ctx, key, 0, 1)
 	if errors.Is(err, ErrNotFound) {
 		return false, nil
 	}
@@ -155,7 +157,7 @@ func (a *audit) foreign(f Finding, what, says, want string) bool {
 
 func (a *audit) clusterRecord(ctx context.Context) error {
 	key := wire.Key{Kind: wire.ClusterKey}.String()
-	raw, err := a.get(ctx, key)
+	raw, err := a.get(ctx, key, 0, 0)
 	if errors.Is(err, ErrNotFound) {
 		a.found.add(Finding{Code: ClusterRecord, Keys: []string{key}, Message: "there is no cluster.json"})
 		return nil
@@ -177,7 +179,7 @@ func (a *audit) clusterRecord(ctx context.Context) error {
 
 func (a *audit) heartbeat(ctx context.Context, agent string) error {
 	key := wire.Key{Kind: wire.HeartbeatKey, Agent: agent}.String()
-	raw, err := a.get(ctx, key)
+	raw, err := a.get(ctx, key, 0, 0)
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}
