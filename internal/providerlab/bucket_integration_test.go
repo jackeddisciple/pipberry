@@ -1,0 +1,86 @@
+//go:build integration
+
+package providerlab
+
+import (
+	"context"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackeddisciple/pipberry/internal/store"
+	"github.com/jackeddisciple/pipberry/internal/store/s3"
+)
+
+func getenv(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+
+// minio is a target on the local MinIO, never on anything that could bill.
+func minio(t *testing.T, mod func(*BucketConfig)) Target {
+	t.Helper()
+	endpoint := getenv("PIPBERRY_S3_ENDPOINT", "http://127.0.0.1:19000")
+	if !s3.Local(endpoint) {
+		t.Fatalf("refusing non-local endpoint %q", endpoint)
+	}
+	c := BucketConfig{Provider: "minio", S3: s3.Config{
+		Endpoint: endpoint, Bucket: "pipberry-lab", PathStyle: true, Prefix: "test/" + time.Now().UTC().Format("20060102T150405.000000000"),
+		AccessKey: getenv("PIPBERRY_S3_ACCESS_KEY", "pipberry"), SecretKey: getenv("PIPBERRY_S3_SECRET_KEY", "pipberry-local-only"),
+	}}
+	if mod != nil {
+		mod(&c)
+	}
+	s, err := s3.New(context.Background(), c.S3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureBucket(context.Background()); err != nil {
+		t.Fatalf("minio is not reachable, run make minio-up: %v", err)
+	}
+	if c.Versioned {
+		if err := s.EnableVersioning(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return Bucket(c)
+}
+
+func integrationParams() Params { return Params{Trials: 60, Writers: 8, Seed: 1} }
+
+// passes runs every suite on a real store: each passes or says why it was
+// skipped, sends what it projected, and leaves nothing behind.
+func passes(t *testing.T, tgt Target, p Params) {
+	t.Helper()
+	for id, r := range runOn(t, tgt, p) {
+		t.Logf("%s %s: %d trials, %v, %v, %dms", id, r.Status, r.Trials, r.Counts, r.Used, r.TookMs)
+		switch r.Status {
+		case Pass:
+			if r.Counts["conflict"]+r.Counts["throttled"]+r.Counts["transient"]+r.Counts["ambiguous"]+r.Counts["unanswered"] == 0 && r.Used != r.Projected {
+				t.Errorf("%s used %v, projected %v", id, r.Used, r.Projected)
+			}
+			if len(r.Messages) > 0 {
+				t.Errorf("%s: %q", id, r.Messages)
+			}
+		case Skipped:
+		default:
+			t.Errorf("%s: %s %q", id, r.Status, r.Messages)
+		}
+	}
+	s, err := tgt.Open(context.Background(), ClientConfig{Prefix: "lab"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := s.List(context.Background(), store.ListRequest{}); left.Outcome != store.OK || len(left.Objects) > 0 {
+		t.Errorf("left behind: %v %q", left, left.Keys())
+	}
+}
+
+func TestIntegrationMinIOPasses(t *testing.T) { passes(t, minio(t, nil), integrationParams()) }
+
+func TestIntegrationVersionedBucketPasses(t *testing.T) {
+	tgt := minio(t, func(c *BucketConfig) { c.S3.Bucket, c.Versioned = "pipberry-lab-versioned", true })
+	passes(t, tgt, integrationParams())
+}
