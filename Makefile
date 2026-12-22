@@ -139,7 +139,7 @@ bin/toxiproxy-server:
 
 .PHONY: test-int
 test-int: minio-up bin/toxiproxy-server ## Store conformance, faults on the wire, end to end, the API, the SDK and CLI scripts against MinIO
-	@PIPBERRY_S3_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) $(GO) test -tags integration -count=1 -run Integration ./internal/faultproxy/ ./internal/providerlab/ ./internal/store/s3/ ./internal/e2e/ ./internal/server/ ./sdk/go/ ./cmd/pipberry/
+	@PIPBERRY_S3_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) $(GO) test -tags integration -count=1 -run Integration ./internal/faultproxy/ ./internal/providerlab/ ./internal/simreal/ ./internal/store/s3/ ./internal/e2e/ ./internal/server/ ./sdk/go/ ./cmd/pipberry/
 
 ## ---- provider lab -----------------------------------------------------------
 
@@ -211,6 +211,10 @@ sim-double: bin/pipberry ## DOUBLE_SEEDS (1,000) seeds twice in one process and 
 	@bin/pipberry sim campaign --scenario all --seeds $(DOUBLE_SEEDS) --double
 	@d=$$(GOMAXPROCS=1 bin/pipberry sim campaign --scenario all --seeds $(DOUBLE_SEEDS) --parallel 1 | awk '/^digest/ {print $$2}'); \
 	 GOMAXPROCS=2 bin/pipberry sim campaign --scenario all --seeds $(DOUBLE_SEEDS) --expect-digest "$$d" >/dev/null && echo "two processes agree on $$d"
+
+.PHONY: sim-real
+sim-real: minio-up ## SC-01 and SC-09 on the simulator and on MinIO, side by side, into docs/evidence/sim-real.md
+	@$(GO) run ./tools/simreal --endpoint http://127.0.0.1:$(MINIO_PORT) --doc docs/evidence/sim-real.md
 
 .PHONY: sim-bench
 sim-bench: ## B-12: seeds/min and events/s for each scenario on one core

@@ -289,6 +289,24 @@ func (w *World) partitions() []format.PartitionRef {
 	return refs
 }
 
+// Load is what one client of the workload does: a producer sends Batches to
+// Ref, a consumer has none and reads it.
+type Load struct {
+	Ref     format.PartitionRef
+	Batches int
+}
+
+func (w *World) Loads() []Load {
+	var out []Load
+	for _, p := range w.producers {
+		out = append(out, Load{p.ref, p.total})
+	}
+	for _, c := range w.consumers {
+		out = append(out, Load{Ref: c.ref})
+	}
+	return out
+}
+
 func (w *World) Scheduler() *Scheduler    { return w.s }
 func (w *World) Entropy() *Entropy        { return w.e }
 func (w *World) Trace() *Trace            { return w.tr }

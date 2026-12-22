@@ -76,7 +76,8 @@ applies wherever a scenario sets none of its own.
 
 The numbers are copied into the scenario as `store.measured` and draw nothing themselves, so every
 other choice a seed makes stays the same, and a bundle still replays after the provider was
-measured again.
+measured again. `make sim-real` runs SC-01 and SC-09 on the simulator and on MinIO and compares
+them ([results](evidence/sim-real.md)).
 
 ## Workloads
 

@@ -270,17 +270,22 @@ func (st *Store) fault(q *request) (string, effect, store.Outcome) {
 	return "", normal, 0
 }
 
+// Prefix is the part of a key a store counts requests against.
+func Prefix(key string) string {
+	if i := strings.IndexByte(key, '/'); i >= 0 {
+		if j := strings.IndexByte(key[i+1:], '/'); j >= 0 {
+			return key[:i+j+2]
+		}
+	}
+	return key
+}
+
 // throttled counts a request against its prefix's current second.
 func (st *Store) throttled(key string, now time.Duration, rate int) bool {
 	if rate <= 0 {
 		return false
 	}
-	prefix := key
-	if i := strings.IndexByte(key, '/'); i >= 0 {
-		if j := strings.IndexByte(key[i+1:], '/'); j >= 0 {
-			prefix = key[:i+j+2]
-		}
-	}
+	prefix := Prefix(key)
 	b := st.buckets[prefix]
 	if b == nil {
 		b = &bucket{}
