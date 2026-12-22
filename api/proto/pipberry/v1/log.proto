@@ -60,6 +60,8 @@ enum Result {
   RESULT_INVALID_REQUEST = 9;
   RESULT_TOPIC_NOT_FOUND = 10;
   RESULT_OFFSET_OUT_OF_RANGE = 11;
+  // Another member committed this group's offset first. Nothing was written.
+  RESULT_OFFSET_CONFLICT = 12;
 }
 
 message Header {

@@ -42,6 +42,8 @@ const (
 	Result_RESULT_INVALID_REQUEST       Result = 9
 	Result_RESULT_TOPIC_NOT_FOUND       Result = 10
 	Result_RESULT_OFFSET_OUT_OF_RANGE   Result = 11
+	// Another member committed this group's offset first. Nothing was written.
+	Result_RESULT_OFFSET_CONFLICT Result = 12
 )
 
 // Enum value maps for Result.
@@ -59,6 +61,7 @@ var (
 		9:  "RESULT_INVALID_REQUEST",
 		10: "RESULT_TOPIC_NOT_FOUND",
 		11: "RESULT_OFFSET_OUT_OF_RANGE",
+		12: "RESULT_OFFSET_CONFLICT",
 	}
 	Result_value = map[string]int32{
 		"RESULT_UNSPECIFIED":           0,
@@ -73,6 +76,7 @@ var (
 		"RESULT_INVALID_REQUEST":       9,
 		"RESULT_TOPIC_NOT_FOUND":       10,
 		"RESULT_OFFSET_OUT_OF_RANGE":   11,
+		"RESULT_OFFSET_CONFLICT":       12,
 	}
 )
 
@@ -2237,7 +2241,7 @@ const file_pipberry_v1_log_proto_rawDesc = "" +
 	"\x05owner\x18\x02 \x01(\tR\x05owner\x12\x14\n" +
 	"\x05epoch\x18\x03 \x01(\x04R\x05epoch\x12!\n" +
 	"\fcommit_group\x18\x04 \x01(\tR\vcommitGroup\x12\x16\n" +
-	"\x06reason\x18\x05 \x01(\tR\x06reason*\xbb\x02\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason*\xd7\x02\n" +
 	"\x06Result\x12\x16\n" +
 	"\x12RESULT_UNSPECIFIED\x10\x00\x12\r\n" +
 	"\tRESULT_OK\x10\x01\x12\x14\n" +
@@ -2251,7 +2255,8 @@ const file_pipberry_v1_log_proto_rawDesc = "" +
 	"\x16RESULT_INVALID_REQUEST\x10\t\x12\x1a\n" +
 	"\x16RESULT_TOPIC_NOT_FOUND\x10\n" +
 	"\x12\x1e\n" +
-	"\x1aRESULT_OFFSET_OUT_OF_RANGE\x10\v*P\n" +
+	"\x1aRESULT_OFFSET_OUT_OF_RANGE\x10\v\x12\x1a\n" +
+	"\x16RESULT_OFFSET_CONFLICT\x10\f*P\n" +
 	"\bReadMode\x12\x19\n" +
 	"\x15READ_MODE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10READ_MODE_CACHED\x10\x01\x12\x13\n" +

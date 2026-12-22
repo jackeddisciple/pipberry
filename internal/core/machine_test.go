@@ -75,7 +75,7 @@ func TestCodesHaveStableNamesAndAnInvalidZero(t *testing.T) {
 		t.Fatal("zero code must be invalid")
 	}
 	names := map[string]bool{}
-	for c := OK; c <= OffsetOutOfRange; c++ {
+	for c := OK; c <= OffsetConflict; c++ {
 		if !c.Valid() || c.String() == "" || names[c.String()] {
 			t.Fatalf("code %d: %q", c, c.String())
 		}

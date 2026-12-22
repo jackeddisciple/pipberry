@@ -25,9 +25,9 @@ no group protocol in this version: members name their partitions themselves.
   member, offset and metadata, it already landed. So a member can retry through any agent.
 - A create whose answer is lost is sent again with identical bytes or read back until it is
   decided, and answered `UNKNOWN_RESULT` if it is not in time.
-- The newest generation is found with GETs only: 1, 2, 4, 8 and so on until one is missing, then
-  a binary search. Agents remember it, and every read probes the slot after it, so an offset
-  read always reflects all commits answered before it.
+- The newest generation is found with GETs only, in steps of 1, 2, 4, 8 and so on until one is
+  missing, then by halving the last step. Agents remember it, and every read probes the slot
+  after it, so an offset read always reflects all commits answered before it.
 - An offset beyond the partition's end is refused, so a chain never points past the log.
 
 ## Consequences
@@ -35,7 +35,7 @@ no group protocol in this version: members name their partitions themselves.
 - A commit costs one PUT. A read costs one GET on an agent that knows the chain, and about
   `2 log2(n)` on one that does not. No LIST is used, and none is needed for correctness.
 - Chains only grow: one small object per commit. Members should commit every few seconds, not per
-  record. Pruning them is left to the garbage collector.
+  record. Nothing prunes them yet, and whatever does must leave the search a place to start.
 - Conflicts report a shared partition but do not prevent double processing. Consumers stay
   idempotent by offset, as [the consumer rules](../sdk.md) already ask.
 

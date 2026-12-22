@@ -35,7 +35,7 @@ type Machine interface {
   from `env.Rand()`, so a seed reproduces them.
 - Result codes are closed: `OK`, `COMMITTED`, `DUPLICATE`, `NOT_OWNER`, `UNKNOWN_RESULT`,
   `UNAVAILABLE`, `OUT_OF_ORDER_SEQUENCE`, `UNKNOWN_PRODUCER`, `INVALID_REQUEST`,
-  `TOPIC_NOT_FOUND` and `OFFSET_OUT_OF_RANGE`. The zero value is invalid.
+  `TOPIC_NOT_FOUND`, `OFFSET_OUT_OF_RANGE` and `OFFSET_CONFLICT`. The zero value is invalid.
 
 ## Drivers
 

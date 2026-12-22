@@ -23,6 +23,8 @@ const (
 	InvalidRequest
 	TopicNotFound
 	OffsetOutOfRange
+	// OffsetConflict: another member committed on the same generation first.
+	OffsetConflict
 )
 
 var codeNames = [...]string{
@@ -37,9 +39,10 @@ var codeNames = [...]string{
 	InvalidRequest:     "INVALID_REQUEST",
 	TopicNotFound:      "TOPIC_NOT_FOUND",
 	OffsetOutOfRange:   "OFFSET_OUT_OF_RANGE",
+	OffsetConflict:     "OFFSET_CONFLICT",
 }
 
-func (c Code) Valid() bool { return c >= OK && c <= OffsetOutOfRange }
+func (c Code) Valid() bool { return c >= OK && c <= OffsetConflict }
 
 func (c Code) String() string {
 	if !c.Valid() {
