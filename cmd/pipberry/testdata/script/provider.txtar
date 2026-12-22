@@ -46,3 +46,15 @@ stderr 'no suite "PL-99"'
 stderr 'trials 0 is not between'
 ! exec pipberry provider test --profile minio --bucket lab --allow-spend free
 stderr 'want an amount in US dollars'
+
+# Raw results turn into the matrix, and it can be checked against them.
+exec pipberry provider report good.json --doc matrix.md
+stdout '^simulated-s3-strong: experimental, without a pass: PL-05 skipped'
+grep 'simulated-s3-strong' matrix.md
+grep '^\| Cloudflare R2 \| not tested \| no results \|$' matrix.md
+exec pipberry provider report good.json --doc matrix.md --check
+cp good.json matrix.md
+! exec pipberry provider report good.json --doc matrix.md --check
+stderr 'matrix.md does not say what the raw results do'
+! exec pipberry provider report
+stderr 'name the raw results'

@@ -44,10 +44,10 @@ func (c *cli) providerCmd() *cobra.Command {
 		Short: "Run the provider lab",
 		Args:  noArgs,
 		RunE: func(*cobra.Command, []string) error {
-			return usagef("Usage: pipberry provider suites|test [flags]")
+			return usagef("Usage: pipberry provider suites|test|report [flags]")
 		},
 	}
-	provider.AddCommand(c.providerSuitesCmd(), c.providerTestCmd())
+	provider.AddCommand(c.providerSuitesCmd(), c.providerTestCmd(), c.providerReportCmd())
 	return provider
 }
 
