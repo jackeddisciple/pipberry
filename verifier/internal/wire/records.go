@@ -2,6 +2,8 @@ package wire
 
 import (
 	"math"
+	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -376,4 +378,65 @@ func DecodeOffset(b []byte) (*Offset, error) {
 		f.text("metadata", func(s string) bool { return s != "" && len(s) <= maxMetadata })
 	}
 	return done(d, o)
+}
+
+type Heartbeat struct {
+	Cluster, Agent string
+}
+
+var (
+	heartbeatSchema = schema{required: []string{"agent", "cluster", "format", "incarnation", "seq"}, optional: []string{"endpoint", "free_groups", "leaving", "owned_groups"}}
+	ownedSchema     = schema{required: []string{"cg", "epoch"}}
+)
+
+func DecodeHeartbeat(b []byte) (*Heartbeat, error) {
+	d, f, err := openStored(b, "heartbeat", heartbeatSchema)
+	if err != nil {
+		return nil, err
+	}
+	h := &Heartbeat{Cluster: f.id("cluster"), Agent: f.id("agent")}
+	f.text("incarnation", validULID)
+	f.gen("seq")
+	if f.has("endpoint") {
+		f.text("endpoint", validEndpoint)
+	}
+	if f.has("leaving") && !f.flag("leaving") {
+		d.fail("leaving is false, which is written by leaving it out")
+	}
+	var owned, free []string
+	if f.has("owned_groups") {
+		f.each("owned_groups", ownedSchema, func(f fields) {
+			owned = append(owned, f.id("cg"))
+			f.gen("epoch")
+		})
+	}
+	if v, ok := f.get("free_groups"); ok {
+		if v.kind != list || len(v.items) == 0 {
+			d.fail("free_groups is not a list of groups")
+		}
+		for _, item := range v.items {
+			if item.kind != text || !validID(item.str) || slices.Contains(owned, item.str) {
+				d.fail("free_groups holds %s", item.raw)
+			}
+			free = append(free, item.str)
+		}
+	}
+	if !increasing(owned) || !increasing(free) {
+		d.fail("groups are repeated or out of order")
+	}
+	return done(d, h)
+}
+
+func increasing(s []string) bool {
+	for i := 1; i < len(s); i++ {
+		if s[i-1] >= s[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func validEndpoint(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && s == u.Scheme+"://"+u.Host
 }

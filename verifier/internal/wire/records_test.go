@@ -198,3 +198,27 @@ func FuzzDecodeCheckpoint(f *testing.F) {
 		}
 	})
 }
+
+func TestHeartbeatsDecode(t *testing.T) {
+	raw := string(stored(t, "agents/agent-c.json"))
+	h, err := DecodeHeartbeat([]byte(raw))
+	if err != nil || h.Agent != "agent-c" || h.Cluster != "c-golden" {
+		t.Fatalf("%+v %v", h, err)
+	}
+	for name, c := range map[string][2]string{
+		"endpoint with a path": {`:9090"`, `:9090/x"`},
+		"endpoint scheme":      {`"http://`, `"ftp://`},
+		"no sequence":          {`"seq":41`, `"seq":0`},
+		"owned and free":       {`["orders.g1"]`, `["orders.g0"]`},
+		"free out of order":    {`["orders.g1"]`, `["orders.g2","orders.g1"]`},
+		"free twice":           {`["orders.g1"]`, `["orders.g1","orders.g1"]`},
+		"leaving is false":     {`"incarnation":"01KC5BABW8SG00000000000000"`, `"incarnation":"01KC5BABW8SG00000000000000","leaving":false`},
+	} {
+		bad := strings.Replace(raw, c[0], c[1], 1)
+		if bad == raw {
+			t.Errorf("%s: nothing to change in %s", name, raw)
+		} else if _, err := DecodeHeartbeat([]byte(bad)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
