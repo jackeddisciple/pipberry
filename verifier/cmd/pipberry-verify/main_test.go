@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
 	"encoding/json"
 	"io/fs"
@@ -17,7 +18,7 @@ const golden = "../../../testdata/formats/snapshot"
 func verify(t *testing.T, args ...string) (code verifier.ExitCode, stdout, stderr string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	code = run(t.Context(), args, func(string) string { return "" }, &out, &errOut)
+	code = run(t.Context(), args, func(string) string { return "" }, strings.NewReader(""), &out, &errOut)
 	return code, out.String(), errOut.String()
 }
 
@@ -130,6 +131,28 @@ func TestKeysCannotDriveATerminal(t *testing.T) {
 	dir := broken(t, "\x1b[2Jevil", func([]byte) []byte { return nil })
 	if _, out, _ := verify(t, dir); strings.Contains(out, "\x1b") || !strings.Contains(out, `\x1b[2Jevil`) {
 		t.Errorf("%q", out)
+	}
+}
+
+func TestATarIsASnapshotToo(t *testing.T) {
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	if err := w.AddFS(os.DirFS(golden)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "snap.tar")
+	if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := verify(t, path, "--deep"); code != verifier.ExitOK || !strings.Contains(out, "6 records") {
+		t.Errorf("a file: %d %s%s", code, out, errOut)
+	}
+	var out, errOut bytes.Buffer
+	if code := run(t.Context(), []string{"-"}, os.Getenv, &b, &out, &errOut); code != verifier.ExitOK || !strings.Contains(out.String(), "6 records") {
+		t.Errorf("standard input: %d %s%s", code, out.String(), errOut.String())
 	}
 }
 

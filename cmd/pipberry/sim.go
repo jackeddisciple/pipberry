@@ -4,8 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -13,12 +11,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jackeddisciple/pipberry/internal/audit"
 	"github.com/jackeddisciple/pipberry/internal/bundle"
 	simcheck "github.com/jackeddisciple/pipberry/internal/check"
 	"github.com/jackeddisciple/pipberry/internal/check/linear"
 	"github.com/jackeddisciple/pipberry/internal/core"
-	"github.com/jackeddisciple/pipberry/internal/env"
-	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/sim"
 )
 
@@ -123,11 +120,14 @@ within budget.`,
 					fmt.Fprint(c.stdout, r.Trace)
 				}
 				if dump != "" {
-					n, err := dumpBucket(dump, w.Config().Cluster, w.Store().Memory().Snapshot())
+					objects, err := audit.Bucket(w)
 					if err != nil {
 						return err
 					}
-					fmt.Fprintf(c.stdout, "dumped %d objects to %s\n", n, dump)
+					if err := audit.WriteDir(dump, objects); err != nil {
+						return fmt.Errorf("pipberry sim: %w", err)
+					}
+					fmt.Fprintf(c.stdout, "dumped %d objects to %s\n", len(objects), dump)
 				}
 				dir := ""
 				if !r.OK() {
@@ -166,7 +166,7 @@ within budget.`,
 	f.Uint64Var(&from, "from", 0, "first seed of a sweep")
 	f.IntVar(&parallel, "parallel", runtime.GOMAXPROCS(0), "simulations run at once")
 	f.BoolVar(&trace, "trace", false, "print the full trace before the summary")
-	f.StringVar(&dump, "dump", "", "write the final bucket to this new directory, for debug --dir")
+	f.StringVar(&dump, "dump", "", "write the final bucket to this new directory, for verify and debug --dir")
 	f.StringVar(&plant, "plant", "", plantUsage())
 	f.StringVar(&bundles, "bundles", defaultBundles, "write a failing run as a bundle under this directory, or none if empty")
 	return cmd
@@ -174,34 +174,6 @@ within budget.`,
 
 // maxSweepBundles bounds what one sweep writes; the seeds are all printed.
 const maxSweepBundles = 20
-
-// dumpBucket writes objects as a snapshot directory, with the cluster
-// record the debug tools read the cluster ID from.
-func dumpBucket(root, cluster string, objects map[string][]byte) (int, error) {
-	if entries, err := os.ReadDir(root); err == nil && len(entries) > 0 {
-		return 0, fmt.Errorf("pipberry sim: %s is not empty", root)
-	}
-	if _, ok := objects[format.ClusterKey()]; !ok && cluster != "" {
-		raw, err := format.EncodeClusterInfo(&format.ClusterInfo{Format: format.ClusterFormat, Cluster: cluster, CreatedMs: env.Epoch.UnixMilli()})
-		if err != nil {
-			return 0, err
-		}
-		objects[format.ClusterKey()] = raw
-	}
-	for _, key := range core.SortedKeys(objects) {
-		if !filepath.IsLocal(key) {
-			return 0, fmt.Errorf("pipberry sim: refusing to dump key %q", key)
-		}
-		path := filepath.Join(root, filepath.FromSlash(key))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return 0, err
-		}
-		if err := os.WriteFile(path, objects[key], 0o644); err != nil {
-			return 0, err
-		}
-	}
-	return len(objects), nil
-}
 
 type runJSON struct {
 	Scenario   string          `json:"scenario"`

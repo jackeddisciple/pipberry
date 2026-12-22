@@ -26,8 +26,9 @@ var version = "0.1.2"
 const usage = `usage: pipberry-verify <target> [flags]
        pipberry-verify checks | version
 
-Audit a Pipberry bucket from storage alone. The target is a snapshot
-directory or s3://bucket/prefix. Nothing is ever written to it.
+Audit a Pipberry bucket from storage alone. The target is s3://bucket/prefix,
+a snapshot directory, a .tar or .tar.gz of one, or - for a tar on standard
+input. Nothing is ever written to it.
 
 Exit codes: 0 no errors, 1 errors, 2 warnings with --strict, 3 the audit
 could not run or finish.
@@ -39,7 +40,7 @@ where AWS tools look for them.
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
+	code := run(ctx, os.Args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr)
 	stop()
 	os.Exit(int(code))
 }
@@ -91,7 +92,7 @@ func parse(f *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
-func run(ctx context.Context, args []string, env func(string) string, stdout, stderr io.Writer) verifier.ExitCode {
+func run(ctx context.Context, args []string, env func(string) string, stdin io.Reader, stdout, stderr io.Writer) verifier.ExitCode {
 	var o options
 	f := flags(&o)
 	fail := func(format string, args ...any) verifier.ExitCode {
@@ -130,7 +131,7 @@ func run(ctx context.Context, args []string, env func(string) string, stdout, st
 	if err := o.mode(); err != nil {
 		return fail("%v", err)
 	}
-	src, err := o.open(ctx, targets[0], env)
+	src, err := o.open(ctx, targets[0], env, stdin)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -193,8 +194,19 @@ func (o *options) mode() error {
 	return nil
 }
 
-func (o *options) open(ctx context.Context, target string, env func(string) string) (verifier.Source, error) {
-	if !strings.HasPrefix(target, "s3://") {
+func (o *options) open(ctx context.Context, target string, env func(string) string, stdin io.Reader) (verifier.Source, error) {
+	switch {
+	case target == "-":
+		return verifier.ReadArchive(stdin)
+	case strings.HasPrefix(target, "s3://"):
+	case strings.HasSuffix(target, ".tar"), strings.HasSuffix(target, ".tar.gz"), strings.HasSuffix(target, ".tgz"):
+		f, err := os.Open(target)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = f.Close() }()
+		return verifier.ReadArchive(f)
+	default:
 		return verifier.OpenDirectory(target)
 	}
 	u, err := url.Parse(target)

@@ -1,0 +1,126 @@
+package audit_test
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jackeddisciple/pipberry/internal/audit"
+	"github.com/jackeddisciple/pipberry/internal/audit/audittest"
+	"github.com/jackeddisciple/pipberry/internal/sim"
+)
+
+func bucket(t *testing.T, sc sim.Scenario, seed uint64, plant string) map[string][]byte {
+	t.Helper()
+	cfg := sc.Build(seed)
+	if plant != "" {
+		cfg.Plant = plant
+	}
+	w := sim.NewWorld(cfg)
+	w.Run()
+	objects, err := audit.Bucket(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return objects
+}
+
+// Two implementations of one format document have to agree on every history
+// the simulator can produce.
+func TestSimulatedHistoriesAuditClean(t *testing.T) {
+	seeds := uint64(3)
+	if testing.Short() {
+		seeds = 1
+	}
+	program := audittest.Program(t)
+	for _, sc := range sim.Scenarios() {
+		t.Run(sc.ID, func(t *testing.T) {
+			t.Parallel()
+			for seed := range seeds {
+				r, err := audit.Snapshot(t.Context(), program, bucket(t, sc, 700+seed, ""), "--deep")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if bad := r.Bad(); len(bad) > 0 || !r.Complete || r.Summary.Records == 0 {
+					t.Errorf("seed %d: %d records, %q %s", 700+seed, r.Summary.Records, bad, r.Reason)
+				}
+			}
+		})
+	}
+}
+
+// Bugs that reach the bucket are visible in it, without a trace or an agent.
+// The first seed of each list shows its bug today, the others are spares for
+// when schedules change.
+func TestTheVerifierSeesBugsFromStorageAlone(t *testing.T) {
+	program := audittest.Program(t)
+	for _, c := range []struct {
+		plant, scenario, want string
+		seeds                 []uint64
+	}{
+		{sim.PlantOffsetsPastLog, "SC-14", "V-15", []uint64{2, 4, 6, 1, 3, 5, 7, 8}},
+		{sim.PlantGCSkipsSlotCheck, "SC-11", "V-20", []uint64{5, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12}},
+	} {
+		t.Run(c.plant, func(t *testing.T) {
+			t.Parallel()
+			sc, _ := sim.Lookup(c.scenario)
+			for _, seed := range c.seeds {
+				r, err := audit.Snapshot(t.Context(), program, bucket(t, sc, seed, c.plant), "--deep")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if slices.ContainsFunc(r.Findings, func(f audit.Finding) bool { return f.Code == c.want }) {
+					return
+				}
+			}
+			t.Errorf("no seed of %s shows %s", c.scenario, c.want)
+		})
+	}
+}
+
+func TestDamageIsReported(t *testing.T) {
+	sc, _ := sim.Lookup("SC-01")
+	objects := bucket(t, sc, 1, "")
+	key := "cg/orders.g0/log/00000000000000000003.json"
+	objects[key] = append(slices.Clone(objects[key]), ' ')
+	r, err := audit.Snapshot(t.Context(), audittest.Program(t), objects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bad := r.Bad(); len(bad) == 0 || bad[0].Code != "V-05" || !strings.HasPrefix(bad[0].String(), "V-05 orders.g0 @3: ") {
+		t.Errorf("%q", bad)
+	}
+}
+
+func TestFind(t *testing.T) {
+	program := audittest.Program(t)
+	if got, err := audit.Find(program); err != nil || got != program {
+		t.Errorf("a named program: %q %v", got, err)
+	}
+	t.Setenv("PATH", filepath.Dir(program))
+	if got, err := audit.Find(""); err != nil || got != program {
+		t.Errorf("on PATH: %q %v", got, err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if _, err := audit.Find(""); err == nil || !strings.Contains(err.Error(), "make build") {
+		t.Errorf("nowhere: %v", err)
+	}
+	if _, err := audit.Run(t.Context(), program, "/nowhere"); err == nil || !strings.Contains(err.Error(), "no such file") {
+		t.Errorf("no report: %v", err)
+	}
+}
+
+func TestWriteDirRefusesToMix(t *testing.T) {
+	dir := t.TempDir()
+	if err := audit.WriteDir(dir, map[string][]byte{"../x": nil}); err == nil {
+		t.Error("a key outside the directory was written")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := audit.WriteDir(dir, map[string][]byte{"b": nil}); err == nil || !strings.Contains(err.Error(), "not empty") {
+		t.Errorf("into a directory with files: %v", err)
+	}
+}
