@@ -10,6 +10,7 @@ BUF           ?= buf
 BUF_VERSION   := v1.76.0
 PROTOC_GEN_GO := v1.36.12
 PROTOC_GEN_CONNECT_GO := v1.21.1
+TOXIPROXY     := v2.13.0
 BASE          ?= main
 MODULES       := . verifier
 FUZZTIME      ?= 1m
@@ -120,9 +121,15 @@ minio-up: ## Start MinIO on 127.0.0.1:$(MINIO_PORT) and wait until it is ready
 minio-down: ## Stop MinIO and drop its data
 	@$(COMPOSE) down -v
 
+# Built from its pinned module and never linked in, so go.mod stays as it is.
+bin/toxiproxy-server:
+	@mkdir -p bin/_toxiproxy
+	@GOBIN=$(CURDIR)/bin/_toxiproxy $(GO) install github.com/Shopify/toxiproxy/v2/cmd/server@$(TOXIPROXY)
+	@mv bin/_toxiproxy/server $@ && rmdir bin/_toxiproxy
+
 .PHONY: test-int
-test-int: minio-up ## Store conformance, end to end, the API, the SDK and CLI scripts against MinIO
-	@PIPBERRY_S3_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) $(GO) test -tags integration -count=1 -run Integration ./internal/store/s3/ ./internal/e2e/ ./internal/server/ ./sdk/go/ ./cmd/pipberry/
+test-int: minio-up bin/toxiproxy-server ## Store conformance, faults on the wire, end to end, the API, the SDK and CLI scripts against MinIO
+	@PIPBERRY_S3_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) $(GO) test -tags integration -count=1 -run Integration ./internal/faultproxy/ ./internal/store/s3/ ./internal/e2e/ ./internal/server/ ./sdk/go/ ./cmd/pipberry/
 
 .PHONY: acceptance
 acceptance: minio-up ## Append, read, kill -9, restart, read on MinIO through the CLI
