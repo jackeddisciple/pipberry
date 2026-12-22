@@ -187,3 +187,29 @@ func TestLatencyStaysInItsBoundsAndGrowsWithSize(t *testing.T) {
 		t.Fatalf("small %v big %v", small, big)
 	}
 }
+
+func TestAWriteThatLandsAfterANewerOneIsLate(t *testing.T) {
+	const key = "agents/a.json"
+	r := newRig(1, DefaultStoreConfig())
+	put := func(body string) {
+		r.st.Do("agent-a", core.StorePut{ID: 1, Key: key, Body: []byte(body), Cond: store.Unconditional()}, func(store.Result) {})
+	}
+	r.st.SetFaults(StoreFaults{MaxApplyDelay: time.Minute, Rules: []StoreRule{{Kind: DelayedApply, P: Percent(100), Op: store.OpPut}}})
+	put("old")
+	r.s.Run(func() bool { return r.st.Faults() == 1 }, Limits{})
+	r.st.SetFaults(StoreFaults{})
+	put("new")
+	for i, want := range []struct {
+		body string
+		late bool
+	}{{"new", false}, {"old", true}, {"newest", false}} {
+		if want.body == "newest" {
+			put(want.body)
+		}
+		left := r.st.InFlight() - 1
+		r.s.Run(func() bool { return r.st.InFlight() == left }, Limits{})
+		if got := string(r.st.Memory().Snapshot()[key]); got != want.body || r.st.Late(key) != want.late {
+			t.Fatalf("landing %d: holds %q, late %v, want %+v", i, got, r.st.Late(key), want)
+		}
+	}
+}

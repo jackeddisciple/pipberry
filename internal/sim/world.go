@@ -192,6 +192,8 @@ type World struct {
 	probing        bool
 	quiet          bool
 	quietAt        time.Duration
+	// handed is the agent whose liveness last gave each group up.
+	handed map[string]string
 
 	calls   uint64
 	replies map[uint64]func(uint64, string, any)
@@ -235,7 +237,7 @@ func NewWorld(cfg Config) *World {
 	}
 	s := NewScheduler(e.Stream("sched/ties"))
 	tr := NewTrace(s, cfg.Keep)
-	w := &World{cfg: cfg, e: e, s: s, tr: tr, byName: map[string]*Agent{}, fired: map[string]int{}, replies: map[uint64]func(uint64, string, any){}, pauses: map[string]pauseTrigger{}}
+	w := &World{cfg: cfg, e: e, s: s, tr: tr, byName: map[string]*Agent{}, fired: map[string]int{}, replies: map[uint64]func(uint64, string, any){}, pauses: map[string]pauseTrigger{}, handed: map[string]string{}}
 	w.st = NewStore(s, e, tr, cfg.Store)
 	w.watch = newWatcher(w)
 	w.st.OnLand, w.st.OnDelete, w.st.OnSend = w.watch.landed, w.watch.deleting, w.sent
@@ -499,14 +501,27 @@ func (w *World) awaitOwners() {
 	w.probe()
 }
 
-// orphan names a group that an agent knows of and none serves.
+// orphan names a group that none serves and that an agent knows of, or that
+// its last owner gave up: whoever does that has to tell somebody.
 func (w *World) orphan() string {
 	for _, cg := range w.groups() {
-		if w.Owner(cg) == nil && slices.ContainsFunc(w.agents, func(a *Agent) bool { return a.knows(cg) }) {
+		if w.Owner(cg) == nil && (w.givenUp(cg) || slices.ContainsFunc(w.agents, func(a *Agent) bool { return a.knows(cg) })) {
 			return cg
 		}
 	}
 	return ""
+}
+
+// givenUp reports whether cg ends in a seal that liveness asked for and that
+// its writer's last heartbeat can tell of. One that an older write replaced
+// later on cannot.
+func (w *World) givenUp(cg string) bool {
+	g := w.watch.l.groups[cg]
+	if g == nil || len(g.recs) == 0 {
+		return false
+	}
+	last := g.recs[len(g.recs)-1]
+	return last.Kind == format.KindSeal && w.handed[cg] == last.Writer.Agent && !w.st.Late(format.AgentKey(last.Writer.Agent))
 }
 
 // probe writes one batch to every group as the quiet begins. Whatever the

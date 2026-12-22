@@ -12,7 +12,8 @@ stall, never data ([ADR-035](../adr/035-heartbeats-suggest-the-chain-decides.md)
 Every agent overwrites [`agents/<id>.json`](../formats.md#heartbeat) every 2 s. A change of its
 groups is announced sooner, after an eighth of that. A failed write is not retried: the next
 heartbeat says the same and more. At start an agent first reads the heartbeat it left behind and
-opens the groups in it, so a quick restart takes back what it had before anybody else moves.
+opens the groups in it, so a quick restart takes back what it had before anybody else moves. It
+keeps trying to read it before it writes one, since that may be all that names those groups.
 
 ## Membership
 
@@ -45,13 +46,17 @@ The line is the order of the hashes. It matters when the agent a group belongs t
 the group exists: one that handed everything over and is back before anyone looked starts out
 empty and is the best owner again.
 
+An agent names in its heartbeat every group it knows of that nobody claims. Others learn of the
+group from that, and take one that an agent gave up on its way out at once, even if they never
+saw it claimed. A claim older than what the local writer saw in the chain does not count.
+
 A takeover spares every other live agent: if the chain names one of them as the owner by then,
 nothing is written. Only when that owner still does not claim the group a lease timeout later
 does the next attempt take it anyway: it has forgotten about it.
 
 A live owner seals a group for the agent it belongs to when all of this holds:
 
-- it has owned the group for the minimum dwell (30 s);
+- it has owned the group for the minimum dwell (30 s), and a heartbeat that says so has landed;
 - nobody came, went or restarted for a lease timeout and one and a half listings;
 - the other agent's heartbeat changed when it was last read;
 - less than a tenth of its groups are moving already.
@@ -62,8 +67,8 @@ and doubles up to four lease timeouts. All intervals are jittered by a tenth.
 ## Shutdown
 
 An agent that stops marks itself `leaving`, seals every group for the agent it belongs to next,
-and sends a last heartbeat without groups. The others see the claims gone at their next read. The
-last agent of a cluster seals nothing: there is nobody to hand over to.
+and sends a last heartbeat that claims nothing and names those groups. The others see that at
+their next read. The last agent of a cluster seals nothing: there is nobody to hand over to.
 
 ## Requests
 

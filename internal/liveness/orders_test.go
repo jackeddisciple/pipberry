@@ -271,6 +271,121 @@ func TestAnAgentThatLeavesHandsItsGroupsOverFirst(t *testing.T) {
 	}
 }
 
+// The agent leaves before anybody read a heartbeat that claimed its groups.
+// Its last one is all that says they exist.
+func TestGroupsNobodyHeardOfAreHandedOver(t *testing.T) {
+	for name, back := range map[string]bool{"for good": false, "and is back at once": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newFarm(t, 10, "a", "b", "c")
+			f.Advance(3 * list)
+			groups := f.create("a", "orders", 10)
+			f.Call("a", Leave{})
+			f.Settle()
+			f.crash("a")
+			within, heirs := list+list/5, []string{"b", "c"}
+			if back {
+				f.boot("a")
+				within, heirs = noticed+3*DefaultLease+5*time.Minute, []string{"a", "b", "c"}
+			}
+			f.Advance(within)
+			for _, cg := range groups {
+				if st, want := f.chain(cg), Winner(cg, heirs); st.Sealed || st.Owner != want {
+					t.Fatalf("%s: %+v, want %s", cg, st, want)
+				}
+			}
+			f.Advance(2 * list)
+			for _, a := range []string{"b", "c"} {
+				if h := f.heartbeat(a); len(h.Free) != 0 {
+					t.Fatalf("%s still calls %v free", a, h.Free)
+				}
+			}
+		})
+	}
+}
+
+// Nobody reads the heartbeat of the one before the last owner any more, so
+// what it claims must not keep the group from being called free.
+func TestAnOldClaimDoesNotHideAFreeGroup(t *testing.T) {
+	f := newFarm(t, 11, "a", "b")
+	f.Advance(3 * list)
+	groups := f.create("a", "orders", 8)
+	cg := groups[slices.IndexFunc(groups, func(cg string) bool { return Winner(cg, []string{"a", "b"}) == "a" })]
+	f.Advance(list)
+	f.crash("a") // its last heartbeat claims the group at epoch 1
+	f.ask("b", cg, writer.TakeOver{})
+	f.Settle()
+	f.ask("b", cg, writer.HandOff{Force: true})
+	f.Advance(DefaultHeartbeat)
+	if st := f.chain(cg); !st.Sealed || st.Epoch != 2 {
+		t.Fatalf("%+v", st)
+	}
+	if h := f.heartbeat("b"); !slices.Contains(h.Free, cg) {
+		t.Fatalf("b says %+v", h)
+	}
+}
+
+// fail has the store refuse what match picks, without applying it.
+func (f *farm) fail(match func(node string, eff core.Effect) bool) {
+	f.Intercept = func(node string, eff core.Effect) (store.Result, bool) {
+		return store.Result{Outcome: store.Transient, Status: 503}, match(node, eff)
+	}
+}
+
+// The old heartbeat may be all that says which groups there are, so it is
+// not overwritten unread.
+func TestARestartReadsTheOldHeartbeatBeforeItWritesOne(t *testing.T) {
+	f := newFarm(t, 12, "a")
+	groups := f.create("a", "orders", 4)
+	f.Advance(list)
+	before := f.heartbeat("a")
+	f.crash("a")
+	f.fail(func(node string, eff core.Effect) bool {
+		get, ok := eff.(core.StoreGet)
+		return ok && node == "a" && get.Key == format.AgentKey("a")
+	})
+	f.boot("a")
+	f.Advance(2 * lease)
+	if h := f.heartbeat("a"); h.Incarnation != before.Incarnation {
+		t.Fatalf("%+v was replaced by %+v", before, h)
+	}
+	f.fail(func(string, core.Effect) bool { return false })
+	f.Advance(list)
+	if h := f.heartbeat("a"); h.Incarnation == before.Incarnation || len(h.Owned) != len(groups) {
+		t.Fatalf("a says %+v", h)
+	}
+}
+
+// If the agent died after the seal, nobody would know of the group.
+func TestAGroupIsNotGivenUpBeforeAHeartbeatNamedIt(t *testing.T) {
+	f := newFarm(t, 13, "a", "b")
+	f.Advance(3 * list)
+	f.fail(func(node string, eff core.Effect) bool {
+		put, ok := eff.(core.StorePut)
+		return ok && node == "a" && put.Key == format.AgentKey("a")
+	})
+	groups := f.create("a", "orders", 6)
+	ref := f.Call("a", Leave{})
+	f.Advance(DefaultHeartbeat * 2)
+	for _, cg := range groups {
+		if st := f.chain(cg); st.Sealed {
+			t.Fatalf("%s was sealed and no heartbeat names it: %+v", cg, st)
+		}
+	}
+	if _, ok := f.Reply(ref); ok {
+		t.Fatal("a says it left and still has groups")
+	}
+	f.fail(func(string, core.Effect) bool { return false })
+	f.Advance(2 * list)
+	if _, ok := f.Reply(ref); !ok {
+		t.Fatal("a did not finish leaving")
+	}
+	for _, cg := range groups {
+		if st := f.chain(cg); st.Owner != "b" {
+			t.Fatalf("%s: %+v", cg, st)
+		}
+	}
+}
+
 // The agent is back before anyone looked, so its groups belong to it again.
 // But the new process never heard of them, and the ones who did are not the
 // ones to take them. Somebody has to.

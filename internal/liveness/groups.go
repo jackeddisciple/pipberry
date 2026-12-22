@@ -89,9 +89,12 @@ type group struct {
 	released bool
 	// refused: the chain said a live agent owns it although none claims it.
 	refused bool
-	busy    bool
-	tries   int
-	after   time.Duration
+	// named: a heartbeat that says this agent serves the group has landed.
+	// Before that it is not given up, as nobody might ever hear of it.
+	named bool
+	busy  bool
+	tries int
+	after time.Duration
 	// checked is the highest epoch a rival's claim made the writer look for.
 	checked uint64
 }
@@ -122,6 +125,7 @@ func (m *Machine) holding(h ownership.Holding) {
 	g.held = h
 	if h.Serving && (!was.Serving || was.Epoch != h.Epoch) {
 		g.since, g.idling, g.released, g.refused, g.tries, g.after = m.env.Now(), false, false, false, 0, 0
+		g.named = false
 	}
 	if was.Serving != h.Serving || h.Serving && was.Epoch != h.Epoch {
 		m.changed()
@@ -129,11 +133,17 @@ func (m *Machine) holding(h ownership.Holding) {
 }
 
 // claimed compares an agent's new heartbeat with the one before it. A group
-// it dropped is free at once; one its earlier incarnation had is not, as it
-// is about to take it back.
+// it dropped is free at once, as is one it gave up on its way out; one its
+// earlier incarnation had is not, as it is about to take it back.
 func (m *Machine) claimed(old, now *format.Heartbeat) {
 	for _, o := range now.Owned {
 		m.group(o.CG)
+	}
+	for _, cg := range now.Free {
+		g := m.group(cg)
+		if old != nil && now.Leaving && !slices.Contains(old.Free, cg) {
+			g.released = true
+		}
 	}
 	if old != nil && old.Incarnation == now.Incarnation {
 		m.release(old, now)
@@ -199,6 +209,12 @@ func (m *Machine) claims() map[string]claim {
 	return out
 }
 
+// taken reports whether c, the best claim there is, holds. One older than
+// what the local writer saw in the chain does not.
+func (g *group) taken(c claim) bool {
+	return c.epoch > g.held.Epoch || c.epoch == g.held.Epoch && c.epoch > 0 && !g.held.Sealed
+}
+
 func (m *Machine) gone(agent string) bool {
 	p := m.peers[agent]
 	return p != nil && p.last != nil && p.dead
@@ -214,15 +230,15 @@ func (m *Machine) evaluate() {
 	moves := m.moves(groups)
 	for _, cg := range groups {
 		g := m.groups[cg]
-		c, taken := claims[cg]
+		c := claims[cg]
 		winner := Winner(cg, live)
 		if g.held.Serving {
 			g.idling, g.released = false, false
-			if taken && c.epoch > g.held.Epoch && c.epoch > g.checked {
+			if c.epoch > g.held.Epoch && c.epoch > g.checked {
 				g.checked = c.epoch
 				m.order(Order{Action: Check, CG: cg, Epoch: c.epoch})
 			}
-			if winner == "" || winner == m.cfg.Agent || g.busy || now < g.after {
+			if winner == "" || winner == m.cfg.Agent || !g.named || g.busy || now < g.after {
 				continue
 			}
 			if m.leaving {
@@ -235,7 +251,7 @@ func (m *Machine) evaluate() {
 			}
 			continue
 		}
-		if taken {
+		if g.taken(c) {
 			g.idling, g.released, g.refused, g.tries = false, false, false, 0
 			continue
 		}

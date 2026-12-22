@@ -110,7 +110,7 @@ func goldenSnapshot(t testing.TB) map[string][]byte {
 	files[HintKey(goldenCG)] = hint
 	beat, err := EncodeHeartbeat(&Heartbeat{
 		Format: HeartbeatFormat, Cluster: "c-golden", Agent: "agent-c", Incarnation: NewULID(uint64(goldenMs)+5000, [10]byte{0xcc}), Seq: 41,
-		Endpoint: "http://agent-c.internal:9090", Owned: []OwnedGroup{{CG: goldenCG, Epoch: 3}},
+		Endpoint: "http://agent-c.internal:9090", Owned: []OwnedGroup{{CG: goldenCG, Epoch: 3}}, Free: []string{"orders.g1"},
 	})
 	if err != nil {
 		t.Fatal(err)

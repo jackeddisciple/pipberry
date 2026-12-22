@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -31,6 +32,9 @@ type Heartbeat struct {
 	Leaving bool `json:"leaving,omitempty"`
 	// Owned are the groups the agent serves, ordered by name.
 	Owned []OwnedGroup `json:"owned_groups,omitempty"`
+	// Free are groups the agent knows of and nobody claims, ordered by name.
+	// A group that its owner gave up is not forgotten when the owner is gone.
+	Free []string `json:"free_groups,omitempty"`
 }
 
 type OwnedGroup struct {
@@ -83,6 +87,17 @@ func (h *Heartbeat) Validate() error {
 		}
 		if i > 0 && h.Owned[i-1].CG >= g.CG {
 			return fmt.Errorf("%w: owned groups are not strictly ordered at %s", ErrInvalidHeartbeat, g.CG)
+		}
+	}
+	for i, cg := range h.Free {
+		if err := ValidateID(cg); err != nil {
+			return fmt.Errorf("%w: free group: %w", ErrInvalidHeartbeat, err)
+		}
+		if i > 0 && h.Free[i-1] >= cg {
+			return fmt.Errorf("%w: free groups are not strictly ordered at %s", ErrInvalidHeartbeat, cg)
+		}
+		if _, owned := slices.BinarySearchFunc(h.Owned, cg, func(g OwnedGroup, cg string) int { return strings.Compare(g.CG, cg) }); owned {
+			return fmt.Errorf("%w: %s is both owned and free", ErrInvalidHeartbeat, cg)
 		}
 	}
 	return nil

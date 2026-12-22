@@ -462,6 +462,7 @@ func (a *Agent) carryOut(o liveness.Order) {
 				move(writer.TakeOver{Spare: o.Spare})
 			}
 		case liveness.Hand:
+			a.w.handed[o.CG] = a.Name()
 			move(writer.HandOff{Successor: o.Successor, Force: o.Force})
 		}
 	})

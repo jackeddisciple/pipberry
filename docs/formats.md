@@ -122,13 +122,14 @@ decides who should take a group over, never who may write to it
 | `endpoint` | string | `http(s)://host[:port]`, no path, query or credentials; absent when the agent serves no API |
 | `leaving` | bool | `true` while the agent shuts down; absent otherwise |
 | `owned_groups` | `[{cg, epoch}]` | strictly ordered by `cg`; absent when empty |
+| `free_groups` | `[cg]` | groups the agent knows of that nobody claims, strictly ordered, none of them owned; absent when empty |
 
 There is no timestamp: observers go by whether `incarnation` or `seq` changed between two of
 their own reads, so clocks never have to agree.
 
 <!-- golden:heartbeat -->
 ```json
-{"agent":"agent-c","cluster":"c-golden","endpoint":"http://agent-c.internal:9090","format":1,"incarnation":"01KC5BABW8SG00000000000000","owned_groups":[{"cg":"orders.g0","epoch":3}],"seq":41}
+{"agent":"agent-c","cluster":"c-golden","endpoint":"http://agent-c.internal:9090","format":1,"free_groups":["orders.g1"],"incarnation":"01KC5BABW8SG00000000000000","owned_groups":[{"cg":"orders.g0","epoch":3}],"seq":41}
 ```
 
 ## Checkpoints

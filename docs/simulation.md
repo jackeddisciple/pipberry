@@ -161,8 +161,9 @@ against it that a test requires it to catch.
 | INV-16 | Nothing is acknowledged on a store that breaks C1 or C2 | a client is told | `admits-any-store` |
 
 When the quiet begins, agents with liveness get ten lease timeouts to find an owner for every
-group they know of. Then a probe writes one batch to every group, so a group left without an owner shows up. At the end the store's contents must still be what landed, topic chains must match
-the admin (TOPIC), and no alert may be unexpected (ALERT).
+group they know of or gave up. Then a probe writes one batch to every group, so a group left
+without an owner shows up. At the end the store's contents must still be what landed, topic
+chains must match the admin (TOPIC), and no alert may be unexpected (ALERT).
 
 **Histories.** Each client's calls and answers are recorded with when it asked and heard. An
 answer that one other answer contradicts, or that shows a record nobody had sent, is found

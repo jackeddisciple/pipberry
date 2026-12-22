@@ -29,6 +29,11 @@ are up, without a coordinator and without adding a second source of truth about 
   agent's groups at a time. Lost races back off exponentially, and every interval is jittered.
 - An agent that shuts down says `leaving`, seals each group for the agent that ranks next and
   drops the claim. The next owner does not wait for a timeout.
+- A heartbeat also lists the groups its agent knows of and nobody claims. So the last word of an
+  agent that left tells of the groups it gave up, to agents that never saw it claim them too.
+- A heartbeat may be the only object that says a group needs an owner. So an agent reads the one
+  it left behind before it overwrites it, however long that takes, and hands a group over only
+  once a heartbeat naming the group has landed.
 - An agent whose own heartbeat has not landed for a lease timeout takes nothing over.
 
 ## Consequences
@@ -39,8 +44,10 @@ are up, without a coordinator and without adding a second source of truth about 
 - Each agent costs one PUT per heartbeat interval, and one LIST plus one GET per other agent per
   listing interval. Agents gone for long are read every fourth round.
 - Known groups come from heartbeats, also those of dead agents, and from groups opened here. No
-  agent lists `cg/` or `topics/` to find work. A group whose owner died before its first
-  heartbeat is found by the first request for it, which any agent can lead to its next owner.
+  agent lists `cg/` or `topics/` to find work. Two rare cases slip through: an owner that died
+  before a heartbeat named the group, and one whose last heartbeat was replaced after its death
+  by an older write that the store applied late. The first request for the group finds it an
+  owner then, through any agent.
 
 ## Alternatives considered
 

@@ -1,1 +1,1 @@
-{"agent":"agent-c","cluster":"c-golden","endpoint":"http://agent-c.internal:9090","format":1,"incarnation":"01KC5BABW8SG00000000000000","owned_groups":[{"cg":"orders.g0","epoch":3}],"seq":41}
+{"agent":"agent-c","cluster":"c-golden","endpoint":"http://agent-c.internal:9090","format":1,"free_groups":["orders.g1"],"incarnation":"01KC5BABW8SG00000000000000","owned_groups":[{"cg":"orders.g0","epoch":3}],"seq":41}

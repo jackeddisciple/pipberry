@@ -64,8 +64,11 @@ type Machine struct {
 
 	incarnation string
 	seq         uint64
-	beating     bool
-	beatTimer   uint64
+	// read: the heartbeat of the incarnation before was read, so it may be
+	// replaced. It can be the last to name a group.
+	read      bool
+	beating   bool
+	beatTimer uint64
 	// news: the groups changed since the last heartbeat was sent.
 	news, hurried bool
 	// landed is when a heartbeat of ours was last known to be stored.
@@ -103,6 +106,8 @@ type op struct {
 	round uint64
 	peer  string
 	at    time.Duration
+	// names are the groups in the heartbeat being written.
+	names []string
 }
 
 // Look asks for the View.
@@ -222,8 +227,14 @@ func (m *Machine) stored(o op, r core.StoreResult) {
 		// The time it was sent: how long the answer took must not count as a
 		// sign of life.
 		m.landed, m.up = o.at, true
+		for _, cg := range o.names {
+			m.group(cg).named = true
+		}
 		if m.news {
 			m.changed()
+		}
+		if m.leaving {
+			m.evaluate()
 		}
 	case opResume:
 		m.resumed(r)
@@ -244,7 +255,9 @@ func (m *Machine) fired(id uint64, o op) {
 		}
 	case opRound:
 		m.startRound()
-	case opBeatPut, opList, opPeer, opResume:
+	case opResume:
+		m.resume()
+	case opBeatPut, opList, opPeer:
 	}
 }
 
@@ -282,6 +295,10 @@ func (m *Machine) resume() {
 }
 
 func (m *Machine) resumed(r core.StoreResult) {
+	if r.Outcome != store.OK && r.Outcome != store.NotFound {
+		m.after(m.jitter(m.cfg.Heartbeat/4), op{kind: opResume})
+		return
+	}
 	if r.Outcome == store.OK {
 		h, err := format.DecodeHeartbeat(r.Body)
 		if err == nil && h.Cluster == m.cfg.Cluster && h.Agent == m.cfg.Agent && h.Incarnation != m.incarnation {
@@ -289,11 +306,13 @@ func (m *Machine) resumed(r core.StoreResult) {
 				m.group(o.CG)
 				m.order(Order{Action: Open, CG: o.CG})
 			}
+			for _, cg := range h.Free {
+				m.group(cg)
+			}
 		}
 	}
-	if m.seq == 0 {
-		m.beat()
-	}
+	m.read = true
+	m.beat()
 }
 
 // changed sends the next heartbeat soon rather than when it is due, but
@@ -331,7 +350,7 @@ func (m *Machine) leave() {
 // its way.
 func (m *Machine) beat() {
 	m.beatTimer = m.after(m.jitter(m.cfg.Heartbeat), op{kind: opBeat})
-	if m.beating {
+	if m.beating || !m.read {
 		return
 	}
 	m.news, m.hurried = false, false
@@ -340,9 +359,14 @@ func (m *Machine) beat() {
 		Format: format.HeartbeatFormat, Cluster: m.cfg.Cluster, Agent: m.cfg.Agent, Incarnation: m.incarnation, Seq: m.seq,
 		Endpoint: m.cfg.Endpoint, Leaving: m.leaving,
 	}
+	claims := m.claims()
+	var names []string
 	for _, cg := range core.SortedKeys(m.groups) {
 		if g := m.groups[cg]; g.held.Serving {
+			names = append(names, cg)
 			h.Owned = append(h.Owned, format.OwnedGroup{CG: cg, Epoch: g.held.Epoch})
+		} else if !g.taken(claims[cg]) {
+			h.Free = append(h.Free, cg)
 		}
 	}
 	raw, err := format.EncodeHeartbeat(h)
@@ -352,7 +376,7 @@ func (m *Machine) beat() {
 	}
 	m.beating = true
 	id := m.ids.Next()
-	m.ops[id] = op{kind: opBeatPut, at: m.env.Now()}
+	m.ops[id] = op{kind: opBeatPut, at: m.env.Now(), names: names}
 	m.emit(core.StorePut{ID: id, Key: format.AgentKey(m.cfg.Agent), Body: raw, Cond: store.Unconditional(), SHA256: format.SumSHA256(raw)})
 }
 

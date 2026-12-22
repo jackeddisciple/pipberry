@@ -29,12 +29,12 @@ func TestHeartbeatRoundTrips(t *testing.T) {
 		t.Fatalf("decoded %+v, %v", got, err)
 	}
 
-	bye := &Heartbeat{Format: HeartbeatFormat, Cluster: "c", Agent: "a", Incarnation: "01JC2Q7Y000000000000000000", Seq: 1, Leaving: true}
+	bye := &Heartbeat{Format: HeartbeatFormat, Cluster: "c", Agent: "a", Incarnation: "01JC2Q7Y000000000000000000", Seq: 1, Leaving: true, Free: []string{"orders.g1", "orders.g2"}}
 	b, err = EncodeHeartbeat(bye)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"agent":"a","cluster":"c","format":1,"incarnation":"01JC2Q7Y000000000000000000","leaving":true,"seq":1}`; string(b) != want {
+	if want := `{"agent":"a","cluster":"c","format":1,"free_groups":["orders.g1","orders.g2"],"incarnation":"01JC2Q7Y000000000000000000","leaving":true,"seq":1}`; string(b) != want {
 		t.Fatalf("encoded %s", b)
 	}
 	if got, err := DecodeHeartbeat(b); err != nil || !reflect.DeepEqual(got, bye) {
@@ -59,6 +59,10 @@ func TestHeartbeatValidation(t *testing.T) {
 		"epoch zero":      func(h *Heartbeat) { h.Owned[1].Epoch = 0 },
 		"unsorted":        func(h *Heartbeat) { h.Owned[0], h.Owned[1] = h.Owned[1], h.Owned[0] },
 		"twice":           func(h *Heartbeat) { h.Owned[1].CG = h.Owned[0].CG },
+		"bad free group":  func(h *Heartbeat) { h.Free = []string{"a b"} },
+		"free unsorted":   func(h *Heartbeat) { h.Free = []string{"orders.g2", "orders.g1"} },
+		"free twice":      func(h *Heartbeat) { h.Free = []string{"orders.g1", "orders.g1"} },
+		"owned and free":  func(h *Heartbeat) { h.Free = []string{"orders.g1", "orders.g3"} },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
