@@ -105,6 +105,8 @@ type Options struct {
 	// alone, and Now is what ages are measured against.
 	Grace time.Duration
 	Now   time.Time
+	// State is what earlier audits checked. This one adds to it.
+	State *State
 	// Prices are what the target charges for requests.
 	Prices Prices
 	// Version and Target are copied to the report.

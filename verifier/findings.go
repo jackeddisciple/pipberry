@@ -126,10 +126,13 @@ type findings struct {
 	list   []Finding
 	counts map[Severity]uint64
 	seen   map[scope]uint64
+	dirty  map[string]bool // groups with an error or a warning
+	// broke is told about each of those groups.
+	broke func(cg string)
 }
 
-func newFindings() *findings {
-	return &findings{counts: map[Severity]uint64{}, seen: map[scope]uint64{}}
+func newFindings(broke func(cg string)) *findings {
+	return &findings{broke: broke, counts: map[Severity]uint64{}, seen: map[scope]uint64{}, dirty: map[string]bool{}}
 }
 
 func (f *findings) add(v Finding) {
@@ -142,11 +145,21 @@ func (f *findings) add(v Finding) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.counts[v.Severity]++
+	if v.Severity != Info {
+		f.dirty[v.CG] = true
+		f.broke(v.CG)
+	}
 	s := scope{v.Code, v.CG}
 	f.seen[s]++
 	if f.seen[s] <= perScope {
 		f.list = append(f.list, v)
 	}
+}
+
+func (f *findings) clean(cg string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.dirty[cg]
 }
 
 // sorted puts the worst first and is the same for every order of arrival.

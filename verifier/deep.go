@@ -52,7 +52,7 @@ func (a *audit) deep(ctx context.Context) error {
 		}
 	}
 	keys := slices.Sorted(maps.Keys(a.inv.segments))
-	keys = slices.DeleteFunc(keys, func(key string) bool { return !a.opts.sampled(key) })
+	keys = slices.DeleteFunc(keys, func(key string) bool { return !a.opts.sampled(key) || len(refs[key]) > 0 && a.opts.State.checked(key) })
 
 	totals := map[orphan]*Finding{}
 	count, bytes := map[orphan]int{}, map[orphan]int64{}
@@ -62,6 +62,9 @@ func (a *audit) deep(ctx context.Context) error {
 		a.segmentsRead++
 		for _, f := range s.findings {
 			a.found.add(f)
+		}
+		if s.class == inUse && len(s.findings) == 0 {
+			a.opts.State.check(s.key)
 		}
 		if orphanSays[s.class] == "" {
 			return nil

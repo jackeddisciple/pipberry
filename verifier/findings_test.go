@@ -24,7 +24,7 @@ func TestChecksAreCompleteAndInOrder(t *testing.T) {
 }
 
 func TestFindingsAreCountedAndCapped(t *testing.T) {
-	f := newFindings()
+	f := newFindings(func(string) {})
 	for gen := uint64(100); gen > 0; gen-- {
 		f.add(Finding{Code: HashLink, CG: "a", Gen: gen})
 	}

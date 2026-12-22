@@ -43,8 +43,9 @@ type audit struct {
 func Run(ctx context.Context, src Source, opts Options) *Report {
 	opts = opts.withDefaults()
 	started := time.Now()
-	a := &audit{src: src, opts: opts, found: newFindings(), slots: make(chan struct{}, opts.Parallel), topics: map[string]*topic{}, chains: map[string]*chain{}}
-	err := a.run(ctx)
+	a := &audit{src: src, opts: opts, found: newFindings(opts.State.forget), slots: make(chan struct{}, opts.Parallel), topics: map[string]*topic{}, chains: map[string]*chain{}}
+	save := opts.State.saving()
+	err := errors.Join(a.run(ctx), save())
 
 	rep := &Report{
 		Verifier: opts.Version, Mode: opts.Mode, Target: opts.Target, Cluster: a.cluster,
@@ -85,11 +86,20 @@ func (a *audit) run(ctx context.Context) error {
 	if a.opts.Mode == Quick {
 		return a.quick(ctx)
 	}
+	if err := a.opts.State.about(a.cluster); err != nil {
+		return err
+	}
 	if err := a.list(ctx); err != nil {
 		return err
 	}
 	if err := a.affordable(); err != nil {
 		return err
+	}
+	for _, cg := range a.opts.State.groups() {
+		if a.inv.chains[cg] == nil {
+			a.opts.State.pin(cg)
+			a.found.add(Finding{Code: ChainGap, CG: cg, Gen: 1, Message: "the last audit saw this group and it is gone"})
+		}
 	}
 	if err := each(ctx, a.opts.Parallel, slices.Values(slices.Sorted(maps.Keys(a.inv.chains))), a.chain); err != nil {
 		return err
@@ -125,8 +135,12 @@ func (a *audit) affordable() error {
 			reads += r.last - r.first + 1
 		}
 	}
-	for _, c := range a.inv.chains {
-		count(c.records)
+	for cg, c := range a.inv.chains {
+		if saved, ok := a.opts.State.chain(cg); ok && a.opts.Mode != Deep {
+			count(after(c.records, saved.Gen))
+		} else {
+			count(c.records)
+		}
 		reads += uint64(len(c.checkpoints))
 		if c.hint {
 			reads++
@@ -137,7 +151,7 @@ func (a *audit) affordable() error {
 	}
 	if a.opts.Mode == Deep {
 		for key := range a.inv.segments {
-			if a.opts.sampled(key) {
+			if a.opts.sampled(key) && !a.opts.State.checked(key) {
 				reads++
 			}
 		}

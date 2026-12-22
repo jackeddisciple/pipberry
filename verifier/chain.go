@@ -150,19 +150,30 @@ func (a *audit) chain(ctx context.Context, cg string) error {
 	var failed error
 	r := newReplay(cg, a.rulesOf(ctx, &failed), a.opts.MaxSkew.Milliseconds(), report)
 
-	runs, checkpoints := a.anchor(cg, keys, r)
-	c := &chain{cg: cg, records: runs, parts: r.parts}
-	if len(runs) > 0 {
-		c.head = runs[len(runs)-1].last
+	c := &chain{cg: cg}
+	if n := len(keys.records); n > 0 {
+		c.head = keys.records[n-1].last
 	}
+	runs, checkpoints, resumed, err := a.resume(ctx, cg, c, keys, r)
+	if err != nil {
+		return err
+	}
+	if !resumed {
+		runs, checkpoints = a.anchor(cg, keys, r)
+	}
+	c.records = runs
 	if err := inOrder(ctx, a.opts.Parallel, steps(runs, checkpoints), func(ctx context.Context, s step) (step, error) {
 		return a.load(ctx, cg, s)
 	}, func(s step) error {
 		a.replay(r, s)
+		if s.gen%saveEachRecords == 0 {
+			a.keep(r)
+		}
 		return failed
 	}); err != nil {
 		return err
 	}
+	a.keep(r)
 	c.parts, c.refs = r.parts, r.refs
 	a.mu.Lock()
 	a.chains[cg] = c
@@ -183,6 +194,51 @@ func (a *audit) chain(ctx context.Context, cg string) error {
 		return a.hint(ctx, c)
 	}
 	return nil
+}
+
+// keep saves how far a group was checked, if all of it is in order.
+func (a *audit) keep(r *replay) {
+	if a.opts.State != nil && r.exact && r.hashed && r.epoch != 0 && a.found.clean(r.cg) {
+		a.opts.State.keep(r.cg, r.save())
+	}
+}
+
+// resume continues from the state an earlier audit saved, after a look at
+// the record it stopped at. A deep audit needs every reference and starts
+// over.
+func (a *audit) resume(ctx context.Context, cg string, c *chain, keys *chainKeys, r *replay) ([]span, []uint64, bool, error) {
+	saved, ok := a.opts.State.chain(cg)
+	if !ok {
+		return nil, nil, false, nil
+	}
+	report := a.report(cg)
+	if saved.Gen > c.head {
+		grown, err := a.grown(ctx, c)
+		if err != nil || grown {
+			return nil, nil, false, err
+		}
+		a.opts.State.pin(cg)
+		report(ChainGap, c.head+1, "the chain ends at generation %d and the last audit saw %d", c.head, saved.Gen)
+		return nil, nil, false, nil
+	}
+	if first := keys.records[0]; saved.Gen < first.first || saved.Gen > first.last {
+		return nil, nil, false, nil
+	}
+	raw, err := a.get(ctx, wire.CommitName(cg, saved.Gen), 0, 0)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if wire.Sum(raw) != saved.SHA256 {
+		a.opts.State.pin(cg)
+		report(HashLink, saved.Gen, "the record changed since the last audit")
+		return nil, nil, false, nil
+	}
+	if a.opts.Mode == Deep {
+		return nil, nil, false, nil
+	}
+	r.restore(saved)
+	i, _ := slices.BinarySearch(keys.checkpoints, saved.Gen+1)
+	return after(keys.records, saved.Gen), keys.checkpoints[i:], true, nil
 }
 
 // anchor decides where a chain starts. One without its genesis was pruned

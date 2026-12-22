@@ -3,6 +3,7 @@ package wire
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"strings"
 )
 
@@ -70,4 +71,26 @@ func parseHash(s string) (Hash, bool) {
 	}
 	_, err := hex.Decode(h[:], []byte(s))
 	return h, err == nil
+}
+
+func (h Hash) MarshalText() ([]byte, error) { return []byte(h.String()), nil }
+
+func (h *Hash) UnmarshalText(b []byte) error {
+	v, ok := parseHash(string(b))
+	if !ok {
+		return fmt.Errorf("%q is not a SHA-256", b)
+	}
+	*h = v
+	return nil
+}
+
+func (u UUID) MarshalText() ([]byte, error) { return []byte(u.String()), nil }
+
+func (u *UUID) UnmarshalText(b []byte) error {
+	v, ok := parseUUID(string(b))
+	if !ok {
+		return fmt.Errorf("%q is not a UUID", b)
+	}
+	*u = v
+	return nil
 }
