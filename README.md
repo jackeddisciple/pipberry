@@ -58,6 +58,9 @@ offset, err := p.Send(ctx, pipberry.Record{Key: []byte("order-42"), Value: body}
 - Agent: a Connect API (Connect, gRPC, gRPC-Web, JSON). It recovers every group from the bucket
   after a kill -9, writes checkpoints and the hint in the background, and stays inside a
   per-run request budget. A group whose store calls hang does not slow the others down.
+- Provider lab: `pipberry provider test` runs sixteen suites on a bucket, from create races to the
+  whole log under chaos, with a hard cap on requests and spend. MinIO is supported on that evidence,
+  R2 and AWS S3 are not tested yet ([matrix](docs/evidence/providers.md)).
 - Simulation: a whole cluster under virtual time with the real machines, replayed exactly from
   one seed. Fourteen YAML scenarios cover store, network, process and clock faults, split
   brain, paused owners, GC, consumer groups, topic changes and a swarm of everything.
@@ -97,6 +100,8 @@ make acceptance   # append, read, kill -9, restart, read through the CLI on MinI
 make evidence     # regenerate docs/evidence from the tests
 make fuzz         # every fuzz target, 1m each
 make sim-smoke    # a 2,000 seed campaign across every scenario
+make lab          # every provider suite on MinIO, four nodes that lose their quorum included
+make sim-real     # the simulator and MinIO side by side
 make corpus       # replay every failure bundle in testdata/corpus
 make verify-fixtures  # damage buckets in 55 ways, the verifier must name each
 make zoo          # how fast each planted bug is caught, into docs/evidence
@@ -110,7 +115,8 @@ make zoo          # how fast each planted bug is caught, into docs/evidence
 [Liveness](docs/protocols/liveness.md) · [Consumer offsets](docs/protocols/offsets.md) ·
 [Core and runtime](docs/core.md) · [Simulation](docs/simulation.md) ·
 [Verifier](docs/verifier.md) ·
-[Formats](docs/formats.md) · [Storage](docs/storage.md) · [Decisions](docs/adr) ·
+[Formats](docs/formats.md) · [Storage](docs/storage.md) ·
+[Provider lab](docs/provider-lab.md) · [Decisions](docs/adr) ·
 [Changelog](CHANGELOG.md)
 
 ## License

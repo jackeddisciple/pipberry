@@ -6,6 +6,68 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-23
+
+A lab for object stores. `pipberry provider test` runs sixteen suites on a bucket, from races between
+writers to the whole log under chaos, and support is now decided by committed results. MinIO is
+the first store with a verdict: supported, on a plain bucket, a versioned one and four nodes that
+lose their quorum. Cloudflare R2 and AWS S3 are ready to run and still "not tested". The simulator
+can be as fast as a measured store. Total spend: $0. Only the in-memory store and MinIO were
+touched.
+
+### Added
+
+**Provider lab (`internal/providerlab`)**
+- PL-01 to PL-15 and PL-01Q: create and `If-Match` races, reads and lists right after a create,
+  lost and late replies, multipart completion, deletes against creates, throttling, checksums,
+  ETags, latency, and creates while replicas are gone.
+- PL-15 runs three agents with producers and consumers while agents are cut off and replies go
+  missing. Every acknowledged record must still be there, once and at its offset, and the
+  independent verifier audits the bucket in depth.
+- Lost and late replies come from Toxiproxy, run as a program between client and store. It is not
+  a dependency of the module.
+- A suite that was interrupted or got too few answers is inconclusive, never a pass.
+- Every broken profile of the in-memory store fails the suites it should, on every push.
+
+**Spending**
+- A run prints its requests by class before it sends any, and counted requests stay within that.
+- A store that is not local needs `--allow-spend <usd>`. The hard request caps are set so that the
+  worst case fits the amount, after the free tier in the provider's profile.
+- One request budget shared by every client of a run, the verifier included.
+
+**CLI**
+- `provider suites`, `provider test` and `provider report`, which turns raw results into the
+  [matrix](docs/evidence/providers.md), the profiles and the simulator's latency.
+- `sim run` and `sim campaign` take `--latency minio`, or a calibration file. The numbers become
+  part of the scenario, so a bundle replays after the provider was measured again.
+
+**Tests and evidence**
+- `make lab` runs every suite on MinIO, also in CI. `make quorum-up` starts four nodes that can
+  lose their quorum.
+- Raw results of five MinIO runs in `docs/evidence/providers/`, ten minutes of chaos among them. A
+  test fails if the matrix, a profile or a calibration says anything else.
+- `make sim-real` runs SC-01 and SC-09 on the simulator and on MinIO. Median and p99 waits, commits
+  and requests [agree within 1.3 times](docs/evidence/sim-real.md).
+- `make sim-calibrated`, 2,000 seeds on a store as fast as MinIO, on every push.
+- [Provider lab page](docs/provider-lab.md), and ADR-015 (profiles backed by the lab) is accepted.
+
+### Changed
+- `profiles/minio.yaml` says `supported` where it said `not_tested`.
+- Profiles may carry dated prices, and the R2 and AWS ones do. The AWS price table could not be
+  read and has to be confirmed before a paid run.
+- `supported` takes two runs that agree. A single one is `experimental`.
+
+### Known limits
+- R2 and AWS S3 were not run, for want of credentials. Their profiles hold documentation only.
+- PL-15 cuts agents off inside one process. Real `kill -9` is covered by `make acceptance`.
+- The lab showed what a restart costs: readers of a restarted agent go through their groups' whole
+  chains again, however long these are. Writers start from a checkpoint, readers do not yet.
+- MinIO ran on one laptop. Its latency says nothing about a store across a network, and no
+  throttling was seen, so the simulator's rates are still made up.
+- An old gap, not closed here: if an older heartbeat of an agent lands late over the last one before
+  it stops, a group it gave up may have no owner until the first request for it. No data is at risk.
+  `pipberry sim run --scenario SC-14 --seed 8000125` shows it, in 0.1.3 as well.
+
 ## [0.1.3] - 2026-12-22
 
 A second opinion. `pipberry-verify` audits a bucket from storage alone. It is a module of its own,
@@ -1168,7 +1230,8 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
-[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/jackeddisciple/pipberry/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/jackeddisciple/pipberry/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/jackeddisciple/pipberry/compare/v0.1.0...v0.1.2
 [0.1.0]: https://github.com/jackeddisciple/pipberry/compare/v0.0.9...v0.1.0

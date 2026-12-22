@@ -1,10 +1,45 @@
 # Progress
 
 ## Current
-Version: 0.1.3
+Version: 0.1.4
 Spend to date: $0
-Next: retention with trims asked for by the agent, the production GC planner and executor, then
-the verifier and the conformance suite against real providers.
+Next: the lab on Cloudflare R2 once there are credentials, then retention with trims asked for by
+the agent and the production GC planner and executor.
+
+## 0.1.4 (2026-12-23)
+Shipped: the provider lab (`internal/providerlab`), PL-01 to PL-15 and PL-01Q on a bucket or an
+in-memory store; a Toxiproxy driver (`internal/faultproxy`) and S3 clients that connect through it
+while URL, TLS name and signature still name the endpoint; one request budget per run, retries and
+the verifier included; `pipberry provider suites|test|report`, with projections, a dollar limit a
+person must name and hard caps that follow from it; raw results, and the matrix, profiles and
+simulator latency generated from them; four MinIO nodes that can lose their quorum; measured
+latency in scenarios (`store.measured`, `--latency`); a comparison of the simulator with MinIO
+(`internal/simreal`, `tools/simreal`); `make lab|provider-evidence|quorum-up|sim-calibrated|
+sim-real`; CI jobs for the lab and the calibrated campaign.
+Fixed before release: ten minutes of chaos sent twice the reads it had projected, because readers
+of a restarted agent replay whole chains, so on a paid store the run would have hit its cap; a
+suite that was interrupted or mostly unanswered could pass; an interrupted throttling ramp raced
+with its own workers; a throttle added to a scenario shifted every later draw of its store.
+Numbers: MinIO passes every suite twice, plus versioned, four-node and ten-minute chaos runs: 3,200
+create races with one winner each, 3,840 reads after a create and none stale, 600 lost replies all
+resolved by reading back, 27,135 acknowledged records through 359 faults and 167 kills with none
+lost and no verifier errors; requests within the projection in every run
+(docs/evidence/providers.md); the simulator and MinIO agree within 1.3 times on waits, commits
+and requests in SC-01 and SC-09 (docs/evidence/sim-real.md); 14,000 fresh seeds on measured latency
+clean, 1,400 of their buckets audited; default runs have the same digest as 0.1.3 over 8,000 swarm
+seeds; make check, the MinIO suite, the kill -9 acceptance run, 7 corpus bundles and 21 fuzz
+targets green.
+Requests used: in-memory store and MinIO only.
+Decisions: ADR-015 accepted (support takes two agreeing runs on a plain bucket, and generated
+profiles); raw results of different suite revisions are never mixed; the two sides of a comparison
+must agree within 2 times, set before the first one.
+Open issues: R2 and AWS S3 were not run for want of credentials and stay "not tested"; AWS request
+prices have to be confirmed; no store pushed back, so throttling rates in the simulator are still
+made up; readers replay a chain from its first record when an agent starts, checkpoints would cut
+that short; PL-15 cuts agents off in one process and leaves `kill -9` to the acceptance run; a
+heartbeat that lands late over an agent's last one can still leave a group without an owner until
+the first request for it. The simulator now has a seed for that, in 0.1.3 too: SC-14 seed 8000125
+breaks INV-15, 1 in 14,000 over all scenarios. Heartbeats written with `If-Match` would close it.
 
 ## 0.1.3 (2026-12-22)
 Shipped: `verifier/`, a module of its own written from docs/formats.md: strict decoders, chain
