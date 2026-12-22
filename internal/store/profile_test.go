@@ -146,8 +146,8 @@ func TestUntestedProfileIsAdmitted(t *testing.T) {
 	}
 }
 
-// Committed profiles must always parse, and stay "not_tested" until the
-// provider lab fills in their observed sections.
+// Committed profiles must always parse, and stay "not_tested" until there
+// are raw results of the provider lab to show for more.
 func TestCommittedProfilesParse(t *testing.T) {
 	paths, err := filepath.Glob("../../profiles/*.yaml")
 	if err != nil {
@@ -165,8 +165,15 @@ func TestCommittedProfilesParse(t *testing.T) {
 		if want := strings.TrimSuffix(filepath.Base(path), ".yaml"); p.Provider != want {
 			t.Errorf("%s: provider %q does not match the file name", path, p.Provider)
 		}
-		if p.Verdict.AuthoritativeMode != NotTested || p.Observed.CreateIfAbsent.Trials != 0 {
+		runs, err := filepath.Glob("../../docs/evidence/providers/" + p.Provider + "-*.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(runs) == 0 && (p.Verdict.AuthoritativeMode != NotTested || p.Observed.CreateIfAbsent.Trials != 0) {
 			t.Errorf("%s: observed results must come from the lab", path)
+		}
+		if p.Verdict.AuthoritativeMode == Supported && len(runs) < 2 {
+			t.Errorf("%s: supported on %d runs", path, len(runs))
 		}
 	}
 	if _, err := LoadProfile("../../profiles/missing.yaml"); !errors.Is(err, os.ErrNotExist) {

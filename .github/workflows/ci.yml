@@ -147,3 +147,27 @@ jobs:
       - name: minio logs
         if: failure()
         run: docker compose -f deploy/docker-compose.yml logs minio
+
+  provider-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.mod"
+      - name: every provider suite on minio, on a plain bucket, a versioned one and four nodes
+        run: make lab
+      - name: the matrix of this run
+        if: always()
+        run: cat lab-out/providers.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: provider-lab
+          path: lab-out/
+          if-no-files-found: ignore
+      - name: minio logs
+        if: failure()
+        run: docker compose -f deploy/docker-compose.yml --profile quorum logs --tail 200

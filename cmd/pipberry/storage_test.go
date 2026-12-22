@@ -144,7 +144,7 @@ func TestStorageCheckRefusesUnsupportedProfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "bad.yaml")
-	bad := strings.Replace(string(src), "authoritative_mode: not_tested", "authoritative_mode: unsupported", 1)
+	bad := strings.Replace(string(src), "authoritative_mode: supported", "authoritative_mode: unsupported", 1)
 	if bad == string(src) {
 		t.Fatal("profile fixture did not change")
 	}

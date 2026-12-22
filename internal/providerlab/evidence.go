@@ -148,6 +148,9 @@ func Doc(all []Runs, providers []string, rawDir string) string {
 	b.WriteString("## Late writes\n\nCreates held on the wire past their client's timeout, by what the client did as it gave up.\n\n")
 	rows = [][]string{{"Store", "Client", "Never landed", "Landed late", "412 after the key was taken", "No answer seen"}}
 	for _, r := range all {
+		if ran, _ := r.Status("PL-08"); ran == Skipped {
+			continue
+		}
 		for _, end := range []string{"hung_up", "left_open"} {
 			n := func(what string) string { return thousands(r.count("PL-08", end+"_"+what)) }
 			rows = append(rows, []string{title(r), strings.ReplaceAll(end, "_", " "), n("never_landed"), n("landed_late"), n("late_precondition_failed"), n("late_ambiguous")})

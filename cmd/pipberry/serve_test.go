@@ -167,7 +167,7 @@ func TestServerStartRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unsupported := writeFile(t, "bad.yaml", strings.Replace(string(src), "authoritative_mode: not_tested", "authoritative_mode: unsupported", 1))
+	unsupported := writeFile(t, "bad.yaml", strings.Replace(string(src), "authoritative_mode: supported", "authoritative_mode: unsupported", 1))
 	cases := []struct {
 		name, config string
 		extra        []string

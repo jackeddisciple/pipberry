@@ -83,11 +83,16 @@ group from the store alone.
   range is sliced locally; one that returns the wrong range is `fatal`.
 - A short body, a reset mid-body or an unparseable 2xx is `ambiguous`, never `ok`.
 
-**MinIO quirks found by the suite.** HEAD errors carry no body, so the code is synthesized
+**MinIO quirks found by the suites.** Below its write quorum MinIO does not refuse a write, it
+does not answer at all, so what the caller sees is a timeout and the write is `ambiguous`. HEAD errors carry no body, so the code is synthesized
 (`NotFound`, `Forbidden`). A key that is also another key's directory (`p` beside `p/a`) is
 accepted, but then drops keys from LIST. Pipberry's key layout never creates such pairs.
 
 ## Checking a store
+
+`storage check` is the quick look, a few seconds and one verdict. The [provider lab](provider-lab.md)
+is the thorough one: real races by the thousand, lost replies, throttling, latency and the whole
+log under chaos.
 
 ```sh
 make minio-up && make test-int         # suite, chain and request counts on MinIO

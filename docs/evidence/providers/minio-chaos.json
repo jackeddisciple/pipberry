@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "run": "20261222T194501Z-42f56f40",
+  "provider": "minio",
+  "endpoint": "http://127.0.0.1:19000",
+  "note": "pgsty/minio:RELEASE.2026-08-04T00-00-00Z",
+  "engine_version": "v0.1.3-11-gcb2d337",
+  "suite_revision": "ae3e39c",
+  "started": "2026-12-22T19:45:01Z",
+  "took_ms": 604429,
+  "params": {
+    "trials": 1000,
+    "writers": 8,
+    "ramp_per_s": 1600,
+    "end_to_end_ns": 600000000000,
+    "seed": 3
+  },
+  "projected_requests": {
+    "put": 18600,
+    "get": 139500,
+    "head": 0,
+    "list": 2480,
+    "delete": 0,
+    "class_a": 21080,
+    "class_b": 139500
+  },
+  "used_requests": {
+    "put": 5400,
+    "get": 86641,
+    "head": 0,
+    "list": 1193,
+    "delete": 3403,
+    "class_a": 6593,
+    "class_b": 86641
+  },
+  "results": [
+    {
+      "suite": "PL-15",
+      "name": "end to end protocol",
+      "status": "pass",
+      "trials": 274,
+      "violations": 0,
+      "counts": {
+        "acknowledged": 20995,
+        "agents_got_ambiguous": 2784,
+        "agents_got_precondition_failed": 261,
+        "followed": 20940,
+        "graceful_restart": 31,
+        "held_requests": 30,
+        "held_requests_and_a_kill": 30,
+        "kill": 30,
+        "kills": 128,
+        "longest_stall_ms": 19319,
+        "lost_replies": 30,
+        "lost_replies_and_a_kill": 31,
+        "silence": 30,
+        "slow_replies": 31,
+        "two_kills": 31,
+        "verified_commits": 1769,
+        "verified_segments": 1599,
+        "verifier_errors": 0
+      },
+      "projected_requests": {
+        "put": 18600,
+        "get": 139500,
+        "head": 0,
+        "list": 2480,
+        "delete": 0,
+        "class_a": 21080,
+        "class_b": 139500
+      },
+      "used_requests": {
+        "put": 5400,
+        "get": 86641,
+        "head": 0,
+        "list": 1188,
+        "delete": 0,
+        "class_a": 6588,
+        "class_b": 86641
+      },
+      "took_ms": 603348
+    }
+  ]
+}

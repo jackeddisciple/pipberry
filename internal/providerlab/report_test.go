@@ -190,4 +190,8 @@ func TestThePageClaimsOnlyWhatWasTested(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, page)
 		}
 	}
+	some := Doc(collected(t, ran(1, "", nil), only(ran(2, "four nodes", nil), "PL-01")), []string{"minio"}, "docs/evidence/providers")
+	if !strings.Contains(some, "| MinIO | hung up |") || strings.Contains(some, "| MinIO, four nodes | hung up |") {
+		t.Errorf("a suite that did not run has numbers, or one that did has none:\n%s", some)
+	}
 }
