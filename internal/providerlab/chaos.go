@@ -41,7 +41,11 @@ var endToEnd = Suite{
 	Project: func(p Params) store.Usage {
 		// Starting, recovering and the last read are not free either.
 		n := uint64(p.EndToEnd.Seconds()) + 20
-		return store.Usage{Put: chaosPuts * n, Get: chaosGets * n, List: chaosLists * n}
+		// Readers of a restarted agent go through the whole chain again, so
+		// a run twice as long has twice the restarts over twice the chain:
+		// one restart in 5 s, and up to 2.5 commits a second.
+		replays := n * n / 4
+		return store.Usage{Put: chaosPuts * n, Get: chaosGets*n + replays, List: chaosLists * n}
 	},
 	Skip: func(tgt Target, p Params) string {
 		switch {

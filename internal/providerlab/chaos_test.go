@@ -67,6 +67,16 @@ func TestTheLogSurvivesChaos(t *testing.T) {
 	}
 }
 
+// What runs on MinIO used. Reads grow faster than time does, because each
+// restarted agent reads its groups' chains from the start.
+func TestALongChaosRunProjectsItsReplays(t *testing.T) {
+	for lasts, gets := range map[time.Duration]uint64{time.Minute: 3963, 150 * time.Second: 11161, 10 * time.Minute: 86645} {
+		if p := endToEnd.Project(Params{EndToEnd: lasts}); p.Get < gets*5/4 || p.Get > gets*3 {
+			t.Errorf("%v of chaos took %d reads, projected %d", lasts, gets, p.Get)
+		}
+	}
+}
+
 // forgetful says yes to some commits and does not keep them.
 type forgetful struct {
 	Client
