@@ -6,6 +6,7 @@ package audit
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
@@ -109,10 +111,28 @@ func Run(ctx context.Context, program, target string, args ...string) (*Report, 
 
 // Local audits a bucket of an S3 endpoint on this machine.
 func Local(ctx context.Context, program string, c s3.Config, args ...string) (*Report, error) {
-	if !s3.Local(c.Endpoint) {
-		return nil, fmt.Errorf("%s is not on this machine", c.Endpoint)
+	return S3(ctx, program, c, false, args...)
+}
+
+// S3 audits a bucket of any S3 endpoint. One that is not on this machine
+// may bill for it, which someone has to have allowed.
+func S3(ctx context.Context, program string, c s3.Config, allowSpend bool, args ...string) (*Report, error) {
+	target := []string{"s3://" + c.Bucket + "/" + c.Prefix}
+	if c.Endpoint != "" {
+		target = append(target, "--endpoint", c.Endpoint)
 	}
-	cmd := exec.CommandContext(ctx, program, append([]string{"s3://" + c.Bucket + "/" + c.Prefix, "--endpoint", c.Endpoint, "--path-style"}, args...)...)
+	if c.Region != "" {
+		target = append(target, "--region", c.Region)
+	}
+	switch {
+	case s3.Local(c.Endpoint):
+		target = append(target, "--path-style")
+	case !allowSpend:
+		return nil, fmt.Errorf("%s is not on this machine", cmp.Or(c.Endpoint, "AWS"))
+	default:
+		target = append(target, "--allow-spend", "--path-style="+strconv.FormatBool(c.PathStyle))
+	}
+	cmd := exec.CommandContext(ctx, program, append(target, args...)...)
 	cmd.Env = append(os.Environ(), "PIPBERRY_S3_ACCESS_KEY="+c.AccessKey, "PIPBERRY_S3_SECRET_KEY="+c.SecretKey)
 	return run(ctx, cmd)
 }

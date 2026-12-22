@@ -92,6 +92,39 @@ func (m *Meter) Take(op Op, reserved bool) error {
 
 func (m *Meter) Usage() Usage { return m.count.Usage() }
 
+// Left is what the caps still allow, for a program that sends requests of
+// its own. It is not ok if a capped class has nothing left, because zero in
+// a Budget means no cap.
+func (m *Meter) Left() (left Budget, ok bool) {
+	limit := m.spend.limit
+	a, b := m.spend.a.Load(), m.spend.b.Load()+m.spend.reserve.Load()
+	if limit.ClassA != 0 && a >= limit.ClassA || limit.ClassB != 0 && b >= limit.ClassB {
+		return Budget{}, false
+	}
+	if limit.ClassA != 0 {
+		left.ClassA = limit.ClassA - a
+	}
+	if limit.ClassB != 0 {
+		left.ClassB = limit.ClassB - b
+	}
+	return left, true
+}
+
+// Charge books requests another program has already sent.
+func (m *Meter) Charge(u Usage) {
+	for _, op := range Ops() {
+		n := u.Count(op)
+		m.count.n[op].Add(n)
+		switch op.Class() {
+		case ClassA:
+			m.spend.a.Add(n)
+		case ClassB:
+			m.spend.b.Add(n)
+		case ClassFree:
+		}
+	}
+}
+
 type spend struct {
 	limit         Budget
 	a, b, reserve atomic.Uint64

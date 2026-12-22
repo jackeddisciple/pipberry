@@ -120,3 +120,30 @@ func TestAMeterCapsEveryClientThatSharesIt(t *testing.T) {
 		t.Fatalf("the reserve is finite: %v", err)
 	}
 }
+
+func TestAMeterBooksWhatAnotherProgramSends(t *testing.T) {
+	m := store.NewMeter(store.Budget{ClassA: 10, ClassB: 100})
+	if err := m.Take(store.OpPut, false); err != nil {
+		t.Fatal(err)
+	}
+	if left, ok := m.Left(); !ok || left != (store.Budget{ClassA: 9, ClassB: 100}) {
+		t.Fatalf("%+v %v", left, ok)
+	}
+	m.Charge(store.Usage{List: 4, Get: 40, Delete: 3})
+	if left, ok := m.Left(); !ok || left != (store.Budget{ClassA: 5, ClassB: 60}) {
+		t.Fatalf("%+v %v", left, ok)
+	}
+	if u := m.Usage(); u != (store.Usage{Put: 1, List: 4, Get: 40, Delete: 3}) {
+		t.Fatalf("%+v", u)
+	}
+	m.Charge(store.Usage{Get: 60})
+	if left, ok := m.Left(); ok {
+		t.Fatalf("nothing is left of class B, and it says %+v", left)
+	}
+	if err := m.Take(store.OpGet, false); err == nil {
+		t.Fatal("a read went through past the cap")
+	}
+	if left, ok := store.NewMeter(store.Budget{}).Left(); !ok || left != (store.Budget{}) {
+		t.Fatalf("no cap: %+v %v", left, ok)
+	}
+}

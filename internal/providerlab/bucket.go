@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
+	"github.com/jackeddisciple/pipberry/internal/audit"
 	"github.com/jackeddisciple/pipberry/internal/faultproxy"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/s3"
@@ -24,6 +26,9 @@ type BucketConfig struct {
 	// Versioned says the bucket keeps versions, so cleaning up means
 	// removing each of them.
 	Versioned bool
+	// AllowSpend lets the verifier at an endpoint that is not local. The
+	// caller has already agreed to what the run may cost.
+	AllowSpend bool
 }
 
 // Bucket is the target for a bucket of an S3 endpoint.
@@ -52,6 +57,17 @@ func Bucket(c BucketConfig) Target {
 			cfg.ConnectTo = c.Proxy.Addr
 		}
 		return s3.New(ctx, cfg)
+	}
+	t.Audit = func(ctx context.Context, program, prefix string) (*audit.Report, error) {
+		left, ok := meter.Left()
+		if !ok {
+			return nil, store.ErrBudget
+		}
+		r, err := audit.S3(ctx, program, at(prefix), c.AllowSpend, "--deep", "--max-class-a", strconv.FormatUint(left.ClassA, 10), "--max-class-b", strconv.FormatUint(left.ClassB, 10))
+		if err == nil {
+			meter.Charge(store.Usage{List: r.Requests.ClassA, Get: r.Requests.ClassB})
+		}
+		return r, err
 	}
 	t.Clean = func(ctx context.Context, prefix string) (int, error) {
 		s, err := s3.New(ctx, at(prefix))

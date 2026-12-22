@@ -115,3 +115,21 @@ func TestIntegrationVersionedBucketPasses(t *testing.T) {
 	tgt := minio(t, func(c *BucketConfig) { c.S3.Bucket, c.Versioned = "pipberry-lab-versioned", true })
 	passes(t, tgt, integrationParams())
 }
+
+// PIPBERRY_CHAOS makes the run longer than a test should take.
+func TestIntegrationTheLogSurvivesChaosOnMinIO(t *testing.T) {
+	t.Parallel()
+	lasts, err := time.ParseDuration(getenv("PIPBERRY_CHAOS", "10s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tgt := minio(t, nil)
+	r := chaos(t, tgt, lasts)
+	t.Logf("%v used %v of %v, %dms", r.Counts, r.Used, r.Projected, r.TookMs)
+	if r.Status != Pass || r.Counts["acknowledged"] == 0 || len(r.Messages) > 0 {
+		t.Fatalf("%s %q", r.Status, r.Messages)
+	}
+	if r.Used.Put > r.Projected.Put || r.Used.Get > r.Projected.Get || r.Used.List > r.Projected.List {
+		t.Errorf("used %v, projected at most %v", r.Used, r.Projected)
+	}
+}

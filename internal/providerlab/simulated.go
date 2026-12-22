@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackeddisciple/pipberry/internal/audit"
 	"github.com/jackeddisciple/pipberry/internal/faultproxy"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
@@ -25,7 +26,15 @@ func Simulated(p memory.Profile, seed uint64) Target {
 			return &simClient{w: w, mem: w.at(c.Prefix), cfg: c}, nil
 		},
 		Degrade: func(_ context.Context, on bool) error { w.degrade(on); return nil },
-		Clean:   func(context.Context, string) (int, error) { return 0, nil },
+		Audit: func(ctx context.Context, program, prefix string) (*audit.Report, error) {
+			objects := map[string][]byte{}
+			mem := w.at(prefix)
+			for _, o := range store.ListAll(ctx, mem, store.ListRequest{}).Objects {
+				objects[o.Key] = mem.Get(ctx, store.GetRequest{Key: o.Key}).Body
+			}
+			return audit.Snapshot(ctx, program, objects, "--deep")
+		},
+		Clean: func(context.Context, string) (int, error) { return 0, nil },
 	}
 }
 

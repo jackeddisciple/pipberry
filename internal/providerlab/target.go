@@ -50,8 +50,11 @@ type Target struct {
 	}
 	// Degrade takes the store below its quorum and back. Nil if it cannot.
 	Degrade func(ctx context.Context, on bool) error
-	// Audit runs the verifier on a prefix. Nil if there is no verifier.
-	Audit func(ctx context.Context, prefix string) (*audit.Report, error)
+	// Verifier is the program that audits what PL-15 leaves, which is
+	// skipped without one. Audit runs it on a prefix. What it sends is
+	// metered too.
+	Verifier string
+	Audit    func(ctx context.Context, program, prefix string) (*audit.Report, error)
 	// Clean removes what a prefix holds and returns how much is left. The
 	// requests it takes are metered too.
 	Clean func(ctx context.Context, prefix string) (left int, err error)

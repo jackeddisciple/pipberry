@@ -10,6 +10,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/audit"
 	"github.com/jackeddisciple/pipberry/internal/audit/audittest"
 	"github.com/jackeddisciple/pipberry/internal/sim"
+	"github.com/jackeddisciple/pipberry/internal/store/s3"
 )
 
 func bucket(t *testing.T, sc sim.Scenario, seed uint64, plant string) map[string][]byte {
@@ -122,5 +123,14 @@ func TestWriteDirRefusesToMix(t *testing.T) {
 	}
 	if err := audit.WriteDir(dir, map[string][]byte{"b": nil}); err == nil || !strings.Contains(err.Error(), "not empty") {
 		t.Errorf("into a directory with files: %v", err)
+	}
+}
+
+func TestOnlyLocalEndpointsAreAuditedUnasked(t *testing.T) {
+	remote := s3.Config{Endpoint: "https://store.example.com", Bucket: "b"}
+	for _, c := range []s3.Config{remote, {Bucket: "b"}} {
+		if _, err := audit.Local(t.Context(), "/bin/false", c); err == nil || !strings.Contains(err.Error(), "is not on this machine") {
+			t.Errorf("%q: %v", c.Endpoint, err)
+		}
 	}
 }
