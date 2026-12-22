@@ -24,6 +24,12 @@ func FuzzParseSpec(f *testing.F) {
 		f.Add(raw, uint64(1))
 	}
 	f.Add([]byte("id: SC-99\nname: x\nabout: y\ninvariants: [INV-01]\ncluster: {agents: [1, 1]}\n"), uint64(0))
+	sc, _ := Lookup("SC-10")
+	fast, err := sc.Calibrated(&measured)
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(fast.Source, uint64(2))
 	f.Fuzz(func(t *testing.T, raw []byte, seed uint64) {
 		sp, err := ParseSpec(raw)
 		if err != nil {

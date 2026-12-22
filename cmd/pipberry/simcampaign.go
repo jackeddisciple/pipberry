@@ -17,6 +17,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/bundle"
 	"github.com/jackeddisciple/pipberry/internal/campaign"
 	"github.com/jackeddisciple/pipberry/internal/sim"
+	"github.com/jackeddisciple/pipberry/profiles"
 )
 
 // pickScenarios resolves --scenario or --file to the scenarios to run.
@@ -45,6 +46,32 @@ func pickScenarios(scenario, file string) ([]sim.Scenario, error) {
 	return nil, usagef("unknown scenario %q; see pipberry sim scenarios", scenario)
 }
 
+// calibrate puts scenarios on a store as fast as a measured one.
+func calibrate(list []sim.Scenario, latency string) ([]sim.Scenario, error) {
+	if latency == "" {
+		return list, nil
+	}
+	raw, err := profiles.Calibration(latency)
+	if err != nil {
+		return nil, usageError{err}
+	}
+	cal, err := sim.ParseCalibration(raw)
+	if err != nil {
+		return nil, usageError{err}
+	}
+	out := make([]sim.Scenario, len(list))
+	for i, sc := range list {
+		if out[i], err = sc.Calibrated(cal); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func latencyUsage() string {
+	return "make the store as fast as the provider lab measured one: " + strings.Join(profiles.Calibrations(), ", ") + ", or a calibration file"
+}
+
 func parseShard(s string) (int, int, error) {
 	i, n, ok := strings.Cut(s, "/")
 	a, err1 := strconv.Atoi(i)
@@ -66,11 +93,11 @@ func (c *cli) build() bundle.Build { return bundle.CurrentBuild(version) }
 
 func (c *cli) simCampaignCmd() *cobra.Command {
 	var (
-		scenario, file, shard, plant, bundles, report string
-		seeds, parallel, maxBundles, verify           int
-		from                                          uint64
-		double                                        bool
-		expectDigest                                  string
+		scenario, file, shard, plant, bundles, report, latency string
+		seeds, parallel, maxBundles, verify                    int
+		from                                                   uint64
+		double                                                 bool
+		expectDigest                                           string
 	)
 	cmd := &cobra.Command{
 		Use:   "campaign --scenario <id|name|all> --seeds n [--shard i/n]",
@@ -87,6 +114,9 @@ invariant or has findings, or its history could not be checked within budget.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			list, err := pickScenarios(scenario, file)
 			if err != nil {
+				return err
+			}
+			if list, err = calibrate(list, latency); err != nil {
 				return err
 			}
 			si, sn, err := parseShard(shard)
@@ -150,6 +180,7 @@ invariant or has findings, or its history could not be checked within budget.`,
 	f.StringVar(&shard, "shard", "1/1", "the part of the campaign to run, i/n")
 	f.IntVar(&parallel, "parallel", runtime.GOMAXPROCS(0), "simulations run at once")
 	f.StringVar(&plant, "plant", "", plantUsage())
+	f.StringVar(&latency, "latency", "", latencyUsage())
 	f.StringVar(&bundles, "bundles", defaultBundles, "write a bundle per failure under this directory, or none if empty")
 	f.IntVar(&maxBundles, "max-bundles", 20, "most bundles written, 0 for all")
 	f.StringVar(&report, "report", "", "write the report as JSON to this file")

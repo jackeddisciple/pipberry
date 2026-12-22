@@ -31,7 +31,7 @@ func (c *cli) providerReportCmd() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&doc, "doc", "", "write the matrix to this `file` and not to stdout")
-	f.StringVar(&dir, "profiles", "", "write what was observed into the profiles in this `directory`")
+	f.StringVar(&dir, "profiles", "", "write what was observed into the profiles in this `directory`, and measured latency into calibration/ below it")
 	f.BoolVar(&check, "check", false, "write nothing and fail if --doc or --profiles are out of date")
 	return cmd
 }
@@ -87,6 +87,14 @@ func (c *cli) providerReport(args []string, doc, dir string, check bool) error {
 		}
 		if out[path], err = providerlab.UpdateProfile(raw, of); err != nil {
 			return err
+		}
+		plain := of[slices.IndexFunc(of, func(r providerlab.Runs) bool { return r.Variant == "" })]
+		cal, err := plain.Calibration()
+		if err != nil {
+			return err
+		}
+		if cal != nil {
+			out[filepath.Join(dir, "calibration", plain.Provider+".yaml")] = cal
 		}
 	}
 	runs, _ = providerlab.Collect(sources)

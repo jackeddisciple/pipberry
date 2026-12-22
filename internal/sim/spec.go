@@ -118,13 +118,14 @@ type StoreSpec struct {
 	Profile string `yaml:"profile,omitempty"`
 	// AllowUnsafe is needed for a profile that breaks C1 or C2: without it
 	// every agent refuses to start.
-	AllowUnsafe   bool         `yaml:"allow_unsafe,omitempty"`
-	MaxLag        DurRange     `yaml:"max_lag,omitempty"`
-	MaxApplyDelay DurRange     `yaml:"max_apply_delay,omitempty"`
-	Faults        []RuleSpec   `yaml:"faults,omitempty,flow"`
-	Windows       []WindowSpec `yaml:"windows,omitempty,flow"`
-	Throttle      *RateSpec    `yaml:"throttle,omitempty,flow"`
-	Budget        *BudgetSpec  `yaml:"budget,omitempty,flow"`
+	AllowUnsafe   bool          `yaml:"allow_unsafe,omitempty"`
+	MaxLag        DurRange      `yaml:"max_lag,omitempty"`
+	MaxApplyDelay DurRange      `yaml:"max_apply_delay,omitempty"`
+	Faults        []RuleSpec    `yaml:"faults,omitempty,flow"`
+	Windows       []WindowSpec  `yaml:"windows,omitempty,flow"`
+	Throttle      *RateSpec     `yaml:"throttle,omitempty,flow"`
+	Budget        *BudgetSpec   `yaml:"budget,omitempty,flow"`
+	Measured      *MeasuredSpec `yaml:"measured,omitempty"`
 }
 
 // WindowSpec places Count windows of a kind, each lasting For, at random
@@ -567,6 +568,14 @@ func (sp *Spec) Validate() error {
 		ints("budget class_b", b.ClassB, 1, 1<<30)
 		ints("budget reserve", b.Reserve, 0, 1<<20)
 	}
+	if m := sp.Store.Measured; m != nil {
+		if err := m.validate(); err != nil {
+			errs = append(errs, err)
+		}
+		if sp.Strict && m.ThrottlePerS > 0 {
+			errs = append(errs, errors.New("a strict scenario allows no throttling, and measured has throttle_per_s"))
+		}
+	}
 	if n := sp.Network; n != nil {
 		pcts("network drop", n.Drop)
 		pcts("network dup", n.Dup)
@@ -723,6 +732,9 @@ func (sp *Spec) Build(seed uint64) Config {
 	}
 	if b := st.Budget; b != nil {
 		cfg.Budget = store.Budget{ClassA: uint64(b.ClassA[0]), ClassB: uint64(b.ClassB[0]), Reserve: uint64(b.Reserve[0])}
+	}
+	if st.Measured != nil {
+		st.Measured.apply(&cfg.Store)
 	}
 	if len(sp.Buggify) > 0 {
 		cfg.Buggify = Buggify{}

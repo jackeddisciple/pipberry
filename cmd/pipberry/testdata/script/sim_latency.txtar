@@ -1,0 +1,44 @@
+# A store as fast as a measured one. The numbers travel with the bundle.
+exec pipberry sim run --scenario SC-01 --seed 7
+cp stdout default
+exec pipberry sim run --scenario SC-01 --seed 7 --latency minio
+cp stdout measured
+! cmp default measured
+
+exec pipberry sim run --scenario SC-01 --seed 7 --latency fast.yaml
+! stdout '71bbf5ccf1243181'
+
+! exec pipberry sim run --scenario SC-11 --seed 53 --latency fast.yaml --plant gc-skips-slot-check
+rm fast.yaml
+exec sh -c 'pipberry sim replay --bundle sim-out/bundles/*'
+exec sh -c 'grep -A5 measured: sim-out/bundles/*/scenario.yaml'
+stdout 'get_us: \[100, 200, 300, 400, 500, 600, 700, 800, 900, 1000\]'
+
+exec pipberry sim campaign --scenario all --seeds 28 --latency minio
+stdout '28 seeds.* 0 failed'
+
+! exec pipberry sim run --scenario SC-01 --latency gcs
+stderr 'no measured latency of "gcs": there is minio, or give a path'
+! exec pipberry sim run --scenario SC-01 --latency bad.yaml
+stderr 'latency put_us has 1 values, and there are 10 quantiles'
+
+-- fast.yaml --
+provider: somewhere
+suite_revision: abc1234
+date: "2026-12-23"
+samples: 100
+store:
+  get_us: [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]
+  put_us: [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]
+  list_us: [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]
+  per_mib_us: 100
+-- bad.yaml --
+provider: somewhere
+suite_revision: abc1234
+date: "2026-12-23"
+samples: 100
+store:
+  get_us: [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]
+  put_us: [100]
+  list_us: [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]
+  per_mib_us: 100

@@ -12,6 +12,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/jackeddisciple/pipberry/internal/sim"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
 
@@ -243,6 +244,53 @@ func pool(ds []Dist) Dist {
 		out.Us[i] = uint64(sum/float64(out.N) + 0.5)
 	}
 	return out
+}
+
+// Calibration is what the simulator needs to be as fast as this provider,
+// or nothing if no run measured latency.
+func (r Runs) Calibration() ([]byte, error) {
+	pooled, throttle := map[string][]Dist{}, uint64(0)
+	for _, src := range r.Sources {
+		res, _ := src.Result("PL-14")
+		for what, d := range res.Latency {
+			pooled[what] = append(pooled[what], d)
+		}
+		if res, ok := src.Result("PL-11"); ok && res.Counts["throttled_from_per_s"] > 0 {
+			if n := max(res.Counts["clean_per_s"], 1); throttle == 0 || n < throttle {
+				throttle = n
+			}
+		}
+	}
+	if len(pooled) == 0 {
+		return nil, nil
+	}
+	for _, what := range []string{"get_small", "put_small", "list", "get_large", "put_large"} {
+		if len(pooled[what]) == 0 {
+			return nil, fmt.Errorf("%s: no latency of %s was measured", r.Name(), what)
+		}
+	}
+	at := func(what string) sim.Micros {
+		d := pool(pooled[what])
+		out := make(sim.Micros, len(d.Us))
+		for i, us := range d.Us {
+			out[i] = int64(us)
+		}
+		return out
+	}
+	mid := func(what string) int64 { return pool(pooled[what]).At(5000).Microseconds() }
+	c := sim.Calibration{
+		Provider: r.Provider, SuiteRevision: r.Sources[0].SuiteRevision, Date: r.measured(), Samples: pool(pooled["put_small"]).N,
+		Store: sim.MeasuredSpec{Get: at("get_small"), Put: at("put_small"), List: at("list"), PerMiB: max(0, mid("get_large")-mid("get_small")+mid("put_large")-mid("put_small")) / 2, ThrottlePerS: int(throttle)},
+	}
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "# Latency of %s as the provider lab measured it, for pipberry sim --latency.\n# Written by make provider-evidence. Values are at the quantiles 0, 10, 25, 50, 75, 90,\n# 95, 99, 99.9 and 100%%.\n", title(Runs{Provider: r.Provider}))
+	enc := yaml.NewEncoder(&b)
+	enc.SetIndent(2)
+	if err := errors.Join(enc.Encode(c), enc.Close()); err != nil {
+		return nil, err
+	}
+	_, err := sim.ParseCalibration(b.Bytes())
+	return b.Bytes(), err
 }
 
 func (r Runs) measured() string { return r.Sources[len(r.Sources)-1].Started.Format(time.DateOnly) }

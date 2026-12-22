@@ -62,10 +62,21 @@ chaos:
 
 Sections: `cluster`, `workload` (producers with rate changes, consumers, consumer `groups`,
 an `admin`), `store` (`profile`, `allow_unsafe`, `faults` rules, `windows` at random or `at` a
-fixed time, `throttle`, `budget`), `network`,
-`buggify`, `chaos` (`disrupt`, `split_brain`, `pause`, `clocks`, `slow`, `deaths`), `operator`
+fixed time, `throttle`, `budget`, `measured`), `network`, `buggify`, `chaos` (`disrupt`, `split_brain`, `pause`, `clocks`, `slow`, `deaths`), `operator`
 (`rolling` restarts, `joins`, `leaves`, `gc`, `trim`), `writer` overrides, `liveness` and `plant`. Anything with
 `on: <pct>` is switched on for that share of seeds.
+
+## Measured latency
+
+By default the store is slower and more uneven than most real ones, because that finds more bugs.
+`--latency minio` on `sim run` and `sim campaign` gives it the quantiles the
+[provider lab](provider-lab.md) measured, from `profiles/calibration/`, or from a file of your own.
+One draw covers a request both ways, spikes still multiply it, and a throttling rate the lab found
+applies wherever a scenario sets none of its own.
+
+The numbers are copied into the scenario as `store.measured` and draw nothing themselves, so every
+other choice a seed makes stays the same, and a bundle still replays after the provider was
+measured again.
 
 ## Workloads
 

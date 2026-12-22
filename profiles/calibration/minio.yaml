@@ -1,0 +1,12 @@
+# Latency of MinIO as the provider lab measured it, for pipberry sim --latency.
+# Written by make provider-evidence. Values are at the quantiles 0, 10, 25, 50, 75, 90,
+# 95, 99, 99.9 and 100%.
+provider: minio
+suite_revision: ae3e39c
+date: "2026-12-22"
+samples: 1000
+store:
+  get_us: [1106, 1196, 1270, 1348, 1490, 1667, 1832, 2427, 2766, 3370]
+  put_us: [1703, 1885, 2005, 2294, 2690, 3162, 3538, 4398, 6467, 6845]
+  list_us: [1308, 2430, 3332, 3518, 3852, 4307, 4570, 5682, 8988, 11568]
+  per_mib_us: 6051

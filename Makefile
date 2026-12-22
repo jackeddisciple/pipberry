@@ -192,6 +192,10 @@ bin/pipberry-verify:
 sim-smoke: build ## A SIM_SEEDS (2,000) seed campaign across every scenario, half of it audited by the verifier
 	@bin/pipberry sim campaign --scenario all --seeds $(SIM_SEEDS) --from $(SIM_FROM) --verify 2 --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/smoke.json
 
+.PHONY: sim-calibrated
+sim-calibrated: build ## SIM_SEEDS seeds across every scenario on a store as fast as the lab measured MinIO
+	@bin/pipberry sim campaign --scenario all --seeds $(SIM_SEEDS) --latency minio --verify 10 --bundles $(SIM_OUT)/calibrated-bundles --report $(SIM_OUT)/calibrated.json
+
 .PHONY: sim-campaign
 sim-campaign: build ## 1,000 seeds per scenario, or its SHARD=i/n, a tenth audited, with bundles and a report in SIM_OUT
 	@mkdir -p $(SIM_OUT)

@@ -137,6 +137,9 @@ func (st *Store) spiked(lat Latency) Latency {
 	}
 	d := time.Duration(f)
 	lat.Min, lat.Typical, lat.Max = lat.Min*d, lat.Typical*d, lat.Max*d
+	for i := range lat.Measured {
+		lat.Measured[i] *= d
+	}
 	return lat
 }
 

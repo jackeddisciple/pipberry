@@ -71,6 +71,7 @@ func (c *cli) simRunCmd() *cobra.Command {
 		dump       string
 		plant      string
 		bundles    string
+		latency    string
 	)
 	cmd := &cobra.Command{
 		Use:   "run --scenario <id|name|all> [--seed n | --seeds n [--from n]]",
@@ -94,6 +95,9 @@ within budget.`,
 			}
 			list, err := pickScenarios(scenario, file)
 			if err != nil {
+				return err
+			}
+			if list, err = calibrate(list, latency); err != nil {
 				return err
 			}
 			if err := sim.CheckPlant(plant); err != nil {
@@ -168,6 +172,7 @@ within budget.`,
 	f.BoolVar(&trace, "trace", false, "print the full trace before the summary")
 	f.StringVar(&dump, "dump", "", "write the final bucket to this new directory, for verify and debug --dir")
 	f.StringVar(&plant, "plant", "", plantUsage())
+	f.StringVar(&latency, "latency", "", latencyUsage())
 	f.StringVar(&bundles, "bundles", defaultBundles, "write a failing run as a bundle under this directory, or none if empty")
 	return cmd
 }

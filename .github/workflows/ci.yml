@@ -102,6 +102,8 @@ jobs:
           cache-dependency-path: "**/go.mod"
       - name: a 2000 seed campaign across every scenario, 1000 histories audited by the verifier
         run: make sim-smoke
+      - name: 2000 more on a store as fast as a measured one
+        run: make sim-calibrated
       - name: replay the corpus
         run: make corpus
       - uses: actions/upload-artifact@v4

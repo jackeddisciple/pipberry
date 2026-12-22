@@ -11,13 +11,20 @@ import (
 )
 
 // Latency is one operation's service time: uniform between Min and Typical,
-// and with probability Tail between Typical and Max.
+// and with probability Tail between Typical and Max. If Measured is set it
+// is drawn from that instead.
 type Latency struct {
 	Min, Typical, Max time.Duration
 	Tail              Prob
+	Measured          Quantiles
 }
 
+func (l Latency) measured() bool { return l.Measured != (Quantiles{}) }
+
 func (l Latency) Draw(s *Stream) time.Duration {
+	if l.measured() {
+		return l.Measured.at(int64(s.Between(0, time.Duration(Points[len(Points)-1])*scale)))
+	}
 	if s.Hit(l.Tail) && l.Max > l.Typical {
 		return s.Between(l.Typical, l.Max)
 	}
@@ -118,6 +125,8 @@ type request struct {
 	eff      core.Effect
 	done     func(store.Result)
 	answered bool
+	// back is the way back if one draw covers both ways.
+	back time.Duration
 }
 
 func (st *Store) transfer(bytes int) time.Duration {
@@ -155,7 +164,12 @@ func (st *Store) send(q *request, lat Latency, up int) {
 	st.tr.Line(q.lane, "store.send").S("op", q.op.String()).S("key", q.key).U("n", q.n).End()
 	lat = st.spiked(lat)
 	st.inflight++
-	st.s.After(lat.Draw(st.lat)/2+st.transfer(up), func() { st.arrive(q, lat) })
+	there := lat.Draw(st.lat) / 2
+	if lat.measured() {
+		// Two draws of half a round trip would lose half of its tail.
+		q.back = there
+	}
+	st.s.After(there+st.transfer(up), func() { st.arrive(q, lat) })
 	if st.OnSend != nil {
 		st.OnSend(q.lane, q.op.String(), q.key)
 	}
@@ -227,7 +241,11 @@ func (st *Store) apply(q *request, lat Latency, e effect, out store.Outcome) {
 }
 
 func (st *Store) reply(q *request, lat Latency, r store.Result) {
-	st.s.After(lat.Draw(st.lat)/2+st.transfer(len(r.Body)), func() {
+	back := q.back
+	if !lat.measured() {
+		back = lat.Draw(st.lat) / 2
+	}
+	st.s.After(back+st.transfer(len(r.Body)), func() {
 		if !q.answered {
 			st.tr.Line(q.lane, "store.reply").U("n", q.n).S("outcome", r.Outcome.String()).End()
 			st.answer(q, r)

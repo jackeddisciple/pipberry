@@ -14,13 +14,16 @@ pipberry partition takeover <topic> <p> [--agent id]  claim the group with an ep
 pipberry partition handoff <topic> <p> --to id [--force]  drain and seal for a successor
 pipberry status                                       every agent and every partition
 pipberry storage check [--config f | --memory p]      probe C1 to C7 and print a verdict
+pipberry provider suites                              the lab's suites and what each one sends
+pipberry provider test --profile p --bucket b [--dry-run] [--allow-spend usd] [--out f]
+pipberry provider report <results>... [--doc f] [--profiles d] [--check]
 pipberry debug chain <cg> [--from g] [--config f | --dir d]
 pipberry debug recover <cg> [--parallel n] [--timeout d] [--config f | --dir d]
 pipberry sim scenarios                                the simulation scenario catalog
-pipberry sim run --scenario id | --file f [--seed n] [--trace] [--dump d]
+pipberry sim run --scenario id | --file f [--seed n] [--latency p] [--trace] [--dump d]
 pipberry sim run --scenario id|all --seeds n [--from n] [--parallel n]
 pipberry sim campaign --scenario id|all | --file f --seeds n [--shard i/n] [--plant p]
-                      [--bundles d] [--report f] [--verify n]
+                      [--latency p] [--bundles d] [--report f] [--verify n]
 pipberry sim replay --bundle d [--mode seed|decisions] [--allow-build-mismatch] [--trace]
 pipberry sim replay --corpus d
 pipberry sim minimize <bundle> [--out d] [--runs n]
@@ -34,7 +37,8 @@ pipberry version
 Client commands find the agent through `--server` or `PIPBERRY_SERVER` (default
 `http://localhost:9090`; several URLs may be comma separated) and send `--token` or
 `PIPBERRY_TOKEN`. `--json` gives machine-readable output everywhere. Exit status is 0 on
-success, 1 on failure and 2 on a usage error. `verify` has [its own](#verify).
+success, 1 on failure and 2 on a usage error. `verify` has [its own](#verify), and so does
+[`provider test`](provider-lab.md#suites).
 
 ## Produce and consume
 
@@ -134,7 +138,8 @@ directory for `verify`, `debug chain --dir` and `debug recover --dir`. `--seeds`
 parallel and prints each seed that broke an invariant, which `--seed` then replays exactly.
 A failing run is written as a [bundle](formats.md#failure-bundles) under `--bundles`, which is
 `sim-out/bundles` unless you say otherwise, and an empty value writes none. `--plant` turns on a
-known bug. Exit status is 1 when any run broke an invariant or its history could not be checked
+known bug. `--latency minio` makes the store as fast as the provider lab
+[measured it](simulation.md#measured-latency). Exit status is 1 when any run broke an invariant or its history could not be checked
 within budget.
 
 ```
@@ -208,6 +213,16 @@ stdout that needs no scripts and no network.
 `sim diff <bundle> [<bundle or trace>]` aligns two runs and shows what only one of them has, with
 the same filters. With one bundle it compares the recorded run with a replay by this build.
 Exit status is 0 whether or not they differ.
+
+## provider
+
+`provider test` runs the [provider lab](provider-lab.md) on a bucket or an in-memory store, and
+`provider report` turns its raw results into the matrix and the profiles.
+
+```
+$ pipberry provider test --memory s3-strong --suites PL-01,PL-04 --trials 200
+$ pipberry provider report docs/evidence/providers
+```
 
 ## verify
 

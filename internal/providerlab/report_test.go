@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/jackeddisciple/pipberry/internal/sim"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
 
@@ -193,5 +194,59 @@ func TestThePageClaimsOnlyWhatWasTested(t *testing.T) {
 	some := Doc(collected(t, ran(1, "", nil), only(ran(2, "four nodes", nil), "PL-01")), []string{"minio"}, "docs/evidence/providers")
 	if !strings.Contains(some, "| MinIO | hung up |") || strings.Contains(some, "| MinIO, four nodes | hung up |") {
 		t.Errorf("a suite that did not run has numbers, or one that did has none:\n%s", some)
+	}
+}
+
+func TestLatencyGoesToTheSimulator(t *testing.T) {
+	timed := func(small, large uint64, throttled bool) func(map[string]*Result) {
+		return func(by map[string]*Result) {
+			at := func(us uint64) Dist {
+				d := Dist{N: 100}
+				for i := range d.Us {
+					d.Us[i] = us + uint64(i)
+				}
+				return d
+			}
+			by["PL-14"].Latency = map[string]Dist{"get_small": at(small), "put_small": at(2 * small), "list": at(small), "get_large": at(large), "put_large": at(3 * large)}
+			if throttled {
+				by["PL-11"].Counts["throttled_from_per_s"], by["PL-11"].Counts["clean_per_s"] = 800, 400
+			}
+		}
+	}
+	raw, err := collected(t, ran(1, "", timed(1000, 9000, false)), ran(2, "", timed(3000, 11000, true)))[0].Calibration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := sim.ParseCalibration(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &sim.Calibration{Provider: "minio", SuiteRevision: "abc1234", Date: "2026-12-23", Samples: 200, Store: sim.MeasuredSpec{
+		Get: ramp(2000), Put: ramp(4000), List: ramp(2000), PerMiB: ((10000 - 2000) + (30000 - 4000)) / 2, ThrottlePerS: 400,
+	}}
+	if diff := cmp.Diff(want, c); diff != "" {
+		t.Error(diff)
+	}
+
+	if _, err := collected(t, ran(1, "", nil))[0].Calibration(); err == nil || !strings.Contains(err.Error(), "no latency of get_small") {
+		t.Errorf("half a measurement: %v", err)
+	}
+	none := func(by map[string]*Result) { by["PL-14"].Latency = nil }
+	if raw, err := collected(t, ran(1, "", none))[0].Calibration(); raw != nil || err != nil {
+		t.Errorf("without PL-14: %q %v", raw, err)
+	}
+}
+
+func ramp(from int64) sim.Micros {
+	out := make(sim.Micros, len(sim.Points))
+	for i := range out {
+		out[i] = from + int64(i)
+	}
+	return out
+}
+
+func TestTheLabMeasuresTheQuantilesTheSimulatorTakes(t *testing.T) {
+	if diff := cmp.Diff(sim.Points[:], Quantiles[:]); diff != "" {
+		t.Error(diff)
 	}
 }
