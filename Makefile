@@ -199,6 +199,10 @@ detection-matrix: ## Rewrite docs/evidence/detection-matrix.md
 histories: ## Rebuild the simulated buckets the corpus starts from
 	@$(GO) run ./tools/histories verifier/testdata/histories SC-05:3 SC-11:3 SC-12:3 SC-13:3 SC-14:4
 
+.PHONY: verify-bench
+verify-bench: minio-up bin/pipberry-verify ## B-11: objects/s, requests and cost of an audit on MinIO, by mode and reads in flight
+	@$(GO) run ./tools/verifybench -endpoint http://127.0.0.1:$(MINIO_PORT)
+
 ## ---- not built yet: these succeed so CI wiring can land first ------------------
 
 NOT_YET := bench lab ts-check web

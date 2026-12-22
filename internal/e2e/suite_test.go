@@ -10,23 +10,45 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackeddisciple/pipberry/internal/audit/audittest"
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/sim"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
 
-// suite is every end to end case, run against one kind of store.
+// suite is every end to end case, run against one kind of store. When a
+// case is done the verifier audits what it left, and finds what the case
+// planted and nothing else.
 func suite(t *testing.T, newStore func(t *testing.T) store.Store, scale int) {
-	t.Run("ReadYourAcksWithConcurrentProducersAndTailers", func(t *testing.T) { readYourAcks(t, newStore(t), scale) })
-	t.Run("PlantedUncommittedDataIsNeverRead", func(t *testing.T) { plantedData(t, newStore(t)) })
-	t.Run("Boundaries", func(t *testing.T) { boundaries(t, newStore(t)) })
-	t.Run("CorruptBlockIsRejected", func(t *testing.T) { corruptBlock(t, newStore(t)) })
-	t.Run("ColdReaderCatchesUp", func(t *testing.T) { coldReader(t, newStore(t)) })
-	t.Run("CrashesAndRetriesCommitEachSequenceOnce", func(t *testing.T) { crashAndRetry(t, newStore(t), scale) })
-	t.Run("UncertainCommitIsDecidedByItsOwnBytes", func(t *testing.T) { uncertainCommit(t, newStore(t)) })
-	t.Run("OwnershipMovesUnderLoadWithoutLosingOrDuplicating", func(t *testing.T) { moveUnderLoad(t, newStore(t), scale) })
+	run := func(name string, test func(t *testing.T, s store.Store), damage ...string) {
+		t.Run(name, func(t *testing.T) {
+			s := newStore(t)
+			// Registered first, so it runs once every actor has stopped.
+			t.Cleanup(func() { audited(t, s, damage...) })
+			test(t, s)
+		})
+	}
+	scaled := func(test func(*testing.T, store.Store, int)) func(*testing.T, store.Store) {
+		return func(t *testing.T, s store.Store) { test(t, s, scale) }
+	}
+	run("ReadYourAcksWithConcurrentProducersAndTailers", scaled(readYourAcks))
+	run("PlantedUncommittedDataIsNeverRead", plantedData, "V-03")
+	run("Boundaries", boundaries)
+	run("CorruptBlockIsRejected", corruptBlock)
+	run("ColdReaderCatchesUp", coldReader)
+	run("CrashesAndRetriesCommitEachSequenceOnce", scaled(crashAndRetry))
+	run("UncertainCommitIsDecidedByItsOwnBytes", uncertainCommit)
+	run("OwnershipMovesUnderLoadWithoutLosingOrDuplicating", scaled(moveUnderLoad))
+}
+
+func audited(t *testing.T, s store.Store, damage ...string) {
+	t.Helper()
+	if !t.Failed() {
+		audittest.Store(t, s, cluster, []sim.Topic{{Name: "orders", Partitions: 2, CGSize: 2}}, damage...)
+	}
 }
 
 func batch(r *rand.Rand, producer, seq int) []format.Record {
@@ -282,6 +304,7 @@ func corruptBlock(t *testing.T, s store.Store) {
 	bad := bytes.Clone(orig)
 	bad[ref.Range.Offset+uint64(ref.Range.Length)/2] ^= 1
 	put(t, s, ref.Segment, bad, store.Unconditional())
+	audited(t, s, "V-10")
 	res, err := h.fetch(rd, reader.Fetch{Topic: "orders", Partition: 0})
 	wantCode(t, res, err, core.Unavailable)
 	if !strings.Contains(res.Reason, "corrupt block") || len(res.Records) != 0 {

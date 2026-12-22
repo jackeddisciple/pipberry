@@ -43,6 +43,11 @@ stdout '^3\s+epoch_change\s+2\s+acceptance-1\s.*takeover by acceptance-1 after e
 stdout '^4\s+append\s+2\s+acceptance-1\s.*orders/0 offsets 3\.\.5 in 1 blocks$'
 stdout '^head 4, epoch 2, owner acceptance-1$'
 
+# And so does the whole bucket, with the agent still running.
+exec pipberry verify --config pipberry.yaml --deep --strict
+stdout '^checked   4 groups, '
+stdout '^result    ok$'
+
 -- pipberry.yaml --
 cluster: acceptance
 storage:

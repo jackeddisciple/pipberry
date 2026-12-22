@@ -175,3 +175,29 @@ func TestTheSnapshotIsNotTouched(t *testing.T) {
 		t.Error("an audit changed what it audited")
 	}
 }
+
+// The default budget guards against a bill, so a local endpoint has none. A
+// budget someone asked for holds everywhere.
+func TestBudgets(t *testing.T) {
+	const local, remote = "http://127.0.0.1:1", "https://s3.example.com"
+	for _, tc := range []struct {
+		args []string
+		want verifier.Requests
+	}{
+		{[]string{"--endpoint", local}, verifier.Requests{}},
+		{[]string{"--endpoint", local, "--max-class-b", "2"}, verifier.Requests{ClassB: 2}},
+		{[]string{"--endpoint", local, "--max-class-a", "3", "--max-class-b", "2"}, verifier.Requests{ClassA: 3, ClassB: 2}},
+		{[]string{"--endpoint", remote, "--allow-spend"}, verifier.Requests{ClassA: 100_000, ClassB: 1_000_000}},
+		{[]string{"--endpoint", remote, "--allow-spend", "--max-class-a", "0"}, verifier.Requests{ClassB: 1_000_000}},
+	} {
+		var o options
+		f := flags(&o)
+		if _, err := parse(f, append([]string{"s3://b/p", "--region", "auto"}, tc.args...)); err != nil {
+			t.Fatal(err)
+		}
+		keys := func(string) string { return "k" }
+		if _, err := o.open(t.Context(), "s3://b/p", keys, nil); err != nil || o.bucket.Budget != tc.want {
+			t.Errorf("%q: %+v, %v", tc.args, o.bucket.Budget, err)
+		}
+	}
+}

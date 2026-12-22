@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackeddisciple/pipberry/internal/audit/audittest"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/s3"
 )
@@ -21,17 +22,19 @@ func minio(t *testing.T) store.Store {
 	if !s3.Local(endpoint) {
 		t.Fatalf("refusing non-local endpoint %q", endpoint)
 	}
-	s, err := s3.New(context.Background(), s3.Config{
+	c := s3.Config{
 		Endpoint: endpoint, Bucket: "pipberry-test", PathStyle: true,
 		Prefix:    "sdk/" + time.Now().UTC().Format("20060102T150405.000000000"),
 		AccessKey: "pipberry", SecretKey: "pipberry-local-only",
-	})
+	}
+	s, err := s3.New(context.Background(), c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := s.EnsureBucket(context.Background()); err != nil {
 		t.Fatalf("minio is not reachable, run make minio-up: %v", err)
 	}
+	t.Cleanup(func() { audittest.Bucket(t, c) })
 	return s
 }
 

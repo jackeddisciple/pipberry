@@ -57,6 +57,9 @@ stdout '^24\t'
 exec pipberry group show billing orders 0
 stdout '^0 +36 +36 +0 +3 +w1 +-$'
 ! stderr .
+exec pipberry verify --config pipberry.yaml --deep --strict
+stdout '^checked   3 groups, .* 1 consumer offset chain$'
+stdout '^result    ok$'
 
 -- pipberry.yaml --
 cluster: failover

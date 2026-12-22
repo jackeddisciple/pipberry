@@ -45,6 +45,8 @@ stdout '^6\s+epoch_change\s+3\s+agent-a\s.*handoff by agent-a after epoch 2$'
 stdout '^head 7, epoch 3, owner agent-a$'
 exec pipberry debug chain orders.g1 --config pipberry.yaml
 stdout '^head 2, epoch 1, owner agent-a$'
+exec pipberry verify --config pipberry.yaml --deep --strict
+stdout '^result    ok$'
 
 -- pipberry.yaml --
 cluster: two-agents

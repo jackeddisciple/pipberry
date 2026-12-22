@@ -52,6 +52,7 @@ type options struct {
 	sample                string
 	strict, json, spend   bool
 	report, state         string
+	maxA, maxB            *uint64
 }
 
 func flags(o *options) *flag.FlagSet {
@@ -73,8 +74,15 @@ func flags(o *options) *flag.FlagSet {
 	f.StringVar(&o.bucket.Region, "region", "auto", "S3 region")
 	f.BoolVar(&o.bucket.PathStyle, "path-style", false, "path-style bucket addressing, always on for a local endpoint")
 	f.BoolVar(&o.spend, "allow-spend", false, "allow a non-local endpoint, which the provider may bill")
-	f.Uint64Var(&o.bucket.Budget.ClassA, "max-class-a", 100_000, "most LIST requests to a non-local endpoint, 0 for no limit")
-	f.Uint64Var(&o.bucket.Budget.ClassB, "max-class-b", 1_000_000, "most GET requests to a non-local endpoint, 0 for no limit")
+	limit := func(name string, to **uint64, about string) {
+		f.Func(name, about, func(s string) error {
+			n, err := strconv.ParseUint(s, 10, 64)
+			*to = &n
+			return err
+		})
+	}
+	limit("max-class-a", &o.maxA, "most LIST requests, 0 for no limit; if not given 100000, and none on a local endpoint")
+	limit("max-class-b", &o.maxB, "most GET requests, 0 for no limit; if not given 1000000, and none on a local endpoint")
 	return f
 }
 
@@ -219,9 +227,18 @@ func (o *options) open(ctx context.Context, target string, env func(string) stri
 	c := &o.bucket
 	c.Bucket, c.Prefix, c.Connections = u.Host, u.Path, o.audit.Parallel
 	c.AccessKey, c.SecretKey = env("PIPBERRY_S3_ACCESS_KEY"), env("PIPBERRY_S3_SECRET_KEY")
+	c.Budget = verifier.Requests{ClassA: 100_000, ClassB: 1_000_000}
+	if s3.Local(c.Endpoint) {
+		c.PathStyle, c.Budget = true, verifier.Requests{}
+	}
+	if o.maxA != nil {
+		c.Budget.ClassA = *o.maxA
+	}
+	if o.maxB != nil {
+		c.Budget.ClassB = *o.maxB
+	}
 	switch {
 	case s3.Local(c.Endpoint):
-		c.PathStyle, c.Budget = true, verifier.Requests{}
 	case !o.spend:
 		where := c.Endpoint
 		if where == "" {

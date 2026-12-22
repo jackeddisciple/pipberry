@@ -11,17 +11,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/core/topics"
 	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/sim"
+	"github.com/jackeddisciple/pipberry/internal/store/s3"
 )
 
 const Program = "pipberry-verify"
@@ -70,7 +71,11 @@ type Report struct {
 	Mode     string `json:"mode"`
 	Complete bool   `json:"complete"`
 	Reason   string `json:"reason"`
-	Requests struct {
+	TookMs   int64  `json:"took_ms"`
+	// ObjectsRead counts objects, Requests what was sent, retries included.
+	ObjectsRead uint64  `json:"objects_read"`
+	S3CostUSD   float64 `json:"s3_cost_usd"`
+	Requests    struct {
 		ClassA uint64 `json:"class_a"`
 		ClassB uint64 `json:"class_b"`
 	} `json:"requests"`
@@ -99,7 +104,17 @@ func (r *Report) Bad() []Finding {
 // Run audits a target. What the audit finds is in the report, an error
 // means there is none.
 func Run(ctx context.Context, program, target string, args ...string) (*Report, error) {
-	return run(ctx, program, nil, append([]string{target}, args...))
+	return run(ctx, exec.CommandContext(ctx, program, append([]string{target}, args...)...))
+}
+
+// Local audits a bucket of an S3 endpoint on this machine.
+func Local(ctx context.Context, program string, c s3.Config, args ...string) (*Report, error) {
+	if !s3.Local(c.Endpoint) {
+		return nil, fmt.Errorf("%s is not on this machine", c.Endpoint)
+	}
+	cmd := exec.CommandContext(ctx, program, append([]string{"s3://" + c.Bucket + "/" + c.Prefix, "--endpoint", c.Endpoint, "--path-style"}, args...)...)
+	cmd.Env = append(os.Environ(), "PIPBERRY_S3_ACCESS_KEY="+c.AccessKey, "PIPBERRY_S3_SECRET_KEY="+c.SecretKey)
+	return run(ctx, cmd)
 }
 
 // Snapshot audits objects that are in no bucket.
@@ -117,17 +132,22 @@ func Snapshot(ctx context.Context, program string, objects map[string][]byte, ar
 	if err := w.Close(); err != nil {
 		return nil, err
 	}
-	return run(ctx, program, &b, append([]string{"-"}, args...))
+	cmd := exec.CommandContext(ctx, program, append([]string{"-"}, args...)...)
+	cmd.Stdin = &b
+	return run(ctx, cmd)
 }
 
-func run(ctx context.Context, program string, stdin io.Reader, args []string) (*Report, error) {
+func run(ctx context.Context, cmd *exec.Cmd) (*Report, error) {
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, program, append(args, "--json")...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, &stdout, &stderr
+	cmd.Args = append(cmd.Args, "--json")
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
 		return nil, err
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	var r Report
 	if bad := json.Unmarshal(stdout.Bytes(), &r); bad != nil {
@@ -159,32 +179,38 @@ func World(ctx context.Context, program string, w *sim.World) ([]Finding, error)
 // the simulation, so theirs are filled in.
 func Bucket(w *sim.World) (map[string][]byte, error) {
 	objects, cfg := w.Store().Memory().Snapshot(), w.Config()
+	return objects, Complete(objects, cfg.Cluster, cfg.Writer.Producers, cfg.Topics...)
+}
+
+// Complete adds the cluster record and the first revision of each topic if
+// they are missing, as an agent would have written them.
+func Complete(objects map[string][]byte, cluster string, rules producer.Config, list ...sim.Topic) error {
 	created := env.Epoch.UnixMilli()
 	if _, ok := objects[format.ClusterKey()]; !ok {
-		raw, err := format.EncodeClusterInfo(&format.ClusterInfo{Format: format.ClusterFormat, Cluster: cfg.Cluster, CreatedMs: created})
+		raw, err := format.EncodeClusterInfo(&format.ClusterInfo{Format: format.ClusterFormat, Cluster: cluster, CreatedMs: created})
 		if err != nil {
-			return nil, err
+			return err
 		}
 		objects[format.ClusterKey()] = raw
 	}
-	rules := cfg.Writer.Producers.WithDefaults()
-	for _, t := range cfg.Topics {
+	rules = rules.WithDefaults()
+	for _, t := range list {
 		key := format.TopicRevisionKey(t.Name, 1)
 		if _, ok := objects[key]; ok {
 			continue
 		}
 		sum := sha256.Sum256([]byte(t.Name))
 		raw, err := format.EncodeTopicRevision(&format.TopicRevision{
-			Format: format.TopicFormat, Cluster: cfg.Cluster, Topic: t.Name, TopicID: format.NewULID(uint64(created), [10]byte(sum[:10])), Rev: 1,
+			Format: format.TopicFormat, Cluster: cluster, Topic: t.Name, TopicID: format.NewULID(uint64(created), [10]byte(sum[:10])), Rev: 1,
 			Agent: "sim", CreatedMs: created, Partitions: t.Partitions, CGSize: max(t.CGSize, 1), MaxRecordBytes: topics.DefaultMaxRecordBytes,
 			Producers: format.ProducerRules{Window: uint32(rules.Window), ExpiryMs: rules.ExpiryMs},
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
 		objects[key] = raw
 	}
-	return objects, nil
+	return nil
 }
 
 // WriteDir writes objects as a snapshot directory, which has to be empty.

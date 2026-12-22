@@ -14,6 +14,7 @@ import (
 	"connectrpc.com/connect"
 
 	pipberryv1 "github.com/jackeddisciple/pipberry/api/gen/pipberry/v1"
+	"github.com/jackeddisciple/pipberry/internal/audit/audittest"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/s3"
@@ -33,19 +34,21 @@ func getenv(name, def string) string {
 }
 
 // minio returns a store under a fresh prefix of the local MinIO. It refuses
-// any other endpoint: these tests never touch a paid provider.
+// any other endpoint: these tests never touch a paid provider. Whatever a
+// test leaves there is audited once its agents have stopped.
 func minio(t *testing.T) store.Store {
 	t.Helper()
 	endpoint := getenv("PIPBERRY_S3_ENDPOINT", "http://127.0.0.1:19000")
 	if !s3.Local(endpoint) {
 		t.Fatalf("refusing non-local endpoint %q", endpoint)
 	}
-	s, err := s3.New(context.Background(), s3.Config{
+	c := s3.Config{
 		Endpoint: endpoint, Bucket: "pipberry-test", PathStyle: true,
 		Prefix:    fmt.Sprintf("server/%s/%d", runID, prefix.Add(1)),
 		AccessKey: getenv("PIPBERRY_S3_ACCESS_KEY", "pipberry"),
 		SecretKey: getenv("PIPBERRY_S3_SECRET_KEY", "pipberry-local-only"),
-	})
+	}
+	s, err := s3.New(context.Background(), c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +57,7 @@ func minio(t *testing.T) store.Store {
 	if failed != nil {
 		t.Fatalf("minio is not reachable, run make minio-up: %v", failed)
 	}
+	t.Cleanup(func() { audittest.Bucket(t, c) })
 	return s
 }
 
