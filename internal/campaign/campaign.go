@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -294,8 +293,8 @@ func bundleFailures(p Plan, rep *Report) error {
 		if want := hashes[fmt.Sprintf("%s %d", f.Scenario, f.Seed)]; res.TraceHash != want {
 			return fmt.Errorf("campaign: %s seed %d hashed %s in the campaign and %s when captured: nondeterminism", f.Scenario, f.Seed, want, res.TraceHash)
 		}
-		dir := filepath.Join(p.Bundles, b.Dir())
-		if err := bundle.Write(dir, b); err != nil {
+		dir, err := bundle.Save(p.Bundles, b)
+		if err != nil {
 			return err
 		}
 		f.Bundle = dir

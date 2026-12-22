@@ -219,6 +219,16 @@ func Write(dir string, b *Bundle) error {
 	return nil
 }
 
+// Save writes b under root and says where. A bundle of the same run there,
+// from an earlier build say, is replaced.
+func Save(root string, b *Bundle) (string, error) {
+	dir := filepath.Join(root, b.Dir())
+	if err := os.Remove(filepath.Join(dir, ManifestFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	return dir, Write(dir, b)
+}
+
 // Read loads and checks a bundle: the manifest against the schema, the
 // scenario against its hash, every decision, and the trace against the
 // trace hash.

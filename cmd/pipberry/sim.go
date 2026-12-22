@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jackeddisciple/pipberry/internal/bundle"
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
@@ -68,13 +70,16 @@ func (c *cli) simRunCmd() *cobra.Command {
 		parallel   int
 		trace      bool
 		dump       string
+		plant      string
+		bundles    string
 	)
 	cmd := &cobra.Command{
 		Use:   "run --scenario <id|name|all> [--seed n | --seeds n [--from n]]",
 		Short: "Run one seed and print its summary, or sweep many",
 		Long: `Run a scenario on one seed and print what happened, with the trace hash that
 names the run: the same seed always gives the same hash. --seeds sweeps that many
-seeds from --from across --parallel workers and prints each failing seed. Exit
+seeds from --from across --parallel workers and prints each failing seed. A
+failing run is written as a bundle under --bundles, for pipberry sim replay. Exit
 status is 1 when any run breaks an invariant.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -91,6 +96,16 @@ status is 1 when any run breaks an invariant.`,
 			if err != nil {
 				return err
 			}
+			if err := sim.CheckPlant(plant); err != nil {
+				return usagef("%v", err)
+			}
+			keep := func(sc sim.Scenario, seed uint64) (string, error) {
+				if bundles == "" {
+					return "", nil
+				}
+				b, _ := bundle.Capture(sc, seed, plant, c.build())
+				return bundle.Save(bundles, b)
+			}
 			switch {
 			case !sweep && len(list) > 1:
 				return usagef("--scenario all needs --seeds")
@@ -98,7 +113,7 @@ status is 1 when any run breaks an invariant.`,
 				return usagef("--trace and --dump need one seed, not --seeds")
 			case !sweep:
 				cfg := list[0].Build(seed)
-				cfg.Keep = trace
+				cfg.Keep, cfg.Plant = trace, cmp.Or(plant, cfg.Plant)
 				w := sim.NewWorld(cfg)
 				r := w.Run()
 				if trace {
@@ -111,13 +126,29 @@ status is 1 when any run breaks an invariant.`,
 					}
 					fmt.Fprintf(c.stdout, "dumped %d objects to %s\n", n, dump)
 				}
-				return c.printRun(list[0], r)
+				dir := ""
+				if !r.OK() {
+					if dir, err = keep(list[0], seed); err != nil {
+						return err
+					}
+				}
+				return c.printRun(list[0], r, dir)
 			}
 			var out []sweepResult
+			left := maxSweepBundles
 			for _, sc := range list {
-				s, err := runSweep(cmd.Context(), sc, from, seeds, parallel)
+				s, err := runSweep(cmd.Context(), sc, plant, from, seeds, parallel)
 				if err != nil {
 					return err
+				}
+				for _, r := range s.Results {
+					if r.OK() || left == 0 {
+						continue
+					}
+					left--
+					if s.Bundles[r.Seed], err = keep(sc, r.Seed); err != nil {
+						return err
+					}
 				}
 				out = append(out, s)
 			}
@@ -133,8 +164,13 @@ status is 1 when any run breaks an invariant.`,
 	f.IntVar(&parallel, "parallel", runtime.GOMAXPROCS(0), "simulations run at once")
 	f.BoolVar(&trace, "trace", false, "print the full trace before the summary")
 	f.StringVar(&dump, "dump", "", "write the final bucket to this new directory, for debug --dir")
+	f.StringVar(&plant, "plant", "", plantUsage())
+	f.StringVar(&bundles, "bundles", defaultBundles, "write a failing run as a bundle under this directory, or none if empty")
 	return cmd
 }
+
+// maxSweepBundles bounds what one sweep writes; the seeds are all printed.
+const maxSweepBundles = 20
 
 // dumpBucket writes objects as a snapshot directory, with the cluster
 // record the debug tools read the cluster ID from.
@@ -180,14 +216,15 @@ type runJSON struct {
 	Buggified  map[string]int  `json:"buggified,omitempty"`
 	Alerts     []string        `json:"alerts,omitempty"`
 	Violations []sim.Violation `json:"violations,omitempty"`
+	Bundle     string          `json:"bundle,omitempty"`
 	OK         bool            `json:"ok"`
 }
 
-func toJSON(sc sim.Scenario, r *sim.Result) runJSON {
+func toJSON(sc sim.Scenario, r *sim.Result, dir string) runJSON {
 	j := runJSON{
 		Scenario: sc.ID, Seed: r.Seed, TraceHash: r.TraceHash, Events: r.Events, VirtualMs: r.Virtual.Milliseconds(),
 		Batches: r.Batches, Acked: r.Acked, Unknown: r.Unknown, Read: r.Read, StoreOps: r.StoreOps, Faults: r.Faults,
-		Takeovers: r.Takeovers, Buggified: r.Buggified, Violations: r.Violations, OK: r.OK(),
+		Takeovers: r.Takeovers, Buggified: r.Buggified, Violations: r.Violations, Bundle: dir, OK: r.OK(),
 	}
 	for _, a := range r.Alerts {
 		j.Alerts = append(j.Alerts, fmt.Sprintf("%s %s %s", a.Node, a.Machine, a.Code))
@@ -199,9 +236,9 @@ func failed(n int) error {
 	return exitError{code: 1, msg: fmt.Sprintf("pipberry sim: %d run(s) broke an invariant", n)}
 }
 
-func (c *cli) printRun(sc sim.Scenario, r *sim.Result) error {
+func (c *cli) printRun(sc sim.Scenario, r *sim.Result, dir string) error {
 	if c.json {
-		if err := c.printJSON(toJSON(sc, r)); err != nil {
+		if err := c.printJSON(toJSON(sc, r, dir)); err != nil {
 			return err
 		}
 	} else {
@@ -227,6 +264,9 @@ func (c *cli) printRun(sc sim.Scenario, r *sim.Result) error {
 		for _, v := range r.Violations {
 			fmt.Fprintf(w, "violation   %s at %v: %s\n", v.Invariant, v.At, v.Detail)
 		}
+		if dir != "" {
+			fmt.Fprintf(w, "bundle      %s\n", dir)
+		}
 		if r.OK() {
 			fmt.Fprintln(w, "result      ok")
 		} else {
@@ -243,22 +283,24 @@ type sweepResult struct {
 	Scenario sim.Scenario
 	From     uint64
 	Results  []*sim.Result
-	Elapsed  time.Duration
+	// Bundles is where each failing seed's bundle is.
+	Bundles map[uint64]string
+	Elapsed time.Duration
 }
 
 // runSweep runs seeds [from, from+n) on parallel workers. Each run is its
 // own world on one goroutine, so results do not depend on the schedule.
-func runSweep(ctx context.Context, sc sim.Scenario, from uint64, n, parallel int) (sweepResult, error) {
+func runSweep(ctx context.Context, sc sim.Scenario, plant string, from uint64, n, parallel int) (sweepResult, error) {
 	start := time.Now()
-	out := sweepResult{Scenario: sc, From: from, Results: make([]*sim.Result, n)}
+	out := sweepResult{Scenario: sc, From: from, Results: make([]*sim.Result, n), Bundles: map[uint64]string{}}
 	next := make(chan int)
 	var wg sync.WaitGroup
 	for range min(parallel, n) {
 		wg.Go(func() {
 			for i := range next {
-				r := sc.Run(from + uint64(i))
-				r.Trace = ""
-				out.Results[i] = r
+				cfg := sc.Build(from + uint64(i))
+				cfg.Plant = cmp.Or(plant, cfg.Plant)
+				out.Results[i] = sim.NewWorld(cfg).Run()
 			}
 		})
 	}
@@ -299,7 +341,7 @@ func (c *cli) printSweeps(sweeps []sweepResult) error {
 			j.Takeovers += r.Takeovers
 			j.Faults += r.Faults
 			if !r.OK() {
-				j.Failed = append(j.Failed, toJSON(s.Scenario, r))
+				j.Failed = append(j.Failed, toJSON(s.Scenario, r, s.Bundles[r.Seed]))
 			}
 		}
 		bad += len(j.Failed)
@@ -315,6 +357,9 @@ func (c *cli) printSweeps(sweeps []sweepResult) error {
 		for _, f := range j.Failed {
 			v := f.Violations[0]
 			fmt.Fprintf(c.stdout, "FAIL %s seed %d: %s %s\n", f.Scenario, f.Seed, v.Invariant, v.Detail)
+			if f.Bundle != "" {
+				fmt.Fprintf(c.stdout, "     bundle %s\n", f.Bundle)
+			}
 		}
 	}
 	if c.json {

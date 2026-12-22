@@ -53,6 +53,13 @@ func parseShard(s string) (int, int, error) {
 	return a - 1, b, nil
 }
 
+// defaultBundles is where failures go unless --bundles says otherwise.
+var defaultBundles = filepath.Join("sim-out", "bundles")
+
+func plantUsage() string {
+	return "plant a known bug the run should catch: " + strings.Join(sim.Plants(), ", ")
+}
+
 func (c *cli) build() bundle.Build { return bundle.CurrentBuild(version) }
 
 func (c *cli) simCampaignCmd() *cobra.Command {
@@ -129,8 +136,8 @@ that failed. Exit status is 1 when any run breaks an invariant.`,
 	f.Uint64Var(&from, "from", 0, "first seed")
 	f.StringVar(&shard, "shard", "1/1", "the part of the campaign to run, i/n")
 	f.IntVar(&parallel, "parallel", runtime.GOMAXPROCS(0), "simulations run at once")
-	f.StringVar(&plant, "plant", "", "plant a known bug the campaign should catch: "+strings.Join(sim.Plants(), ", "))
-	f.StringVar(&bundles, "bundles", "", "write a bundle per failure under this directory")
+	f.StringVar(&plant, "plant", "", plantUsage())
+	f.StringVar(&bundles, "bundles", defaultBundles, "write a bundle per failure under this directory, or none if empty")
 	f.IntVar(&maxBundles, "max-bundles", 20, "most bundles written, 0 for all")
 	f.StringVar(&report, "report", "", "write the report as JSON to this file")
 	f.BoolVar(&double, "double", false, "run twice, under GOMAXPROCS 1 and every core, and fail if any trace differs")

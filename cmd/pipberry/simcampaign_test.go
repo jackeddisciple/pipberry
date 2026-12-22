@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -184,5 +185,34 @@ func TestSimCampaignDoubleRunAndExpectedDigest(t *testing.T) {
 	}
 	if code, out, _ := runCode("sim", "campaign", "--scenario", "SC-11", "--seeds", "6", "--plant", "gc-skips-slot-check", "--double"); code != 1 || !strings.Contains(out, "agree") {
 		t.Fatalf("a double run with failing seeds exited %d: %s", code, out)
+	}
+}
+
+// Any run that fails leaves a bundle behind, and running it again replaces
+// the bundle rather than failing on it.
+func TestSimRunBundlesWhatFails(t *testing.T) {
+	bundles := filepath.Join(t.TempDir(), "bundles")
+	args := []string{"sim", "run", "--scenario", "SC-11", "--plant", "gc-skips-slot-check", "--bundles", bundles}
+	code, out, _ := runCode(append(args, "--seeds", "4", "--json")...)
+	var sweeps []struct {
+		Failed []struct {
+			Seed   uint64 `json:"seed"`
+			Bundle string `json:"bundle"`
+		} `json:"failed"`
+	}
+	if err := json.Unmarshal([]byte(out), &sweeps); err != nil || code != 1 || len(sweeps) != 1 || len(sweeps[0].Failed) == 0 {
+		t.Fatalf("exit %d, %v:\n%s", code, err, out)
+	}
+	f := sweeps[0].Failed[0]
+	runOK(t, "sim", "replay", "--bundle", f.Bundle)
+	for range 2 {
+		code, out, stderr := runCode(append(args, "--seed", strconv.FormatUint(f.Seed, 10))...)
+		if code != 1 || !strings.Contains(out, "bundle      "+f.Bundle) {
+			t.Fatalf("exit %d:\n%s%s", code, out, stderr)
+		}
+	}
+	args[len(args)-1] = ""
+	if code, out, _ := runCode(append(args, "--seed", strconv.FormatUint(f.Seed, 10))...); code != 1 || strings.Contains(out, "bundle ") {
+		t.Fatalf("exit %d:\n%s", code, out)
 	}
 }

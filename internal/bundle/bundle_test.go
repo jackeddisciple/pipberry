@@ -86,6 +86,21 @@ func TestBothReplaysReproduceTheRunOnTheSameBuild(t *testing.T) {
 
 func first(b *Bundle, _ *sim.Result) *Bundle { return b }
 
+func TestSaveReplacesTheSameRunsBundle(t *testing.T) {
+	b := clean(t)
+	root := t.TempDir()
+	for _, commit := range []string{"old", "new"} {
+		b.Manifest.Build.Commit = commit
+		dir, err := Save(root, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := Read(dir); err != nil || got.Manifest.Build.Commit != commit {
+			t.Fatalf("%s: %+v %v", commit, got, err)
+		}
+	}
+}
+
 func TestReplayRefusesAnotherBuildUnlessAllowed(t *testing.T) {
 	b := clean(t)
 	other := here

@@ -88,6 +88,7 @@ func TestSimRunUsage(t *testing.T) {
 		{[]string{"sim", "run", "--scenario", "all", "--seed", "1"}, "all needs --seeds"},
 		{[]string{"sim", "run", "--scenario", "SC-01", "--seeds", "2", "--trace"}, "--trace and --dump need one seed"},
 		{[]string{"sim", "run", "--scenario", "SC-01", "--parallel", "0", "--seeds", "2"}, "--parallel"},
+		{[]string{"sim", "run", "--scenario", "SC-01", "--plant", "gremlin"}, "unknown plant"},
 		{[]string{"sim", "replay"}, "pass one of --bundle or --corpus"},
 		{[]string{"sim", "replay", "--bundle", "a", "--corpus", "b"}, "pass one of --bundle or --corpus"},
 		{[]string{"sim", "replay", "--bundle", "a", "--mode", "vibes"}, "--mode is seed or decisions"},
@@ -111,7 +112,7 @@ func TestSimFailuresExitOne(t *testing.T) {
 	sc, _ := sim.Lookup("SC-01")
 	bad := &sim.Result{Seed: 9, Violations: []sim.Violation{{Invariant: "INV-01", Detail: "planted"}}}
 	var exit exitError
-	if err := c.printRun(sc, bad); !errors.As(err, &exit) || exit.code != 1 || !strings.Contains(stdout.String(), "INV-01") {
+	if err := c.printRun(sc, bad, ""); !errors.As(err, &exit) || exit.code != 1 || !strings.Contains(stdout.String(), "INV-01") {
 		t.Fatalf("single: %v\n%s", err, stdout.String())
 	}
 	stdout.Reset()
