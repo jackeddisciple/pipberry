@@ -1,0 +1,301 @@
+package verifier
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackeddisciple/pipberry/verifier/internal/wire"
+)
+
+// audit is one run over one bucket.
+//
+// The bucket may be written to meanwhile. Records are immutable and only
+// ever added, so what was listed can be read later; what a newer write could
+// explain is looked up again before it is reported.
+type audit struct {
+	src   Source
+	opts  Options
+	found *findings
+	slots chan struct{}
+
+	cluster  string
+	inv      inventory
+	mu       sync.Mutex
+	topics   map[string]*topic
+	chains   map[string]*chain
+	read     atomic.Uint64
+	records  atomic.Uint64
+	ckpts    atomic.Uint64
+	unjudged atomic.Uint64
+}
+
+// Run audits a bucket. Whatever keeps it from finishing is in the report.
+func Run(ctx context.Context, src Source, opts Options) *Report {
+	opts = opts.withDefaults()
+	started := time.Now()
+	a := &audit{src: src, opts: opts, found: newFindings(), slots: make(chan struct{}, opts.Parallel), topics: map[string]*topic{}, chains: map[string]*chain{}}
+	err := a.run(ctx)
+
+	rep := &Report{
+		Verifier: opts.Version, Mode: opts.Mode, Target: opts.Target, Cluster: a.cluster,
+		Started: started.UTC().Format(time.RFC3339), TookMs: time.Since(started).Milliseconds(),
+		Complete: true, ObjectsRead: a.read.Load(), Findings: a.found.sorted(), unjudged: a.unjudged.Load(),
+		Summary: Summary{
+			Groups: uint64(len(a.chains)), Records: a.records.Load(), Checkpoints: a.ckpts.Load(), Topics: a.topicCount(),
+			Consumers: uint64(len(a.inv.consumers)), Segments: uint64(len(a.inv.segments)),
+			Errors: a.found.counts[Error], Warnings: a.found.counts[Warning], Info: a.found.counts[Info],
+		},
+	}
+	switch {
+	case err != nil:
+		rep.Complete, rep.Reason = false, err.Error()
+	case rep.unjudged > 0:
+		rep.Complete, rep.Reason = false, "some objects are of a format this verifier does not know"
+	}
+	return rep
+}
+
+func (a *audit) topicCount() (n uint64) {
+	for _, t := range a.topics {
+		if t.exists {
+			n++
+		}
+	}
+	return n
+}
+
+func (a *audit) run(ctx context.Context) error {
+	if err := a.clusterRecord(ctx); err != nil {
+		return err
+	}
+	if a.opts.Mode == Quick {
+		return a.quick(ctx)
+	}
+	if err := a.list(ctx); err != nil {
+		return err
+	}
+	if err := each(ctx, a.opts.Parallel, slices.Values(slices.Sorted(maps.Keys(a.inv.chains))), a.chain); err != nil {
+		return err
+	}
+	if err := each(ctx, a.opts.Parallel, slices.Values(slices.Sorted(maps.Keys(a.inv.topics))), func(ctx context.Context, name string) error {
+		_, err := a.topic(ctx, name)
+		return err
+	}); err != nil {
+		return err
+	}
+	if err := each(ctx, a.opts.Parallel, slices.Values(slices.SortedFunc(maps.Keys(a.inv.consumers), byConsumer)), a.consumer); err != nil {
+		return err
+	}
+	if err := each(ctx, a.opts.Parallel, slices.Values(a.inv.heartbeats), a.heartbeat); err != nil {
+		return err
+	}
+	return a.segments(ctx)
+}
+
+// get reads an object whole.
+func (a *audit) get(ctx context.Context, key string) ([]byte, error) {
+	return a.start(ctx, key, 0)
+}
+
+// start reads the first size bytes of an object, or all of it for 0, within
+// the limit on reads in flight.
+func (a *audit) start(ctx context.Context, key string, size int64) ([]byte, error) {
+	select {
+	case a.slots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
+	defer func() { <-a.slots }()
+	b, err := a.src.Get(ctx, key, 0, size)
+	if err == nil {
+		a.read.Add(1)
+	}
+	return b, err
+}
+
+func (a *audit) exists(ctx context.Context, key string) (bool, error) {
+	_, err := a.start(ctx, key, 1)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// unreadable reports an object that does not decode. shape is the code for
+// one that would, were it in canonical form.
+func (a *audit) unreadable(err error, shape Code, f Finding) {
+	f.Code, f.Message = ObjectFormat, err.Error()
+	switch {
+	case errors.Is(err, wire.ErrVersion):
+		if f.Severity == "" {
+			a.unjudged.Add(1)
+		}
+	case errors.Is(err, wire.ErrNotCanonical):
+		f.Code = shape
+	}
+	a.found.add(f)
+}
+
+// foreign reports an object that names something its key does not.
+func (a *audit) foreign(f Finding, what, says, want string) bool {
+	if says == want || want == "" {
+		return false
+	}
+	f.Code, f.Message = ObjectFormat, fmt.Sprintf("the object says its %s is %s, not %s", what, says, want)
+	a.found.add(f)
+	return true
+}
+
+func (a *audit) clusterRecord(ctx context.Context) error {
+	key := wire.Key{Kind: wire.ClusterKey}.String()
+	raw, err := a.get(ctx, key)
+	if errors.Is(err, ErrNotFound) {
+		a.found.add(Finding{Code: ClusterRecord, Keys: []string{key}, Message: "there is no cluster.json"})
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	c, err := wire.DecodeCluster(raw)
+	if err != nil {
+		if errors.Is(err, wire.ErrVersion) {
+			a.unjudged.Add(1)
+		}
+		a.found.add(Finding{Code: ClusterRecord, Keys: []string{key}, Message: err.Error()})
+		return nil
+	}
+	a.cluster = c.Cluster
+	return nil
+}
+
+func (a *audit) heartbeat(ctx context.Context, agent string) error {
+	key := wire.Key{Kind: wire.HeartbeatKey, Agent: agent}.String()
+	raw, err := a.get(ctx, key)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	f := Finding{Severity: Warning, Keys: []string{key}, Consequence: "Agents ignore it"}
+	h, err := wire.DecodeHeartbeat(raw)
+	if err != nil {
+		a.unreadable(err, ObjectFormat, f)
+	} else if !a.foreign(f, "cluster", h.Cluster, a.cluster) {
+		a.foreign(f, "agent", h.Agent, agent)
+	}
+	return nil
+}
+
+// span is a run of generations with none missing.
+type span struct{ first, last uint64 }
+
+// extend adds the next larger generation to a list of runs.
+func extend(runs []span, gen uint64) []span {
+	if n := len(runs); n > 0 && runs[n-1].last+1 == gen {
+		runs[n-1].last = gen
+		return runs
+	}
+	return append(runs, span{gen, gen})
+}
+
+type chainKeys struct {
+	records     []span
+	checkpoints []uint64
+	hint        bool
+}
+
+type consumerKey struct {
+	group string
+	wire.Partition
+}
+
+func byConsumer(a, b consumerKey) int {
+	if c := strings.Compare(a.group, b.group); c != 0 {
+		return c
+	}
+	return byPartition(a.Partition, b.Partition)
+}
+
+// inventory is what a listing found.
+type inventory struct {
+	chains     map[string]*chainKeys
+	consumers  map[consumerKey][]span
+	topics     map[string]bool
+	segments   map[string]int64
+	heartbeats []string
+}
+
+// list walks the whole prefix. The two large parts are listed next to the
+// rest, not after it.
+func (a *audit) list(ctx context.Context) error {
+	a.inv = inventory{chains: map[string]*chainKeys{}, consumers: map[consumerKey][]span{}, topics: map[string]bool{}, segments: map[string]int64{}}
+	large := []string{"cg/", "seg/"}
+	return each(ctx, 3, slices.Values(append(large, "")), func(ctx context.Context, prefix string) error {
+		if prefix != "" {
+			return a.src.List(ctx, prefix, "", a.file)
+		}
+		for after, more := "", true; more; {
+			more = false
+			if err := a.src.List(ctx, "", after, func(o Object) bool {
+				for _, p := range large {
+					if strings.HasPrefix(o.Key, p) {
+						after, more = p+"\U0010FFFF", true
+						return false
+					}
+				}
+				return a.file(o)
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (a *audit) file(o Object) bool {
+	k := wire.ParseKey(o.Key)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch k.Kind {
+	case wire.ClusterKey:
+	case wire.TopicKey:
+		a.inv.topics[k.Topic] = true
+	case wire.CommitKey, wire.CheckpointKey, wire.HintKey:
+		c := a.inv.chains[k.CG]
+		if c == nil {
+			c = &chainKeys{}
+			a.inv.chains[k.CG] = c
+		}
+		c.file(k)
+	case wire.OffsetKey:
+		id := consumerKey{k.Group, wire.Partition{Topic: k.Topic, Index: k.Partition}}
+		a.inv.consumers[id] = extend(a.inv.consumers[id], k.Gen)
+	case wire.SegmentKey:
+		a.inv.segments[o.Key] = o.Size
+	case wire.HeartbeatKey:
+		a.inv.heartbeats = append(a.inv.heartbeats, k.Agent)
+	case wire.UnknownKey:
+		a.found.add(Finding{Code: UnknownKey, Keys: []string{o.Key}, Message: "not a key Pipberry writes"})
+	}
+	return true
+}
+
+func (c *chainKeys) file(k wire.Key) {
+	switch k.Kind {
+	case wire.CommitKey:
+		c.records = extend(c.records, k.Gen)
+	case wire.CheckpointKey:
+		c.checkpoints = append(c.checkpoints, k.Gen)
+	case wire.HintKey:
+		c.hint = true
+	default:
+	}
+}
