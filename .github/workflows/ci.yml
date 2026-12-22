@@ -79,6 +79,18 @@ jobs:
       - name: fuzz every target briefly
         run: make fuzz FUZZTIME=10s
 
+  verify-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.mod"
+      - name: the verifier names every kind of damage in the corpus
+        run: make verify-fixtures
+
   sim-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 15

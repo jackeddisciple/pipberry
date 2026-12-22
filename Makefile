@@ -180,9 +180,26 @@ zoo: ## Seeds to detection and minimized size of every planted bug, into docs/ev
 corpus: ## Replay every bundle in testdata/corpus: planted bugs still caught, fixed ones still fixed
 	@$(GO) run ./cmd/pipberry sim replay --corpus testdata/corpus
 
+## ---- verifier ---------------------------------------------------------------
+
+HISTORIES := testdata/histories/*.tar.gz
+MATRIX := ../docs/evidence/detection-matrix.md
+
+.PHONY: verify-fixtures
+verify-fixtures: ## Damage simulated buckets in every known way: the verifier must name each one and nothing else
+	@cd verifier && $(GO) run ./cmd/corpus -seeds 10 -check $(MATRIX) $(HISTORIES)
+
+.PHONY: detection-matrix
+detection-matrix: ## Rewrite docs/evidence/detection-matrix.md
+	@cd verifier && $(GO) run ./cmd/corpus -seeds 10 -write $(MATRIX) $(HISTORIES)
+
+.PHONY: histories
+histories: ## Rebuild the simulated buckets the corpus starts from
+	@$(GO) run ./tools/histories verifier/testdata/histories SC-05:3 SC-11:3 SC-12:3 SC-13:3 SC-14:4
+
 ## ---- not built yet: these succeed so CI wiring can land first ------------------
 
-NOT_YET := verify-fixtures bench lab ts-check web
+NOT_YET := bench lab ts-check web
 .PHONY: $(NOT_YET)
 $(NOT_YET): ## Placeholder until the subsystem exists
 	@echo "make $@: not yet implemented"
