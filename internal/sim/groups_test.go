@@ -37,9 +37,14 @@ func TestConsumerGroupsCommitRaceAndResume(t *testing.T) {
 		crashed += strings.Count(r.Trace, " member.crash ")
 		readBack += strings.Count(r.Trace, " store.timeout ")
 		b := coretest.Bucket(w.Store().Memory().Snapshot())
-		logs := map[format.PartitionRef]int{}
+		// A probe writes as the quiet begins, before or after a group drains.
+		logs, probes := map[format.PartitionRef]int{}, map[format.PartitionRef]int{}
 		for _, a := range w.acks {
-			logs[a.Ref] += len(a.Records)
+			if strings.HasPrefix(a.Client, "probe-") {
+				probes[a.Ref] += len(a.Records)
+			} else {
+				logs[a.Ref] += len(a.Records)
+			}
 		}
 		for _, g := range w.consumerGroups {
 			if len(g.acked) == 0 {
@@ -50,7 +55,7 @@ func TestConsumerGroupsCommitRaceAndResume(t *testing.T) {
 			if err := jsonDecode(b[last[len(last)-1]], &final); err != nil {
 				t.Fatal(err)
 			}
-			if int(final.Offset) != logs[g.ref] {
+			if n := int(final.Offset); n != logs[g.ref] && n != logs[g.ref]+probes[g.ref] {
 				t.Fatalf("seed %d: %s ends at %d, the log holds %d", seed, g.name, final.Offset, logs[g.ref])
 			}
 		}

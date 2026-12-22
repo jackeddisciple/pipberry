@@ -166,6 +166,7 @@ type World struct {
 	agents         []*Agent
 	byName         map[string]*Agent
 	producers      []*Producer
+	probes         []*Producer
 	consumers      []*Consumer
 	consumerGroups []*ConsumerGroup
 	admin          *Admin
@@ -451,6 +452,35 @@ func (w *World) heal() {
 	if w.admin != nil {
 		w.admin.settle()
 	}
+	w.probe()
+}
+
+// probe writes one batch to every group as the quiet begins. Whatever the
+// faults left behind, each group must find an owner and acknowledge it.
+func (w *World) probe() {
+	for _, t := range w.topics() {
+		for p := uint32(0); p < t.Partitions; p += max(t.CGSize, 1) {
+			c := newProducer(w, "probe-"+t.group(p), format.PartitionRef{Topic: t.Name, Partition: p}, 1)
+			w.probes = append(w.probes, c)
+			c.start()
+		}
+	}
+}
+
+func (w *World) probed() bool {
+	return !slices.ContainsFunc(w.probes, func(p *Producer) bool { return !p.done })
+}
+
+// owed names a live machine that has not answered a request, if any has not.
+func (w *World) owed() string {
+	for _, a := range w.agents {
+		for _, name := range core.SortedKeys(a.p.hosted) {
+			if n := len(a.p.hosted[name].calls); n > 0 {
+				return fmt.Sprintf("%s on %s owes %d answers", name, a.Name(), n)
+			}
+		}
+	}
+	return ""
 }
 
 // Run runs the world to the end of its quiet period.
@@ -483,7 +513,7 @@ func (w *World) Run() *Result {
 	}
 	w.s.At(w.cfg.Active, w.heal)
 	settled := func() bool {
-		if !w.quiet || !w.clientsDone() || w.st.InFlight() != 0 {
+		if !w.quiet || !w.clientsDone() || !w.probed() || w.st.InFlight() != 0 || w.owed() != "" {
 			return false
 		}
 		for _, cg := range w.groups() {
@@ -500,9 +530,14 @@ func (w *World) Run() *Result {
 	for _, v := range w.check(coretest.Bucket(w.st.Memory().Snapshot())) {
 		w.violate(v.Invariant, v.Detail)
 	}
+	for _, p := range w.probes {
+		if p.done && p.seq == 0 {
+			w.violate("INV-15", fmt.Sprintf("%v got no owner: a batch sent once the faults stopped was never acknowledged", p.ref))
+		}
+	}
 	if w.cfg.Strict {
-		if batches := w.batches(); len(w.acks) != batches {
-			w.violate("INV-15", fmt.Sprintf("%d of %d batches acked in a run without faults", len(w.acks), batches))
+		if n, batches := w.ackedBatches(), w.batches(); n != batches {
+			w.violate("INV-15", fmt.Sprintf("%d of %d batches acked in a run without faults", n, batches))
 		}
 		for _, a := range w.alerts {
 			w.violate("ALERT", fmt.Sprintf("%s %s raised %s in a run without faults: %s", a.Node, a.Machine, a.Code, a.Reason))
@@ -513,7 +548,7 @@ func (w *World) Run() *Result {
 
 func (w *World) pending() string {
 	producers, consumers := 0, 0
-	for _, p := range w.producers {
+	for _, p := range slices.Concat(w.producers, w.probes) {
 		if !p.done {
 			producers++
 		}
@@ -530,7 +565,11 @@ func (w *World) pending() string {
 			}
 		}
 	}
-	return fmt.Sprintf("%d producers and %d consumers not done, %d writes in flight", producers, consumers, w.st.InFlight())
+	out := fmt.Sprintf("%d producers and %d consumers not done, %d writes in flight", producers, consumers, w.st.InFlight())
+	if owed := w.owed(); owed != "" {
+		out += ", " + owed
+	}
+	return out
 }
 
 // Result is what one run produced.
@@ -567,9 +606,18 @@ func (w *World) batches() int {
 	return n
 }
 
+// ackedBatches counts the workload's acknowledged batches, not the probes'.
+func (w *World) ackedBatches() int {
+	n := len(w.acks)
+	for _, p := range w.probes {
+		n -= int(p.seq)
+	}
+	return n
+}
+
 func (w *World) result(stop Stop) *Result {
 	r := &Result{
-		Seed: w.cfg.Seed, Events: w.s.Fired(), Virtual: w.s.Now(), Stop: stop, Acked: len(w.acks), Unknown: w.unknowns,
+		Seed: w.cfg.Seed, Events: w.s.Fired(), Virtual: w.s.Now(), Stop: stop, Acked: w.ackedBatches(), Unknown: w.unknowns,
 		Read: len(w.obs), StoreOps: w.st.Ops(), Faults: int(w.st.Faults()), Takeovers: w.takeovers, Decisions: w.e.DecisionCount(), Buggified: w.fired, Alerts: w.alerts, Violations: w.violations,
 	}
 	r.Batches, r.Features = w.batches(), w.cfg.Features()

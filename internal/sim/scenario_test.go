@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
 )
 
@@ -296,4 +297,37 @@ func mostProducersInOneCommit(w *World) int {
 		most = max(most, len(ids))
 	}
 	return most
+}
+
+// A group whose owner never comes back fails liveness, traffic or not.
+func TestQuietProbesFindAGroupNobodyOwns(t *testing.T) {
+	cfg := Config{Seed: 1, Agents: agentNames(1), Writer: SimWriter(), Topics: []Topic{{Name: "orders", Partitions: 2, CGSize: 1}}}
+	w := NewWorld(cfg)
+	if r := w.Run(); !r.OK() || len(w.probes) != 2 || r.Acked != 0 || len(w.acks) != 2 {
+		t.Fatalf("%d probes, %d acks, %v", len(w.probes), len(w.acks), r.Violations)
+	}
+	cfg.Chaos = func(w *World) {
+		w.s.At(w.cfg.Active+1, w.Agent("agent-a").Process().Crash)
+	}
+	r := NewWorld(cfg).Run()
+	caught(t, r.Violations, "INV-15")
+	if !strings.Contains(fmt.Sprint(r.Violations), "got no owner") {
+		t.Fatal(r.Violations)
+	}
+}
+
+// deaf takes requests and answers none.
+type deaf struct{}
+
+func (deaf) Handle(core.Event, env.Env) []core.Effect { return nil }
+
+func TestARunDoesNotSettleWhileAMachineOwesAnAnswer(t *testing.T) {
+	cfg := Config{Seed: 1, Writer: SimWriter(), Producers: 1, Chaos: func(w *World) {
+		w.s.At(w.cfg.Active+1, func() { w.Agent("agent-a").Process().Host("deaf", deaf{}).Call("anyone?", func(any) {}) })
+	}}
+	r := NewWorld(cfg).Run()
+	caught(t, r.Violations, "INV-15")
+	if !strings.Contains(r.Violations[0].Detail, "deaf on agent-a owes 1 answers") {
+		t.Fatal(r.Violations)
+	}
 }
