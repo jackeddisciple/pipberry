@@ -175,7 +175,7 @@ func (st *Store) arrive(q *request, lat Latency) {
 	case drop:
 		st.inflight--
 	case delay:
-		st.s.After(st.cfg.Timeout+st.fs.Choose("store.apply_delay", 0, st.faults.MaxApplyDelay), func() { st.apply(q, lat, e, out) })
+		st.s.After(st.cfg.Timeout+st.fs.Choose(siteApplyDelay, 0, st.faults.MaxApplyDelay), func() { st.apply(q, lat, e, out) })
 	default:
 		st.apply(q, lat, e, out)
 	}

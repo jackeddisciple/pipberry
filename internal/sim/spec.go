@@ -28,130 +28,131 @@ type Spec struct {
 	ID         string            `yaml:"id"`
 	Name       string            `yaml:"name"`
 	About      string            `yaml:"about"`
-	Invariants []string          `yaml:"invariants"`
-	Strict     bool              `yaml:"strict"`
-	Cluster    ClusterSpec       `yaml:"cluster"`
-	Workload   WorkloadSpec      `yaml:"workload"`
-	Active     DurRange          `yaml:"active"`
-	Store      StoreSpec         `yaml:"store"`
-	Buggify    map[string]Toggle `yaml:"buggify"`
-	Chaos      ChaosSpec         `yaml:"chaos"`
-	Operator   OperatorSpec      `yaml:"operator"`
-	Network    *NetworkSpec      `yaml:"network"`
-	Writer     WriterSpec        `yaml:"writer"`
+	Invariants []string          `yaml:"invariants,omitempty,flow"`
+	Strict     bool              `yaml:"strict,omitempty"`
+	Cluster    ClusterSpec       `yaml:"cluster,omitempty"`
+	Workload   WorkloadSpec      `yaml:"workload,omitempty"`
+	Active     DurRange          `yaml:"active,omitempty"`
+	Store      StoreSpec         `yaml:"store,omitempty"`
+	Buggify    map[string]Toggle `yaml:"buggify,omitempty"`
+	Chaos      ChaosSpec         `yaml:"chaos,omitempty"`
+	Operator   OperatorSpec      `yaml:"operator,omitempty"`
+	Network    *NetworkSpec      `yaml:"network,omitempty,flow"`
+	Writer     WriterSpec        `yaml:"writer,omitempty,flow"`
 	// Plant turns on a planted bug, for scenarios that prove a check works.
-	Plant string `yaml:"plant"`
+	Plant string `yaml:"plant,omitempty"`
 }
 
 // OperatorSpec is the operator's work: rolling restarts with handoffs,
 // agents joining and leaving, and GC passes.
 type OperatorSpec struct {
-	Rolling DurRange `yaml:"rolling"`
-	Joins   IntRange `yaml:"joins"`
-	Leaves  IntRange `yaml:"leaves"`
-	GC      *GCSpec  `yaml:"gc"`
+	Rolling DurRange `yaml:"rolling,omitempty"`
+	Joins   IntRange `yaml:"joins,omitempty"`
+	Leaves  IntRange `yaml:"leaves,omitempty"`
+	GC      *GCSpec  `yaml:"gc,omitempty,flow"`
 }
 
 type GCSpec struct {
 	Every DurRange `yaml:"every"`
-	Grace DurRange `yaml:"grace"`
+	Grace DurRange `yaml:"grace,omitempty"`
 }
 
 type ClusterSpec struct {
 	Agents IntRange    `yaml:"agents"`
-	Topics []TopicSpec `yaml:"topics"`
+	Topics []TopicSpec `yaml:"topics,omitempty,flow"`
 }
 
 type TopicSpec struct {
 	Name       string   `yaml:"name"`
-	Partitions IntRange `yaml:"partitions"`
-	CGSize     IntRange `yaml:"cg_size"`
+	Partitions IntRange `yaml:"partitions,omitempty"`
+	CGSize     IntRange `yaml:"cg_size,omitempty"`
 }
 
 type WorkloadSpec struct {
-	Producers  IntRange `yaml:"producers"`
-	Consumers  IntRange `yaml:"consumers"`
-	Batches    Bounds   `yaml:"batches"`
-	Records    Bounds   `yaml:"records"`
-	ValueBytes Bounds   `yaml:"value_bytes"`
+	Producers  IntRange `yaml:"producers,omitempty"`
+	Consumers  IntRange `yaml:"consumers,omitempty"`
+	Batches    Bounds   `yaml:"batches,omitempty"`
+	Records    Bounds   `yaml:"records,omitempty"`
+	ValueBytes Bounds   `yaml:"value_bytes,omitempty"`
 	// Think is the most a producer waits between batches; RateChange is the
 	// chance per batch that it switches between steady, burst and slow.
-	Think      DurRange `yaml:"think"`
-	RateChange PctRange `yaml:"rate_change"`
+	Think      DurRange `yaml:"think,omitempty"`
+	RateChange PctRange `yaml:"rate_change,omitempty"`
 	// Groups are consumer groups, each with Members sharing one partition
 	// and committing offsets; MemberCrash is the chance per poll a member
 	// crashes and resumes from the committed offset.
-	Groups      IntRange   `yaml:"groups"`
-	Members     Bounds     `yaml:"members"`
-	MemberCrash PctRange   `yaml:"member_crash"`
-	Admin       *AdminSpec `yaml:"admin"`
+	Groups      IntRange   `yaml:"groups,omitempty"`
+	Members     Bounds     `yaml:"members,omitempty"`
+	MemberCrash PctRange   `yaml:"member_crash,omitempty"`
+	Admin       *AdminSpec `yaml:"admin,omitempty,flow"`
 }
 
 // AdminSpec creates, grows and alters topics during the active phase.
 type AdminSpec struct {
 	Every      DurRange `yaml:"every"`
-	Topics     IntRange `yaml:"topics"`
-	Partitions Bounds   `yaml:"partitions"`
-	Grow       Bounds   `yaml:"grow"`
-	Batches    Bounds   `yaml:"batches"`
+	Topics     IntRange `yaml:"topics,omitempty"`
+	Partitions Bounds   `yaml:"partitions,omitempty"`
+	Grow       Bounds   `yaml:"grow,omitempty"`
+	Batches    Bounds   `yaml:"batches,omitempty"`
 }
 
 type StoreSpec struct {
-	Profile string `yaml:"profile"`
+	Profile string `yaml:"profile,omitempty"`
 	// AllowUnsafe is needed for a profile that breaks C1 or C2: without it
 	// every agent refuses to start.
-	AllowUnsafe   bool         `yaml:"allow_unsafe"`
-	MaxLag        DurRange     `yaml:"max_lag"`
-	MaxApplyDelay DurRange     `yaml:"max_apply_delay"`
-	Faults        []RuleSpec   `yaml:"faults"`
-	Windows       []WindowSpec `yaml:"windows"`
-	Throttle      *RateSpec    `yaml:"throttle"`
-	Budget        *BudgetSpec  `yaml:"budget"`
+	AllowUnsafe   bool         `yaml:"allow_unsafe,omitempty"`
+	MaxLag        DurRange     `yaml:"max_lag,omitempty"`
+	MaxApplyDelay DurRange     `yaml:"max_apply_delay,omitempty"`
+	Faults        []RuleSpec   `yaml:"faults,omitempty,flow"`
+	Windows       []WindowSpec `yaml:"windows,omitempty,flow"`
+	Throttle      *RateSpec    `yaml:"throttle,omitempty,flow"`
+	Budget        *BudgetSpec  `yaml:"budget,omitempty,flow"`
 }
 
 // WindowSpec places Count windows of a kind, each lasting For, at random
-// in the active phase.
+// in the active phase, or all At one time.
 type WindowSpec struct {
 	Kind   string   `yaml:"kind"`
 	Count  IntRange `yaml:"count"`
 	For    DurRange `yaml:"for"`
-	Factor IntRange `yaml:"factor"`
-	Rate   IntRange `yaml:"rate"`
-	On     *Pct     `yaml:"on"`
+	Factor IntRange `yaml:"factor,omitempty"`
+	Rate   IntRange `yaml:"rate,omitempty"`
+	At     *Instant `yaml:"at,omitempty"`
+	On     *Pct     `yaml:"on,omitempty"`
 }
 
 // RateSpec throttles each prefix to Rate requests a second all run long.
 type RateSpec struct {
-	Rate IntRange `yaml:"rate"`
-	On   *Pct     `yaml:"on"`
+	Rate IntRange `yaml:"rate,omitempty"`
+	On   *Pct     `yaml:"on,omitempty"`
 }
 
 // BudgetSpec caps each agent incarnation's requests, so the guard refuses
 // some mid run. When the world goes quiet the operator lifts the cap and
 // restarts the agents it stopped.
 type BudgetSpec struct {
-	ClassA  IntRange `yaml:"class_a"`
-	ClassB  IntRange `yaml:"class_b"`
-	Reserve IntRange `yaml:"reserve"`
-	On      *Pct     `yaml:"on"`
+	ClassA  IntRange `yaml:"class_a,omitempty"`
+	ClassB  IntRange `yaml:"class_b,omitempty"`
+	Reserve IntRange `yaml:"reserve,omitempty"`
+	On      *Pct     `yaml:"on,omitempty"`
 }
 
 // NetworkSpec is how every link misbehaves.
 type NetworkSpec struct {
-	Drop    PctRange `yaml:"drop"`
-	Dup     PctRange `yaml:"dup"`
-	Reorder PctRange `yaml:"reorder"`
-	On      *Pct     `yaml:"on"`
+	Drop    PctRange `yaml:"drop,omitempty"`
+	Dup     PctRange `yaml:"dup,omitempty"`
+	Reorder PctRange `yaml:"reorder,omitempty"`
+	On      *Pct     `yaml:"on,omitempty"`
 }
 
 // WriterSpec overrides the writer's housekeeping knobs. Zero keeps the
 // simulation's default.
 type WriterSpec struct {
-	CheckpointEvery    IntRange `yaml:"checkpoint_every"`
-	CheckpointInterval DurRange `yaml:"checkpoint_interval"`
-	HintEvery          IntRange `yaml:"hint_every"`
-	IdleProbe          DurRange `yaml:"idle_probe"`
-	MaxBatchDelay      DurRange `yaml:"max_batch_delay"`
+	CheckpointEvery    IntRange `yaml:"checkpoint_every,omitempty"`
+	CheckpointInterval DurRange `yaml:"checkpoint_interval,omitempty"`
+	HintEvery          IntRange `yaml:"hint_every,omitempty"`
+	IdleProbe          DurRange `yaml:"idle_probe,omitempty"`
+	MaxBatchDelay      DurRange `yaml:"max_batch_delay,omitempty"`
 }
 
 var windowKinds = map[string]WindowKind{
@@ -163,25 +164,25 @@ var windowKinds = map[string]WindowKind{
 // drawn from P.
 type RuleSpec struct {
 	Kind  string   `yaml:"kind"`
-	Op    string   `yaml:"op"`
-	Match string   `yaml:"match"`
-	P     PctRange `yaml:"p"`
-	On    *Pct     `yaml:"on"`
+	Op    string   `yaml:"op,omitempty"`
+	Match string   `yaml:"match,omitempty"`
+	P     PctRange `yaml:"p,omitempty"`
+	On    *Pct     `yaml:"on,omitempty"`
 }
 
 type ChaosSpec struct {
-	Disrupt    *DisruptSpec `yaml:"disrupt"`
-	SplitBrain *SplitSpec   `yaml:"split_brain"`
-	Pause      *PauseSpec   `yaml:"pause"`
-	Clocks     *ClockSpec   `yaml:"clocks"`
-	Slow       *SlowSpec    `yaml:"slow"`
+	Disrupt    *DisruptSpec `yaml:"disrupt,omitempty,flow"`
+	SplitBrain *SplitSpec   `yaml:"split_brain,omitempty,flow"`
+	Pause      *PauseSpec   `yaml:"pause,omitempty,flow"`
+	Clocks     *ClockSpec   `yaml:"clocks,omitempty,flow"`
+	Slow       *SlowSpec    `yaml:"slow,omitempty,flow"`
 }
 
 // SplitSpec cuts the cluster in two every so often, each cut lasting Last.
 type SplitSpec struct {
 	Every DurRange `yaml:"every"`
-	Last  DurRange `yaml:"last"`
-	On    *Pct     `yaml:"on"`
+	Last  DurRange `yaml:"last,omitempty"`
+	On    *Pct     `yaml:"on,omitempty"`
 }
 
 // PauseSpec freezes an owner mid commit for For, and with chance Takeover
@@ -189,25 +190,25 @@ type SplitSpec struct {
 type PauseSpec struct {
 	Every    DurRange `yaml:"every"`
 	For      DurRange `yaml:"for"`
-	Takeover Pct      `yaml:"takeover"`
-	On       *Pct     `yaml:"on"`
+	Takeover Pct      `yaml:"takeover,omitempty"`
+	On       *Pct     `yaml:"on,omitempty"`
 }
 
 // ClockSpec skews, drifts (in parts per million) and jumps agents' clocks.
 type ClockSpec struct {
-	Skew      DurRange `yaml:"skew"`
-	Drift     IntRange `yaml:"drift_ppm"`
-	JumpEvery DurRange `yaml:"jump_every"`
-	Jump      DurRange `yaml:"jump"`
-	On        *Pct     `yaml:"on"`
+	Skew      DurRange `yaml:"skew,omitempty"`
+	Drift     IntRange `yaml:"drift_ppm,omitempty"`
+	JumpEvery DurRange `yaml:"jump_every,omitempty"`
+	Jump      DurRange `yaml:"jump,omitempty"`
+	On        *Pct     `yaml:"on,omitempty"`
 }
 
 // SlowSpec slows a random agent by Factor for For, every so often.
 type SlowSpec struct {
 	Every  DurRange `yaml:"every"`
 	For    DurRange `yaml:"for"`
-	Factor IntRange `yaml:"factor"`
-	On     *Pct     `yaml:"on"`
+	Factor IntRange `yaml:"factor,omitempty"`
+	On     *Pct     `yaml:"on,omitempty"`
 }
 
 // DisruptSpec churns ownership: every so often it crashes a group's owner,
@@ -215,13 +216,13 @@ type SlowSpec struct {
 // The weights are percents and add up to 100.
 type DisruptSpec struct {
 	Every    DurRange `yaml:"every"`
-	Down     DurRange `yaml:"down"`
-	Crash    int      `yaml:"crash"`
-	Takeover int      `yaml:"takeover"`
-	Handoff  int      `yaml:"handoff"`
+	Down     DurRange `yaml:"down,omitempty"`
+	Crash    int      `yaml:"crash,omitempty"`
+	Takeover int      `yaml:"takeover,omitempty"`
+	Handoff  int      `yaml:"handoff,omitempty"`
 	// Stay is the chance a crashed agent stays down until the quiet.
-	Stay Pct  `yaml:"stay"`
-	On   *Pct `yaml:"on"`
+	Stay Pct  `yaml:"stay,omitempty"`
+	On   *Pct `yaml:"on,omitempty"`
 }
 
 // Toggle is a buggify site or a store rule: on for a seed with chance On
@@ -237,6 +238,9 @@ type IntRange [2]int
 // DurRange is a duration such as 50ms, or [lo, hi].
 type DurRange [2]time.Duration
 
+// Instant is a fixed time in the run, such as 1.5s.
+type Instant time.Duration
+
 // Pct is a percentage with up to four decimals, held in parts per million.
 type Pct Prob
 
@@ -247,7 +251,6 @@ type PctRange [2]Prob
 // draws the ends per seed; [lo, hi] fixes them.
 type Bounds struct {
 	Min, Max IntRange
-	set      bool
 }
 
 func scalars(n *yaml.Node) ([]string, error) {
@@ -344,7 +347,6 @@ func (t *Toggle) UnmarshalYAML(n *yaml.Node) error {
 }
 
 func (b *Bounds) UnmarshalYAML(n *yaml.Node) error {
-	b.set = true
 	if n.Kind != yaml.MappingNode {
 		r, err := parsePair(n, strconv.Atoi)
 		b.Min, b.Max = IntRange{r[0], r[0]}, IntRange{r[1], r[1]}
@@ -370,29 +372,6 @@ func decodeStrict(n *yaml.Node, v any) error {
 	dec := yaml.NewDecoder(&buf)
 	dec.KnownFields(true)
 	return dec.Decode(v)
-}
-
-func (r IntRange) Draw(s *Stream) int { return between(s, r[0], r[1]) }
-
-func (r DurRange) Draw(s *Stream) time.Duration { return s.Between(r[0], r[1]) }
-
-func (r PctRange) Draw(s *Stream) Prob {
-	return Prob(s.Between(time.Duration(r[0]), time.Duration(r[1])))
-}
-
-// on reports whether a toggle is on for this seed. It always draws once,
-// so a toggle that is certain still takes its place in the stream.
-func on(s *Stream, p *Pct) bool {
-	c := Certain
-	if p != nil {
-		c = Prob(*p)
-	}
-	return s.Hit(c)
-}
-
-func (b Bounds) Draw(s *Stream) [2]int {
-	lo, hi := b.Min.Draw(s), b.Max.Draw(s)
-	return [2]int{min(lo, hi), hi}
 }
 
 // ParseSpec reads and checks one scenario file. Unknown keys are errors.
@@ -544,6 +523,9 @@ func (sp *Spec) Validate() error {
 		}
 		ints(fmt.Sprintf("window %d count", i), ws.Count, 1, 20)
 		durs(fmt.Sprintf("window %d for", i), ws.For, 10*time.Minute)
+		if ws.At != nil {
+			durs(fmt.Sprintf("window %d at", i), DurRange{time.Duration(*ws.At), time.Duration(*ws.At)}, 10*time.Minute)
+		}
 		if kind == Spike {
 			ints(fmt.Sprintf("window %d factor", i), ws.Factor, 2, 1000)
 		}
@@ -660,125 +642,84 @@ func (k FaultKind) fitsOp(op store.Op) bool {
 
 // Build draws a run's config from seed.
 func (sp *Spec) Build(seed uint64) Config {
-	e := NewEntropy(seed)
-	s := e.Stream("scenario/params")
-	cfg := Config{Seed: seed, Strict: sp.Strict, Writer: SimWriter()}
-	cfg.Agents = agentNames(sp.Cluster.Agents.Draw(s))
+	sp = sp.Fix(seed)
+	cfg := Config{Seed: seed, Strict: sp.Strict, Writer: SimWriter(), Agents: agentNames(sp.Cluster.Agents[0]), Active: sp.Active[0], Plant: sp.Plant}
 	for _, t := range sp.Cluster.Topics {
-		cfg.Topics = append(cfg.Topics, Topic{Name: t.Name, Partitions: uint32(t.Partitions.Draw(s)), CGSize: uint32(t.CGSize.Draw(s))})
+		cfg.Topics = append(cfg.Topics, Topic{Name: t.Name, Partitions: uint32(t.Partitions[0]), CGSize: uint32(t.CGSize[0])})
 	}
 	w := sp.Workload
-	cfg.Producers, cfg.Consumers = w.Producers.Draw(s), w.Consumers.Draw(s)
-	cfg.Batches, cfg.Records, cfg.ValueBytes = w.Batches.Draw(s), w.Records.Draw(s), w.ValueBytes.Draw(s)
-	cfg.Think = w.Think.Draw(s)
-	cfg.Active = sp.Active.Draw(s)
-	cs := e.Stream("scenario/clients")
-	cfg.RateChange = w.RateChange.Draw(cs)
-	cfg.Groups, cfg.Members, cfg.MemberCrash = w.Groups.Draw(cs), w.Members.Draw(cs), w.MemberCrash.Draw(cs)
+	cfg.Producers, cfg.Consumers, cfg.Groups = w.Producers[0], w.Consumers[0], w.Groups[0]
+	cfg.Batches, cfg.Records, cfg.ValueBytes, cfg.Members = w.Batches.ends(), w.Records.ends(), w.ValueBytes.ends(), w.Members.ends()
+	cfg.Think, cfg.RateChange, cfg.MemberCrash = w.Think[0], w.RateChange[0], w.MemberCrash[0]
 	if a := w.Admin; a != nil {
-		as := e.Stream("scenario/admin")
-		cfg.Admin = AdminConfig{Every: a.Every, Topics: a.Topics.Draw(as), Partitions: a.Partitions.Draw(as), Grow: a.Grow.Draw(as), Batches: a.Batches.Draw(as)}
-		if cfg.Admin.Topics == 0 {
-			cfg.Admin = AdminConfig{}
-		}
+		cfg.Admin = AdminConfig{Every: a.Every, Topics: a.Topics[0], Partitions: a.Partitions.ends(), Grow: a.Grow.ends(), Batches: a.Batches.ends()}
 	}
-
-	fs := e.Stream("scenario/faults")
-	profile, _ := memory.ParseProfile(cmpOr(sp.Store.Profile, memory.S3Strong.String()))
-	cfg.Store.Profile, cfg.Store.MaxLag = profile, sp.Store.MaxLag.Draw(fs)
-	cfg.AllowUnsafe = sp.Store.AllowUnsafe
-	cfg.Store.Faults.MaxApplyDelay = sp.Store.MaxApplyDelay.Draw(fs)
-	for _, r := range sp.Store.Faults {
-		if on(fs, r.On) {
-			op, _ := parseOp(r.Op)
-			cfg.Store.Faults.Rules = append(cfg.Store.Faults.Rules, StoreRule{Kind: faultKinds[r.Kind], P: r.P.Draw(fs), Op: op, Match: r.Match})
-		}
+	st := sp.Store
+	cfg.Store.Profile, _ = memory.ParseProfile(cmpOr(st.Profile, memory.S3Strong.String()))
+	cfg.Store.MaxLag, cfg.AllowUnsafe = st.MaxLag[0], st.AllowUnsafe
+	f := &cfg.Store.Faults
+	f.MaxApplyDelay = st.MaxApplyDelay[0]
+	for _, r := range st.Faults {
+		op, _ := parseOp(r.Op)
+		f.Rules = append(f.Rules, StoreRule{Kind: faultKinds[r.Kind], P: r.P[0], Op: op, Match: r.Match})
 	}
-
-	bs := e.Stream("scenario/buggify")
+	for _, ws := range st.Windows {
+		from := time.Duration(*ws.At)
+		f.Windows = append(f.Windows, Window{Kind: windowKinds[ws.Kind], From: from, Until: from + ws.For[0], Factor: ws.Factor[0], Rate: ws.Rate[0]})
+	}
+	if t := st.Throttle; t != nil {
+		f.ThrottleRate = t.Rate[0]
+	}
+	if b := st.Budget; b != nil {
+		cfg.Budget = store.Budget{ClassA: uint64(b.ClassA[0]), ClassB: uint64(b.ClassB[0]), Reserve: uint64(b.Reserve[0])}
+	}
 	if len(sp.Buggify) > 0 {
 		cfg.Buggify = Buggify{}
 	}
 	for _, site := range core.SortedKeys(sp.Buggify) {
-		t := sp.Buggify[site]
-		if on(bs, t.On) {
-			cfg.Buggify[site] = t.P.Draw(bs)
-		}
+		cfg.Buggify[site] = sp.Buggify[site].P[0]
 	}
-	ops := e.Stream("scenario/operator")
 	o := sp.Operator
-	cfg.Operator = OperatorConfig{Rolling: o.Rolling, Joins: o.Joins.Draw(ops), Leaves: o.Leaves.Draw(ops)}
+	cfg.Operator = OperatorConfig{Rolling: o.Rolling, Joins: o.Joins[0], Leaves: o.Leaves[0]}
 	if g := o.GC; g != nil {
-		cfg.Operator.GC = GCConfig{Every: g.Every, Grace: g.Grace.Draw(ops)}
+		cfg.Operator.GC = GCConfig{Every: g.Every, Grace: g.Grace[0]}
 	}
-	cfg.Plant = sp.Plant
-	sp.buildStore(fs, &cfg)
-	ch := e.Stream("scenario/chaos")
-	if d := sp.Chaos.Disrupt; d != nil && on(ch, d.On) {
+	if d := sp.Chaos.Disrupt; d != nil {
 		cfg.Disrupt = Disruption{Crash: d.Crash, Takeover: d.Takeover, Handoff: d.Handoff, Every: d.Every, Down: d.Down, Stay: Prob(d.Stay)}
 	}
-	if c := sp.Chaos.SplitBrain; c != nil && on(ch, c.On) {
+	if c := sp.Chaos.SplitBrain; c != nil {
 		cfg.Split = SplitBrain{Every: c.Every, Last: c.Last}
 	}
-	if c := sp.Chaos.Pause; c != nil && on(ch, c.On) {
+	if c := sp.Chaos.Pause; c != nil {
 		cfg.Pause = PauseOwner{Every: c.Every, For: c.For, Takeover: Prob(c.Takeover)}
 	}
-	if c := sp.Chaos.Clocks; c != nil && on(ch, c.On) {
+	if c := sp.Chaos.Clocks; c != nil {
 		cfg.Clocks = ClockChaos{Skew: c.Skew, Drift: c.Drift, JumpEvery: c.JumpEvery, Jump: c.Jump}
 	}
-	if c := sp.Chaos.Slow; c != nil && on(ch, c.On) {
+	if c := sp.Chaos.Slow; c != nil {
 		cfg.Slow = SlowNodes{Every: c.Every, For: c.For, Factor: c.Factor}
 	}
 	if n := sp.Network; n != nil {
-		ns := e.Stream("scenario/network")
-		if on(ns, n.On) {
-			cfg.Links = DefaultLinkConfig()
-			cfg.Links.Drop, cfg.Links.Dup, cfg.Links.Reorder = n.Drop.Draw(ns), n.Dup.Draw(ns), n.Reorder.Draw(ns)
-		}
+		cfg.Links = DefaultLinkConfig()
+		cfg.Links.Drop, cfg.Links.Dup, cfg.Links.Reorder = n.Drop[0], n.Dup[0], n.Reorder[0]
 	}
-	ws, wr := e.Stream("scenario/writer"), sp.Writer
-	if n := wr.CheckpointEvery.Draw(ws); n > 0 {
+	wr := sp.Writer
+	if n := wr.CheckpointEvery[0]; n > 0 {
 		cfg.Writer.CheckpointEvery = uint64(n)
 	}
-	if d := wr.CheckpointInterval.Draw(ws); d > 0 {
+	if d := wr.CheckpointInterval[0]; d > 0 {
 		cfg.Writer.CheckpointInterval = d
 	}
-	if n := wr.HintEvery.Draw(ws); n > 0 {
+	if n := wr.HintEvery[0]; n > 0 {
 		cfg.Writer.HintEvery = uint64(n)
 	}
-	if d := wr.IdleProbe.Draw(ws); d > 0 {
+	if d := wr.IdleProbe[0]; d > 0 {
 		cfg.Writer.IdleProbe = d
 	}
-	if d := wr.MaxBatchDelay.Draw(ws); d > 0 {
+	if d := wr.MaxBatchDelay[0]; d > 0 {
 		cfg.Writer.MaxBatchDelay = d
 	}
 	return cfg
-}
-
-// buildStore places windows and draws the throttle and budget, after the
-// rules in the faults stream.
-func (sp *Spec) buildStore(fs *Stream, cfg *Config) {
-	active := cfg.Active
-	if active <= 0 {
-		active = 10 * time.Second
-	}
-	f := &cfg.Store.Faults
-	for _, ws := range sp.Store.Windows {
-		if !on(fs, ws.On) {
-			continue
-		}
-		for range ws.Count.Draw(fs) {
-			last := ws.For.Draw(fs)
-			from := fs.Between(0, max(active-last, 0))
-			f.Windows = append(f.Windows, Window{Kind: windowKinds[ws.Kind], From: from, Until: from + last, Factor: ws.Factor.Draw(fs), Rate: ws.Rate.Draw(fs)})
-		}
-	}
-	if t := sp.Store.Throttle; t != nil && on(fs, t.On) {
-		f.ThrottleRate = t.Rate.Draw(fs)
-	}
-	if b := sp.Store.Budget; b != nil && on(fs, b.On) {
-		cfg.Budget = store.Budget{ClassA: uint64(b.ClassA.Draw(fs)), ClassB: uint64(b.ClassB.Draw(fs)), Reserve: uint64(b.Reserve.Draw(fs))}
-	}
 }
 
 // Digest is the SHA-256 of a scenario file, which a bundle records.

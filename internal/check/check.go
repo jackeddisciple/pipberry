@@ -10,6 +10,9 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/sim"
 )
 
+// NeedsHistory reports whether it can take a run's history to see inv break.
+func NeedsHistory(inv string) bool { return inv == "INV-03" || inv == "INV-04" }
+
 // Run runs w and checks its history. What the history breaks joins the
 // result's violations, in the order the clients could have noticed.
 func Run(w *sim.World) (*sim.Result, linear.Report) {

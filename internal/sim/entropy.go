@@ -36,6 +36,15 @@ type DecisionKey struct {
 	N            uint64
 }
 
+const (
+	siteApplyDelay = "store.apply_delay"
+	siteRateMode   = "producer.rate_mode"
+)
+
+// Choice reports whether d picked a value for the decision before it, such
+// as how long a delayed write takes, and did not itself make a difference.
+func (d Decision) Choice() bool { return d.Site == siteApplyDelay || d.Site == siteRateMode }
+
 func (d Decision) Key() DecisionKey { return DecisionKey{d.Stream, d.Site, d.N} }
 
 func NewEntropy(seed uint64) *Entropy {

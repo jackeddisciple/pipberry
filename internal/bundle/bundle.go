@@ -93,6 +93,9 @@ type Violation struct {
 	Detail    string `json:"detail"`
 }
 
+// Minimized is on a bundle whose run was reduced: Events is where the
+// replay is cut short, Faults how many were left, FromEvents how long the
+// run was at first.
 type Minimized struct {
 	Events     uint64 `json:"events"`
 	Faults     uint64 `json:"faults"`
@@ -137,10 +140,31 @@ func ParseSeed(s string) (uint64, error) {
 // bundles the run. plant, if set, overrides the scenario's.
 func Capture(sc sim.Scenario, seed uint64, plant string, build Build) (*Bundle, *sim.Result) {
 	cfg := sc.Build(seed)
-	params := roundTrip(cfg.Params())
 	if plant != "" {
 		cfg.Plant = plant
 	}
+	b, res, _ := capture(sc, cfg, "", build)
+	return b, res
+}
+
+// CaptureMinimized bundles the run of sc that decisions drive, cut short
+// after m.Events. It must break inv.
+func CaptureMinimized(sc sim.Scenario, seed uint64, plant string, decisions []sim.Decision, inv string, m Minimized, build Build) (*Bundle, error) {
+	cfg := sc.Build(seed)
+	cfg.Plant, cfg.Driven, cfg.Decisions, cfg.StopAfter = plant, true, decisions, m.Events
+	b, res, ok := capture(sc, cfg, inv, build)
+	if !ok {
+		return nil, fmt.Errorf("bundle: the minimized run does not break %s: %v", inv, res.Violations)
+	}
+	b.Decisions = decisions
+	b.Manifest.DecisionCount, b.Manifest.Replay, b.Manifest.Minimized = len(decisions), ReplayDecisions, &m
+	return b, nil
+}
+
+// capture runs cfg and bundles it with its first violation, or the first
+// of inv if that is set. It reports whether there was one.
+func capture(sc sim.Scenario, cfg sim.Config, inv string, build Build) (*Bundle, *sim.Result, bool) {
+	params := roundTrip(sc.Build(cfg.Seed).Params())
 	cfg.Keep, cfg.Record = true, true
 	w := sim.NewWorld(cfg)
 	res, _ := check.Run(w)
@@ -148,17 +172,18 @@ func Capture(sc sim.Scenario, seed uint64, plant string, build Build) (*Bundle, 
 	m := Manifest{
 		Bundle: Version, Build: build, Profile: cfg.Store.Profile.String(),
 		Scenario: Scenario{ID: sc.ID, Name: sc.Name, File: ScenarioFile, SHA256: hex.EncodeToString(sum[:]), Params: params},
-		Seed:     FormatSeed(seed), Plant: cfg.Plant, Replay: ReplaySeed, Expect: ExpectClean,
+		Seed:     FormatSeed(cfg.Seed), Plant: cfg.Plant, Replay: ReplaySeed, Expect: ExpectClean,
 		Decisions: DecisionsFile, DecisionCount: len(w.Entropy().Decisions()),
 		Events: res.Events, VirtualMs: res.Virtual.Milliseconds(), Trace: TraceFile, TraceSHA256: res.TraceHash,
 	}
-	if len(res.Violations) > 0 {
-		v := res.Violations[0]
+	i := slices.IndexFunc(res.Violations, func(v sim.Violation) bool { return inv == "" || v.Invariant == inv })
+	if i >= 0 {
+		v := res.Violations[i]
 		m.Expect = ExpectViolation
 		m.Violation = &Violation{Invariant: v.Invariant, AtEvent: v.Event, VirtualMs: v.At.Milliseconds(), Detail: v.Detail}
 	}
 	m.ID = bundleID(m.Scenario.SHA256, m.Seed, m.Plant)
-	return &Bundle{Manifest: m, Scenario: sc.Source, Decisions: w.Entropy().Decisions(), Trace: w.Trace().JSONL()}, res
+	return &Bundle{Manifest: m, Scenario: sc.Source, Decisions: w.Entropy().Decisions(), Trace: w.Trace().JSONL()}, res, i >= 0
 }
 
 func bundleID(scenarioSum, seed, plant string) string {
@@ -328,6 +353,9 @@ func (m *Manifest) Validate() error {
 	if m.Minimized != nil && m.Replay != ReplayDecisions {
 		bad("a minimized bundle replays from its decisions")
 	}
+	if m.Minimized != nil && (m.Minimized.Events != m.Events || m.Minimized.FromEvents < m.Events) {
+		bad("a minimized bundle was cut after %d events, from %d, but ran %d", m.Minimized.Events, m.Minimized.FromEvents, m.Events)
+	}
 	switch {
 	case m.Expect == ExpectViolation && m.Violation == nil:
 		bad("expects a violation but records none")
@@ -434,6 +462,9 @@ func (b *Bundle) Config(mode string) (sim.Config, error) {
 		return sim.Config{}, fmt.Errorf("bundle %s: this build draws %v from the scenario, the bundle recorded %v", m.ID, got, want)
 	}
 	cfg.Plant = m.Plant
+	if m.Minimized != nil {
+		cfg.StopAfter = m.Minimized.Events
+	}
 	switch mode {
 	case ReplaySeed:
 	case ReplayDecisions:
@@ -522,7 +553,7 @@ func (o *Outcome) Check(m Manifest) error {
 			return fmt.Errorf("bundle %s: expected a clean run, but its history check was inconclusive", m.ID)
 		}
 	}
-	if o.SameBuild && m.Minimized == nil && !m.Fixed() && !o.HashMatch {
+	if o.SameBuild && !m.Fixed() && !o.HashMatch {
 		return fmt.Errorf("bundle %s: same build, different trace: nondeterminism leaked (%s replay hashed %s, recorded %s)", m.ID, o.Mode, r.TraceHash, m.TraceSHA256)
 	}
 	return nil

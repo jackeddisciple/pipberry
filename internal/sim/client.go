@@ -173,7 +173,7 @@ func (p *Producer) reply(call uint64, from string, body any) {
 func (p *Producer) think() time.Duration {
 	cfg := p.w.cfg
 	if cfg.RateChange > 0 && p.r.Decide("producer.rate", cfg.RateChange) {
-		p.rate = rate(p.r.Pick("producer.rate_mode", 3))
+		p.rate = rate(p.r.Pick(siteRateMode, 3))
 		p.w.tr.Line(p.name, "producer.rate").S("mode", p.rate.String()).End()
 	}
 	switch p.rate {

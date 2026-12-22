@@ -74,10 +74,12 @@ func (s *Scheduler) peek() (time.Duration, bool) {
 	return s.heap[0].at, true
 }
 
-// Limits cap a run. Zero means no cap.
+// Limits cap a run. Zero means no cap. Cut counts events too, but gives way
+// to every other reason to stop.
 type Limits struct {
 	Events uint64
 	Time   time.Duration
+	Cut    uint64
 }
 
 type Stop uint8
@@ -88,6 +90,7 @@ const (
 	Idle
 	EventLimit
 	TimeLimit
+	Cut
 )
 
 func (r Stop) String() string {
@@ -100,6 +103,8 @@ func (r Stop) String() string {
 		return "event_limit"
 	case TimeLimit:
 		return "time_limit"
+	case Cut:
+		return "cut"
 	default:
 		return "invalid"
 	}
@@ -120,6 +125,8 @@ func (s *Scheduler) Run(done func() bool, lim Limits) Stop {
 			return EventLimit
 		case lim.Time > 0 && at > lim.Time:
 			return TimeLimit
+		case lim.Cut > 0 && s.fired >= lim.Cut:
+			return Cut
 		}
 		s.Step()
 	}

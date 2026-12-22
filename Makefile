@@ -59,7 +59,7 @@ test: ## Unit, property and golden tests with the race detector
 
 .PHONY: test-planted
 test-planted: ## Every bug planted in the core trips the invariant it breaks
-	@$(GO) test -tags planted -count=1 -run Plant ./internal/env/ ./internal/sim/ ./internal/check/
+	@$(GO) test -tags planted -count=1 -run Plant ./internal/env/ ./internal/sim/ ./internal/check/ ./internal/minimize/
 
 .PHONY: cover
 cover: ## Test coverage report for the engine module

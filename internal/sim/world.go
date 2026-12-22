@@ -73,6 +73,9 @@ type Config struct {
 	// is quiet, counted from the later of its start and the quiet's.
 	LiveWithin time.Duration
 	MaxEvents  uint64
+	// StopAfter, if set, cuts the run short after that many events. What
+	// only holds at rest is then not checked.
+	StopAfter uint64
 	// The run's process, network and clock faults, each off at zero.
 	Disrupt Disruption
 	Split   SplitBrain
@@ -525,7 +528,10 @@ func (w *World) Run() *Result {
 		}
 		return true
 	}
-	stop := w.s.Run(settled, Limits{Events: w.cfg.MaxEvents, Time: min(w.cfg.Active+w.cfg.Quiet, MaxVirtual)})
+	stop := w.s.Run(settled, Limits{Events: w.cfg.MaxEvents, Time: min(w.cfg.Active+w.cfg.Quiet, MaxVirtual), Cut: w.cfg.StopAfter})
+	if stop == Cut {
+		return w.result(stop)
+	}
 	if stop != Done {
 		w.violate("INV-15", fmt.Sprintf("the run did not settle: %v at %v after %d events, %s", stop, w.s.Now(), w.s.Fired(), w.pending()))
 	}
@@ -576,20 +582,22 @@ func (w *World) pending() string {
 
 // Result is what one run produced.
 type Result struct {
-	Seed       uint64
-	TraceHash  string
-	Events     uint64
-	Lines      uint64
-	Virtual    time.Duration
-	Stop       Stop
-	Batches    int
-	Acked      int
-	Unknown    int
-	Read       int
-	StoreOps   uint64
-	Faults     int
-	Takeovers  int
-	Deleted    int
+	Seed      uint64
+	TraceHash string
+	Events    uint64
+	Lines     uint64
+	Virtual   time.Duration
+	Stop      Stop
+	Batches   int
+	Acked     int
+	Unknown   int
+	Read      int
+	StoreOps  uint64
+	Faults    int
+	Takeovers int
+	Deleted   int
+	// Nodes counts the agents and the workload's clients.
+	Nodes      int
 	Decisions  uint64
 	Buggified  map[string]int
 	Features   []string
@@ -624,7 +632,7 @@ func (w *World) result(stop Stop) *Result {
 		Seed: w.cfg.Seed, Events: w.s.Fired(), Virtual: w.s.Now(), Stop: stop, Acked: w.ackedBatches(), Unknown: w.unknowns,
 		Read: len(w.obs), StoreOps: w.st.Ops(), Faults: int(w.st.Faults()), Takeovers: w.takeovers, Decisions: w.e.DecisionCount(), Buggified: w.fired, Alerts: w.alerts, Violations: w.violations, History: w.history,
 	}
-	r.Batches, r.Features = w.batches(), w.cfg.Features()
+	r.Batches, r.Features, r.Nodes = w.batches(), w.cfg.Features(), len(w.agents)+len(w.clientNames())
 	if w.gc != nil {
 		r.Deleted = w.gc.deleted
 	}
