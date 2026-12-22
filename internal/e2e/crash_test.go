@@ -221,9 +221,7 @@ func (s *stalling) Put(ctx context.Context, req store.PutRequest) store.Result {
 func uncertainCommit(t *testing.T, s store.Store) {
 	var al alerts
 	st := &stalling{Store: s}
-	cfg := crashConfig()
-	cfg.CommitDeadline = 300 * time.Millisecond
-	p := mustBoot(t, st, cfg, &al)
+	p := mustBoot(t, st, crashConfig(), &al)
 	defer p.rt.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
