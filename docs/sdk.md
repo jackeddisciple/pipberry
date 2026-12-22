@@ -14,6 +14,18 @@ for c.Next(ctx) {
 }
 ```
 
+A consumer in a group resumes where the group left off:
+
+```go
+c := client.Consumer("orders", 0, pipberry.Group("billing", "worker-1"))
+for c.Next(ctx) {
+	handle(c.Record())
+	if err := c.Commit(ctx); errors.Is(err, pipberry.ErrOffsetConflict) {
+		return err // another member reads this partition too
+	}
+}
+```
+
 Runnable versions are in [`examples/go`](../examples/go).
 
 ## Producer rules
@@ -47,8 +59,8 @@ Runnable versions are in [`examples/go`](../examples/go).
 
 Errors match `errors.Is` against `ErrUnknownResult`, `ErrNotSent`, `ErrSequence` (refined by
 `ErrOutOfOrderSequence` and `ErrUnknownProducer`), `ErrInvalid`, `ErrTopicNotFound`,
-`ErrTopicExists`, `ErrConflict`, `ErrUnavailable`, `ErrClosed` and `ErrOffsetOutOfRange`. Only
-`ErrUnknownResult` means a record may have been written; a sequence refused after an
+`ErrTopicExists`, `ErrConflict`, `ErrUnavailable`, `ErrClosed`, `ErrOffsetOutOfRange` and
+`ErrOffsetConflict`. Only `ErrUnknownResult` means a write may have happened; a sequence refused after an
 ambiguous attempt matches both it and the refusal.
 
 ## Consumer
@@ -56,6 +68,25 @@ ambiguous attempt matches both it and the refusal.
 One partition in offset order: `FromBeginning` (follows the log start), `FromOffset`,
 `FromEnd`, `Fresh` for fresh mode, `MaxWait` for the long poll (5 s) and `StopAtEnd`.
 Transport errors and `UNAVAILABLE` are retried across endpoints.
+
+## Consumer groups
+
+`Group(name, member)` starts the consumer at the group's [offset](protocols/offsets.md), if it
+has one; the other options say where a new group starts. `Commit` puts the group after every
+record `Next` has returned, `CommitWith` adds a note. Commit every few seconds rather than per
+record: each commit is one object.
+
+- Partitions are not assigned. Members agree on who reads what, by configuration for instance.
+- `ErrOffsetConflict` (an `*OffsetConflictError` holding the commit that stands) means another
+  member committed since this one last looked, so two of them share the partition. Nothing was
+  written. Stop, or call `Commit` again to go on nevertheless.
+- A lost reply is retried on any agent and never commits twice. If the context ends first the
+  error is `ErrUnknownResult`, and the next `Commit` finds out what happened.
+- A crash between handling a record and committing it means the record is read again, so
+  handling stays idempotent by offset.
+
+`Client.FetchOffset` and `Client.CommitOffset` do the same without a consumer, for tools and for
+consumers that keep their own position.
 
 ## Conformance
 

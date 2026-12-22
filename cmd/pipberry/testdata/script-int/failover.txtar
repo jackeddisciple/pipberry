@@ -1,5 +1,6 @@
 # Three agents on one MinIO bucket. One is killed: the others take its groups
-# over with nobody asking. One is stopped: it hands its groups over first.
+# over with nobody asking. One is stopped: it hands its groups over first. A
+# consumer group carries on through all of it.
 runid RUN
 freeport PORT_A
 freeport PORT_B
@@ -13,6 +14,8 @@ env PIPBERRY_SERVER=http://127.0.0.1:$PORT_A
 exec pipberry topic create orders --partitions 3
 exec pipberry produce orders --file examples/orders.jsonl --partition 0
 stdout 'partition 0: 12 records at offsets 0\.\.11$'
+exec pipberry consume orders --group billing --member w1 --max 5
+stdout -count=5 '^\d+\t'
 
 env PIPBERRY_SERVER_AGENT_ID=agent-b
 exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT_B &b&
@@ -33,6 +36,10 @@ eventually '^head \d+, epoch 2, owner agent-[bc]$' pipberry debug chain orders.g
 eventually '^head \d+, epoch 2, owner agent-[bc]$' pipberry debug chain orders.g2 --config pipberry.yaml
 exec pipberry produce orders --file examples/orders.jsonl --partition 0
 stdout 'partition 0: 12 records at offsets 12\.\.23$'
+exec pipberry consume orders --group billing --member w2 --fresh
+stdout -count=19 '^\d+\t'
+stdout '^5\t'
+stdout '^23\t'
 
 kill -INT b
 wait b
@@ -44,6 +51,11 @@ exec pipberry produce orders --file examples/orders.jsonl --partition 0
 stdout 'partition 0: 12 records at offsets 24\.\.35$'
 exec pipberry consume orders --partition 0 --fresh
 stdout -count=36 '^\d+\t'
+exec pipberry consume orders --group billing --member w1 --fresh
+stdout -count=12 '^\d+\t'
+stdout '^24\t'
+exec pipberry group show billing orders 0
+stdout '^0 +36 +36 +0 +3 +w1 +-$'
 ! stderr .
 
 -- pipberry.yaml --

@@ -34,8 +34,8 @@ var (
 	// names the owner the chain shows.
 	ErrNotOwner = errors.New("pipberry: not the owner")
 	// ErrUnknownResult means a write may or may not have been committed and
-	// retries stopped before finding out. The partition's producer state is
-	// broken: start a new Producer.
+	// retries stopped before finding out. For a producer that breaks the
+	// partition's state: start a new Producer.
 	ErrUnknownResult = errors.New("pipberry: outcome unknown")
 	// ErrSequence means the agent refused the producer's sequence; the
 	// partition's producer state is broken. ErrOutOfOrderSequence and

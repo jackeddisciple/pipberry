@@ -6,6 +6,9 @@ pipberry server start --config pipberry.yaml          run an agent
 pipberry topic create|describe|list|alter             manage topics
 pipberry produce <topic> --file events.jsonl          produce JSON lines
 pipberry consume <topic> --partition 0 --from beginning [--fresh] [--follow]
+pipberry consume <topic> --group g [--member m]       resume a consumer group and commit
+pipberry group show <group> <topic> [p]               offsets, lag and who committed
+pipberry group commit <group> <topic> <p> <offset|beginning|end> [--if-generation n]
 pipberry partition describe <topic> <p>               owner, epoch, head, offsets, checkpoint
 pipberry partition takeover <topic> <p> [--agent id]  claim the group with an epoch change
 pipberry partition handoff <topic> <p> --to id [--force]  drain and seal for a successor
@@ -41,6 +44,15 @@ A string value is sent as is, any other JSON as compact JSON. Keyed records go t
 `fnv1a32(key) % partitions`, unkeyed ones round robin, unless the line or `--partition` names
 one. `consume` prints `offset<TAB>key<TAB>value` per record (`--json` adds timestamps and
 headers) and stops at the end unless `--follow` is set.
+
+## Consumer groups
+
+`consume --group` starts at the group's offset and commits what it printed every 5 s and when it
+stops, also on an interrupt. `group show` prints each partition's offset, the end of the log, the
+lag between them, how many commits the group made and by whom the last one was. `group commit`
+sets an offset by hand, to replay or skip records: stop the group's members first, the next
+commit of one that still runs is refused. With `--if-generation` it commits only on top of the
+commit you saw.
 
 ## Several agents
 

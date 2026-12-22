@@ -19,6 +19,8 @@ type consumerOptions struct {
 	maxBytes  uint32
 	maxWait   time.Duration
 	stopAtEnd bool
+	group     string
+	member    string
 }
 
 type ConsumerOption func(*consumerOptions)
@@ -64,6 +66,8 @@ type Consumer struct {
 	cur       Record
 	err       error
 	exhausted bool
+	// group is nil for a consumer outside any group.
+	group *membership
 }
 
 func (c *Client) Consumer(topic string, partition uint32, opts ...ConsumerOption) *Consumer {
@@ -74,7 +78,11 @@ func (c *Client) Consumer(topic string, partition uint32, opts ...ConsumerOption
 	if o.stopAtEnd {
 		o.maxWait = 0
 	}
-	return &Consumer{c: c, key: partKey{topic, partition}, opts: o, offset: o.from}
+	cons := &Consumer{c: c, key: partKey{topic, partition}, opts: o, offset: o.from}
+	if o.group != "" || o.member != "" {
+		cons.group = &membership{group: o.group, member: o.member}
+	}
+	return cons
 }
 
 // Next advances to the next record, fetching as needed. It returns false
@@ -113,6 +121,9 @@ func (c *Consumer) HighWatermark() uint64 { return c.hwm }
 func (c *Consumer) LogStart() uint64 { return c.logStart }
 
 func (c *Consumer) fetch(ctx context.Context) error {
+	if err := c.join(ctx); err != nil {
+		return err
+	}
 	offset, wait := c.offset, c.opts.maxWait
 	if !c.started && c.opts.end {
 		offset, wait = math.MaxUint64, 0

@@ -1,0 +1,62 @@
+freeport PORT
+env PIPBERRY_SERVER_LISTEN=127.0.0.1:$PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+exec pipberry dev &
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry topic create orders --partitions 2
+exec pipberry produce orders --file examples/orders.jsonl --partition 1
+
+exec pipberry group show billing orders
+cmp stdout none.golden
+
+# A group reads each record once, however often consume runs.
+exec pipberry consume orders --partition 1 --group billing --member w1 --max 5
+stdout '^0\t'
+stdout '^4\t'
+! stdout '^5\t'
+exec pipberry consume orders --partition 1 --group billing --member w1
+! stdout '^4\t'
+stdout '^5\t'
+stdout '^11\t'
+exec pipberry consume orders --partition 1 --group billing --member w1
+! stdout .
+exec pipberry group show billing orders
+cmp stdout read.golden
+
+# Setting it by hand.
+exec pipberry group commit billing orders 1 3 --metadata 'replay after a bad deploy' --if-generation 2
+stdout '^billing is at offset 3 of orders/1 \(commit 3\)$'
+exec pipberry group show billing orders 1
+stdout '^1 +3 +12 +9 +3 +cli +replay after a bad deploy$'
+! exec pipberry group commit billing orders 1 4 --if-generation 2
+stderr 'another member committed first: cli put group billing at offset 3 of orders/1 \(commit 3\)'
+exec pipberry consume orders --partition 1 --group billing --max 1
+stdout '^3\t'
+exec pipberry group commit billing orders 1 end --json
+stdout '"offset": 12'
+stdout '"generation": 5'
+exec pipberry group commit billing orders 1 beginning
+stdout 'offset 0'
+exec pipberry group show billing orders 1 --json
+stdout '"lag": 12'
+stdout '"member": "cli"'
+
+! exec pipberry group commit billing orders 1 13
+stderr 'offset out of range: the log ends at offset 12'
+! exec pipberry group commit billing orders 2 0
+stderr 'topic not found: topic orders has 2 partitions'
+! exec pipberry group commit billing orders 1 soon
+stderr 'the offset is a number, beginning or end, not "soon"'
+! exec pipberry group commit 'bad group' orders 1 0
+stderr 'invalid request'
+! exec pipberry group
+stderr 'Usage: pipberry group show\|commit'
+
+-- none.golden --
+PARTITION  OFFSET  END  LAG  COMMITS  MEMBER  METADATA
+0          -       0    0    0        -       -
+1          -       12   12   0        -       -
+-- read.golden --
+PARTITION  OFFSET  END  LAG  COMMITS  MEMBER  METADATA
+0          -       0    0    0        -       -
+1          12      12   0    2        w1      -

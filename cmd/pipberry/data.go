@@ -447,6 +447,11 @@ before anything is sent.`,
 
 // ---- consume ---------------------------------------------------------------
 
+const (
+	commitEvery   = 5 * time.Second
+	commitTimeout = 10 * time.Second
+)
+
 type consumedRecord struct {
 	Offset    uint64            `json:"offset"`
 	Timestamp time.Time         `json:"timestamp"`
@@ -473,12 +478,17 @@ func (c *cli) consumeCmd() *cobra.Command {
 	var from string
 	var fresh, follow bool
 	var maxRecords int
+	var group, member string
 	cmd := &cobra.Command{
 		Use:   "consume <topic> --partition 0 --from beginning",
 		Short: "Read records from one partition, in cached or fresh mode",
 		Long: `Read one partition in offset order. Text output is one record per line:
 offset, key and value separated by tabs. With --json each line is a JSON
-object. Reading stops at the end unless --follow is given.`,
+object. Reading stops at the end unless --follow is given.
+
+With --group reading resumes at the group's offset, and what was printed is
+committed every few seconds and at the end. --from is for a group that has no
+offset yet.`,
 		Args: args(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, a []string) error {
 			if maxRecords < 0 {
@@ -500,6 +510,9 @@ object. Reading stops at the end unless --follow is given.`,
 			if fresh {
 				opts = append(opts, pipberry.Fresh())
 			}
+			if group != "" {
+				opts = append(opts, pipberry.Group(group, member))
+			}
 			if !follow {
 				opts = append(opts, pipberry.StopAtEnd())
 			}
@@ -510,26 +523,25 @@ object. Reading stops at the end unless --follow is given.`,
 			}
 			cons := cl.Consumer(a[0], partition, opts...)
 			enc := json.NewEncoder(c.stdout)
-			n := 0
-			for (maxRecords == 0 || n < maxRecords) && cons.Next(ctx) {
-				r := cons.Record()
-				n++
-				if c.json {
-					out := consumedRecord{Offset: r.Offset, Timestamp: r.Timestamp}
-					out.Key, out.KeyB64 = text(r.Key)
-					out.Value, out.ValueB64 = text(r.Value)
-					for _, h := range r.Headers {
-						if out.Headers == nil {
-							out.Headers = map[string]string{}
-						}
-						out.Headers[h.Key] = string(h.Value)
-					}
-					if err := enc.Encode(out); err != nil {
+			committed := time.Now()
+			for n := 0; (maxRecords == 0 || n < maxRecords) && cons.Next(ctx); n++ {
+				if err := c.printRecord(enc, cons.Record()); err != nil {
+					return err
+				}
+				if group != "" && time.Since(committed) > commitEvery {
+					if err := cons.Commit(ctx); err != nil && ctx.Err() == nil {
 						return err
 					}
-					continue
+					committed = time.Now()
 				}
-				fmt.Fprintf(c.stdout, "%d\t%s\t%s\n", r.Offset, r.Key, r.Value)
+			}
+			if group != "" {
+				// An interrupt ends the reading, not the commit of what was read.
+				last, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)
+				defer cancel()
+				if err := cons.Commit(last); err != nil {
+					return err
+				}
 			}
 			// Interrupting --follow is how it ends, not a failure.
 			if err := cons.Err(); err != nil && (!follow || ctx.Err() == nil) {
@@ -544,7 +556,26 @@ object. Reading stops at the end unless --follow is given.`,
 	f.BoolVar(&fresh, "fresh", false, "read the newest head on every fetch")
 	f.BoolVar(&follow, "follow", false, "keep waiting for new records")
 	f.IntVar(&maxRecords, "max", 0, "stop after this many records")
+	f.StringVar(&group, "group", "", "consumer group to resume and commit for")
+	f.StringVar(&member, "member", "cli", "member ID to commit as")
 	return cmd
+}
+
+func (c *cli) printRecord(enc *json.Encoder, r pipberry.Record) error {
+	if !c.json {
+		_, err := fmt.Fprintf(c.stdout, "%d\t%s\t%s\n", r.Offset, r.Key, r.Value)
+		return err
+	}
+	out := consumedRecord{Offset: r.Offset, Timestamp: r.Timestamp}
+	out.Key, out.KeyB64 = text(r.Key)
+	out.Value, out.ValueB64 = text(r.Value)
+	for _, h := range r.Headers {
+		if out.Headers == nil {
+			out.Headers = map[string]string{}
+		}
+		out.Headers[h.Key] = string(h.Value)
+	}
+	return enc.Encode(out)
 }
 
 // ---- partitions and status -------------------------------------------------
