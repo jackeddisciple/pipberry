@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jackeddisciple/pipberry/internal/audit/audittest"
 )
 
 func runCode(args ...string) (int, string, string) {
@@ -214,5 +216,24 @@ func TestSimRunBundlesWhatFails(t *testing.T) {
 	args[len(args)-1] = ""
 	if code, out, _ := runCode(append(args, "--seed", strconv.FormatUint(f.Seed, 10))...); code != 1 || strings.Contains(out, "bundle ") {
 		t.Fatalf("exit %d:\n%s", code, out)
+	}
+}
+
+func TestSimCampaignSendsHistoriesToTheVerifier(t *testing.T) {
+	t.Setenv("PIPBERRY_VERIFY", audittest.Program(t))
+	rep := filepath.Join(t.TempDir(), "r.json")
+	if out := runOK(t, "sim", "campaign", "--scenario", "all", "--seeds", "56", "--verify", "2", "--bundles", "", "--report", rep); !strings.Contains(out, "verified    28 histories, 0 with findings\n") {
+		t.Error(out)
+	}
+	code, out, _ := runCode("sim", "campaign", "--scenario", "SC-14", "--seeds", "6", "--verify", "1", "--plant", "offsets-past-log", "--bundles", "")
+	if code != 1 || !strings.Contains(out, "V-15") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	if code, _, errOut := runCode("sim", "campaign", "--scenario", "SC-14", "--seeds", "6", "--verify", "1", "--double"); code != 2 || !strings.Contains(errOut, "--verify") {
+		t.Errorf("exit %d, %s", code, errOut)
+	}
+	t.Setenv("PIPBERRY_VERIFY", "/nowhere/pipberry-verify")
+	if code, _, errOut := runCode("sim", "campaign", "--scenario", "SC-14", "--seeds", "6", "--verify", "1"); code == 0 || !strings.Contains(errOut, "nowhere") {
+		t.Errorf("exit %d, %s", code, errOut)
 	}
 }

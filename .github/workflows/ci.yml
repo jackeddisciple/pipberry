@@ -100,7 +100,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: "**/go.mod"
-      - name: a 2000 seed campaign across every scenario
+      - name: a 2000 seed campaign across every scenario, 1000 histories audited by the verifier
         run: make sim-smoke
       - name: replay the corpus
         run: make corpus
@@ -124,7 +124,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: "**/go.mod"
-      - name: 1000 seeds per scenario, shard ${{ matrix.shard }} of 4
+      - name: 1000 seeds per scenario, a tenth audited, shard ${{ matrix.shard }} of 4
         run: make sim-campaign SHARD=${{ matrix.shard }}/4
       - uses: actions/upload-artifact@v4
         if: always()

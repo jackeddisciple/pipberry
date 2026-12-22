@@ -136,6 +136,24 @@ func run(ctx context.Context, program string, stdin io.Reader, args []string) (*
 	return &r, nil
 }
 
+// World audits what a finished run left behind, down to the segments, and
+// returns the findings that are more than information.
+func World(ctx context.Context, program string, w *sim.World) ([]Finding, error) {
+	objects, err := Bucket(w)
+	if err != nil {
+		return nil, err
+	}
+	r, err := Snapshot(ctx, program, objects, "--deep")
+	if err != nil {
+		return nil, err
+	}
+	// Formats it cannot read are findings and leave the audit incomplete.
+	if bad := r.Bad(); len(bad) > 0 || r.Complete {
+		return bad, nil
+	}
+	return nil, fmt.Errorf("the audit is incomplete: %s", r.Reason)
+}
+
 // Bucket is what a finished run left in its store, as a whole bucket. The
 // cluster and the topics a run is configured with exist without records in
 // the simulation, so theirs are filled in.

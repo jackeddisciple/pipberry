@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jackeddisciple/pipberry/internal/audit"
 	"github.com/jackeddisciple/pipberry/internal/bundle"
 	"github.com/jackeddisciple/pipberry/internal/campaign"
 	"github.com/jackeddisciple/pipberry/internal/sim"
@@ -65,7 +67,7 @@ func (c *cli) build() bundle.Build { return bundle.CurrentBuild(version) }
 func (c *cli) simCampaignCmd() *cobra.Command {
 	var (
 		scenario, file, shard, plant, bundles, report string
-		seeds, parallel, maxBundles                   int
+		seeds, parallel, maxBundles, verify           int
 		from                                          uint64
 		double                                        bool
 		expectDigest                                  string
@@ -78,8 +80,9 @@ func (c *cli) simCampaignCmd() *cobra.Command {
 running shards 1/n to n/n cover the campaign once. Failures are written as
 bundles under --bundles for pipberry sim replay; --report writes the report as
 JSON, with the machine, throughput, a digest of every trace and the fault mixes
-that failed. Exit status is 1 when any run breaks an invariant or its history
-could not be checked within budget.`,
+that failed. --verify n has pipberry-verify audit the bucket that every n-th
+seed of each scenario leaves behind. Exit status is 1 when any run breaks an
+invariant or has findings, or its history could not be checked within budget.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			list, err := pickScenarios(scenario, file)
@@ -91,6 +94,18 @@ could not be checked within budget.`,
 				return err
 			}
 			p := campaign.Plan{Scenarios: list, Seeds: seeds, From: from, Shard: si, Shards: sn, Parallel: parallel, Plant: plant, Bundles: bundles, MaxBundles: maxBundles, Build: c.build()}
+			if verify != 0 {
+				if double {
+					return usagef("--double compares traces and audits nothing, so it does not go with --verify")
+				}
+				program, err := audit.Find(c.getenv("PIPBERRY_VERIFY", ""))
+				if err != nil {
+					return err
+				}
+				p.Verify, p.Audit = verify, func(ctx context.Context, w *sim.World) ([]audit.Finding, error) {
+					return audit.World(ctx, program, w)
+				}
+			}
 			if err := p.Validate(); err != nil {
 				return usagef("%v", err)
 			}
@@ -139,6 +154,7 @@ could not be checked within budget.`,
 	f.IntVar(&maxBundles, "max-bundles", 20, "most bundles written, 0 for all")
 	f.StringVar(&report, "report", "", "write the report as JSON to this file")
 	f.BoolVar(&double, "double", false, "run twice, under GOMAXPROCS 1 and every core, and fail if any trace differs")
+	f.IntVar(&verify, "verify", 0, "audit the bucket of every n-th seed of each scenario with pipberry-verify, 0 for none")
 	f.StringVar(&expectDigest, "expect-digest", "", "fail unless the campaign's digest is this one, as from another process or machine")
 	return cmd
 }
@@ -167,6 +183,9 @@ func printCampaign(w io.Writer, r *campaign.Report) {
 	fmt.Fprintf(w, "campaign    %d seeds, shard %s, %d failed in %.1fs on %s/%s with %d workers\n", r.Seeds, r.Plan.Shard, r.Failed, r.Seconds, r.Machine.OS, r.Machine.Arch, r.Plan.Parallel)
 	fmt.Fprintf(w, "throughput  %.0f seeds/min/core, %.0f events/s/core\n", r.SeedsPerMinCore, r.EventsPerSecond)
 	fmt.Fprintf(w, "history     %s, largest partition %d, slowest check %v\n", historyLine(r.History), r.History.Largest, r.History.Slowest.Round(10*time.Microsecond))
+	if r.Plan.Verify > 0 {
+		fmt.Fprintf(w, "verified    %d histories, %d with findings\n", r.Verified, r.Damaged)
+	}
 	fmt.Fprintf(w, "digest      %s\n", r.Digest)
 	for _, c := range r.Combos {
 		fmt.Fprintf(w, "combo       %d of %d failed with %s\n", c.Failed, c.Seeds, strings.Join(c.Features, " "))
@@ -175,6 +194,11 @@ func printCampaign(w io.Writer, r *campaign.Report) {
 		fmt.Fprintf(w, "FAIL %s seed %d: %s %s\n", f.Scenario, f.Seed, f.Invariant, f.Detail)
 		if f.Bundle != "" {
 			fmt.Fprintf(w, "     bundle %s\n", f.Bundle)
+		}
+		if f.Reproduce != "" {
+			fmt.Fprintf(w, "     %s\n", f.Reproduce)
+		} else if len(f.Verifier) > 0 {
+			fmt.Fprintf(w, "     the verifier reports %s too\n", strings.Join(f.Verifier, ", "))
 		}
 	}
 }

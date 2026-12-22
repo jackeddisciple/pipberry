@@ -129,9 +129,7 @@ acceptance: minio-up ## Append, read, kill -9, restart, read on MinIO through th
 	@PIPBERRY_S3_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) $(GO) test -tags integration -count=1 -run 'TestIntegrationScripts/acceptance' ./cmd/pipberry/
 
 .PHONY: build
-build: ## Build pipberry and pipberry-verify into bin/
-	@$(GO) build -trimpath -ldflags '$(LDFLAGS)' -o bin/pipberry ./cmd/pipberry
-	@cd verifier && $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o ../bin/pipberry-verify ./cmd/pipberry-verify
+build: bin/pipberry bin/pipberry-verify ## Build pipberry and pipberry-verify into bin/
 
 ## ---- simulation -------------------------------------------------------------
 
@@ -147,19 +145,23 @@ SIM_OUT      ?= sim-out
 bin/pipberry:
 	@$(GO) build -trimpath -ldflags '$(LDFLAGS)' -o bin/pipberry ./cmd/pipberry
 
+.PHONY: bin/pipberry-verify
+bin/pipberry-verify:
+	@cd verifier && $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o ../bin/pipberry-verify ./cmd/pipberry-verify
+
 .PHONY: sim-smoke
-sim-smoke: bin/pipberry ## A SIM_SEEDS (2,000) seed campaign across every scenario
-	@bin/pipberry sim campaign --scenario all --seeds $(SIM_SEEDS) --from $(SIM_FROM) --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/smoke.json
+sim-smoke: build ## A SIM_SEEDS (2,000) seed campaign across every scenario, half of it audited by the verifier
+	@bin/pipberry sim campaign --scenario all --seeds $(SIM_SEEDS) --from $(SIM_FROM) --verify 2 --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/smoke.json
 
 .PHONY: sim-campaign
-sim-campaign: bin/pipberry ## 1,000 seeds per scenario, or its SHARD=i/n, with bundles and a report in SIM_OUT
+sim-campaign: build ## 1,000 seeds per scenario, or its SHARD=i/n, a tenth audited, with bundles and a report in SIM_OUT
 	@mkdir -p $(SIM_OUT)
-	@bin/pipberry sim campaign --scenario all --seeds 14000 --shard $(SHARD) --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/campaign.json
+	@bin/pipberry sim campaign --scenario all --seeds 14000 --shard $(SHARD) --verify 10 --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/campaign.json
 
 .PHONY: sim-nightly
-sim-nightly: bin/pipberry ## SEEDS (100,000) swarm seeds from today's date, or its SHARD=i/n
+sim-nightly: build ## SEEDS (100,000) swarm seeds from today's date, or its SHARD=i/n, every 20th audited
 	@mkdir -p $(SIM_OUT)
-	@bin/pipberry sim campaign --scenario swarm --seeds $(SEEDS) --from $$(date -u +%Y%m%d)00000 --shard $(SHARD) --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/nightly.json
+	@bin/pipberry sim campaign --scenario swarm --seeds $(SEEDS) --from $$(date -u +%Y%m%d)00000 --shard $(SHARD) --verify 20 --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/nightly.json
 
 .PHONY: sim-double
 sim-double: bin/pipberry ## DOUBLE_SEEDS (1,000) seeds twice in one process and in two, GOMAXPROCS 1 then more: traces must agree

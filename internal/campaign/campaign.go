@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackeddisciple/pipberry/internal/audit"
 	"github.com/jackeddisciple/pipberry/internal/bundle"
 	"github.com/jackeddisciple/pipberry/internal/check"
 	"github.com/jackeddisciple/pipberry/internal/check/linear"
@@ -35,6 +36,10 @@ type Plan struct {
 	Bundles    string
 	MaxBundles int
 	Build      bundle.Build
+	// Verify, if not 0, hands every Verify-th seed of each scenario to
+	// Audit, which returns what is wrong with the bucket it left behind.
+	Verify int
+	Audit  func(ctx context.Context, w *sim.World) ([]audit.Finding, error)
 }
 
 type Unit struct {
@@ -52,6 +57,10 @@ func (p Plan) Validate() error {
 		return fmt.Errorf("campaign: shard %d of %d", p.Shard+1, p.Shards)
 	case p.Parallel < 1:
 		return fmt.Errorf("campaign: parallel must be at least 1")
+	case p.Verify < 0:
+		return fmt.Errorf("campaign: cannot verify every %d-th seed", p.Verify)
+	case p.Verify > 0 && p.Audit == nil:
+		return fmt.Errorf("campaign: nothing to verify with")
 	}
 	if err := sim.CheckPlant(p.Plant); err != nil {
 		return fmt.Errorf("campaign: %w", err)
@@ -69,6 +78,12 @@ func (p Plan) Units() []Unit {
 	return out
 }
 
+// verifies picks the sample. It is staggered over the scenarios, and the
+// same whatever the shards.
+func (p Plan) verifies(u Unit) bool {
+	return p.Verify > 0 && (u.Seed-p.From+uint64(u.Scenario))%uint64(p.Verify) == 0
+}
+
 // Run is one seed's outcome.
 type Run struct {
 	Scenario   string          `json:"scenario"`
@@ -80,6 +95,8 @@ type Run struct {
 	Features   []string        `json:"features"`
 	Violations []sim.Violation `json:"violations,omitempty"`
 	History    linear.Summary  `json:"history"`
+	Verified   bool            `json:"verified,omitempty"`
+	Findings   []audit.Finding `json:"findings,omitempty"`
 }
 
 type Machine struct {
@@ -122,6 +139,11 @@ type Failure struct {
 	Detail    string   `json:"detail"`
 	Features  []string `json:"features"`
 	Bundle    string   `json:"bundle,omitempty"`
+	// Verifier has the codes the verifier reported. If it alone found
+	// something, Invariant is the first and Reproduce stands in for a
+	// bundle, since replays run without the verifier.
+	Verifier  []string `json:"verifier,omitempty"`
+	Reproduce string   `json:"reproduce,omitempty"`
 }
 
 type Report struct {
@@ -134,9 +156,14 @@ type Report struct {
 		Shard     string   `json:"shard"`
 		Parallel  int      `json:"parallel"`
 		Plant     string   `json:"plant,omitempty"`
+		Verify    int      `json:"verify,omitempty"`
 	} `json:"plan"`
-	Seeds     int            `json:"seeds"`
-	Failed    int            `json:"failed"`
+	Seeds  int `json:"seeds"`
+	Failed int `json:"failed"`
+	// Verified is how many histories went to the verifier, and Damaged how
+	// many of those it had findings on.
+	Verified  int            `json:"verified"`
+	Damaged   int            `json:"damaged"`
 	Events    uint64         `json:"events"`
 	Faults    int            `json:"faults"`
 	Takeovers int            `json:"takeovers"`
@@ -161,6 +188,8 @@ func Execute(ctx context.Context, p Plan, progress func(done, total int)) (*Repo
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
 	units := p.Units()
 	runs := make([]Run, len(units))
 	start := time.Now()
@@ -179,8 +208,17 @@ func Execute(ctx context.Context, p Plan, progress func(done, total int)) (*Repo
 				if p.Plant != "" {
 					cfg.Plant = p.Plant
 				}
-				r, hist := check.Run(sim.NewWorld(cfg))
+				w := sim.NewWorld(cfg)
+				r, hist := check.Run(w)
 				runs[i] = Run{Scenario: sc.ID, Seed: u.Seed, TraceHash: r.TraceHash, Events: r.Events, Faults: r.Faults, Takeovers: r.Takeovers, Features: r.Features, Violations: r.Violations, History: hist.Summary()}
+				if p.verifies(u) {
+					found, err := p.Audit(ctx, w)
+					if err != nil {
+						stop(fmt.Errorf("campaign: verifying %s seed %d: %w", sc.ID, u.Seed, err))
+						continue
+					}
+					runs[i].Verified, runs[i].Findings = true, found
+				}
 				if progress != nil {
 					mu.Lock()
 					done++
@@ -190,19 +228,17 @@ func Execute(ctx context.Context, p Plan, progress func(done, total int)) (*Repo
 			}
 		})
 	}
-	var err error
 feed:
 	for i := range units {
 		select {
 		case next <- i:
 		case <-ctx.Done():
-			err = ctx.Err()
 			break feed
 		}
 	}
 	close(next)
 	wg.Wait()
-	if err != nil {
+	if err := context.Cause(ctx); err != nil {
 		return nil, err
 	}
 	rep := summarize(p, runs, time.Since(start))
@@ -221,6 +257,7 @@ func summarize(p Plan, runs []Run, took time.Duration) *Report {
 		rep.Scenarios = append(rep.Scenarios, ScenarioSummary{ID: sc.ID, Name: sc.Name})
 	}
 	rep.Plan.Seeds, rep.Plan.From, rep.Plan.Shard, rep.Plan.Parallel, rep.Plan.Plant = p.Seeds, p.From, fmt.Sprintf("%d/%d", p.Shard+1, p.Shards), p.Parallel, p.Plant
+	rep.Plan.Verify = p.Verify
 	index := map[string]int{}
 	for i, sc := range p.Scenarios {
 		index[sc.ID] = i
@@ -246,12 +283,17 @@ func summarize(p Plan, runs []Run, took time.Duration) *Report {
 			combos[key] = c
 		}
 		c.Seeds++
-		if len(r.Violations) > 0 {
+		if r.Verified {
+			rep.Verified++
+		}
+		if len(r.Findings) > 0 {
+			rep.Damaged++
+		}
+		if len(r.Violations) > 0 || len(r.Findings) > 0 {
 			s.Failed++
 			rep.Failed++
 			c.Failed++
-			v := r.Violations[0]
-			rep.Failures = append(rep.Failures, Failure{Scenario: r.Scenario, Seed: r.Seed, Invariant: v.Invariant, Detail: v.Detail, Features: r.Features})
+			rep.Failures = append(rep.Failures, failure(p, r))
 		}
 	}
 	slices.Sort(lines)
@@ -278,6 +320,26 @@ func summarize(p Plan, runs []Run, took time.Duration) *Report {
 	return rep
 }
 
+func failure(p Plan, r Run) Failure {
+	f := Failure{Scenario: r.Scenario, Seed: r.Seed, Features: r.Features}
+	for _, x := range r.Findings {
+		if !slices.Contains(f.Verifier, x.Code) {
+			f.Verifier = append(f.Verifier, x.Code)
+		}
+	}
+	if len(r.Violations) > 0 {
+		f.Invariant, f.Detail = r.Violations[0].Invariant, r.Violations[0].Detail
+		return f
+	}
+	plant := ""
+	if p.Plant != "" {
+		plant = " --plant " + p.Plant
+	}
+	f.Invariant, f.Detail = r.Findings[0].Code, r.Findings[0].String()
+	f.Reproduce = fmt.Sprintf("pipberry sim run --scenario %s --seed %d%s --dump snap && pipberry verify snap --deep", r.Scenario, r.Seed, plant)
+	return f
+}
+
 // bundleFailures captures each failure again with its trace and decisions,
 // checks it fails the same way, and writes it.
 func bundleFailures(p Plan, rep *Report) error {
@@ -294,10 +356,13 @@ func bundleFailures(p Plan, rep *Report) error {
 		hashes[fmt.Sprintf("%s %d", r.Scenario, r.Seed)] = r.TraceHash
 	}
 	for i := range rep.Failures {
-		if i >= limit {
+		f := &rep.Failures[i]
+		if f.Reproduce != "" {
+			continue
+		}
+		if limit--; limit < 0 {
 			break
 		}
-		f := &rep.Failures[i]
 		b, res := bundle.Capture(byID[f.Scenario], f.Seed, p.Plant, p.Build)
 		if want := hashes[fmt.Sprintf("%s %d", f.Scenario, f.Seed)]; res.TraceHash != want {
 			return fmt.Errorf("campaign: %s seed %d hashed %s in the campaign and %s when captured: nondeterminism", f.Scenario, f.Seed, want, res.TraceHash)
