@@ -1,0 +1,200 @@
+package wire
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func stored(t testing.TB, key string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(snapshot, filepath.FromSlash(key)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+const group = "orders.g0"
+
+func TestEveryKindOfCommitDecodes(t *testing.T) {
+	var got []*Commit
+	for gen := uint64(1); gen <= 6; gen++ {
+		raw := stored(t, CommitName(group, gen))
+		c, err := DecodeCommit(raw)
+		if err != nil {
+			t.Fatalf("generation %d: %v", gen, err)
+		}
+		if c.CG != group || c.Cluster != "c-golden" || c.Gen != gen {
+			t.Errorf("generation %d is %+v", gen, c)
+		}
+		if gen > 1 && (c.Prev == nil || c.Prev.Gen != gen-1 || c.Prev.SHA256 != Sum(stored(t, CommitName(group, gen-1)))) {
+			t.Errorf("generation %d does not link back: %+v", gen, c.Prev)
+		}
+		got = append(got, c)
+	}
+	if g := got[0]; g.Kind != Genesis || g.Owner != "agent-a" || len(g.Partitions) != 1 || g.Partitions[0] != (Partition{"orders", 0}) || g.Prev != nil {
+		t.Errorf("genesis: %+v", g)
+	}
+	if a := got[1]; a.Kind != Append || len(a.Entries) != 1 || a.Entries[0].First != 0 || a.Entries[0].Last != 1 || a.Writer != "agent-a" {
+		t.Errorf("append: %+v", a)
+	}
+	b := got[1].Entries[0].Blocks[0]
+	if b.Offset != 66 || b.Length != 84 || b.Records != 2 || b.Seq != 0 || b.Producer.String() != "0192f3a1-7c2e-7b44-9a1d-5f0c2b8e6d31" || ParseKey(b.Segment).Kind != SegmentKey {
+		t.Errorf("block: %+v", b)
+	}
+	if !strings.HasPrefix(string(got[1].EntriesRaw), `[{"blocks":`) {
+		t.Errorf("raw entries: %s", got[1].EntriesRaw)
+	}
+	if e := got[2]; e.Kind != EpochChange || e.From != 1 || e.Epoch != 2 || e.Owner == "" {
+		t.Errorf("epoch change: %+v", e)
+	}
+	if tr := got[3]; tr.Kind != Trim || len(tr.Trims) != 1 || tr.Trims[0].LogStart != 1 {
+		t.Errorf("trim: %+v", tr)
+	}
+	if s := got[4]; s.Kind != Seal {
+		t.Errorf("seal: %+v", s)
+	}
+}
+
+func TestOtherRecordsDecode(t *testing.T) {
+	cl, err := DecodeCluster(stored(t, "cluster.json"))
+	if err != nil || cl.Cluster != "c-golden" {
+		t.Errorf("cluster: %+v %v", cl, err)
+	}
+	h, err := DecodeHint(stored(t, "cg/orders.g0/hint.json"))
+	if err != nil || h.Head != 6 || h.CG != group || h.Cluster != "c-golden" {
+		t.Errorf("hint: %+v %v", h, err)
+	}
+	tp, err := DecodeTopic(stored(t, "topics/orders/rev-0000000002.json"))
+	if err != nil || tp.Rev != 2 || tp.Prev == nil || tp.Prev.SHA256 != Sum(stored(t, "topics/orders/rev-0000000001.json")) || tp.Window != 5 || tp.ExpiryMs != 604800000 || tp.CGSize != 1 {
+		t.Errorf("topic: %+v %v", tp, err)
+	}
+	o, err := DecodeOffset(stored(t, "groups/billing/orders/0/log/00000000000000000002.json"))
+	if err != nil || o.Gen != 2 || o.Offset != 2 || o.Group != "billing" || o.Prev == nil || o.Prev.SHA256 != Sum(stored(t, "groups/billing/orders/0/log/00000000000000000001.json")) {
+		t.Errorf("offset: %+v %v", o, err)
+	}
+	for _, gen := range []uint64{2, 6} {
+		c, err := DecodeCheckpoint(stored(t, Key{Kind: CheckpointKey, CG: group, Gen: gen}.String()))
+		if err != nil {
+			t.Fatalf("checkpoint %d: %v", gen, err)
+		}
+		if !c.DigestOK || c.Gen != gen || c.SHA256 != Sum(stored(t, CommitName(group, gen))) || len(c.Partitions) != 1 || c.Partitions[0].Producers[0].Recent[0] != (Batch{0, 0, 1}) {
+			t.Errorf("checkpoint %d: %+v", gen, c)
+		}
+		if gen == 6 && (c.From != 2 || c.Prev == nil || c.Prev.SHA256 != Sum(stored(t, Key{Kind: CheckpointKey, CG: group, Gen: 2}.String()))) {
+			t.Errorf("checkpoint 6 does not link to 2: %+v", c.Prev)
+		}
+	}
+}
+
+// The spec's own examples are the other source these decoders are held to.
+func TestTheVectorsInTheDocDecode(t *testing.T) {
+	doc, err := os.ReadFile("../../../docs/formats.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, decode := range map[string]func([]byte) error{
+		"cluster":       func(b []byte) error { _, err := DecodeCluster(b); return err },
+		"hint":          func(b []byte) error { _, err := DecodeHint(b); return err },
+		"checkpoint":    func(b []byte) error { _, err := DecodeCheckpoint(b); return err },
+		"offset":        func(b []byte) error { _, err := DecodeOffset(b); return err },
+		"topic-rev":     func(b []byte) error { _, err := DecodeTopic(b); return err },
+		"commit-append": func(b []byte) error { _, err := DecodeCommit(b); return err },
+	} {
+		_, rest, ok := strings.Cut(string(doc), "<!-- golden:"+name+" -->\n```json\n")
+		body, _, _ := strings.Cut(rest, "\n```")
+		if !ok {
+			t.Errorf("no vector %s", name)
+		} else if err := decode([]byte(body)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestDamagedRecordsAreRejected(t *testing.T) {
+	appendRec, genesis := string(stored(t, CommitName(group, 2))), string(stored(t, CommitName(group, 1)))
+	change, seal, trim := string(stored(t, CommitName(group, 3))), string(stored(t, CommitName(group, 5))), string(stored(t, CommitName(group, 4)))
+	topic := string(stored(t, "topics/orders/rev-0000000001.json"))
+	ckpt := string(stored(t, Key{Kind: CheckpointKey, CG: group, Gen: 6}.String()))
+	commit := func(b []byte) error { _, err := DecodeCommit(b); return err }
+	decodeTopic := func(b []byte) error { _, err := DecodeTopic(b); return err }
+	decodeCkpt := func(b []byte) error { _, err := DecodeCheckpoint(b); return err }
+	for _, c := range []struct {
+		name, in, from, to, want string
+		decode                   func([]byte) error
+	}{
+		{"unknown field", appendRec, `"gen":2`, `"gen":2,"extra":1`, "canonical", commit},
+		{"unknown field in order", appendRec, `"epoch":1,`, `"epoch":1,"epoci":1,`, "unknown field", commit},
+		{"missing field", appendRec, `"epoch":1,`, ``, "epoch is missing", commit},
+		{"wrong type", appendRec, `"gen":2`, `"gen":"2"`, "gen is a string", commit},
+		{"negative", appendRec, `"epoch":1`, `"epoch":-1`, "epoch is negative", commit},
+		{"zero epoch", appendRec, `"epoch":1`, `"epoch":0`, "epoch", commit},
+		{"negative time", appendRec, `"created_ms":1`, `"created_ms":-1`, "created_ms", commit},
+		{"bad id", appendRec, `"cg":"orders.g0"`, `"cg":"orders g0"`, "cg", commit},
+		{"bad ulid", appendRec, `"attempt":"01`, `"attempt":"91`, "attempt", commit},
+		{"bad uuid", appendRec, `"id":"0192f3a1-7`, `"id":"0192F3A1-7`, "id", commit},
+		{"bad hash", appendRec, `"sha256":"c`, `"sha256":"C`, "sha256", commit},
+		{"short range", appendRec, `[66,84]`, `[66]`, "range", commit},
+		{"empty range", appendRec, `[66,84]`, `[66,0]`, "range", commit},
+		{"range length", appendRec, `[66,84]`, `[66,4294967296]`, "range", commit},
+		{"segment key", appendRec, `agent-a-1-01`, `agent-a-01`, "segment", commit},
+		{"unknown kind", appendRec, `"kind":"append"`, `"kind":"attach"`, "kind", commit},
+		{"another kind's body", appendRec, `"kind":"append"`, `"kind":"trim"`, "body", commit},
+		{"no entries", trim, `"trims":[{"log_start":1,"partition":0,"topic":"orders"}]`, `"trims":[]`, "trims", commit},
+		{"no partitions", genesis, `[{"partition":0,"topic":"orders"}]`, `[]`, "partitions", commit},
+		{"unknown reason", change, `"reason":"`, `"reason":"x`, "reason", commit},
+		{"empty successor", seal, `"seal":{`, `"seal":{"successo":"",`, "unknown field", commit},
+		{"newer format", appendRec, `"format":1`, `"format":2`, "format 2", commit},
+		{"no partition count", topic, `"partitions":1`, `"partitions":0`, "partitions", decodeTopic},
+		{"no window", topic, `"window":5`, `"window":0`, "window", decodeTopic},
+		{"no group size", topic, `"cg_size":1`, `"cg_size":0`, "cg_size", decodeTopic},
+		{"successor of an open group", ckpt, `"sealed":false,"sha256":"991da32543a6df97b6b83c8467f61e039fde261614a10d0e1597bca9b43c0a63"`, `"sealed":false,"sha256":"991da32543a6df97b6b83c8467f61e039fde261614a10d0e1597bca9b43c0a63","successor":"agent-a"`, "successor", decodeCkpt},
+	} {
+		bad := strings.Replace(c.in, c.from, c.to, 1)
+		if bad == c.in {
+			t.Errorf("%s: nothing to change in %s", c.name, c.in)
+			continue
+		}
+		err := c.decode([]byte(bad))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want it to mention %q", c.name, err, c.want)
+		}
+		if errors.Is(err, ErrVersion) != (c.name == "newer format") {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+func TestACheckpointKnowsItsDigest(t *testing.T) {
+	raw := string(stored(t, Key{Kind: CheckpointKey, CG: group, Gen: 6}.String()))
+	c, err := DecodeCheckpoint([]byte(strings.Replace(raw, `"next":2`, `"next":3`, 1)))
+	if err != nil || c.DigestOK {
+		t.Errorf("a changed checkpoint passes its digest: %+v %v", c, err)
+	}
+}
+
+func FuzzDecodeCommit(f *testing.F) {
+	for gen := uint64(1); gen <= 6; gen++ {
+		f.Add(stored(f, CommitName(group, gen)))
+	}
+	f.Fuzz(func(t *testing.T, b []byte) {
+		c, err := DecodeCommit(b)
+		if (c == nil) == (err == nil) {
+			t.Fatalf("%v and %v", c, err)
+		}
+	})
+}
+
+func FuzzDecodeCheckpoint(f *testing.F) {
+	f.Add(stored(f, Key{Kind: CheckpointKey, CG: group, Gen: 2}.String()))
+	f.Add(stored(f, Key{Kind: CheckpointKey, CG: group, Gen: 6}.String()))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		c, err := DecodeCheckpoint(b)
+		if (c == nil) == (err == nil) {
+			t.Fatalf("%v and %v", c, err)
+		}
+	})
+}

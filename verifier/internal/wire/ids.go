@@ -62,3 +62,12 @@ type Hash [sha256.Size]byte
 func Sum(b []byte) Hash { return sha256.Sum256(b) }
 
 func (h Hash) String() string { return hex.EncodeToString(h[:]) }
+
+func parseHash(s string) (Hash, bool) {
+	var h Hash
+	if len(s) != 2*len(h) || !every(s, isLowerHex) {
+		return h, false
+	}
+	_, err := hex.Decode(h[:], []byte(s))
+	return h, err == nil
+}
