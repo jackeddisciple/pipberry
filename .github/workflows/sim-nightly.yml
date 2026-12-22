@@ -28,6 +28,12 @@ jobs:
           cache-dependency-path: "**/go.mod"
       - name: swarm seeds from today's date, shard ${{ matrix.shard }} of 4
         run: make sim-nightly SEEDS=${{ inputs.seeds || '100000' }} SHARD=${{ matrix.shard }}/4
+      - name: minimize what failed
+        if: failure()
+        run: |
+          for b in sim-out/bundles/*/; do
+            bin/pipberry sim minimize "$b" --out sim-out/minimized || true
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

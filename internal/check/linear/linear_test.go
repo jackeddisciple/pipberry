@@ -1,11 +1,14 @@
 package linear
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/anishathalye/porcupine"
 	"pgregory.net/rapid"
 
 	"github.com/jackeddisciple/pipberry/internal/check/history"
@@ -89,30 +92,36 @@ func TestBadHistories(t *testing.T) {
 		"one offset twice": {[]*history.Op{appends("p", 1, 2, 0, "a"), appends("q", 3, 4, 0, "b")},
 			"INV-03", 1, "q was given offsets 0..0 of orders/0, after p was given offsets 0..0"},
 		"one offset twice at once": {[]*history.Op{appends("p", 1, 8, 0, "a"), appends("q", 2, 9, 0, "b")},
-			"INV-03", 1, "no order"},
+			"INV-03", 1, "offset 0 is not the record p was told is there"},
 		"offsets against real time": {[]*history.Op{appends("p", 1, 2, 1, "a"), appends("q", 3, 4, 0, "b")},
-			"INV-03", 0, "no order"},
+			"INV-03", 0, "ends at 2, when only 1 records had been sent"},
 		"a gap": {[]*history.Op{appends("p", 1, 2, 0, "a"), appends("p", 3, 4, 2, "b")},
-			"INV-03", 1, "no order"},
+			"INV-03", 1, "ends at 3, when only 2 records had been sent"},
 		"records swapped": {[]*history.Op{appends("p", 1, 2, 0, "a"), appends("p", 3, 4, 1, "b"), reads("c", 5, 6, 0, "ba", 2)},
-			"INV-03", 2, "no order"},
+			"INV-03", 2, "offset 0 is not the record p was told is there"},
 		"a refused append is read": {[]*history.Op{failed(appends("p", 1, 2, 0, "a")), reads("c", 3, 4, 0, "a", 1)},
-			"INV-03", 1, "no order"},
+			"INV-03", 1, "nobody had sent"},
 		"a batch lands twice": {[]*history.Op{appends("p", 1, 0, 0, "a"), reads("c", 2, 3, 0, "aa", 2)},
+			"INV-03", 1, "ends at 2, when only 1 records had been sent"},
+		"a batch lands twice, with room": {[]*history.Op{appends("p", 1, 0, 0, "a"), appends("q", 2, 0, 0, "b"), reads("c", 3, 4, 0, "aa", 2)},
+			"INV-03", 2, "no order"},
+		"half a batch": {[]*history.Op{appends("p", 1, 0, 0, "ab"), reads("c", 2, 3, 0, "a", 1)},
 			"INV-03", 1, "no order"},
 		"a duplicate given new offsets": {[]*history.Op{duplicate(appends("p", 1, 8, 1, "a")), appends("q", 2, 3, 1, "b"), reads("c", 4, 5, 0, "ab", 2)},
-			"INV-03", 0, "no order"},
+			"INV-03", 0, "offset 1 is not the record q was told is there"},
 		"read before it was sent": {[]*history.Op{reads("c", 1, 2, 0, "a", 1), appends("p", 3, 4, 0, "a")},
-			"INV-03", 0, "no order"},
+			"INV-03", 0, "nobody had sent"},
 		"records past the end": {[]*history.Op{appends("p", 1, 2, 0, "ab"), reads("c", 3, 4, 0, "abc", 2)},
-			"INV-03", 1, "no order"},
+			"INV-03", 1, "nobody had sent"},
 		"a short read of an end to come": {[]*history.Op{appends("p", 1, 2, 0, "ab"), reads("c", 3, 4, 0, "a", 3)},
-			"INV-03", 1, "no order"},
+			"INV-03", 1, "ends at 3, when only 2 records had been sent"},
 		"a cached read of another record": {[]*history.Op{appends("p", 1, 2, 0, "a"), appends("p", 3, 4, 1, "b"), cached(reads("c", 5, 6, 0, "b", 1))},
 			"INV-04", 2, "not the record p was told is there"},
 		"cached reads that disagree": {[]*history.Op{appends("p", 1, 0, 0, "a"), appends("q", 2, 0, 0, "b"), cached(reads("c", 3, 4, 0, "a", 1)), cached(reads("d", 5, 6, 0, "b", 1))},
 			"INV-04", 3, "not the record c read there"},
 		"a cached read of nothing sent": {[]*history.Op{appends("p", 1, 2, 0, "a"), cached(reads("c", 3, 4, 0, "ax", 2))},
+			"INV-04", 1, "nobody had sent"},
+		"a cached read of a refused append": {[]*history.Op{failed(appends("p", 1, 2, 0, "a")), cached(reads("c", 3, 4, 0, "a", 1))},
 			"INV-04", 1, "nobody had sent"},
 		"a cached read from the future": {[]*history.Op{cached(reads("c", 1, 2, 0, "a", 1)), appends("p", 3, 4, 0, "a")},
 			"INV-04", 0, "nobody had sent"},
@@ -154,7 +163,7 @@ func TestStalenessIsMeasuredFromTheFirstMissedAck(t *testing.T) {
 }
 
 // hard is a history no order explains, whose every order must be tried:
-// appends with unknown offsets, all at once, and a read that fits none.
+// appends with unknown offsets, all at once, and a read of one of them twice.
 func hard(n int) []*history.Op {
 	var ops []*history.Op
 	for i := range n {
@@ -162,7 +171,31 @@ func hard(n int) []*history.Op {
 		o.Records = []uint64{uint64(i + 1)}
 		ops = append(ops, o)
 	}
-	return append(ops, reads("c", 2000, 2001, uint64(n-1), "z", uint64(n)))
+	r := reads("c", 2000, 2001, uint64(n-2), "", uint64(n))
+	r.Records = []uint64{1, 1}
+	return append(ops, r)
+}
+
+// What one other answer contradicts needs no search, so appends nobody
+// answered, which make a search explode, cannot hide it.
+func TestAContradictionIsFoundWithoutASearch(t *testing.T) {
+	var lost []*history.Op
+	for i := range uint64(40) {
+		o := appends(fmt.Sprintf("p%d", i), i+1, 0, 0, "")
+		o.Records = []uint64{i + 1}
+		lost = append(lost, o)
+	}
+	for name, last := range map[string][]*history.Op{
+		"a forgotten ack":   {appends("p", 100, 101, 0, "ab"), reads("c", 102, 103, 0, "", 1)},
+		"an unknown record": {reads("c", 102, 103, 0, "z", 1)},
+		"an offset reused":  {appends("p", 100, 103, 5, "a"), appends("q", 101, 104, 5, "b")},
+		"too long a log":    {reads("c", 102, 103, 50, "", 41)},
+	} {
+		p := Check(append(slices.Clone(lost), last...), Budget{Ops: 1}).Partitions[0]
+		if p.Verdict != Violated || len(p.Findings) != 1 || p.Findings[0].Op != last[len(last)-1] {
+			t.Errorf("%s: %+v", name, p)
+		}
+	}
 }
 
 func TestACheckOutOfTimeIsInconclusiveNotAPass(t *testing.T) {
@@ -210,6 +243,11 @@ func TestHistoriesPastTheBudgetAreCheckedInPart(t *testing.T) {
 	if got := Check(ops, b).Findings(); len(got) != 1 || got[0].Op != ops[51] {
 		t.Fatalf("a violation inside the budget: %+v", got)
 	}
+	ops[51].End++
+	ops[251].End--
+	if got := Check(ops, b).Findings(); len(got) != 1 || got[0].Op != ops[251] {
+		t.Fatalf("a contradiction past it: %+v", got)
+	}
 }
 
 func TestAFullBudgetOfOperationsFitsTheTime(t *testing.T) {
@@ -221,11 +259,11 @@ func TestAFullBudgetOfOperationsFitsTheTime(t *testing.T) {
 
 // drawn is a history made from a real log: every operation takes effect at
 // one point between its call and return, except appends that never do.
-func drawn(t *rapid.T) []*history.Op {
+func drawn(t *rapid.T, most int) []*history.Op {
 	var ops []*history.Op
 	var log []uint64
 	next := uint64(1)
-	n := rapid.IntRange(1, 40).Draw(t, "ops")
+	n := rapid.IntRange(1, most).Draw(t, "ops")
 	for i := range n {
 		// Points are 100 events apart, so stretching a call or a return by up
 		// to 250 overlaps it with its neighbors.
@@ -256,12 +294,14 @@ func drawn(t *rapid.T) []*history.Op {
 		}
 		ops = append(ops, o)
 	}
+	// Histories are recorded call by call.
+	slices.SortStableFunc(ops, func(a, b *history.Op) int { return cmp.Compare(a.Call.Event, b.Call.Event) })
 	return ops
 }
 
 func TestRealLogsAreAlwaysLinearizable(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		if rep := Check(drawn(t), DefaultBudget); len(rep.Findings()) != 0 || rep.Inconclusive() != 0 {
+		if rep := Check(drawn(t, 40), DefaultBudget); len(rep.Findings()) != 0 || rep.Inconclusive() != 0 {
 			t.Fatalf("%+v", rep)
 		}
 	})
@@ -270,7 +310,7 @@ func TestRealLogsAreAlwaysLinearizable(t *testing.T) {
 // A last read that forgets or invents a record is always caught, and blamed.
 func TestATamperedReadIsAlwaysCaught(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		ops := drawn(t)
+		ops := drawn(t, 40)
 		log := uint64(0)
 		for _, o := range ops {
 			if o.Kind == history.Append && o.Outcome == history.OK {
@@ -290,6 +330,59 @@ func TestATamperedReadIsAlwaysCaught(t *testing.T) {
 			t.Fatalf("%+v", got)
 		}
 	})
+}
+
+// plain is the search without what other operations say of an append.
+func plain(ops []*history.Op) porcupine.CheckResult {
+	var all []step
+	for _, o := range ops {
+		all = append(all, step{op: o, placed: o.Kind == history.Append && o.Outcome == history.OK && !o.FirstUnknown, first: o.First})
+	}
+	return order(all, 10*time.Second)
+}
+
+// Neither the rules that need no search, nor what the search is told of
+// where appends landed, may change what a plain search finds.
+func TestShortcutsAgreeWithAPlainSearch(t *testing.T) {
+	blamed, legal := 0, 0
+	rapid.Check(t, func(t *rapid.T) {
+		ops := drawn(t, 10)
+		o := rapid.SampledFrom(ops).Draw(t, "op")
+		by := uint64(rapid.IntRange(1, 2).Draw(t, "by"))
+		switch rapid.IntRange(0, 5).Draw(t, "how") {
+		case 5:
+			o.FirstUnknown = o.Kind == history.Append
+		case 0:
+			o.First += by
+		case 1:
+			o.First -= min(by, o.First)
+		case 2:
+			o.End += by
+		case 3:
+			o.End -= min(by, o.End)
+		default:
+			if len(o.Records) > 0 {
+				o.Records = slices.Clone(o.Records)
+				o.Records[0] += by
+			}
+		}
+		ops = settled(ops)
+		want := plain(ops)
+		if got := search(ops, 10*time.Second); got != want {
+			t.Fatalf("the search says %v, a plain one %v", got, want)
+		}
+		if bad, why := refuted(ops); bad != nil {
+			blamed++
+			if want != porcupine.Illegal {
+				t.Fatalf("%s, but a plain search says %v", why, want)
+			}
+		} else if want == porcupine.Ok {
+			legal++
+		}
+	})
+	if blamed == 0 || legal == 0 {
+		t.Fatalf("%d histories broke a rule and %d were legal", blamed, legal)
+	}
 }
 
 func BenchmarkCheckAFullBudget(b *testing.B) {

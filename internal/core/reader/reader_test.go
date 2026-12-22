@@ -376,10 +376,10 @@ func TestColdStartsSurviveAnyCompletionOrder(t *testing.T) {
 		}
 		w.d.Shuffle = true
 		rd := w.addReaderWith(Config{Cluster: "c1", ListPage: 1 + r.IntN(4), Parallel: 1 + r.IntN(4)})
-		// A vanished genesis looks like a group that does not exist yet.
+		// A vanished genesis looks like a chain that has not begun.
 		res := w.fetch(rd, Fetch{Mode: Fresh})
 		switch {
-		case res.Code == core.TopicNotFound:
+		case res.Code == core.Unavailable && strings.Contains(res.Reason, "no chain yet"):
 		case res.Code != core.OK || len(res.Records) != int(res.HighWatermark):
 			t.Fatalf("seed %d: got %+v", seed, res)
 		default:

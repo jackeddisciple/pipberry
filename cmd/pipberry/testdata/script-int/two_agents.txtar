@@ -19,8 +19,8 @@ exec pipberry produce orders --file examples/orders.jsonl --partition 0
 stdout 'partition 0: 12 records at offsets 0\.\.11$'
 exec pipberry produce orders --file examples/orders.jsonl --partition 1
 exec pipberry status
-stdout '^agent-a +two-agents +0\.0\.\d+ +multi-agent'
-stdout '^agent-b +two-agents +0\.0\.\d+ +multi-agent'
+stdout '^agent-a +two-agents +0\.\d+\.\d+ +multi-agent'
+stdout '^agent-b +two-agents +0\.\d+\.\d+ +multi-agent'
 stdout '^orders +0 +serving +agent-a +1 '
 
 # agent-a still believes it owns the group; its next commit finds out.

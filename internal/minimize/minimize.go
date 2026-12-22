@@ -31,9 +31,6 @@ type Options struct {
 	Runs     int
 	Parallel int
 	Build    bundle.Build
-	// Progress, if set, hears after each round how many reruns it has taken
-	// and how small the run is by now.
-	Progress func(runs int, now Size)
 }
 
 // Size is what a reader of a run has to follow.
@@ -69,7 +66,7 @@ func Bundle(ctx context.Context, b *bundle.Bundle, o Options) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &search{ctx: ctx, seed: seed, plant: man.Plant, inv: man.Violation.Invariant, left: cmp.Or(o.Runs, DefaultRuns), workers: cmp.Or(o.Parallel, runtime.GOMAXPROCS(0)), progress: o.Progress}
+	s := &search{ctx: ctx, seed: seed, plant: man.Plant, inv: man.Violation.Invariant, left: cmp.Or(o.Runs, DefaultRuns), workers: cmp.Or(o.Parallel, runtime.GOMAXPROCS(0))}
 	s.budget, s.random = s.left, sim.NewEntropy(seed).Stream("minimize")
 	first := s.run(&input{spec: sc.Spec.Fix(seed), faults: units(b.Decisions), cut: cfg.StopAfter})
 	s.left--
@@ -105,14 +102,9 @@ type input struct {
 	cut    uint64
 }
 
+// clone relies on the scenario being fixed: fixing it again only copies it.
 func (in *input) clone() *input {
-	// Rereading the file copies the scenario, and refuses one no file could
-	// hold.
-	spec, err := sim.ParseSpec(in.spec.YAML())
-	if err != nil {
-		return nil
-	}
-	return &input{spec: spec, faults: slices.Clone(in.faults), cut: in.cut}
+	return &input{spec: in.spec.Fix(0), faults: slices.Clone(in.faults), cut: in.cut}
 }
 
 // result is an input and what its run did.
@@ -131,7 +123,6 @@ type search struct {
 	plant, inv   string
 	budget, left int
 	workers      int
-	progress     func(int, Size)
 	cur          *result
 	random       *sim.Stream
 }
@@ -195,16 +186,10 @@ func together(edits []edit) edit {
 // anything to do or the scenario they leave is not valid.
 func (s *search) apply(edits []edit) *input {
 	in := s.cur.clone()
-	if in == nil {
-		return nil
-	}
-	if !together(edits)(in) {
+	if !together(edits)(in) || in.spec.Validate() != nil {
 		return nil
 	}
 	in.cut = s.cur.size.Events
-	if err := in.spec.Validate(); err != nil {
-		return nil
-	}
 	return in
 }
 
@@ -239,9 +224,6 @@ func (s *search) reduce(edits []edit) bool {
 		if best != nil {
 			s.cur = s.tighten(best)
 			helped = true
-		}
-		if s.progress != nil {
-			s.progress(s.budget-s.left, s.cur.size)
 		}
 	}
 	return helped

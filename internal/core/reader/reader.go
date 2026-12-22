@@ -362,6 +362,9 @@ func (r *Reader) evaluate(f *fetch) {
 	case !r.current(f), !ok && r.confirmedSeq <= f.arrived:
 		// "Not found" is definitive, so a stale head cannot give it.
 		r.wait(f)
+	case !ok && r.st.Head() == 0:
+		// Nor can a chain that has not begun: its genesis is still to come.
+		r.fail(f, "group "+r.cfg.CG+" has no chain yet")
 	case !ok:
 		r.finish(f, Result{Code: core.TopicNotFound, Reason: fmt.Sprintf("%s/%d is not in group %s", f.req.Topic, f.req.Partition, r.cfg.CG)})
 	case r.env.Now() < f.deadline:

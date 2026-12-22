@@ -11,7 +11,7 @@ env PIPBERRY_TOKEN=s3cret
 exec pipberry topic create orders --partitions 2
 stdout 'created topic orders with 2 partitions'
 exec pipberry status
-stdout '^api-1\s+test\s+0\.0\.\d+\s+multi-agent'
+stdout '^api-1\s+test\s+0\.\d+\.\d+\s+multi-agent'
 
 ! exec pipberry --token wrong topic list
 stderr 'unauthenticated'

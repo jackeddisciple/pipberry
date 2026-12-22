@@ -113,7 +113,8 @@ func (s *Summary) Add(o Summary) {
 	s.Stalest = max(s.Stalest, o.Stalest)
 }
 
-// Check judges each partition of a history by itself.
+// Check judges each partition of a history, in the order of its calls, by
+// itself.
 func Check(ops []*history.Op, b Budget) Report {
 	var rep Report
 	for _, part := range history.Split(ops) {
@@ -126,10 +127,9 @@ func Check(ops []*history.Op, b Budget) Report {
 	return rep
 }
 
-// fresh checks INV-03 over the operations that must be linearizable. The
-// rest say nothing: a failed operation had no effect, and a read nobody
-// answered saw none.
-func (p *Partition) fresh(all []*history.Op, b Budget) {
+// settled is the operations that must be linearizable. The rest say nothing:
+// a failed operation had no effect, and a read nobody answered saw none.
+func settled(all []*history.Op) []*history.Op {
 	var ops []*history.Op
 	for _, o := range all {
 		switch {
@@ -138,7 +138,19 @@ func (p *Partition) fresh(all []*history.Op, b Budget) {
 			ops = append(ops, o)
 		}
 	}
+	return ops
+}
+
+// fresh checks INV-03: first by the rules, over all of it, then by a search
+// for an order as far as the budget goes.
+func (p *Partition) fresh(all []*history.Op, b Budget) {
+	ops := settled(all)
 	p.Ops, p.Checked = len(ops), len(ops)
+	if bad, why := refuted(ops); bad != nil {
+		p.Verdict = Violated
+		p.Findings = append(p.Findings, Finding{Invariant: "INV-03", Op: bad, Detail: why})
+		return
+	}
 	if len(ops) > b.Ops {
 		// Every prefix of a linearizable history is linearizable, so a
 		// violation in one is real, but a pass says nothing of the rest.
@@ -161,10 +173,14 @@ func (p *Partition) fresh(all []*history.Op, b Budget) {
 }
 
 func search(ops []*history.Op, limit time.Duration) porcupine.CheckResult {
-	in := make([]porcupine.Operation, len(ops))
-	for i, o := range ops {
-		in[i] = porcupine.Operation{Input: o, Call: int64(o.Call.Event), Return: int64(o.Return.Event)}
-		if o.Outcome == history.Pending {
+	return order(steps(ops), limit)
+}
+
+func order(steps []step, limit time.Duration) porcupine.CheckResult {
+	in := make([]porcupine.Operation, len(steps))
+	for i, s := range steps {
+		in[i] = porcupine.Operation{Input: s, Call: int64(s.op.Call.Event), Return: int64(s.op.Return.Event)}
+		if s.op.Outcome == history.Pending {
 			in[i].Return = math.MaxInt64
 		}
 	}
@@ -195,50 +211,5 @@ func explain(ops []*history.Op, deadline time.Time) Finding {
 		}
 	}
 	bad := answered[hi]
-	return Finding{Invariant: "INV-03", Op: bad, Detail: describe(ops, bad)}
-}
-
-// describe names an earlier answer that bad contradicts, if one does by
-// itself.
-func describe(ops []*history.Op, bad *history.Op) string {
-	at := func(o *history.Op) uint64 {
-		if o.Kind == history.Append {
-			return o.First
-		}
-		return o.End
-	}
-	reached := func(o *history.Op) uint64 {
-		if o.Kind == history.Append {
-			return o.Next()
-		}
-		return o.End
-	}
-	said := func(o *history.Op, ref string) string {
-		if o.Kind == history.Append {
-			return fmt.Sprintf("was given offsets %d..%d%s", o.First, o.Next()-1, ref)
-		}
-		return fmt.Sprintf("was told %s ends at %d", ref, o.End)
-	}
-	ref := fmt.Sprintf("%s/%d", bad.Ref.Topic, bad.Ref.Partition)
-	var first string
-	if bad.Kind == history.Append {
-		first = fmt.Sprintf("%s %s", bad.Client, said(bad, " of "+ref))
-	} else {
-		first = fmt.Sprintf("%s %s", bad.Client, said(bad, ref))
-	}
-	if !bad.FirstUnknown && (bad.Kind == history.Append || bad.SawEnd()) {
-		var most *history.Op
-		for _, o := range ops {
-			if o.Outcome == history.OK && !o.FirstUnknown && o.Return.Event < bad.Call.Event && reached(o) > at(bad) && (most == nil || reached(o) > reached(most)) {
-				most = o
-			}
-		}
-		if most != nil {
-			if most.Kind == history.Append {
-				return fmt.Sprintf("%s, after %s %s", first, most.Client, said(most, ""))
-			}
-			return fmt.Sprintf("%s, after %s %s", first, most.Client, said(most, "it"))
-		}
-	}
-	return fmt.Sprintf("%s from %s, and no order of the operations before it explains that", first, bad.Agent)
+	return Finding{Invariant: "INV-03", Op: bad, Detail: fmt.Sprintf("%s %s from %s, and no order of the operations before it explains that", bad.Client, told(bad, true), bad.Agent)}
 }

@@ -1,0 +1,62 @@
+{
+  "bundle": 1,
+  "id": "9a04e0472de2",
+  "build": {
+    "commit": "7e876fb773aa04a3bfe51070625ed70ef9e388db",
+    "go": "go1.27.4",
+    "sim": "7e876fb",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-14",
+    "name": "swarm",
+    "file": "scenario.yaml",
+    "sha256": "a23a4f9dbbf4645cd7735038fb8c3fa3892e67b29715cd94ef623035ce92e91d",
+    "params": {
+      "active_ms": 17549,
+      "agents": 1,
+      "consumers": 3,
+      "features": [
+        "buggify.ckpt.now",
+        "buggify.hint.fail",
+        "buggify.owner.idle_probe",
+        "buggify.writer.tiny_batches",
+        "net.drop",
+        "net.dup",
+        "net.reorder",
+        "operator.gc",
+        "operator.rolling",
+        "store.budget",
+        "store.conflict_before",
+        "store.corrupt",
+        "store.hang",
+        "workload.admin",
+        "workload.groups",
+        "workload.rate_change"
+      ],
+      "groups": 2,
+      "partitions": 4,
+      "producers": 8,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x1d7be49243d",
+  "replay": "seed",
+  "expect": "clean",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 148,
+  "violation": {
+    "invariant": "INV-05",
+    "at_event": 1132,
+    "virtual_ms": 5069,
+    "detail": "consumer-0 at 0: agent-a answered TOPIC_NOT_FOUND: orders/3 is not in group orders.g1"
+  },
+  "events": 5583,
+  "virtual_ms": 23282,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "fecc3bd58c60abc9f30505f7886685218df8d08a69e188ca42a9fdfc4c7322fd",
+  "minimized": null,
+  "note": "found by the nightly swarm: the request budget ran out before a group's first record was written, and its reader told consumers the topic was not found, which they take as final; an empty chain is now unavailable"
+}

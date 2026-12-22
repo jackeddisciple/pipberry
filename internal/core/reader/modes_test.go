@@ -293,7 +293,7 @@ func TestABrokenChainFailsParkedPolls(t *testing.T) {
 func TestStaleHeadNeverAnswersTopicNotFound(t *testing.T) {
 	w, _ := memWorld(t, memory.Config{})
 	r := w.addReaderWith(Config{Cluster: "c1", RefreshInterval: time.Hour})
-	if got := w.fetch(r, Fetch{Mode: Fresh}); got.Code != core.TopicNotFound {
+	if got := w.fetch(r, Fetch{Mode: Fresh}); got.Code != core.Unavailable {
 		t.Fatalf("fetch from an empty group: %+v", got)
 	}
 	w.addWriter()
@@ -305,6 +305,30 @@ func TestStaleHeadNeverAnswersTopicNotFound(t *testing.T) {
 	}
 	if got := w.fetch(r, Fetch{Topic: "orders", Partition: 7, Mode: Cached}); got.Code != core.TopicNotFound {
 		t.Fatalf("a partition outside the group: %+v", got)
+	}
+}
+
+// Until a chain begins it cannot say which partitions it holds. A client
+// told "not found" gives up for good, so it must hear "try again", in either
+// mode and whichever partition it asks for.
+func TestAGroupWithoutAChainIsUnavailable(t *testing.T) {
+	for _, mode := range []Mode{Cached, Fresh} {
+		w, _ := memWorld(t, memory.Config{})
+		r := w.addReaderWith(Config{Cluster: "c1"})
+		for _, p := range []uint32{0, 7} {
+			got := w.fetch(r, Fetch{Topic: "orders", Partition: p, Mode: mode})
+			if got.Code != core.Unavailable || !strings.Contains(got.Reason, "no chain yet") {
+				t.Fatalf("%v read of partition %d: %+v", mode, p, got)
+			}
+		}
+		w.addWriter()
+		w.produce(2)
+		if got := w.fetch(r, Fetch{Mode: Fresh}); got.Code != core.OK || len(got.Records) != 2 {
+			t.Fatalf("once it has one: %+v", got)
+		}
+		if got := w.fetch(r, Fetch{Topic: "orders", Partition: 7, Mode: Fresh}); got.Code != core.TopicNotFound {
+			t.Fatalf("a partition it does not list: %+v", got)
+		}
 	}
 }
 

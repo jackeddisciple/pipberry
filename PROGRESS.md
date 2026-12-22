@@ -1,10 +1,44 @@
 # Progress
 
 ## Current
-Version: 0.0.9
+Version: 0.1.0
 Spend to date: $0
 Next: automatic failover (heartbeats and rendezvous assignment), the production GC planner
-and executor, bundle minimization, then `verify`.
+and executor, then `verify`.
+
+## 0.1.0 (2026-12-22)
+Shipped: every invariant checked online at the event that could break it, INV-15 with a probe
+write to every group once faults stop, INV-16 on what store agents may run; client histories
+judged by rules that need no search and by Porcupine for the rest; a planted bug per
+invariant, thirteen of them in the core behind the `planted` build tag; one shape per trace
+event with a JSON Schema; `sim run` leaves a bundle when it fails; `sim minimize` (delta
+debugging over faults, scenario, timing and the cut); `sim inspect` as text or one HTML page;
+`sim diff` of two runs or of a bundle against its replay; three minimized corpus bundles;
+`make test-planted` in `make check`; race tests in a CI job of their own; the nightly
+minimizes what it finds.
+Fixed: a reader called a partition not found while its group had no chain yet, and clients
+gave up on it for good (SC-14, 2 in 200,000 nightly seeds); the read contract now says a
+fresh read cut short may name an older high watermark.
+Numbers: 28,000 fresh seeds over every scenario clean, 2.74 million client operations judged
+with none inconclusive, the largest partition 498 operations and the slowest check 67 ms; 4,892
+of 974,285 cached reads were stale, by 82 ms at most; the history checker agrees with a plain
+search on 400,000 random histories; all 16 planted bugs are caught by their own invariant (11
+to 60 of 60 seeds) and shrink by at least 90%, to 32 to 183 events with at most 820 reruns
+(docs/evidence/planted-bugs.md); an SC-11 failure goes from 4,552 events and 12 faults to 54
+and 1 in 120 ms; 1,000 seeds give one digest in one process and in two; B-12 stays above 1,000
+seeds per minute per core in every scenario (docs/evidence/b12-simulator.md); make check, the
+MinIO suite, the kill -9 acceptance run, 7 corpus bundles and 13 fuzz targets green; coverage
+minimize 98%, linear 97%, inspect 96%, sim 95%, reader 95%, trace 92%, cli 91%.
+Requests used: in-memory store and MinIO only.
+Decisions: ADR-032 (judging runs from both sides), ADR-033 (one shape per trace event),
+ADR-034 (minimizing failures); an inconclusive history check fails the command; `not found`
+needs a chain that lists its partitions, until then the answer is `UNAVAILABLE`; the race
+suite gets 30 minutes a package, as Go's default 10 is too close on a busy laptop.
+Open issues: offset chains in the simulator stand in for a production offset format that is
+not written yet; the GC is simulated, not the production planner and executor; retention is
+changed but trims are not enforced; ownership still moves only by restart, takeover or
+handoff; a minimized bundle is small, not proven smallest; `verify` answers "not yet
+implemented".
 
 ## 0.0.9 (2026-12-14)
 Shipped: scenarios as strict YAML files with per-seed ranges, one stream per section;

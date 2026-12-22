@@ -71,8 +71,7 @@ func readYourAcks(t *testing.T, s store.Store, scale int) {
 			next := uint64(0)
 			for next < want[ref.Partition] {
 				res, err := h.fetch(rd, reader.Fetch{Topic: ref.Topic, Partition: ref.Partition, Offset: next, MaxBytes: 4 << 10, MaxWait: time.Second})
-				if err == nil && res.Code == core.TopicNotFound && next == 0 {
-					// The writer may not have created the group yet.
+				if err == nil && res.Code == core.Unavailable && next == 0 && strings.Contains(res.Reason, "no chain yet") {
 					time.Sleep(5 * time.Millisecond)
 					continue
 				}

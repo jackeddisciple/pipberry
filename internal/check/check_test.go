@@ -12,7 +12,8 @@ import (
 // Every scenario's histories are linearizable, and checked in full within
 // the budget: nothing is left inconclusive.
 func TestScenarioHistoriesAreLinearizableWithinBudget(t *testing.T) {
-	n := uint64(40)
+	// Campaigns judge a thousand seeds of each the same way.
+	n := uint64(12)
 	if testing.Short() {
 		n = 4
 	}

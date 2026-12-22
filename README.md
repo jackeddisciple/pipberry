@@ -56,12 +56,23 @@ offset, err := p.Send(ctx, pipberry.Record{Key: []byte("order-42"), Value: body}
 - Simulation: a whole cluster under virtual time with the real machines, replayed exactly from
   one seed. Fourteen YAML scenarios cover store, network, process and clock faults, split
   brain, paused owners, GC, consumer groups, topic changes and a swarm of everything.
-  Campaigns run across cores and machines, and every failure becomes a bundle that replays
-  by seed or by its decisions. `testdata/corpus` replays on every pull request.
+- Checking: sixteen invariants checked as a run goes, and each client history checked for
+  linearizability with Porcupine. A bug planted against every invariant proves it is caught.
+- Failures you can read: a failing run becomes a bundle that replays anywhere, shrinks to a few
+  dozen events and opens as a timeline.
 - Evidence: every fault at a store boundary has a test, listed in the
   [boundary matrix](docs/evidence/boundary-matrix.md).
 - CLI, and a Go SDK with batching, futures, same-sequence retries and owner routing, checked
   against shared conformance vectors.
+
+## Find a bug
+
+```sh
+pipberry sim run --scenario SC-11 --seed 53 --plant gc-skips-slot-check   # fails, writes a bundle
+pipberry sim minimize sim-out/bundles/sc11-0x35-b5cfd4126e66              # 4,552 events to 54
+pipberry sim inspect --html sim-out/bundles/sc11-0x35-c3c5a78cdad2 > bug.html
+pipberry sim diff sim-out/bundles/sc11-0x35-c3c5a78cdad2                  # after a fix: what changed
+```
 
 ## Develop
 

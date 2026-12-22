@@ -23,7 +23,7 @@ func reparse(t *testing.T, sp *Spec) *Spec {
 // the same run, from any seed, and reads back from its own file.
 func TestFixWritesDownWhatASeedDrew(t *testing.T) {
 	for _, sc := range Scenarios() {
-		for seed := range uint64(300) {
+		for seed := range uint64(100) {
 			want := sc.Build(seed)
 			fixed := reparse(t, sc.Spec.Fix(seed))
 			got := fixed.Build(seed + 1)

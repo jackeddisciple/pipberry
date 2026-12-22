@@ -68,20 +68,25 @@ func (n *node) holds(first uint64, records []uint64) bool {
 }
 
 // model is one partition: an append adds its records at the end, a fresh
-// read that reaches the end sees the whole log as it is. An append nobody settled may have
-// landed anywhere after its call; one that never did sits after the rest.
+// read that reaches the end sees the whole log as it is. An append nobody
+// settled may have landed anywhere after its call, or never.
 var model = porcupine.Model{
 	Init: func() any { return empty },
 	Step: func(state, input, _ any) (bool, any) {
-		log, o := state.(*node), input.(*history.Op)
-		if o.Kind == history.Read {
-			end := o.End == log.end || o.End < log.end && !o.SawEnd()
-			return o.Outcome == history.Pending || end && log.holds(o.First, o.Records), log
+		log, s := state.(*node), input.(step)
+		switch {
+		case s.op.Kind == history.Read:
+			end := s.op.End == log.end || s.op.End < log.end && !s.op.SawEnd()
+			return s.op.Outcome == history.Pending || end && log.holds(s.op.First, s.op.Records), log
+		case s.placed:
+			return s.first == log.end, log.append(s.op.Records)
+		case s.unseen == nil:
+			return true, log.append(s.op.Records)
+		case s.op.Outcome == history.Pending && log.end >= s.unseen.top:
+			return true, log
+		default:
+			return s.unseen.free(log.end, len(s.op.Records)), log.append(make([]uint64, len(s.op.Records)))
 		}
-		if o.Outcome == history.OK && !o.FirstUnknown && o.First != log.end {
-			return false, log
-		}
-		return true, log.append(o.Records)
 	},
 	Equal: func(a, b any) bool {
 		x, y := a.(*node), b.(*node)

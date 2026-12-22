@@ -6,6 +6,82 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-22
+
+From a failing seed to a page you can read. The simulator now checks all sixteen invariants
+at the moment each could break, and judges every run a second time from what its clients saw,
+with Porcupine. Every invariant has a bug planted against it that the checks must catch. A
+failing run always leaves a bundle, `sim minimize` shrinks it to a few dozen events that still
+break the same invariant, `sim inspect` draws it as a timeline and `sim diff` shows what a fix
+changed. The nightly swarm found a real reader bug, fixed here with the new tools. Total spend:
+$0. Only the in-memory store and MinIO were touched.
+
+### Added
+
+**Checks**
+- Every invariant is checked online, at the record, delete, recovery, acknowledgement or fetch
+  that could break it, so a violation names its event. The end of a run checks only what holds
+  at rest.
+- INV-15 is stronger: when faults stop, a probe writes to every group, each must find an owner
+  and acknowledge it, and no machine may still owe an answer.
+- INV-16: agents refuse a store whose profile breaks C1 or C2 in the simulator as `server start`
+  does, and an acknowledgement on one is a violation. Scenarios can set `allow_unsafe`.
+- Client histories: every append and read with when it was asked and answered. INV-03 checks
+  each partition for linearizability with Porcupine, with calls that never returned free to
+  take effect later or never. Cached reads must be a prefix, and their staleness is measured.
+- An answer that one other answer contradicts is found without a search, however many appends
+  went unanswered. A search has a budget of 2,000 operations and 10 s. One that runs out is
+  inconclusive, which fails the command: it is not a pass.
+- Sixteen planted bugs, one per invariant. Thirteen live in the core behind the `planted` build
+  tag, so release builds hold none of them. `make test-planted`, part of `make check`, requires
+  each to break its own invariant. `sim run --plant` turns one on, as `sim campaign` could.
+
+**Minimizer (`internal/minimize`)**
+- `pipberry sim minimize <bundle>` shrinks a failure by delta debugging: fewer faults, a smaller
+  scenario, shorter delays and outages, faults moved to earlier requests, and a cut right after
+  the violation. When no single change helps it tries small random combinations.
+- The result is the same whatever `--parallel` is, takes at most 2,000 reruns, prints a before
+  and after summary, and is a normal bundle with a scenario of fixed values.
+- Every planted bug shrinks by at least 90%, held by a test. Sizes are in
+  [evidence](docs/evidence/planted-bugs.md).
+
+**Inspector (`internal/inspect`)**
+- `pipberry sim inspect <bundle>` prints a timeline with a lane per agent, client and the store:
+  writes and their outcomes, new epochs, acknowledgements, faults and the violation. `--all`,
+  `--lane`, `--from` and `--until` choose what to show.
+- `--html` writes the timeline as one page with no scripts and nothing to fetch, in light and
+  dark, with marks that differ in shape as well as color.
+- `pipberry sim diff` aligns two runs with Myers' algorithm in linear space, ignoring times and
+  random IDs. With one bundle it compares the recorded run with a replay by this build.
+
+**Traces and bundles**
+- Each trace event has one shape, with a JSON Schema in `docs/schemas/trace.schema.json`. Every
+  chain record that lands is traced with its kind, epoch and owner.
+- `sim run` writes a bundle for a failing run too, under `sim-out/bundles` by default.
+- The corpus gains a minimized bundle for each bug every build can plant.
+- Scenario windows can start `at` a fixed time.
+- ADR-032 (judging runs from both sides), ADR-033 (one shape per trace event) and ADR-034
+  (minimizing failures).
+
+### Changed
+- `sim run` prints a `history` line, and campaign reports count operations, inconclusive checks
+  and stale reads.
+- Traces gained events and fields, so every trace hash changed. Seeds still draw the same runs.
+- A minimized bundle must replay to its recorded trace hash on the same build, like any other.
+- CI runs the race tests in a job of their own, and the nightly minimizes what it finds.
+- One new dependency, github.com/anishathalye/porcupine: a proven linearizability checker, used
+  only to judge simulated histories.
+
+### Fixed
+- A reader called a partition `TOPIC_NOT_FOUND` while its group had no chain yet, or when one
+  read of the first record missed it. Clients take that as final and stop. It now answers
+  `UNAVAILABLE` until a chain begins, so they try again. Found by the nightly swarm, twice in
+  200,000 seeds: the request budget ran out before a new group's first record was written. The
+  nightly's bundle is in the corpus.
+- The read protocol did not say that a fresh read cut short by `max_bytes` may report a high
+  watermark older than the call. Writing the history model showed the gap, and the contract
+  now states it.
+
 ## [0.0.9] - 2026-12-14
 
 Workloads, campaigns and replayable failures. Scenarios are YAML files now, and there are
@@ -940,7 +1016,8 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
-[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.0.9...HEAD
+[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/jackeddisciple/pipberry/compare/v0.0.9...v0.1.0
 [0.0.9]: https://github.com/jackeddisciple/pipberry/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/jackeddisciple/pipberry/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/jackeddisciple/pipberry/compare/v0.0.6...v0.0.7

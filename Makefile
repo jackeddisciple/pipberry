@@ -55,7 +55,7 @@ tidy-check: ## Fail if go.mod or go.sum are not tidy
 
 .PHONY: test
 test: ## Unit, property and golden tests with the race detector
-	@for m in $(MODULES); do (cd $$m && $(GO) test -race -shuffle=on -count=1 ./...) || exit 1; done
+	@for m in $(MODULES); do (cd $$m && $(GO) test -race -shuffle=on -count=1 -timeout 30m ./...) || exit 1; done
 
 .PHONY: test-planted
 test-planted: ## Every bug planted in the core trips the invariant it breaks

@@ -102,17 +102,21 @@ happened and the trace hash that names the run; the same seed always gives the s
 `--trace` prints every line of it, and `--dump` writes the final bucket as a snapshot
 directory for `debug chain --dir` and `debug recover --dir`. `--seeds` sweeps a range in
 parallel and prints each seed that broke an invariant, which `--seed` then replays exactly.
-Exit status is 1 when any run broke one.
+A failing run is written as a [bundle](formats.md#failure-bundles) under `--bundles`, which is
+`sim-out/bundles` unless you say otherwise, and an empty value writes none. `--plant` turns on a
+known bug. Exit status is 1 when any run broke an invariant or its history could not be checked
+within budget.
 
 ```
 $ pipberry sim run --scenario SC-01 --seed 7
 scenario    SC-01 single-writer-happy-path
 seed        7
-trace       4c852c43cfbf2905404f93f127bc427df817fea836fcf59bdba48a7c2fea7bc8
-events      1062 over 14.344s virtual
+trace       71bbf5ccf1243181f3092090ae4f51c0373f0e2634f12d832f6612417a0a5178
+events      1077 over 14.459s virtual
 batches     42 acked, 0 unknown of 42
 reads       183 records
-store       120 requests, 0 faulted
+history     55 operations, 13 cached reads, 0 stale
+store       122 requests, 0 faulted
 takeovers   0
 result      ok
 ```
@@ -123,9 +127,8 @@ result      ok
 `--shard i/n` runs every n-th seed, so n machines cover one campaign between them. The
 summary gives throughput per core, a digest over every run's trace hash (equal digests mean
 equal campaigns, whatever the parallelism) and the fault mixes that failed; `--report` writes
-it all as JSON with the machine it ran on. `--bundles` writes each failure as a
-[bundle](formats.md#failure-bundles), and `--plant` turns on a known bug the campaign
-should catch. `--double` runs the seeds twice, under GOMAXPROCS 1 and every core, and fails
+it all as JSON with the machine it ran on. `--bundles` and `--plant` work as for `sim run`,
+with at most `--max-bundles` written (default 20). `--double` runs the seeds twice, under GOMAXPROCS 1 and every core, and fails
 on any difference; `--expect-digest` fails unless the digest equals one from another run.
 
 ```
@@ -141,3 +144,29 @@ digest      12ac195e9e87d1e3a8665a587525ef8806f3a25c10815928b3716a1dd65d5916
 same violation (or a clean run, for a fixed bug) and, on the same build, the same trace
 hash. A bundle from another build is refused unless `--allow-build-mismatch`.
 `--corpus` replays every bundle under a directory, as CI does with `testdata/corpus`.
+
+`sim minimize <bundle>` shrinks the run a bundle holds while the same invariant still breaks,
+and writes the small one as a bundle under `--out` (default `sim-out/bundles`). `--runs` caps
+the reruns (default 2,000), and the result does not depend on `--parallel`. `--note` puts a note
+in its manifest. Exit status is 1 when this build no longer shows the violation.
+
+```
+$ pipberry sim minimize testdata/corpus/sc11-0x35-b5cfd4126e66
+                before      after
+events            4552         54
+faults              12          1
+nodes               12          2
+virtual         18.89s      265ms
+reruns      348 of 2000 in 120ms
+violation   INV-10 at event 54: seg/2026/01/01/00/agent-a-1-01KDVDNA3SD3PBEXVA53N8KVFN.seg deleted while its intent (orders.g1, 2) was open
+bundle      sim-out/bundles/sc11-0x35-c3c5a78cdad2
+```
+
+`sim inspect <bundle>` prints a bundle's trace as a timeline with a lane per agent, client and
+the store. `--all` adds reads of the store, messages and machine steps, `--lane a,b` keeps some
+lanes, and `--from` and `--until` take virtual times such as `1.5s`. `--html` writes a page to
+stdout that needs no scripts and no network.
+
+`sim diff <bundle> [<bundle or trace>]` aligns two runs and shows what only one of them has, with
+the same filters. With one bundle it compares the recorded run with a replay by this build.
+Exit status is 0 whether or not they differ.

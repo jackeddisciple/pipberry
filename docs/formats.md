@@ -289,7 +289,7 @@ A bundle is a directory, `testdata/corpus/<scenario>-<seed>-<id>/` in the corpus
 {
   "bundle": 1,
   "id": "6ad4d8fb6fa1",
-  "build": {"commit": "8a151c8…", "go": "go1.27.5", "sim": "0.0.9", "dirty": false},
+  "build": {"commit": "8a151c8…", "go": "go1.27.5", "sim": "0.1.0", "dirty": false},
   "scenario": {"id": "SC-11", "name": "retention-and-gc", "file": "scenario.yaml",
                "sha256": "…", "params": {"agents": 2, "partitions": 4, "features": ["…"]}},
   "profile": "s3-strong",
@@ -310,11 +310,21 @@ A bundle is a directory, `testdata/corpus/<scenario>-<seed>-<id>/` in the corpus
 
 `id` is the first 12 hex digits of SHA-256 over the scenario's hash, the seed and the plant,
 each followed by a newline except the last. `seed` is lower case hex with `0x`. `replay` is
-`seed` or `decisions`; a `minimized` bundle replays by decisions. `expect` is `violation` (the
+`seed` or `decisions`. `expect` is `violation` (the
 bug is still there, as a planted one is, and the replay must fail with the same invariant) or
 `clean` (a fixed bug, and the replay must pass). Readers reject unknown fields, a scenario or
 trace that does not match its hash, an id that does not match, and decisions out of order,
 repeated or not matching `decision_count`.
+
+A minimized bundle holds a run made smaller:
+
+```json
+"minimized": {"events": 54, "faults": 1, "from_events": 4552}
+```
+
+It replays by decisions and is cut short after `events` events, which `events` at the top level
+repeats. `faults` counts what was left of the injected faults and `from_events` is how long the
+run was at first. Its `scenario.yaml` holds fixed values where the original had ranges.
 
 ## Golden vectors
 

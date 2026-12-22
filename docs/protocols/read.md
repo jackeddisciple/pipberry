@@ -97,8 +97,8 @@ refresh interval. When its wait ends it answers empty with the current high wate
 |---|---|
 | `OK` | Records from `offset` on, possibly none. `high_watermark` is the next offset as of the head used |
 | `OFFSET_OUT_OF_RANGE` | `offset` is below the partition's log start |
-| `TOPIC_NOT_FOUND` | the partition is not in the group (checked against a current head) |
-| `UNAVAILABLE` | broken chain, corrupt or missing block, or a refused store call |
+| `TOPIC_NOT_FOUND` | the group's chain does not list the partition (checked against a current head) |
+| `UNAVAILABLE` | broken chain, corrupt or missing block, a refused store call, or a group whose chain has not begun |
 | `INVALID_REQUEST` | bad topic, negative `max_bytes` or `max_wait`, unknown mode |
 
 ## Defaults

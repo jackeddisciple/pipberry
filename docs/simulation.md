@@ -14,6 +14,8 @@ pipberry sim run --scenario SC-04 --seed 7 --trace --dump ./snap
 pipberry sim run --file my-scenario.yaml --seed 3                  # your own scenario
 pipberry sim campaign --scenario all --seeds 2000 --bundles ./b    # bundles every failure
 pipberry sim replay --bundle ./b/sc11-0x35-b5cfd4126e66            # by seed or decisions
+pipberry sim minimize ./b/sc11-0x35-b5cfd4126e66                   # shrink it
+pipberry sim inspect ./b/sc11-0x35-c3c5a78cdad2                    # read it as a timeline
 make sim-smoke | sim-campaign SHARD=1/4 | sim-nightly | sim-double | sim-bench | corpus
 ```
 
@@ -24,7 +26,7 @@ make sim-smoke | sim-campaign SHARD=1/4 | sim-nightly | sim-double | sim-bench |
 | Entropy | A tree of splitmix64 streams named off the seed (`store/latency`, `net/<node>`, `faults/split`, `buggify/<node>`, ...). Adding a stream never shifts another. Probabilities are integer parts per million, so runs agree across architectures. |
 | Decisions | Every draw that changes a run (a fault firing, a chosen delay, a chaos action) is keyed by stream, site and call number. A run can be driven from a decision log instead of the seed. |
 | Scheduler | Events ordered by virtual time, then a seeded tie break, then insertion. A run stops when done, or fails INV-15 at 50,000 events or 10 virtual minutes. |
-| Trace | One JSON line per step; the trace hash is the SHA-256 of those lines. `--trace` prints them as text. |
+| Trace | One JSON line per step, each event of one [documented shape](formats.md#simulation-traces); the trace hash is the SHA-256 of those lines. `--trace` prints them as text. |
 | Clocks | Each node has a monotonic clock with drift (up to ±10%) and a wall clock that can be skewed and jump. Timers fire on the node's clock and never early. |
 | Store | The memory store's semantics behind a scheduled component: latency per operation and size, a caller timeout, requests that keep going after their caller gave up, and deletes for the GC. |
 | Network | FIFO links with delay, drops, duplicates and reorders; partitions and half-open links. |
@@ -58,7 +60,8 @@ chaos:
 ```
 
 Sections: `cluster`, `workload` (producers with rate changes, consumers, consumer `groups`,
-an `admin`), `store` (`profile`, `faults` rules, `windows`, `throttle`, `budget`), `network`,
+an `admin`), `store` (`profile`, `allow_unsafe`, `faults` rules, `windows` at random or `at` a
+fixed time, `throttle`, `budget`), `network`,
 `buggify`, `chaos` (`disrupt`, `split_brain`, `pause`, `clocks`, `slow`), `operator`
 (`rolling` restarts, `joins`, `leaves`, `gc`), `writer` overrides and `plant`. Anything with
 `on: <pct>` is switched on for that share of seeds.
@@ -129,18 +132,48 @@ workloads show up in the traces.
 
 ## Checks
 
-Online: a producer refused a fresh sequence (INV-06), a fetch that skips or repeats an offset
-(INV-05), a fresh read behind what was already read (INV-04), a GC delete of a segment a live
-intent or record still needs (INV-10), a batch decided more than a minute after the world
-went quiet (INV-15).
+Each invariant is checked at the event that could break it, so a violation names the moment it
+happened ([ADR-032](adr/032-judging-runs-from-both-sides.md)). Every one has a bug planted
+against it that a test requires it to catch.
 
-At the end, over the store's final contents: every chain replays through the reference model
-(INV-02, 06, 07, 08, 10); every block matches its hash and count (INV-09); every acked batch
-is in the log at its acked offsets (INV-01); every record a consumer read is there (INV-04);
-no two agents commit at one epoch (INV-13); live writers and checkpoints equal replay
-(INV-11, INV-12); offset chains have no holes, never go back and hold every acked commit
-(INV-14); topic chains match the admin (TOPIC); every group has a genesis and the run settled
-(INV-15); no unexpected alert (ALERT).
+| ID | What must hold | Checked when | Planted bug |
+|---|---|---|---|
+| INV-01 | An acknowledged record is in the log at its offset | a client is told | `ack-on-timeout` |
+| INV-02 | Offsets are contiguous and never reused | a record lands | `offsets-at-seal` |
+| INV-03 | Appends and fresh reads of a partition are linearizable | the history is complete | `skips-head-probe` |
+| INV-04 | A read returns only what is committed there | a fetch is answered, and from the history | `cache-by-offset` |
+| INV-05 | A read is contiguous, in order, from where it asked | a fetch is answered | `partial-fetch` |
+| INV-06 | No producer sequence is committed twice | a record lands | `skips-dedup` |
+| INV-07 | Epochs never go back, appends carry the one in effect | a record lands | `ignores-fence` |
+| INV-08 | Generations are contiguous and every link matches | a record lands | `link-at-seal` |
+| INV-09 | A referenced block exists and matches its hash and count | a record lands | `commit-before-upload` |
+| INV-10 | No segment is deleted while a record may name it | a delete lands | `gc-skips-slot-check` |
+| INV-11 | A recovered writer equals the reference model | recovery ends | `recovery-skips-producers` |
+| INV-12 | A checkpoint equals replay up to it | a checkpoint lands | `checkpoint-skips-producers` |
+| INV-13 | No two agents commit at one epoch | a record lands | `serves-unclaimed` |
+| INV-14 | Offset chains are contiguous, never go back or past the log | an offset commit lands | `offsets-past-log` |
+| INV-15 | Once faults stop, every group takes a write and every request is answered | the quiet period | `forgets-retry` |
+| INV-16 | Nothing is acknowledged on a store that breaks C1 or C2 | a client is told | `admits-any-store` |
+
+When the quiet begins, a probe writes one batch to every group, so a group left without an owner
+shows up. At the end the store's contents must still be what landed, topic chains must match
+the admin (TOPIC), and no alert may be unexpected (ALERT).
+
+**Histories.** Each client's calls and answers are recorded with when it asked and heard. An
+answer that one other answer contradicts, or that shows a record nobody had sent, is found
+straight away. For the rest, Porcupine checks every partition on its own for a legal order:
+appends in real time order, fresh reads that show all that was acknowledged before them, and
+calls that never returned taking effect later or never. Cached reads must be a prefix of the
+log, and how stale they were is reported. A check that runs out of its budget (2,000 operations, 10 s) is inconclusive, which
+fails the command: it is not a pass.
+
+**Planted bugs.** `--plant <name>` turns one on. `gc-skips-slot-check`, `offsets-past-log` and
+`admits-any-store` are in every build; the others are in the core and need
+`go build -tags planted`. Release builds hold none of them. How often each is caught and how
+small it gets is in [evidence/planted-bugs.md](evidence/planted-bugs.md).
+
+**Unsafe stores.** A store profile that breaks C1 or C2 is refused, in a run as by `server start`,
+unless the scenario sets `allow_unsafe`.
 
 ## Campaigns
 
@@ -154,13 +187,14 @@ every run's trace hash: equal digests mean equal campaigns, whatever the paralle
 | `make sim-smoke` | 2,000 across all scenarios | every pull request |
 | `make sim-campaign SHARD=i/4` | 1,000 per scenario, four shards | every pull request |
 | `make corpus` | every bundle in `testdata/corpus` | every pull request |
-| `make sim-nightly` | 100,000 swarm seeds from the date, four shards | nightly |
+| `make sim-nightly` | 100,000 swarm seeds from the date, four shards, failures minimized | nightly |
 | `make sim-double` | 1,000 seeds twice, GOMAXPROCS 1 and more, one process and two | nightly |
 | release | 1,000,000 swarm seeds (`seeds` input of the nightly workflow) | before a release |
 
 ## Bundles and replay
 
-A failing seed becomes a [bundle](formats.md#failure-bundles): the scenario file, the decision
+Every failing seed of `sim run` or `sim campaign` becomes a [bundle](formats.md#failure-bundles)
+under `sim-out/bundles`: the scenario file, the decision
 log and the trace, with the build that ran it and what a replay must show
 ([ADR-031](adr/031-failure-bundles-and-replay.md)). `sim replay` reruns it by seed (same
 build only, unless `--allow-build-mismatch`) or by its decisions, and on the same build a
@@ -171,6 +205,44 @@ every pull request: planted bugs must still be caught, fixed ones must stay fixe
 pipberry sim campaign --scenario SC-11 --seeds 100 --plant gc-skips-slot-check --bundles ./b
 pipberry sim replay --bundle ./b/<dir> --mode decisions --trace
 pipberry sim run --scenario SC-11 --seed <seed> --dump ./snap && pipberry debug chain orders.g0 --dir ./snap
+```
+
+## From a failure to its cause
+
+`sim minimize` shrinks a bundle ([ADR-034](adr/034-minimizing-failures.md)). It reruns the
+failure up to 2,000 times with something taken away: faults, whole sections of the scenario,
+agents, clients and records, the length of delays and outages, everything after the violation.
+A change stays if the same invariant still breaks, no later than before. The small run is a
+bundle like any other, with a scenario of fixed values.
+
+`sim inspect` draws a bundle as a timeline, a lane for each agent, client and the store. Reads
+of the store, messages and machine steps are hidden unless `--all`; `--lane`, `--from` and
+`--until` narrow it. `--html` writes a page that needs nothing else. `sim diff` lines two runs
+up and shows where they part, ignoring times and random IDs. Given one bundle, it compares the
+recorded run with a replay by this build.
+
+```sh
+pipberry sim minimize sim-out/bundles/<dir>            # writes a small bundle beside it
+pipberry sim inspect --html sim-out/bundles/<small> > bug.html
+pipberry sim diff sim-out/bundles/<small>              # after a fix: what it changed
+```
+
+The GC bug planted in the corpus goes from 4,552 events, 12 faults and 12 nodes to 54, 1 and 2.
+A segment is deleted while the delayed commit that names it is still on its way:
+
+```
+             agent-a
+             │ store
+             │ │ gc
+             │ │ │ check
+    0.093629 │ ■ │ │  store    agent-a put orders.g1 record 1: ok, genesis at epoch 1
+    0.116660 ▲ │ │ │  agent-a  opens orders.g1: serving at record 1, epoch 1
+    0.122942 │ ■ │ │  store    agent-a put orders.g0 record 1: ok, genesis at epoch 1
+    0.132441 │ □ │ │  store    agent-a put segment agent-a-1…N8KVFN: ok
+    0.134365 ▲ │ │ │  agent-a  opens orders.g0: serving at record 1, epoch 1
+    0.153030 │ ! │ │  store    delayed_apply hits agent-a's put orders.g1 record 2
+    0.257708 │ │ □ │  gc       deletes segment agent-a-1…N8KVFN
+    0.265133 │ │ │ ✗  check    INV-10 …deleted while its intent (orders.g1, 2) was open
 ```
 
 Fix the bug with a unit test that fails first, then copy the bundle into the corpus with

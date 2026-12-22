@@ -86,6 +86,24 @@ only when the environment eventually behaves:
 Every fault at a store boundary, and what the client sees for it, has a test listed in the
 [boundary fault matrix](evidence/boundary-matrix.md).
 
+## How the guarantees are checked
+
+The simulator checks each of these while a cluster runs through faults, and a bug planted
+against each proves the check can fail ([checks](simulation.md#checks)).
+
+| Guarantee | Checked by |
+|---|---|
+| G1 | INV-01 every acknowledged record is in the log at its offset; INV-09 its bytes match |
+| G2 | INV-02 offsets are contiguous and never reused |
+| G3, G5 | INV-03 each partition's history of appends and fresh reads is linearizable |
+| G4 | INV-04 reads return only what is committed; INV-05 in order, from where they asked |
+| G6 | INV-06 no sequence is committed twice |
+| G7 | INV-07 epochs never go back; INV-13 no two agents commit at one epoch |
+| G8 | INV-08 the chain links up; INV-11 recovery and INV-12 checkpoints equal replay |
+| G9 | INV-10 no segment is deleted while a record may still name it |
+| Liveness | INV-15 once faults stop, every group takes a write and every request is answered |
+| C1, C2 | INV-16 nothing is acknowledged on a store that breaks them |
+
 ## What exactly-once means here
 
 - Produce: idempotent within the dedup window (G6). A property test checks it over 10,000

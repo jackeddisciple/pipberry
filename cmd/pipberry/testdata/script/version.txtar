@@ -1,10 +1,10 @@
 # version prints the build, as text or JSON.
 exec pipberry version
-stdout '^pipberry 0\.0\.\d+ \(go1\.\d+(\.\d+)? \w+/\w+\)$'
+stdout '^pipberry 0\.\d+\.\d+ \(go1\.\d+(\.\d+)? \w+/\w+\)$'
 ! stderr .
 
 exec pipberry version --json
-stdout '"version": "0\.0\.\d+"'
+stdout '"version": "0\.\d+\.\d+"'
 stdout '"go": "go1\.'
 
 ! exec pipberry version --nope

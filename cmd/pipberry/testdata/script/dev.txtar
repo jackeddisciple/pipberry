@@ -6,7 +6,7 @@ exec pipberry dev &dev&
 waitfor $PIPBERRY_SERVER/healthz
 
 exec pipberry status
-stdout '^dev\s+dev\s+0\.0\.\d+\s+multi-agent\s+http://127\.0\.0\.1:\d+$'
+stdout '^dev\s+dev\s+0\.\d+\.\d+\s+multi-agent\s+http://127\.0\.0\.1:\d+$'
 stdout '^no topics$'
 
 kill -INT dev

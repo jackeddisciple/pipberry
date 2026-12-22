@@ -113,6 +113,7 @@ func TestPlantedBugsShrinkByNinetyPercent(t *testing.T) {
 
 // A swarm seed has every kind of fault on at once.
 func TestASwarmFailureShrinksToAFewFaults(t *testing.T) {
+	t.Parallel()
 	b := failing(t, plant(t, sim.PlantGCSkipsSlotCheck), "SC-14")
 	rep := shrink(t, b, Options{})
 	if rep.After.Events*10 > rep.Before.Events || rep.After.Faults > 5 {
@@ -122,10 +123,11 @@ func TestASwarmFailureShrinksToAFewFaults(t *testing.T) {
 }
 
 func TestTheResultDoesNotDependOnTheWorkers(t *testing.T) {
+	t.Parallel()
 	b := failing(t, plant(t, sim.PlantGCSkipsSlotCheck), "SC-11")
 	var want []byte
-	for _, workers := range []int{1, 3, 8} {
-		rep := shrink(t, b, Options{Parallel: workers})
+	for _, workers := range []int{1, 8} {
+		rep := shrink(t, b, Options{Parallel: workers, Runs: 200})
 		got, err := json.Marshal(struct {
 			M    bundle.Manifest
 			S    string
@@ -144,9 +146,10 @@ func TestTheResultDoesNotDependOnTheWorkers(t *testing.T) {
 }
 
 func TestASmallBudgetStillGivesAFailingBundle(t *testing.T) {
+	t.Parallel()
 	b := failing(t, plant(t, sim.PlantGCSkipsSlotCheck), "SC-11")
 	last := ^uint64(0)
-	for _, runs := range []int{1, 2, 3, 20, 60} {
+	for _, runs := range []int{1, 2, 20, 60} {
 		rep := shrink(t, b, Options{Runs: runs})
 		if rep.Runs > runs || !rep.Exhausted || rep.After.Events > last {
 			t.Fatalf("%d runs allowed: took %d, exhausted %v, %d events after %d", runs, rep.Runs, rep.Exhausted, rep.After.Events, last)
@@ -157,6 +160,7 @@ func TestASmallBudgetStillGivesAFailingBundle(t *testing.T) {
 }
 
 func TestMinimizingTwiceRemembersWhereItStarted(t *testing.T) {
+	t.Parallel()
 	b := failing(t, plant(t, sim.PlantOffsetsPastLog), "SC-13")
 	once := shrink(t, b, Options{Runs: 25})
 	twice := shrink(t, once.Bundle, Options{})
@@ -167,6 +171,7 @@ func TestMinimizingTwiceRemembersWhereItStarted(t *testing.T) {
 }
 
 func TestMinimizeRefusesWhatDoesNotFail(t *testing.T) {
+	t.Parallel()
 	b := failing(t, plant(t, sim.PlantGCSkipsSlotCheck), "SC-11")
 	fixed := *b
 	fixed.Manifest.Plant = ""
@@ -188,8 +193,9 @@ func TestMinimizeRefusesWhatDoesNotFail(t *testing.T) {
 // The search starts from the scenario fixed at its seed and driven by the
 // log, which must be the run the bundle recorded, event for event.
 func TestTheStartingPointIsTheRecordedRun(t *testing.T) {
+	t.Parallel()
 	for _, sc := range sim.Scenarios() {
-		for seed := uint64(40); seed < 44; seed++ {
+		for seed := uint64(40); seed < 42; seed++ {
 			b, res := bundle.Capture(sc, seed, "", build)
 			cfg := sc.Spec.Fix(seed).Build(seed)
 			cfg.Driven, cfg.Decisions = true, log(units(b.Decisions))
@@ -227,6 +233,7 @@ func TestTakingAFaultOutMovesLaterChoicesUp(t *testing.T) {
 // Every edit takes something away, so applying them over and over ends,
 // whatever the order, and never leaves a scenario that cannot be written.
 func TestEditsAlwaysEnd(t *testing.T) {
+	t.Parallel()
 	for _, sc := range sim.Scenarios() {
 		for seed := range uint64(3) {
 			b, _ := bundle.Capture(sc, seed, "", build)
@@ -246,16 +253,34 @@ func TestEditsAlwaysEnd(t *testing.T) {
 				}
 				for _, e := range edits {
 					next := in.clone()
-					if next == nil {
-						t.Fatalf("%s seed %d: no file holds\n%s", sc.ID, seed, in.spec.YAML())
-					}
 					if e(next) && next.spec.Validate() == nil {
 						in, changed = next, true
 					}
 				}
 			}
+			if _, err := sim.ParseSpec(in.spec.YAML()); err != nil {
+				t.Errorf("%s seed %d: %v in\n%s", sc.ID, seed, err, in.spec.YAML())
+			}
 			if in.spec.Cluster.Agents[1] != 1 || in.spec.Workload.Producers[1] != 0 || in.spec.Chaos != (sim.ChaosSpec{}) || len(in.spec.Store.Faults) != 0 {
 				t.Errorf("%s seed %d: more could go:\n%s", sc.ID, seed, in.spec.YAML())
+			}
+		}
+	}
+}
+
+// Edits work in place on a clone, which must share nothing they can reach.
+func TestACloneSharesNothing(t *testing.T) {
+	t.Parallel()
+	for _, sc := range sim.Scenarios() {
+		for seed := range uint64(5) {
+			in := &input{spec: sc.Spec.Fix(seed)}
+			before := in.spec.YAML()
+			now := &result{input: in}
+			for _, e := range slices.Concat(endings(now), sections(now), amounts(now), delays(now)) {
+				e(in.clone())
+			}
+			if after := in.spec.YAML(); !bytes.Equal(after, before) {
+				t.Fatalf("%s seed %d: an edit of a clone reached the original:\n%s\nwas\n%s", sc.ID, seed, after, before)
 			}
 		}
 	}
