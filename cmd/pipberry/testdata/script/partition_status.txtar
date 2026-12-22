@@ -1,7 +1,7 @@
 freeport PORT
 env PIPBERRY_SERVER_LISTEN=127.0.0.1:$PORT
 env PIPBERRY_SERVER=http://127.0.0.1:$PORT
-exec pipberry dev &
+exec pipberry server start --config agent.yaml &
 waitfor $PIPBERRY_SERVER/healthz
 exec pipberry topic create orders --partitions 2
 exec pipberry produce orders --file examples/orders.jsonl --partition 1
@@ -47,6 +47,12 @@ stderr 'no endpoint serves agent "nobody"'
 ! exec pipberry partition takeover orders x
 stderr 'partition "x" is not a number'
 
+-- agent.yaml --
+cluster: dev
+server: {agent_id: dev}
+storage: {provider: memory}
+# The agent takes a group handed to nobody back at its next look.
+liveness: {listing_interval: 1h}
 -- p1.golden --
 topic:            orders
 partition:        1

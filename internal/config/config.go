@@ -57,8 +57,11 @@ type Budget struct {
 }
 
 type Server struct {
-	Listen         string `yaml:"listen"`
-	AgentID        string `yaml:"agent_id"`
+	Listen  string `yaml:"listen"`
+	AgentID string `yaml:"agent_id"`
+	// AdvertiseURL is where clients and other agents reach this agent. Empty
+	// means the listen address, or the host name if that is every address.
+	AdvertiseURL   string `yaml:"advertise_url"`
 	ForwardToOwner bool   `yaml:"forward_to_owner"`
 	TokensFile     string `yaml:"tokens_file"`
 }
@@ -78,6 +81,7 @@ type Read struct {
 
 type Liveness struct {
 	HeartbeatInterval Duration `yaml:"heartbeat_interval"`
+	ListingInterval   Duration `yaml:"listing_interval"`
 	LeaseTimeout      Duration `yaml:"lease_timeout"`
 	MinDwell          Duration `yaml:"min_dwell"`
 }
@@ -112,7 +116,7 @@ func Defaults() Config {
 			GroupBuffer: 64 << 20, AgentBuffer: 512 << 20,
 		},
 		Read:       Read{Cache: 256 << 20, HeadRefresh: Duration(100 * time.Millisecond)},
-		Liveness:   Liveness{HeartbeatInterval: Duration(2 * time.Second), LeaseTimeout: Duration(10 * time.Second), MinDwell: Duration(30 * time.Second)},
+		Liveness:   Liveness{HeartbeatInterval: Duration(2 * time.Second), ListingInterval: Duration(5 * time.Second), LeaseTimeout: Duration(10 * time.Second), MinDwell: Duration(30 * time.Second)},
 		Checkpoint: Checkpoint{EveryGenerations: 1000, MaxInterval: Duration(5 * time.Minute)},
 		GC:         GC{Grace: Duration(24 * time.Hour)},
 		Simulation: Simulation{Profile: "s3-strong"},
@@ -174,6 +178,11 @@ func (c *Config) Validate() error {
 			return bad("server.agent_id", "%v", err)
 		}
 	}
+	if u := c.Server.AdvertiseURL; u != "" {
+		if err := format.ValidateEndpoint(u); err != nil {
+			return bad("server.advertise_url", "%v", err)
+		}
+	}
 	w := c.Write
 	switch {
 	case c.Server.Listen == "":
@@ -198,12 +207,15 @@ func (c *Config) Validate() error {
 	for key, d := range map[string]Duration{
 		"storage.request_timeout": s.RequestTimeout, "storage.commit_deadline": s.CommitDeadline,
 		"write.max_batch_delay": w.MaxBatchDelay, "read.head_refresh": c.Read.HeadRefresh,
-		"liveness.heartbeat_interval": c.Liveness.HeartbeatInterval, "liveness.lease_timeout": c.Liveness.LeaseTimeout,
+		"liveness.heartbeat_interval": c.Liveness.HeartbeatInterval, "liveness.listing_interval": c.Liveness.ListingInterval, "liveness.lease_timeout": c.Liveness.LeaseTimeout,
 		"liveness.min_dwell": c.Liveness.MinDwell, "checkpoint.max_interval": c.Checkpoint.MaxInterval, "gc.grace": c.GC.Grace,
 	} {
 		if d <= 0 {
 			return bad(key, "must be positive")
 		}
+	}
+	if l := c.Liveness; l.LeaseTimeout < 2*l.HeartbeatInterval {
+		return bad("liveness.lease_timeout", "%v leaves no room for a missed heartbeat, sent every %v", l.LeaseTimeout.D(), l.HeartbeatInterval.D())
 	}
 	return nil
 }

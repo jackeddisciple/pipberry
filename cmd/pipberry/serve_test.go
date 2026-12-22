@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	pipberryv1 "github.com/jackeddisciple/pipberry/api/gen/pipberry/v1"
 	"github.com/jackeddisciple/pipberry/api/gen/pipberry/v1/pipberryv1connect"
 	"github.com/jackeddisciple/pipberry/internal/config"
+	"github.com/jackeddisciple/pipberry/internal/format"
 )
 
 type syncBuffer struct {
@@ -230,9 +232,36 @@ func TestTheCommitDeadlineReachesWritersAndTheCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ac := agentConfig(serveOptions{cfg: cfg}, nil)
+	ac := agentConfig(serveOptions{cfg: cfg}, &net.TCPAddr{}, nil)
 	if ac.Writer.CommitDeadline != 7*time.Second || ac.Catalog.Deadline != 7*time.Second {
 		t.Fatalf("writer %v, catalog %v", ac.Writer.CommitDeadline, ac.Catalog.Deadline)
+	}
+}
+
+func TestTheAdvertisedURLIsOneOthersCanReach(t *testing.T) {
+	host, err := os.Hostname()
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, tc := range []struct {
+		configured string
+		ip         net.IP
+		want       string
+	}{
+		{"", net.IPv4(127, 0, 0, 1), "http://127.0.0.1:9090"},
+		{"", net.IPv4(10, 0, 0, 7), "http://10.0.0.7:9090"},
+		{"", net.IPv6loopback, "http://[::1]:9090"},
+		{"", net.IPv4zero, "http://" + host + ":9090"},
+		{"", net.IPv6unspecified, "http://" + host + ":9090"},
+		{"https://a.example.com", net.IPv4zero, "https://a.example.com"},
+	} {
+		got := advertised(tc.configured, &net.TCPAddr{IP: tc.ip, Port: 9090})
+		if got != tc.want {
+			t.Errorf("%q on %v: %s, want %s", tc.configured, tc.ip, got, tc.want)
+		}
+		if err := format.ValidateEndpoint(got); err != nil {
+			t.Error(err)
+		}
 	}
 }
 

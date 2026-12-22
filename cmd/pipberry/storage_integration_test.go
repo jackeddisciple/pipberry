@@ -11,13 +11,14 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/store/s3"
 )
 
-func TestIntegrationStorageCheckOnMinIO(t *testing.T) {
+// minioBucket makes sure the test bucket is there and returns the endpoint
+// and a view of the bucket.
+func minioBucket(t *testing.T) (string, *s3.Store) {
+	t.Helper()
 	endpoint := os.Getenv("PIPBERRY_S3_ENDPOINT")
 	if endpoint == "" {
 		endpoint = "http://127.0.0.1:19000"
 	}
-	t.Setenv("PIPBERRY_S3_ACCESS_KEY", "pipberry")
-	t.Setenv("PIPBERRY_S3_SECRET_KEY", "pipberry-local-only")
 	root, err := s3.New(context.Background(), s3.Config{Endpoint: endpoint, Bucket: "pipberry-test", Prefix: "it-cli", PathStyle: true, AccessKey: "pipberry", SecretKey: "pipberry-local-only"})
 	if err != nil {
 		t.Fatal(err)
@@ -25,7 +26,13 @@ func TestIntegrationStorageCheckOnMinIO(t *testing.T) {
 	if err := root.EnsureBucket(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	return endpoint, root
+}
 
+func TestIntegrationStorageCheckOnMinIO(t *testing.T) {
+	t.Setenv("PIPBERRY_S3_ACCESS_KEY", "pipberry")
+	t.Setenv("PIPBERRY_S3_SECRET_KEY", "pipberry-local-only")
+	endpoint, root := minioBucket(t)
 	code, res := checkJSON(t, "--profile", "../../profiles/minio.yaml", "--endpoint", endpoint, "--bucket", "pipberry-test", "--prefix", "it-cli", "--path-style")
 	if code != 0 || !res.OK || res.Verdict != "compatible" || res.Leftover != 0 || len(res.Failures) != 0 {
 		t.Fatalf("exit %d %+v", code, res)

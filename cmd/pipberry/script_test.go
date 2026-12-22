@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,9 +45,10 @@ func scripts(t *testing.T, dir string) {
 			return os.WriteFile(filepath.Join(e.WorkDir, "examples", "orders.jsonl"), src, 0o600)
 		},
 		Cmds: map[string]func(*testscript.TestScript, bool, []string){
-			"freeport": freeport,
-			"waitfor":  waitfor,
-			"runid":    runid,
+			"eventually": eventually,
+			"freeport":   freeport,
+			"waitfor":    waitfor,
+			"runid":      runid,
 		},
 	})
 }
@@ -100,6 +102,22 @@ func waitfor(ts *testscript.TestScript, neg bool, args []string) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	ts.Fatalf("%s did not %s in time", args[0], map[bool]string{false: "come up", true: "go away"}[neg])
+}
+
+// eventually REGEXP COMMAND... runs the command until a line of what it
+// prints matches.
+func eventually(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) < 2 {
+		ts.Fatalf("usage: eventually REGEXP COMMAND...")
+	}
+	re, err := regexp.Compile("(?m)" + args[0])
+	ts.Check(err)
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if ts.Exec(args[1], args[2:]...) == nil && re.MatchString(ts.ReadFile("stdout")) {
+			return
+		}
+	}
+	ts.Fatalf("%q never printed %q, but:\n%s", args[1:], args[0], ts.ReadFile("stdout"))
 }
 
 // The quickstart script must run exactly the commands the README shows.

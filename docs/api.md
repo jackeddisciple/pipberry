@@ -73,7 +73,10 @@ answers `NOT_OWNER` with the owner for the rest; reads are served by any agent.
 - `DescribePartition` reports the writer's phase: `recovering`, `serving`, `taking_over`,
   `sealing`, `uncertain` (a commit outlived its deadline undecided), `fenced` or `halted`, with
   the reason. A fenced agent describes the chain as it last read it.
-- Ownership moves three ways. A restarted agent fences its earlier incarnation. `TakeOverPartition`
+- Groups move by themselves ([liveness](protocols/liveness.md)): agents watch each other's
+  heartbeats, take over from one that died, spread groups over the agents that are up, and hand
+  their groups over before they stop. A `NOT_OWNER` never names an agent known to be dead.
+- Ownership also moves on request. A restarted agent fences its earlier incarnation. `TakeOverPartition`
   claims a group from a live or dead owner; the old owner learns from its next commit, an idle
   probe every 2 s or a read that sees the newer epoch. `HandOffPartition` drains the owner and
   writes a seal; the successor takes over on its next request. Within 30 s of becoming owner a

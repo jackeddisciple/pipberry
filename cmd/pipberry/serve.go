@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core/topics"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/liveness"
 	"github.com/jackeddisciple/pipberry/internal/server"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
@@ -32,6 +34,9 @@ const (
 	devAccessKey = "pipberry"
 	devSecretKey = "pipberry-local-only"
 )
+
+// leaveTimeout bounds how long a stopping agent hands its groups over.
+const leaveTimeout = 10 * time.Second
 
 type serveOptions struct {
 	cfg      config.Config
@@ -231,7 +236,24 @@ func hostAgentID() string {
 	return id
 }
 
-func agentConfig(o serveOptions, log *slog.Logger) server.AgentConfig {
+// advertised is the URL other hosts reach a listener at. One on every
+// address is reached by the host name.
+func advertised(configured string, addr net.Addr) string {
+	if configured != "" {
+		return configured
+	}
+	tcp, ok := addr.(*net.TCPAddr)
+	if !ok || !tcp.IP.IsUnspecified() {
+		return "http://" + addr.String()
+	}
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(tcp.Port))
+}
+
+func agentConfig(o serveOptions, addr net.Addr, log *slog.Logger) server.AgentConfig {
 	cfg := o.cfg
 	return server.AgentConfig{
 		Cluster: cfg.Cluster, Agent: o.agent, Store: o.store, Version: version, Logger: log,
@@ -241,7 +263,11 @@ func agentConfig(o serveOptions, log *slog.Logger) server.AgentConfig {
 			CheckpointEvery: uint64(cfg.Checkpoint.EveryGenerations), CheckpointInterval: cfg.Checkpoint.MaxInterval.D(),
 			HintEvery: server.DefaultHintEvery, HintInterval: server.DefaultHintInterval,
 		},
-		Reader:        reader.Config{CacheBytes: int64(cfg.Read.Cache), RefreshInterval: cfg.Read.HeadRefresh.D()},
+		Reader: reader.Config{CacheBytes: int64(cfg.Read.Cache), RefreshInterval: cfg.Read.HeadRefresh.D()},
+		Liveness: &liveness.Config{
+			Endpoint: advertised(cfg.Server.AdvertiseURL, addr), Heartbeat: cfg.Liveness.HeartbeatInterval.D(), Listing: cfg.Liveness.ListingInterval.D(),
+			Lease: cfg.Liveness.LeaseTimeout.D(), MinDwell: cfg.Liveness.MinDwell.D(),
+		},
 		Catalog:       topics.Config{Deadline: cfg.Storage.CommitDeadline.D()},
 		MaxGroupBytes: int64(cfg.Write.GroupBuffer), MaxAgentBytes: int64(cfg.Write.AgentBuffer),
 	}
@@ -255,14 +281,15 @@ type serving struct {
 	Auth    bool   `json:"auth"`
 }
 
-// serve runs the agent until ctx ends, then drains HTTP and stops actors.
+// serve runs the agent until ctx ends. Then it hands its groups over while
+// it still answers, drains HTTP and stops actors.
 func (c *cli) serve(ctx context.Context, o serveOptions) error {
 	log := slog.New(slog.NewTextHandler(c.stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	ln, err := net.Listen("tcp", o.listen)
 	if err != nil {
 		return err
 	}
-	a, err := server.StartAgent(ctx, agentConfig(o, log))
+	a, err := server.StartAgent(ctx, agentConfig(o, ln.Addr(), log))
 	if err != nil {
 		ln.Close()
 		return err
@@ -285,6 +312,11 @@ func (c *cli) serve(ctx context.Context, o serveOptions) error {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
+	}
+	leave, stop := context.WithTimeout(context.Background(), leaveTimeout)
+	defer stop()
+	if err := a.Leave(leave); err != nil {
+		fmt.Fprintf(c.stderr, "warning: stopping before every group was handed over: %v\n", err)
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

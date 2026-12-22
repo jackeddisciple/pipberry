@@ -72,6 +72,9 @@ func TestFileErrors(t *testing.T) {
 		"spend":             "budget:\n  max_spend_usd: -1\n",
 		"negative class b":  "budget:\n  per_run_class_b: -1\n",
 		"bad agent id":      "server:\n  agent_id: \"a b\"\n",
+		"bad advertise url": "server:\n  advertise_url: agent-a:9090\n",
+		"short lease":       "liveness:\n  lease_timeout: 3s\n",
+		"zero listing":      "liveness:\n  listing_interval: 0s\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got, err := Load(write(t, body), nil); err == nil {

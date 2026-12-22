@@ -42,6 +42,18 @@ A string value is sent as is, any other JSON as compact JSON. Keyed records go t
 one. `consume` prints `offset<TAB>key<TAB>value` per record (`--json` adds timestamps and
 headers) and stops at the end unless `--follow` is set.
 
+## Several agents
+
+Agents that share a bucket and a cluster name form a cluster; there is nothing else to set up.
+Give each its own `server.agent_id`, and keep it over restarts. If others cannot reach an agent
+at its listen address, set `server.advertise_url`. One that is stopped with an interrupt hands
+its groups over before it exits, for up to 10 s. One that is killed is replaced once its
+heartbeat has not changed for `liveness.lease_timeout`.
+
+Heartbeats and listings are requests too: about 60,000 class A a day for each agent with the
+defaults. Raise `budget.per_run_class_a`, or set it to 0, for an agent on MinIO that should run
+for longer than a day.
+
 ## Moving ownership
 
 With several agents on one bucket, list them all in `--server`. `partition takeover` makes
@@ -53,7 +65,7 @@ Within 30 s of becoming owner a handoff needs `--force`. Both move the whole com
 ## Configuration
 
 `pipberry.yaml` ([example](../examples/pipberry.yaml)) sets the cluster, storage, server,
-write and read settings. Unknown keys are errors. Sizes are written `4MiB` or `1GB`,
+write, read and liveness settings. Unknown keys are errors. Sizes are written `4MiB` or `1GB`,
 durations `50ms`. Any key can be overridden as `PIPBERRY_<SECTION>_<KEY>`, for example
 `PIPBERRY_WRITE_MAX_BATCH_DELAY=10ms`. Credentials come from `PIPBERRY_S3_ACCESS_KEY` and
 `PIPBERRY_S3_SECRET_KEY` or the AWS credential chain, never the file.

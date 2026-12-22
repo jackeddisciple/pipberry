@@ -16,12 +16,14 @@ storage:
 budget:
   enabled: true
   per_month: from_profile
-  per_run_class_a: 100000          # puts and lists this process may send; 0 is no cap
+  per_run_class_a: 100000          # puts and lists this process may send; 0 is no cap,
+                                   # which a long running agent on MinIO needs
   per_run_class_b: 1000000         # gets, with 1% kept for reading back commits in flight
   max_spend_usd: 0                 # any run that would cost money refuses to start
 server:
   listen: 0.0.0.0:9090
   agent_id: ""                     # the host name if empty; keep it stable across restarts
+  advertise_url: ""                # where others reach this agent; from listen if empty
   forward_to_owner: false
   tokens_file: ""                  # one bearer token per line; empty means no auth
 write:
@@ -34,7 +36,8 @@ read:
   cache: 256MiB
   head_refresh: 100ms
 liveness:
-  heartbeat_interval: 2s
+  heartbeat_interval: 2s           # one put each; with listings about 60,000 class A a day
+  listing_interval: 5s
   lease_timeout: 10s
   min_dwell: 30s
 checkpoint:

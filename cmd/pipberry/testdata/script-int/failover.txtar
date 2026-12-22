@@ -1,0 +1,54 @@
+# Three agents on one MinIO bucket. One is killed: the others take its groups
+# over with nobody asking. One is stopped: it hands its groups over first.
+runid RUN
+freeport PORT_A
+freeport PORT_B
+freeport PORT_C
+env PIPBERRY_STORAGE_ENDPOINT=$PIPBERRY_S3_ENDPOINT
+env PIPBERRY_STORAGE_PREFIX=failover/$RUN
+env PIPBERRY_SERVER_AGENT_ID=agent-a
+! exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT_A &a&
+waitfor http://127.0.0.1:$PORT_A/healthz
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT_A
+exec pipberry topic create orders --partitions 3
+exec pipberry produce orders --file examples/orders.jsonl --partition 0
+stdout 'partition 0: 12 records at offsets 0\.\.11$'
+
+env PIPBERRY_SERVER_AGENT_ID=agent-b
+exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT_B &b&
+env PIPBERRY_SERVER_AGENT_ID=agent-c
+exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT_C &c&
+waitfor http://127.0.0.1:$PORT_B/healthz
+waitfor http://127.0.0.1:$PORT_C/healthz
+
+kill -KILL a
+wait a
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT_B,http://127.0.0.1:$PORT_C
+eventually '^head \d+, epoch 2, owner agent-[bc]$' pipberry debug chain orders.g0 --config pipberry.yaml
+eventually '^head \d+, epoch 2, owner agent-[bc]$' pipberry debug chain orders.g1 --config pipberry.yaml
+eventually '^head \d+, epoch 2, owner agent-[bc]$' pipberry debug chain orders.g2 --config pipberry.yaml
+exec pipberry produce orders --file examples/orders.jsonl --partition 0
+stdout 'partition 0: 12 records at offsets 12\.\.23$'
+
+kill -INT b
+wait b
+eventually '^head \d+, epoch \d, owner agent-c$' pipberry debug chain orders.g0 --config pipberry.yaml
+eventually '^head \d+, epoch \d, owner agent-c$' pipberry debug chain orders.g1 --config pipberry.yaml
+eventually '^head \d+, epoch \d, owner agent-c$' pipberry debug chain orders.g2 --config pipberry.yaml
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT_C
+exec pipberry produce orders --file examples/orders.jsonl --partition 0
+stdout 'partition 0: 12 records at offsets 24\.\.35$'
+exec pipberry consume orders --partition 0 --fresh
+stdout -count=36 '^\d+\t'
+! stderr .
+
+-- pipberry.yaml --
+cluster: failover
+storage:
+  bucket: pipberry-test
+  profile: minio
+liveness:
+  heartbeat_interval: 200ms
+  listing_interval: 300ms
+  lease_timeout: 1500ms
+  min_dwell: 1h

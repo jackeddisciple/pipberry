@@ -16,6 +16,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/liveness"
 	"github.com/jackeddisciple/pipberry/internal/runtime"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
@@ -53,8 +54,11 @@ type AgentConfig struct {
 	// MaxGroupBytes and MaxAgentBytes cap unanswered request bytes.
 	MaxGroupBytes, MaxAgentBytes int64
 	OpenTimeout                  time.Duration
-	Version                      string
-	Logger                       *slog.Logger
+	// Liveness makes the agent part of a cluster that moves groups by
+	// itself. Nil means groups move only when a client or operator asks.
+	Liveness *liveness.Config
+	Version  string
+	Logger   *slog.Logger
 }
 
 // Agent serves groups. Groups open on first use: the writer recovers the
@@ -71,6 +75,14 @@ type Agent struct {
 	topics  map[string]*format.TopicRevision
 	groups  map[string]*group
 	readers map[string]*runtime.Actor
+	live    *runtime.Actor
+
+	// work are orders of the liveness layer being carried out, at most as
+	// many at once as moving has room for.
+	ctx    context.Context
+	cancel context.CancelFunc
+	work   sync.WaitGroup
+	moving chan struct{}
 }
 
 type group struct {
@@ -125,21 +137,25 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	rt := runtime.New(runtime.Config{
+	a := &Agent{cfg: cfg, log: log, topics: map[string]*format.TopicRevision{}, groups: map[string]*group{}, readers: map[string]*runtime.Actor{}, moving: make(chan struct{}, DefaultOpenParallel)}
+	a.ctx, a.cancel = context.WithCancel(context.Background())
+	a.rt = runtime.New(runtime.Config{
 		Store: cfg.Store, NewEnv: cfg.NewEnv, Workers: cfg.Workers, MaxGroupBytes: cfg.MaxGroupBytes, MaxAgentBytes: cfg.MaxAgentBytes,
-		OnAlert: func(actor string, al core.Alert) { logAlert(log, actor, al) },
+		OnAlert: func(actor string, al core.Alert) { logAlert(log, actor, al) }, OnTell: a.told,
 	})
-	a := &Agent{cfg: cfg, rt: rt, log: log, topics: map[string]*format.TopicRevision{}, groups: map[string]*group{}, readers: map[string]*runtime.Actor{}}
-	if a.catalog, err = rt.Spawn("catalog", cat); err != nil {
-		rt.Close()
+	if a.catalog, err = a.rt.Spawn("catalog", cat); err != nil {
+		a.Close()
 		return nil, err
 	}
 	res, err := a.callCatalog(ctx, topics.Ready{})
 	if err == nil && res.Outcome != topics.OK {
 		err = fmt.Errorf("agent: %s", res.Reason)
 	}
+	if err == nil {
+		err = a.startLiveness()
+	}
 	if err != nil {
-		rt.Close()
+		a.Close()
 		return nil, err
 	}
 	log.Info("agent ready", "agent", cfg.Agent, "cluster", cfg.Cluster, "mode", Mode)
@@ -152,7 +168,11 @@ func (a *Agent) Version() string { return a.cfg.Version }
 
 // Close stops every actor. Commits in flight are abandoned, never reported
 // as failed: their clients see the call end and retry.
-func (a *Agent) Close() { a.rt.Close() }
+func (a *Agent) Close() {
+	a.cancel()
+	a.rt.Close()
+	a.work.Wait()
+}
 
 func (a *Agent) callCatalog(ctx context.Context, body any) (topics.Result, error) {
 	out, err := a.catalog.Call(ctx, body)
@@ -405,7 +425,34 @@ func (a *Agent) reader(cg string, rules producer.Config) (*runtime.Actor, error)
 
 // ---- data path -------------------------------------------------------------
 
+// Produce appends a batch, or says who to ask instead. An agent that is
+// asked for a group that belongs to it but whose owner is gone takes the
+// group over first.
 func (a *Agent) Produce(ctx context.Context, p writer.Produce) (writer.Result, error) {
+	res, err := a.produce(ctx, p)
+	if err != nil || res.Code != core.NotOwner {
+		return res, err
+	}
+	at := a.redirect(ctx, p.Topic, p.Partition, res.Owner)
+	if at.Self {
+		own, _, err := a.ownership(ctx, p.Topic, p.Partition, writer.TakeOver{Spare: at.Spare})
+		if err != nil {
+			return writer.Result{}, err
+		}
+		switch own.Code {
+		case core.OK:
+			return a.produce(ctx, p)
+		case core.NotOwner:
+			at.Agent = own.Owner
+		default:
+			// Still this agent's to take: the client comes back here.
+		}
+	}
+	res.Owner = at.Agent
+	return res, nil
+}
+
+func (a *Agent) produce(ctx context.Context, p writer.Produce) (writer.Result, error) {
 	g, err := a.group(ctx, p.Topic, p.Partition)
 	if r, ok := asRefusal(err); ok {
 		return writer.Result{Code: r.Code, Reason: r.Reason}, nil
