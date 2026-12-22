@@ -187,8 +187,6 @@ func (c *Config) Validate() error {
 	switch {
 	case c.Server.Listen == "":
 		return bad("server.listen", "required")
-	case c.Server.ForwardToOwner:
-		return bad("server.forward_to_owner", "forwarding needs more than one agent, which is not supported yet")
 	case c.Budget.MaxSpendUSD < 0 || c.Budget.PerRunClassA < 0 || c.Budget.PerRunClassB < 0:
 		return bad("budget", "limits cannot be negative")
 	case w.MaxBatchBytes < 1<<10 || w.MaxBatchBytes > 64<<20:

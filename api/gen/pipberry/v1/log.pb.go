@@ -155,6 +155,60 @@ func (ReadMode) EnumDescriptor() ([]byte, []int) {
 	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{1}
 }
 
+type AgentState int32
+
+const (
+	AgentState_AGENT_STATE_UNSPECIFIED AgentState = 0
+	AgentState_AGENT_STATE_LIVE        AgentState = 1
+	// Handing its groups over before it stops.
+	AgentState_AGENT_STATE_LEAVING AgentState = 2
+	// Its heartbeat has not changed for the lease timeout.
+	AgentState_AGENT_STATE_DEAD AgentState = 3
+)
+
+// Enum value maps for AgentState.
+var (
+	AgentState_name = map[int32]string{
+		0: "AGENT_STATE_UNSPECIFIED",
+		1: "AGENT_STATE_LIVE",
+		2: "AGENT_STATE_LEAVING",
+		3: "AGENT_STATE_DEAD",
+	}
+	AgentState_value = map[string]int32{
+		"AGENT_STATE_UNSPECIFIED": 0,
+		"AGENT_STATE_LIVE":        1,
+		"AGENT_STATE_LEAVING":     2,
+		"AGENT_STATE_DEAD":        3,
+	}
+)
+
+func (x AgentState) Enum() *AgentState {
+	p := new(AgentState)
+	*p = x
+	return p
+}
+
+func (x AgentState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AgentState) Descriptor() protoreflect.EnumDescriptor {
+	return file_pipberry_v1_log_proto_enumTypes[2].Descriptor()
+}
+
+func (AgentState) Type() protoreflect.EnumType {
+	return &file_pipberry_v1_log_proto_enumTypes[2]
+}
+
+func (x AgentState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AgentState.Descriptor instead.
+func (AgentState) EnumDescriptor() ([]byte, []int) {
+	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{2}
+}
+
 type Header struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
@@ -356,7 +410,9 @@ type ProduceResponse struct {
 	OwnerHint string `protobuf:"bytes,4,opt,name=owner_hint,json=ownerHint,proto3" json:"owner_hint,omitempty"`
 	Reason    string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
 	// DUPLICATE older than the dedup window: committed, offsets unknown.
-	OutOfWindow   bool `protobuf:"varint,6,opt,name=out_of_window,json=outOfWindow,proto3" json:"out_of_window,omitempty"`
+	OutOfWindow bool `protobuf:"varint,6,opt,name=out_of_window,json=outOfWindow,proto3" json:"out_of_window,omitempty"`
+	// Set with owner_hint when the answering agent knows where the owner is.
+	OwnerEndpoint string `protobuf:"bytes,7,opt,name=owner_endpoint,json=ownerEndpoint,proto3" json:"owner_endpoint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -431,6 +487,13 @@ func (x *ProduceResponse) GetOutOfWindow() bool {
 		return x.OutOfWindow
 	}
 	return false
+}
+
+func (x *ProduceResponse) GetOwnerEndpoint() string {
+	if x != nil {
+		return x.OwnerEndpoint
+	}
+	return ""
 }
 
 type FetchRequest struct {
@@ -1529,6 +1592,217 @@ func (x *DescribeAgentResponse) GetMode() string {
 	return ""
 }
 
+type DescribeClusterRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DescribeClusterRequest) Reset() {
+	*x = DescribeClusterRequest{}
+	mi := &file_pipberry_v1_log_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DescribeClusterRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DescribeClusterRequest) ProtoMessage() {}
+
+func (x *DescribeClusterRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pipberry_v1_log_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DescribeClusterRequest.ProtoReflect.Descriptor instead.
+func (*DescribeClusterRequest) Descriptor() ([]byte, []int) {
+	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{20}
+}
+
+type DescribeClusterResponse struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Cluster string                 `protobuf:"bytes,1,opt,name=cluster,proto3" json:"cluster,omitempty"`
+	// Sorted by agent ID, the answering agent included.
+	Agents        []*ClusterAgent `protobuf:"bytes,2,rep,name=agents,proto3" json:"agents,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DescribeClusterResponse) Reset() {
+	*x = DescribeClusterResponse{}
+	mi := &file_pipberry_v1_log_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DescribeClusterResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DescribeClusterResponse) ProtoMessage() {}
+
+func (x *DescribeClusterResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_pipberry_v1_log_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DescribeClusterResponse.ProtoReflect.Descriptor instead.
+func (*DescribeClusterResponse) Descriptor() ([]byte, []int) {
+	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *DescribeClusterResponse) GetCluster() string {
+	if x != nil {
+		return x.Cluster
+	}
+	return ""
+}
+
+func (x *DescribeClusterResponse) GetAgents() []*ClusterAgent {
+	if x != nil {
+		return x.Agents
+	}
+	return nil
+}
+
+type ClusterAgent struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	AgentId string                 `protobuf:"bytes,1,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
+	// Where the agent says it can be reached.
+	Endpoint string     `protobuf:"bytes,2,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
+	State    AgentState `protobuf:"varint,3,opt,name=state,proto3,enum=pipberry.v1.AgentState" json:"state,omitempty"`
+	// The groups its last heartbeat claims. Only the chain proves ownership.
+	OwnedGroups   []*OwnedGroup `protobuf:"bytes,4,rep,name=owned_groups,json=ownedGroups,proto3" json:"owned_groups,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClusterAgent) Reset() {
+	*x = ClusterAgent{}
+	mi := &file_pipberry_v1_log_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClusterAgent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClusterAgent) ProtoMessage() {}
+
+func (x *ClusterAgent) ProtoReflect() protoreflect.Message {
+	mi := &file_pipberry_v1_log_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClusterAgent.ProtoReflect.Descriptor instead.
+func (*ClusterAgent) Descriptor() ([]byte, []int) {
+	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ClusterAgent) GetAgentId() string {
+	if x != nil {
+		return x.AgentId
+	}
+	return ""
+}
+
+func (x *ClusterAgent) GetEndpoint() string {
+	if x != nil {
+		return x.Endpoint
+	}
+	return ""
+}
+
+func (x *ClusterAgent) GetState() AgentState {
+	if x != nil {
+		return x.State
+	}
+	return AgentState_AGENT_STATE_UNSPECIFIED
+}
+
+func (x *ClusterAgent) GetOwnedGroups() []*OwnedGroup {
+	if x != nil {
+		return x.OwnedGroups
+	}
+	return nil
+}
+
+type OwnedGroup struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CommitGroup   string                 `protobuf:"bytes,1,opt,name=commit_group,json=commitGroup,proto3" json:"commit_group,omitempty"`
+	Epoch         uint64                 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OwnedGroup) Reset() {
+	*x = OwnedGroup{}
+	mi := &file_pipberry_v1_log_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OwnedGroup) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OwnedGroup) ProtoMessage() {}
+
+func (x *OwnedGroup) ProtoReflect() protoreflect.Message {
+	mi := &file_pipberry_v1_log_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OwnedGroup.ProtoReflect.Descriptor instead.
+func (*OwnedGroup) Descriptor() ([]byte, []int) {
+	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *OwnedGroup) GetCommitGroup() string {
+	if x != nil {
+		return x.CommitGroup
+	}
+	return ""
+}
+
+func (x *OwnedGroup) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
 type TakeOverPartitionRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Topic         string                 `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
@@ -1539,7 +1813,7 @@ type TakeOverPartitionRequest struct {
 
 func (x *TakeOverPartitionRequest) Reset() {
 	*x = TakeOverPartitionRequest{}
-	mi := &file_pipberry_v1_log_proto_msgTypes[20]
+	mi := &file_pipberry_v1_log_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1551,7 +1825,7 @@ func (x *TakeOverPartitionRequest) String() string {
 func (*TakeOverPartitionRequest) ProtoMessage() {}
 
 func (x *TakeOverPartitionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipberry_v1_log_proto_msgTypes[20]
+	mi := &file_pipberry_v1_log_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1564,7 +1838,7 @@ func (x *TakeOverPartitionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TakeOverPartitionRequest.ProtoReflect.Descriptor instead.
 func (*TakeOverPartitionRequest) Descriptor() ([]byte, []int) {
-	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{20}
+	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *TakeOverPartitionRequest) GetTopic() string {
@@ -1596,7 +1870,7 @@ type TakeOverPartitionResponse struct {
 
 func (x *TakeOverPartitionResponse) Reset() {
 	*x = TakeOverPartitionResponse{}
-	mi := &file_pipberry_v1_log_proto_msgTypes[21]
+	mi := &file_pipberry_v1_log_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1608,7 +1882,7 @@ func (x *TakeOverPartitionResponse) String() string {
 func (*TakeOverPartitionResponse) ProtoMessage() {}
 
 func (x *TakeOverPartitionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipberry_v1_log_proto_msgTypes[21]
+	mi := &file_pipberry_v1_log_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1621,7 +1895,7 @@ func (x *TakeOverPartitionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TakeOverPartitionResponse.ProtoReflect.Descriptor instead.
 func (*TakeOverPartitionResponse) Descriptor() ([]byte, []int) {
-	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{21}
+	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *TakeOverPartitionResponse) GetResult() Result {
@@ -1673,7 +1947,7 @@ type HandOffPartitionRequest struct {
 
 func (x *HandOffPartitionRequest) Reset() {
 	*x = HandOffPartitionRequest{}
-	mi := &file_pipberry_v1_log_proto_msgTypes[22]
+	mi := &file_pipberry_v1_log_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1685,7 +1959,7 @@ func (x *HandOffPartitionRequest) String() string {
 func (*HandOffPartitionRequest) ProtoMessage() {}
 
 func (x *HandOffPartitionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipberry_v1_log_proto_msgTypes[22]
+	mi := &file_pipberry_v1_log_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1698,7 +1972,7 @@ func (x *HandOffPartitionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HandOffPartitionRequest.ProtoReflect.Descriptor instead.
 func (*HandOffPartitionRequest) Descriptor() ([]byte, []int) {
-	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{22}
+	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *HandOffPartitionRequest) GetTopic() string {
@@ -1744,7 +2018,7 @@ type HandOffPartitionResponse struct {
 
 func (x *HandOffPartitionResponse) Reset() {
 	*x = HandOffPartitionResponse{}
-	mi := &file_pipberry_v1_log_proto_msgTypes[23]
+	mi := &file_pipberry_v1_log_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1756,7 +2030,7 @@ func (x *HandOffPartitionResponse) String() string {
 func (*HandOffPartitionResponse) ProtoMessage() {}
 
 func (x *HandOffPartitionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipberry_v1_log_proto_msgTypes[23]
+	mi := &file_pipberry_v1_log_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1769,7 +2043,7 @@ func (x *HandOffPartitionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HandOffPartitionResponse.ProtoReflect.Descriptor instead.
 func (*HandOffPartitionResponse) Descriptor() ([]byte, []int) {
-	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{23}
+	return file_pipberry_v1_log_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *HandOffPartitionResponse) GetResult() Result {
@@ -1826,7 +2100,7 @@ const file_pipberry_v1_log_proto_rawDesc = "" +
 	"\vproducer_id\x18\x03 \x01(\fR\n" +
 	"producerId\x12\x1a\n" +
 	"\bsequence\x18\x04 \x01(\x04R\bsequence\x12-\n" +
-	"\arecords\x18\x05 \x03(\v2\x13.pipberry.v1.RecordR\arecords\"\xdd\x01\n" +
+	"\arecords\x18\x05 \x03(\v2\x13.pipberry.v1.RecordR\arecords\"\x84\x02\n" +
 	"\x0fProduceResponse\x12+\n" +
 	"\x06result\x18\x01 \x01(\x0e2\x13.pipberry.v1.ResultR\x06result\x12!\n" +
 	"\ffirst_offset\x18\x02 \x01(\x04R\vfirstOffset\x12\x1f\n" +
@@ -1835,7 +2109,8 @@ const file_pipberry_v1_log_proto_rawDesc = "" +
 	"\n" +
 	"owner_hint\x18\x04 \x01(\tR\townerHint\x12\x16\n" +
 	"\x06reason\x18\x05 \x01(\tR\x06reason\x12\"\n" +
-	"\rout_of_window\x18\x06 \x01(\bR\voutOfWindow\"\xc2\x01\n" +
+	"\rout_of_window\x18\x06 \x01(\bR\voutOfWindow\x12%\n" +
+	"\x0eowner_endpoint\x18\a \x01(\tR\rownerEndpoint\"\xc2\x01\n" +
 	"\fFetchRequest\x12\x14\n" +
 	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\x1c\n" +
 	"\tpartition\x18\x02 \x01(\rR\tpartition\x12\x16\n" +
@@ -1929,7 +2204,20 @@ const file_pipberry_v1_log_proto_rawDesc = "" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x18\n" +
 	"\acluster\x18\x02 \x01(\tR\acluster\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x12\n" +
-	"\x04mode\x18\x04 \x01(\tR\x04mode\"N\n" +
+	"\x04mode\x18\x04 \x01(\tR\x04mode\"\x18\n" +
+	"\x16DescribeClusterRequest\"f\n" +
+	"\x17DescribeClusterResponse\x12\x18\n" +
+	"\acluster\x18\x01 \x01(\tR\acluster\x121\n" +
+	"\x06agents\x18\x02 \x03(\v2\x19.pipberry.v1.ClusterAgentR\x06agents\"\xb0\x01\n" +
+	"\fClusterAgent\x12\x19\n" +
+	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x1a\n" +
+	"\bendpoint\x18\x02 \x01(\tR\bendpoint\x12-\n" +
+	"\x05state\x18\x03 \x01(\x0e2\x17.pipberry.v1.AgentStateR\x05state\x12:\n" +
+	"\fowned_groups\x18\x04 \x03(\v2\x17.pipberry.v1.OwnedGroupR\vownedGroups\"E\n" +
+	"\n" +
+	"OwnedGroup\x12!\n" +
+	"\fcommit_group\x18\x01 \x01(\tR\vcommitGroup\x12\x14\n" +
+	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\"N\n" +
 	"\x18TakeOverPartitionRequest\x12\x14\n" +
 	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\x1c\n" +
 	"\tpartition\x18\x02 \x01(\rR\tpartition\"\xaf\x01\n" +
@@ -1967,7 +2255,13 @@ const file_pipberry_v1_log_proto_rawDesc = "" +
 	"\bReadMode\x12\x19\n" +
 	"\x15READ_MODE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10READ_MODE_CACHED\x10\x01\x12\x13\n" +
-	"\x0fREAD_MODE_FRESH\x10\x022\xf9\x06\n" +
+	"\x0fREAD_MODE_FRESH\x10\x02*n\n" +
+	"\n" +
+	"AgentState\x12\x1b\n" +
+	"\x17AGENT_STATE_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10AGENT_STATE_LIVE\x10\x01\x12\x17\n" +
+	"\x13AGENT_STATE_LEAVING\x10\x02\x12\x14\n" +
+	"\x10AGENT_STATE_DEAD\x10\x032\xdc\a\n" +
 	"\n" +
 	"LogService\x12D\n" +
 	"\aProduce\x12\x1b.pipberry.v1.ProduceRequest\x1a\x1c.pipberry.v1.ProduceResponse\x12C\n" +
@@ -1979,7 +2273,8 @@ const file_pipberry_v1_log_proto_rawDesc = "" +
 	"\n" +
 	"ListTopics\x12\x1e.pipberry.v1.ListTopicsRequest\x1a\x1f.pipberry.v1.ListTopicsResponse\"\x03\x90\x02\x01\x12g\n" +
 	"\x11DescribePartition\x12%.pipberry.v1.DescribePartitionRequest\x1a&.pipberry.v1.DescribePartitionResponse\"\x03\x90\x02\x01\x12[\n" +
-	"\rDescribeAgent\x12!.pipberry.v1.DescribeAgentRequest\x1a\".pipberry.v1.DescribeAgentResponse\"\x03\x90\x02\x01\x12g\n" +
+	"\rDescribeAgent\x12!.pipberry.v1.DescribeAgentRequest\x1a\".pipberry.v1.DescribeAgentResponse\"\x03\x90\x02\x01\x12a\n" +
+	"\x0fDescribeCluster\x12#.pipberry.v1.DescribeClusterRequest\x1a$.pipberry.v1.DescribeClusterResponse\"\x03\x90\x02\x01\x12g\n" +
 	"\x11TakeOverPartition\x12%.pipberry.v1.TakeOverPartitionRequest\x1a&.pipberry.v1.TakeOverPartitionResponse\"\x03\x90\x02\x02\x12_\n" +
 	"\x10HandOffPartition\x12$.pipberry.v1.HandOffPartitionRequest\x1a%.pipberry.v1.HandOffPartitionResponseBCZAgithub.com/jackeddisciple/pipberry/api/gen/pipberry/v1;pipberryv1b\x06proto3"
 
@@ -1995,75 +2290,85 @@ func file_pipberry_v1_log_proto_rawDescGZIP() []byte {
 	return file_pipberry_v1_log_proto_rawDescData
 }
 
-var file_pipberry_v1_log_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_pipberry_v1_log_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_pipberry_v1_log_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_pipberry_v1_log_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_pipberry_v1_log_proto_goTypes = []any{
 	(Result)(0),                       // 0: pipberry.v1.Result
 	(ReadMode)(0),                     // 1: pipberry.v1.ReadMode
-	(*Header)(nil),                    // 2: pipberry.v1.Header
-	(*Record)(nil),                    // 3: pipberry.v1.Record
-	(*ProduceRequest)(nil),            // 4: pipberry.v1.ProduceRequest
-	(*ProduceResponse)(nil),           // 5: pipberry.v1.ProduceResponse
-	(*FetchRequest)(nil),              // 6: pipberry.v1.FetchRequest
-	(*FetchedRecord)(nil),             // 7: pipberry.v1.FetchedRecord
-	(*FetchResponse)(nil),             // 8: pipberry.v1.FetchResponse
-	(*TopicConfig)(nil),               // 9: pipberry.v1.TopicConfig
-	(*CreateTopicRequest)(nil),        // 10: pipberry.v1.CreateTopicRequest
-	(*CreateTopicResponse)(nil),       // 11: pipberry.v1.CreateTopicResponse
-	(*AlterTopicRequest)(nil),         // 12: pipberry.v1.AlterTopicRequest
-	(*AlterTopicResponse)(nil),        // 13: pipberry.v1.AlterTopicResponse
-	(*DescribeTopicRequest)(nil),      // 14: pipberry.v1.DescribeTopicRequest
-	(*DescribeTopicResponse)(nil),     // 15: pipberry.v1.DescribeTopicResponse
-	(*ListTopicsRequest)(nil),         // 16: pipberry.v1.ListTopicsRequest
-	(*ListTopicsResponse)(nil),        // 17: pipberry.v1.ListTopicsResponse
-	(*DescribePartitionRequest)(nil),  // 18: pipberry.v1.DescribePartitionRequest
-	(*DescribePartitionResponse)(nil), // 19: pipberry.v1.DescribePartitionResponse
-	(*DescribeAgentRequest)(nil),      // 20: pipberry.v1.DescribeAgentRequest
-	(*DescribeAgentResponse)(nil),     // 21: pipberry.v1.DescribeAgentResponse
-	(*TakeOverPartitionRequest)(nil),  // 22: pipberry.v1.TakeOverPartitionRequest
-	(*TakeOverPartitionResponse)(nil), // 23: pipberry.v1.TakeOverPartitionResponse
-	(*HandOffPartitionRequest)(nil),   // 24: pipberry.v1.HandOffPartitionRequest
-	(*HandOffPartitionResponse)(nil),  // 25: pipberry.v1.HandOffPartitionResponse
+	(AgentState)(0),                   // 2: pipberry.v1.AgentState
+	(*Header)(nil),                    // 3: pipberry.v1.Header
+	(*Record)(nil),                    // 4: pipberry.v1.Record
+	(*ProduceRequest)(nil),            // 5: pipberry.v1.ProduceRequest
+	(*ProduceResponse)(nil),           // 6: pipberry.v1.ProduceResponse
+	(*FetchRequest)(nil),              // 7: pipberry.v1.FetchRequest
+	(*FetchedRecord)(nil),             // 8: pipberry.v1.FetchedRecord
+	(*FetchResponse)(nil),             // 9: pipberry.v1.FetchResponse
+	(*TopicConfig)(nil),               // 10: pipberry.v1.TopicConfig
+	(*CreateTopicRequest)(nil),        // 11: pipberry.v1.CreateTopicRequest
+	(*CreateTopicResponse)(nil),       // 12: pipberry.v1.CreateTopicResponse
+	(*AlterTopicRequest)(nil),         // 13: pipberry.v1.AlterTopicRequest
+	(*AlterTopicResponse)(nil),        // 14: pipberry.v1.AlterTopicResponse
+	(*DescribeTopicRequest)(nil),      // 15: pipberry.v1.DescribeTopicRequest
+	(*DescribeTopicResponse)(nil),     // 16: pipberry.v1.DescribeTopicResponse
+	(*ListTopicsRequest)(nil),         // 17: pipberry.v1.ListTopicsRequest
+	(*ListTopicsResponse)(nil),        // 18: pipberry.v1.ListTopicsResponse
+	(*DescribePartitionRequest)(nil),  // 19: pipberry.v1.DescribePartitionRequest
+	(*DescribePartitionResponse)(nil), // 20: pipberry.v1.DescribePartitionResponse
+	(*DescribeAgentRequest)(nil),      // 21: pipberry.v1.DescribeAgentRequest
+	(*DescribeAgentResponse)(nil),     // 22: pipberry.v1.DescribeAgentResponse
+	(*DescribeClusterRequest)(nil),    // 23: pipberry.v1.DescribeClusterRequest
+	(*DescribeClusterResponse)(nil),   // 24: pipberry.v1.DescribeClusterResponse
+	(*ClusterAgent)(nil),              // 25: pipberry.v1.ClusterAgent
+	(*OwnedGroup)(nil),                // 26: pipberry.v1.OwnedGroup
+	(*TakeOverPartitionRequest)(nil),  // 27: pipberry.v1.TakeOverPartitionRequest
+	(*TakeOverPartitionResponse)(nil), // 28: pipberry.v1.TakeOverPartitionResponse
+	(*HandOffPartitionRequest)(nil),   // 29: pipberry.v1.HandOffPartitionRequest
+	(*HandOffPartitionResponse)(nil),  // 30: pipberry.v1.HandOffPartitionResponse
 }
 var file_pipberry_v1_log_proto_depIdxs = []int32{
-	2,  // 0: pipberry.v1.Record.headers:type_name -> pipberry.v1.Header
-	3,  // 1: pipberry.v1.ProduceRequest.records:type_name -> pipberry.v1.Record
+	3,  // 0: pipberry.v1.Record.headers:type_name -> pipberry.v1.Header
+	4,  // 1: pipberry.v1.ProduceRequest.records:type_name -> pipberry.v1.Record
 	0,  // 2: pipberry.v1.ProduceResponse.result:type_name -> pipberry.v1.Result
 	1,  // 3: pipberry.v1.FetchRequest.mode:type_name -> pipberry.v1.ReadMode
-	2,  // 4: pipberry.v1.FetchedRecord.headers:type_name -> pipberry.v1.Header
+	3,  // 4: pipberry.v1.FetchedRecord.headers:type_name -> pipberry.v1.Header
 	0,  // 5: pipberry.v1.FetchResponse.result:type_name -> pipberry.v1.Result
-	7,  // 6: pipberry.v1.FetchResponse.records:type_name -> pipberry.v1.FetchedRecord
-	9,  // 7: pipberry.v1.CreateTopicResponse.topic:type_name -> pipberry.v1.TopicConfig
-	9,  // 8: pipberry.v1.AlterTopicResponse.topic:type_name -> pipberry.v1.TopicConfig
-	9,  // 9: pipberry.v1.DescribeTopicResponse.topic:type_name -> pipberry.v1.TopicConfig
-	9,  // 10: pipberry.v1.ListTopicsResponse.topics:type_name -> pipberry.v1.TopicConfig
-	0,  // 11: pipberry.v1.TakeOverPartitionResponse.result:type_name -> pipberry.v1.Result
-	0,  // 12: pipberry.v1.HandOffPartitionResponse.result:type_name -> pipberry.v1.Result
-	4,  // 13: pipberry.v1.LogService.Produce:input_type -> pipberry.v1.ProduceRequest
-	6,  // 14: pipberry.v1.LogService.Fetch:input_type -> pipberry.v1.FetchRequest
-	10, // 15: pipberry.v1.LogService.CreateTopic:input_type -> pipberry.v1.CreateTopicRequest
-	12, // 16: pipberry.v1.LogService.AlterTopic:input_type -> pipberry.v1.AlterTopicRequest
-	14, // 17: pipberry.v1.LogService.DescribeTopic:input_type -> pipberry.v1.DescribeTopicRequest
-	16, // 18: pipberry.v1.LogService.ListTopics:input_type -> pipberry.v1.ListTopicsRequest
-	18, // 19: pipberry.v1.LogService.DescribePartition:input_type -> pipberry.v1.DescribePartitionRequest
-	20, // 20: pipberry.v1.LogService.DescribeAgent:input_type -> pipberry.v1.DescribeAgentRequest
-	22, // 21: pipberry.v1.LogService.TakeOverPartition:input_type -> pipberry.v1.TakeOverPartitionRequest
-	24, // 22: pipberry.v1.LogService.HandOffPartition:input_type -> pipberry.v1.HandOffPartitionRequest
-	5,  // 23: pipberry.v1.LogService.Produce:output_type -> pipberry.v1.ProduceResponse
-	8,  // 24: pipberry.v1.LogService.Fetch:output_type -> pipberry.v1.FetchResponse
-	11, // 25: pipberry.v1.LogService.CreateTopic:output_type -> pipberry.v1.CreateTopicResponse
-	13, // 26: pipberry.v1.LogService.AlterTopic:output_type -> pipberry.v1.AlterTopicResponse
-	15, // 27: pipberry.v1.LogService.DescribeTopic:output_type -> pipberry.v1.DescribeTopicResponse
-	17, // 28: pipberry.v1.LogService.ListTopics:output_type -> pipberry.v1.ListTopicsResponse
-	19, // 29: pipberry.v1.LogService.DescribePartition:output_type -> pipberry.v1.DescribePartitionResponse
-	21, // 30: pipberry.v1.LogService.DescribeAgent:output_type -> pipberry.v1.DescribeAgentResponse
-	23, // 31: pipberry.v1.LogService.TakeOverPartition:output_type -> pipberry.v1.TakeOverPartitionResponse
-	25, // 32: pipberry.v1.LogService.HandOffPartition:output_type -> pipberry.v1.HandOffPartitionResponse
-	23, // [23:33] is the sub-list for method output_type
-	13, // [13:23] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	8,  // 6: pipberry.v1.FetchResponse.records:type_name -> pipberry.v1.FetchedRecord
+	10, // 7: pipberry.v1.CreateTopicResponse.topic:type_name -> pipberry.v1.TopicConfig
+	10, // 8: pipberry.v1.AlterTopicResponse.topic:type_name -> pipberry.v1.TopicConfig
+	10, // 9: pipberry.v1.DescribeTopicResponse.topic:type_name -> pipberry.v1.TopicConfig
+	10, // 10: pipberry.v1.ListTopicsResponse.topics:type_name -> pipberry.v1.TopicConfig
+	25, // 11: pipberry.v1.DescribeClusterResponse.agents:type_name -> pipberry.v1.ClusterAgent
+	2,  // 12: pipberry.v1.ClusterAgent.state:type_name -> pipberry.v1.AgentState
+	26, // 13: pipberry.v1.ClusterAgent.owned_groups:type_name -> pipberry.v1.OwnedGroup
+	0,  // 14: pipberry.v1.TakeOverPartitionResponse.result:type_name -> pipberry.v1.Result
+	0,  // 15: pipberry.v1.HandOffPartitionResponse.result:type_name -> pipberry.v1.Result
+	5,  // 16: pipberry.v1.LogService.Produce:input_type -> pipberry.v1.ProduceRequest
+	7,  // 17: pipberry.v1.LogService.Fetch:input_type -> pipberry.v1.FetchRequest
+	11, // 18: pipberry.v1.LogService.CreateTopic:input_type -> pipberry.v1.CreateTopicRequest
+	13, // 19: pipberry.v1.LogService.AlterTopic:input_type -> pipberry.v1.AlterTopicRequest
+	15, // 20: pipberry.v1.LogService.DescribeTopic:input_type -> pipberry.v1.DescribeTopicRequest
+	17, // 21: pipberry.v1.LogService.ListTopics:input_type -> pipberry.v1.ListTopicsRequest
+	19, // 22: pipberry.v1.LogService.DescribePartition:input_type -> pipberry.v1.DescribePartitionRequest
+	21, // 23: pipberry.v1.LogService.DescribeAgent:input_type -> pipberry.v1.DescribeAgentRequest
+	23, // 24: pipberry.v1.LogService.DescribeCluster:input_type -> pipberry.v1.DescribeClusterRequest
+	27, // 25: pipberry.v1.LogService.TakeOverPartition:input_type -> pipberry.v1.TakeOverPartitionRequest
+	29, // 26: pipberry.v1.LogService.HandOffPartition:input_type -> pipberry.v1.HandOffPartitionRequest
+	6,  // 27: pipberry.v1.LogService.Produce:output_type -> pipberry.v1.ProduceResponse
+	9,  // 28: pipberry.v1.LogService.Fetch:output_type -> pipberry.v1.FetchResponse
+	12, // 29: pipberry.v1.LogService.CreateTopic:output_type -> pipberry.v1.CreateTopicResponse
+	14, // 30: pipberry.v1.LogService.AlterTopic:output_type -> pipberry.v1.AlterTopicResponse
+	16, // 31: pipberry.v1.LogService.DescribeTopic:output_type -> pipberry.v1.DescribeTopicResponse
+	18, // 32: pipberry.v1.LogService.ListTopics:output_type -> pipberry.v1.ListTopicsResponse
+	20, // 33: pipberry.v1.LogService.DescribePartition:output_type -> pipberry.v1.DescribePartitionResponse
+	22, // 34: pipberry.v1.LogService.DescribeAgent:output_type -> pipberry.v1.DescribeAgentResponse
+	24, // 35: pipberry.v1.LogService.DescribeCluster:output_type -> pipberry.v1.DescribeClusterResponse
+	28, // 36: pipberry.v1.LogService.TakeOverPartition:output_type -> pipberry.v1.TakeOverPartitionResponse
+	30, // 37: pipberry.v1.LogService.HandOffPartition:output_type -> pipberry.v1.HandOffPartitionResponse
+	27, // [27:38] is the sub-list for method output_type
+	16, // [16:27] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_pipberry_v1_log_proto_init() }
@@ -2079,8 +2384,8 @@ func file_pipberry_v1_log_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pipberry_v1_log_proto_rawDesc), len(file_pipberry_v1_log_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   24,
+			NumEnums:      3,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

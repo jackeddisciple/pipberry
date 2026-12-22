@@ -5,9 +5,12 @@ import (
 	crand "crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -65,7 +68,8 @@ type options struct {
 
 type Option func(*options)
 
-// WithEndpoints adds more agents; NOT_OWNER hints route between them.
+// WithEndpoints adds more agents to start from. The client learns about the
+// others from the ones it reaches.
 func WithEndpoints(urls ...string) Option {
 	return func(o *options) { o.endpoints = append(o.endpoints, urls...) }
 }
@@ -91,6 +95,8 @@ type endpoint struct {
 	url   string
 	api   pipberryv1connect.LogServiceClient
 	agent atomic.Pointer[string]
+	// down is set while the last request got no answer from an agent.
+	down atomic.Bool
 }
 
 func (e *endpoint) agentID() string {
@@ -105,17 +111,24 @@ type partKey struct {
 	partition uint32
 }
 
+// peersEvery is how often a client in use asks an agent who the others are.
+const peersEvery = 30 * time.Second
+
 // Client talks to one or more agents. It is safe for concurrent use.
 type Client struct {
 	opts options
-	eps  []*endpoint
+	// eps are the endpoints the client was given.
+	eps []*endpoint
 
 	mu     sync.Mutex
-	routes map[partKey]int
+	routes map[partKey]*endpoint
+	// learned are the endpoints of agents that others told about, by ID.
+	learned map[string]*endpoint
+	asked   time.Time
 }
 
-// Dial checks that at least one agent answers and learns agent IDs for owner
-// routing.
+// Dial checks that at least one agent answers and learns which agents there
+// are and where, for owner routing and for when this one goes away.
 func Dial(ctx context.Context, addr string, opts ...Option) (*Client, error) {
 	o := options{attemptTimeout: 30 * time.Second, retryBase: 50 * time.Millisecond, retryMax: 2 * time.Second}
 	for _, opt := range opts {
@@ -131,30 +144,110 @@ func Dial(ctx context.Context, addr string, opts ...Option) (*Client, error) {
 		}
 		o.httpClient = &http.Client{Transport: tr}
 	}
-	c := &Client{opts: o, routes: map[partKey]int{}}
+	c := &Client{opts: o, routes: map[partKey]*endpoint{}, learned: map[string]*endpoint{}}
 	for _, raw := range append([]string{addr}, o.endpoints...) {
 		u, err := url.Parse(raw)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return nil, fmt.Errorf("pipberry: %q is not an http or https URL", raw)
 		}
-		ep := &endpoint{url: raw}
-		copts := []connect.ClientOption{connect.WithInterceptors(c.auth(), learn(ep))}
-		if o.grpc {
-			copts = append(copts, connect.WithGRPC())
-		}
-		ep.api = pipberryv1connect.NewLogServiceClient(o.httpClient, raw, copts...)
-		c.eps = append(c.eps, ep)
+		c.eps = append(c.eps, c.endpoint(raw))
 	}
 	var errs []error
+	var up *endpoint
 	for _, ep := range c.eps {
 		if err := c.identify(ctx, ep); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", ep.url, err))
+		} else if up == nil {
+			up = ep
 		}
 	}
-	if len(errs) == len(c.eps) {
+	if up == nil {
 		return nil, fmt.Errorf("pipberry: no agent answered: %w", errors.Join(errs...))
 	}
+	c.asked = time.Now()
+	c.askPeers(ctx, up)
 	return c, nil
+}
+
+func (c *Client) endpoint(url string) *endpoint {
+	ep := &endpoint{url: url}
+	copts := []connect.ClientOption{connect.WithInterceptors(c.auth(), learn(ep))}
+	if c.opts.grpc {
+		copts = append(copts, connect.WithGRPC())
+	}
+	ep.api = pipberryv1connect.NewLogServiceClient(c.opts.httpClient, url, copts...)
+	return ep
+}
+
+func (c *Client) cluster(ctx context.Context, ep *endpoint) (*pipberryv1.DescribeClusterResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.opts.attemptTimeout)
+	defer cancel()
+	res, err := ep.api.DescribeCluster(ctx, connect.NewRequest(&pipberryv1.DescribeClusterRequest{}))
+	if err != nil {
+		return nil, err
+	}
+	return res.Msg, nil
+}
+
+// askPeers learns where the agents are that are up, and forgets the rest. An
+// agent that cannot say changes nothing.
+func (c *Client) askPeers(ctx context.Context, ep *endpoint) {
+	res, err := c.cluster(ctx, ep)
+	if err != nil {
+		return
+	}
+	live := map[string]bool{}
+	for _, a := range res.Agents {
+		if a.State == pipberryv1.AgentState_AGENT_STATE_LIVE && trusted(ep.url, a.Endpoint) {
+			live[a.AgentId] = true
+			c.meet(a.AgentId, a.Endpoint, ep)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for id := range c.learned {
+		if !live[id] {
+			delete(c.learned, id)
+		}
+	}
+}
+
+// meet notes where an agent says another one is.
+func (c *Client) meet(agent, url string, from *endpoint) {
+	if agent == "" || !trusted(from.url, url) {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if old := c.learned[agent]; old != nil && old.url == url {
+		return
+	}
+	ep := c.endpoint(url)
+	ep.agent.Store(&agent)
+	c.learned[agent] = ep
+}
+
+// trusted reports whether an endpoint learned from another may get the
+// client's token and records: never in the clear if its source is not, and
+// never on this host unless its source is.
+func trusted(from, to string) bool {
+	f, err := url.Parse(from)
+	if err != nil {
+		return false
+	}
+	t, err := url.Parse(to)
+	if err != nil || t.Host == "" {
+		return false
+	}
+	if t.Scheme != "https" && (t.Scheme != "http" || f.Scheme != "http") {
+		return false
+	}
+	return !loopback(t.Hostname()) || loopback(f.Hostname())
+}
+
+func loopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || ip != nil && ip.IsLoopback()
 }
 
 func (c *Client) identify(ctx context.Context, ep *endpoint) error {
@@ -180,7 +273,8 @@ func (c *Client) auth() connect.UnaryInterceptorFunc {
 	}
 }
 
-// learn records which agent answered, from responses and errors alike.
+// learn records which agent answered, from responses and errors alike, or
+// that none did.
 func learn(ep *endpoint) connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
@@ -193,6 +287,9 @@ func learn(ep *endpoint) connect.UnaryInterceptorFunc {
 			case errors.As(err, &ce):
 				id = ce.Meta().Get(AgentHeader)
 			}
+			if err == nil || !errors.Is(err, context.Canceled) {
+				ep.down.Store(id == "")
+			}
 			if id != "" && id != ep.agentID() {
 				ep.agent.Store(&id)
 			}
@@ -201,50 +298,83 @@ func learn(ep *endpoint) connect.UnaryInterceptorFunc {
 	}
 }
 
+// route is where requests about k go now. Being asked is what keeps the
+// list of agents fresh.
 func (c *Client) route(k partKey) *endpoint {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.eps[c.routes[k]]
+	ep := c.routes[k]
+	if ep == nil {
+		ep = c.eps[0]
+	}
+	if !c.asked.IsZero() && time.Since(c.asked) > peersEvery && !ep.down.Load() {
+		c.asked = time.Now()
+		go c.askPeers(context.Background(), ep)
+	}
+	return ep
 }
 
-// redirect follows a NOT_OWNER hint to the endpoint serving that agent, or
-// tries the next endpoint when no known endpoint is the owner.
-func (c *Client) redirect(ctx context.Context, k partKey, hint string, from *endpoint) {
-	if hint != "" && c.routeTo(k, hint) {
+// redirect follows a NOT_OWNER answer to the owner it names: to the endpoint
+// the client was given for that agent, else to where the agents say it is.
+// If neither works out it tries the next endpoint.
+func (c *Client) redirect(ctx context.Context, k partKey, owner, url string, from *endpoint) {
+	if owner == "" {
+		c.rotate(k, from)
 		return
 	}
-	if hint != "" {
+	c.meet(owner, url, from)
+	to := c.serving(owner)
+	if to == nil || to.down.Load() {
 		for _, ep := range c.eps {
-			if ep.agentID() == "" || ep.agentID() != hint {
+			if ep.agentID() != owner {
 				_ = c.identify(ctx, ep)
 			}
 		}
-		if c.routeTo(k, hint) {
-			return
-		}
+		to = c.serving(owner)
 	}
-	c.rotate(k, from)
-}
-
-func (c *Client) routeTo(k partKey, agent string) bool {
+	if to == nil {
+		c.rotate(k, from)
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for i, ep := range c.eps {
-		if ep.agentID() == agent {
-			c.routes[k] = i
-			return true
+	c.routes[k] = to
+}
+
+// serving finds an agent's endpoint, one that answers if there is a choice.
+func (c *Client) serving(agent string) *endpoint {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var found *endpoint
+	for _, ep := range c.all() {
+		if ep.agentID() == agent && (found == nil || found.down.Load()) {
+			found = ep
 		}
 	}
-	return false
+	return found
+}
+
+// all lists the given endpoints, then the learned ones. Holds c.mu.
+func (c *Client) all() []*endpoint {
+	out := slices.Clone(c.eps)
+	for _, id := range slices.Sorted(maps.Keys(c.learned)) {
+		ep := c.learned[id]
+		if !slices.ContainsFunc(c.eps, func(e *endpoint) bool { return e.agentID() == id }) {
+			out = append(out, ep)
+		}
+	}
+	return out
 }
 
 // rotate moves k off a failing endpoint, unless another caller already did.
 func (c *Client) rotate(k partKey, from *endpoint) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.eps[c.routes[k]] == from {
-		c.routes[k] = (c.routes[k] + 1) % len(c.eps)
+	if at := c.routes[k]; at != from && (at != nil || from != c.eps[0]) {
+		return
 	}
+	all := c.all()
+	c.routes[k] = all[(slices.Index(all, from)+1)%len(all)]
 }
 
 func (c *Client) backoff(attempt int) time.Duration {

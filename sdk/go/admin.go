@@ -1,9 +1,11 @@
 package pipberry
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"connectrpc.com/connect"
@@ -68,12 +70,17 @@ type Ownership struct {
 	Epoch       uint64 `json:"epoch"`
 }
 
+// AgentInfo is one agent of the cluster. State is live, leaving, dead or
+// unreachable, and Groups are the commit groups it says it serves. Version
+// and Mode are known for the client's own endpoints only.
 type AgentInfo struct {
-	ID      string `json:"agent_id"`
-	Cluster string `json:"cluster"`
-	Version string `json:"version"`
-	Mode    string `json:"mode"`
-	URL     string `json:"url"`
+	ID      string   `json:"agent_id"`
+	Cluster string   `json:"cluster"`
+	State   string   `json:"state"`
+	Version string   `json:"version,omitempty"`
+	Mode    string   `json:"mode,omitempty"`
+	URL     string   `json:"url"`
+	Groups  []string `json:"groups"`
 }
 
 func topicOf(t *pipberryv1.TopicConfig) Topic {
@@ -208,7 +215,7 @@ func (c *Client) DescribePartition(ctx context.Context, topic string, partition 
 
 // TakeOverPartition makes agent claim the partition's commit group with an
 // epoch change; it serves when this returns. agent is the ID of one of the
-// client's endpoints, or empty for the first. A takeover that loses its
+// client's endpoints or of one it learned about, or empty for the first. A takeover that loses its
 // slot to another agent returns ErrNotOwner naming the winner.
 func (c *Client) TakeOverPartition(ctx context.Context, agent, topic string, partition uint32) (Ownership, error) {
 	ep, err := c.endpointOf(ctx, agent)
@@ -224,8 +231,7 @@ func (c *Client) TakeOverPartition(ctx context.Context, agent, topic string, par
 }
 
 // HandOffPartition asks the owner to commit what it accepted and seal the
-// commit group for successor, following NOT_OWNER answers to the owner
-// among the client's endpoints. force skips the minimum ownership dwell.
+// commit group for successor, following NOT_OWNER answers to the owner. force skips the minimum ownership dwell.
 // It is sent once per agent: a seal that may have landed is never resent.
 func (c *Client) HandOffPartition(ctx context.Context, topic string, partition uint32, successor string, force bool) (Ownership, error) {
 	k := partKey{topic, partition}
@@ -242,7 +248,7 @@ func (c *Client) HandOffPartition(ctx context.Context, topic string, partition u
 		if m.Result != pipberryv1.Result_RESULT_NOT_OWNER || m.Owner == "" {
 			return ownership(m.Result, m.CommitGroup, m.Owner, m.Epoch, m.Reason)
 		}
-		c.redirect(ctx, k, m.Owner, ep)
+		c.redirect(ctx, k, m.Owner, "", ep)
 		if asked[c.route(k)] {
 			return ownership(m.Result, m.CommitGroup, m.Owner, m.Epoch, m.Reason)
 		}
@@ -257,9 +263,9 @@ func (c *Client) endpointOf(ctx context.Context, agent string) (*endpoint, error
 		if ep.agentID() == "" {
 			_ = c.identify(ctx, ep)
 		}
-		if ep.agentID() == agent {
-			return ep, nil
-		}
+	}
+	if ep := c.serving(agent); ep != nil {
+		return ep, nil
 	}
 	return nil, fmt.Errorf("%w: no endpoint serves agent %q", ErrInvalid, agent)
 }
@@ -280,21 +286,47 @@ func ownership(r pipberryv1.Result, cg, owner string, epoch uint64, reason strin
 	}
 }
 
-// Agents describes every endpoint; unreachable ones carry no ID.
+// Agents describes every agent the cluster knows and every endpoint of the
+// client. Endpoints that do not answer carry no ID and are reported in the
+// error, next to the rest.
 func (c *Client) Agents(ctx context.Context) ([]AgentInfo, error) {
-	out := make([]AgentInfo, len(c.eps))
+	var out []AgentInfo
 	var errs []error
-	for i, ep := range c.eps {
+	var view *pipberryv1.DescribeClusterResponse
+	for _, ep := range c.eps {
 		actx, cancel := context.WithTimeout(ctx, c.opts.attemptTimeout)
 		res, err := ep.api.DescribeAgent(actx, connect.NewRequest(&pipberryv1.DescribeAgentRequest{}))
 		cancel()
-		out[i].URL = ep.url
 		if err != nil {
+			out = append(out, AgentInfo{State: "unreachable", URL: ep.url})
 			errs = append(errs, fmt.Errorf("%s: %w", ep.url, err))
 			continue
 		}
 		m := res.Msg
-		out[i] = AgentInfo{ID: m.AgentId, Cluster: m.Cluster, Version: m.Version, Mode: m.Mode, URL: ep.url}
+		out = append(out, AgentInfo{ID: m.AgentId, Cluster: m.Cluster, State: "live", Version: m.Version, Mode: m.Mode, URL: ep.url})
+		if view == nil {
+			view, _ = c.cluster(ctx, ep)
+		}
 	}
+	for _, a := range view.GetAgents() {
+		i := slices.IndexFunc(out, func(o AgentInfo) bool { return o.ID == a.AgentId })
+		if i < 0 {
+			i = len(out)
+			out = append(out, AgentInfo{ID: a.AgentId, Cluster: view.Cluster, URL: a.Endpoint})
+		}
+		if name, ok := agentStates[a.State]; ok {
+			out[i].State = name
+		}
+		for _, g := range a.OwnedGroups {
+			out[i].Groups = append(out[i].Groups, g.CommitGroup)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b AgentInfo) int { return cmp.Compare(a.ID, b.ID) })
 	return out, errors.Join(errs...)
+}
+
+var agentStates = map[pipberryv1.AgentState]string{
+	pipberryv1.AgentState_AGENT_STATE_LIVE:    "live",
+	pipberryv1.AgentState_AGENT_STATE_LEAVING: "leaving",
+	pipberryv1.AgentState_AGENT_STATE_DEAD:    "dead",
 }

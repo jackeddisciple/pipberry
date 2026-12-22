@@ -3,11 +3,18 @@ package server
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
+
+	pipberryv1 "github.com/jackeddisciple/pipberry/api/gen/pipberry/v1"
+	"github.com/jackeddisciple/pipberry/api/gen/pipberry/v1/pipberryv1connect"
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
@@ -111,6 +118,42 @@ func TestRequestsGetPastADeadOwner(t *testing.T) {
 			t.Fatalf("%s sent the client to %q, not %s", other, r.Owner, heir)
 		}
 		mustProduce(t, agents[heir], req, core.Committed)
+	}
+}
+
+func produceVia(t testing.TB, h http.Handler, header, seq string) *pipberryv1.ProduceResponse {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	req := connect.NewRequest(&pipberryv1.ProduceRequest{Topic: "orders", ProducerId: producerA[:], Records: []*pipberryv1.Record{{Value: []byte(seq)}}})
+	if header != "" {
+		req.Header().Set(ForwardedHeader, header)
+	}
+	res, err := pipberryv1connect.NewLogServiceClient(srv.Client(), srv.URL).Produce(testCtx(t), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.Msg
+}
+
+// The owner does not answer where its heartbeat says. A forwarded batch may
+// have reached it, so it is never called refused, and a batch that was
+// already forwarded goes back to the client.
+func TestForwardingNeverGuessesAndNeverLoops(t *testing.T) {
+	s := memory.New(memory.Config{})
+	b := startLive(t, s, "agent-b") // advertises http://agent-b:9090
+	mustCreate(t, b, "orders", 1)
+	a := startLive(t, s, "agent-a")
+	waitMembers(t, a, "agent-a", "agent-b")
+	h := NewHandler(a, HTTPConfig{ForwardToOwner: true})
+	if r := produceVia(t, h, "", "x"); r.Result != pipberryv1.Result_RESULT_UNKNOWN_RESULT || !strings.Contains(r.Reason, "agent-b") {
+		t.Fatalf("%+v", r)
+	}
+	if r := produceVia(t, h, "agent-c", "x"); r.Result != pipberryv1.Result_RESULT_NOT_OWNER || r.OwnerHint != "agent-b" || r.OwnerEndpoint != "http://agent-b:9090" {
+		t.Fatalf("%+v", r)
+	}
+	if r := produceVia(t, NewHandler(a, HTTPConfig{}), "", "x"); r.Result != pipberryv1.Result_RESULT_NOT_OWNER || r.OwnerEndpoint != "http://agent-b:9090" {
+		t.Fatalf("%+v", r)
 	}
 }
 

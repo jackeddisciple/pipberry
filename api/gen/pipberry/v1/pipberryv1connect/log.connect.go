@@ -52,6 +52,9 @@ const (
 	// LogServiceDescribeAgentProcedure is the fully-qualified name of the LogService's DescribeAgent
 	// RPC.
 	LogServiceDescribeAgentProcedure = "/pipberry.v1.LogService/DescribeAgent"
+	// LogServiceDescribeClusterProcedure is the fully-qualified name of the LogService's
+	// DescribeCluster RPC.
+	LogServiceDescribeClusterProcedure = "/pipberry.v1.LogService/DescribeCluster"
 	// LogServiceTakeOverPartitionProcedure is the fully-qualified name of the LogService's
 	// TakeOverPartition RPC.
 	LogServiceTakeOverPartitionProcedure = "/pipberry.v1.LogService/TakeOverPartition"
@@ -70,6 +73,9 @@ type LogServiceClient interface {
 	ListTopics(context.Context, *connect.Request[v1.ListTopicsRequest]) (*connect.Response[v1.ListTopicsResponse], error)
 	DescribePartition(context.Context, *connect.Request[v1.DescribePartitionRequest]) (*connect.Response[v1.DescribePartitionResponse], error)
 	DescribeAgent(context.Context, *connect.Request[v1.DescribeAgentRequest]) (*connect.Response[v1.DescribeAgentResponse], error)
+	// DescribeCluster is what the answering agent knows of all agents from
+	// their heartbeats. It costs no storage request.
+	DescribeCluster(context.Context, *connect.Request[v1.DescribeClusterRequest]) (*connect.Response[v1.DescribeClusterResponse], error)
 	// TakeOverPartition makes the receiving agent claim the partition's
 	// commit group with an epoch change. OK once it serves.
 	TakeOverPartition(context.Context, *connect.Request[v1.TakeOverPartitionRequest]) (*connect.Response[v1.TakeOverPartitionResponse], error)
@@ -142,6 +148,13 @@ func NewLogServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		describeCluster: connect.NewClient[v1.DescribeClusterRequest, v1.DescribeClusterResponse](
+			httpClient,
+			baseURL+LogServiceDescribeClusterProcedure,
+			connect.WithSchema(logServiceMethods.ByName("DescribeCluster")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		takeOverPartition: connect.NewClient[v1.TakeOverPartitionRequest, v1.TakeOverPartitionResponse](
 			httpClient,
 			baseURL+LogServiceTakeOverPartitionProcedure,
@@ -168,6 +181,7 @@ type logServiceClient struct {
 	listTopics        *connect.Client[v1.ListTopicsRequest, v1.ListTopicsResponse]
 	describePartition *connect.Client[v1.DescribePartitionRequest, v1.DescribePartitionResponse]
 	describeAgent     *connect.Client[v1.DescribeAgentRequest, v1.DescribeAgentResponse]
+	describeCluster   *connect.Client[v1.DescribeClusterRequest, v1.DescribeClusterResponse]
 	takeOverPartition *connect.Client[v1.TakeOverPartitionRequest, v1.TakeOverPartitionResponse]
 	handOffPartition  *connect.Client[v1.HandOffPartitionRequest, v1.HandOffPartitionResponse]
 }
@@ -212,6 +226,11 @@ func (c *logServiceClient) DescribeAgent(ctx context.Context, req *connect.Reque
 	return c.describeAgent.CallUnary(ctx, req)
 }
 
+// DescribeCluster calls pipberry.v1.LogService.DescribeCluster.
+func (c *logServiceClient) DescribeCluster(ctx context.Context, req *connect.Request[v1.DescribeClusterRequest]) (*connect.Response[v1.DescribeClusterResponse], error) {
+	return c.describeCluster.CallUnary(ctx, req)
+}
+
 // TakeOverPartition calls pipberry.v1.LogService.TakeOverPartition.
 func (c *logServiceClient) TakeOverPartition(ctx context.Context, req *connect.Request[v1.TakeOverPartitionRequest]) (*connect.Response[v1.TakeOverPartitionResponse], error) {
 	return c.takeOverPartition.CallUnary(ctx, req)
@@ -232,6 +251,9 @@ type LogServiceHandler interface {
 	ListTopics(context.Context, *connect.Request[v1.ListTopicsRequest]) (*connect.Response[v1.ListTopicsResponse], error)
 	DescribePartition(context.Context, *connect.Request[v1.DescribePartitionRequest]) (*connect.Response[v1.DescribePartitionResponse], error)
 	DescribeAgent(context.Context, *connect.Request[v1.DescribeAgentRequest]) (*connect.Response[v1.DescribeAgentResponse], error)
+	// DescribeCluster is what the answering agent knows of all agents from
+	// their heartbeats. It costs no storage request.
+	DescribeCluster(context.Context, *connect.Request[v1.DescribeClusterRequest]) (*connect.Response[v1.DescribeClusterResponse], error)
 	// TakeOverPartition makes the receiving agent claim the partition's
 	// commit group with an epoch change. OK once it serves.
 	TakeOverPartition(context.Context, *connect.Request[v1.TakeOverPartitionRequest]) (*connect.Response[v1.TakeOverPartitionResponse], error)
@@ -300,6 +322,13 @@ func NewLogServiceHandler(svc LogServiceHandler, opts ...connect.HandlerOption) 
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	logServiceDescribeClusterHandler := connect.NewUnaryHandler(
+		LogServiceDescribeClusterProcedure,
+		svc.DescribeCluster,
+		connect.WithSchema(logServiceMethods.ByName("DescribeCluster")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	logServiceTakeOverPartitionHandler := connect.NewUnaryHandler(
 		LogServiceTakeOverPartitionProcedure,
 		svc.TakeOverPartition,
@@ -331,6 +360,8 @@ func NewLogServiceHandler(svc LogServiceHandler, opts ...connect.HandlerOption) 
 			logServiceDescribePartitionHandler.ServeHTTP(w, r)
 		case LogServiceDescribeAgentProcedure:
 			logServiceDescribeAgentHandler.ServeHTTP(w, r)
+		case LogServiceDescribeClusterProcedure:
+			logServiceDescribeClusterHandler.ServeHTTP(w, r)
 		case LogServiceTakeOverPartitionProcedure:
 			logServiceTakeOverPartitionHandler.ServeHTTP(w, r)
 		case LogServiceHandOffPartitionProcedure:
@@ -374,6 +405,10 @@ func (UnimplementedLogServiceHandler) DescribePartition(context.Context, *connec
 
 func (UnimplementedLogServiceHandler) DescribeAgent(context.Context, *connect.Request[v1.DescribeAgentRequest]) (*connect.Response[v1.DescribeAgentResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pipberry.v1.LogService.DescribeAgent is not implemented"))
+}
+
+func (UnimplementedLogServiceHandler) DescribeCluster(context.Context, *connect.Request[v1.DescribeClusterRequest]) (*connect.Response[v1.DescribeClusterResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pipberry.v1.LogService.DescribeCluster is not implemented"))
 }
 
 func (UnimplementedLogServiceHandler) TakeOverPartition(context.Context, *connect.Request[v1.TakeOverPartitionRequest]) (*connect.Response[v1.TakeOverPartitionResponse], error) {

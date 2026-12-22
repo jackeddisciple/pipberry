@@ -13,6 +13,7 @@ Connect protocol, gRPC and gRPC-Web, in binary protobuf or JSON.
 | `DescribeTopic`, `ListTopics` | Read topic revisions |
 | `DescribePartition` | Owner, epoch, head generation, next offset, log start, successor, newest checkpoint |
 | `DescribeAgent` | Agent ID, cluster, version, mode |
+| `DescribeCluster` | Every agent: state, endpoint and groups served, as this agent knows them from heartbeats |
 | `TakeOverPartition` | The receiving agent claims the partition's group with an epoch change |
 | `HandOffPartition` | The owner commits what it accepted and seals the group for a successor |
 
@@ -22,7 +23,8 @@ Connect protocol, gRPC and gRPC-Web, in binary protobuf or JSON.
 
 `Produce`, `Fetch`, `TakeOverPartition` and `HandOffPartition` always answer HTTP 200 and
 carry the outcome in `result`, with the same
-codes as the core: `COMMITTED`, `DUPLICATE`, `NOT_OWNER` (with `owner_hint`),
+codes as the core: `COMMITTED`, `DUPLICATE`, `NOT_OWNER` (with `owner_hint`, and
+`owner_endpoint` when it is known),
 `UNKNOWN_RESULT`, `UNAVAILABLE`, `OUT_OF_ORDER_SEQUENCE`, `UNKNOWN_PRODUCER`,
 `INVALID_REQUEST`, `TOPIC_NOT_FOUND`, `OK`, `OFFSET_OUT_OF_RANGE`. Admin calls use Connect
 error codes: `invalid_argument`, `already_exists`, `not_found`, `aborted` (a concurrent alter
@@ -35,6 +37,12 @@ A client must treat `UNKNOWN_RESULT`, `UNAVAILABLE`, `NOT_OWNER`, timeouts and d
 connections as "maybe written" and resend the identical batch with the same producer ID and
 sequence. The agent answers `DUPLICATE` with the original offsets if it landed. A batch is
 never given a new sequence: see [the SDK rules](sdk.md).
+
+With `server.forward_to_owner: true` an agent passes a produce for another agent's group on to
+that agent and returns its answer, for clients that can reach only some agents. A request is
+passed on once. If the owner does not answer, the result is `UNKNOWN_RESULT`: the batch may have
+been committed. Clients that can reach every agent do better without: a redirect is paid once,
+forwarding on every batch.
 
 Every response, errors included, carries `Pipberry-Agent: <agent id>`, so a client can map a
 `NOT_OWNER` hint to an endpoint.

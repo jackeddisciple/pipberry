@@ -689,6 +689,13 @@ the minimum ownership dwell it is refused unless --force is given.`,
 	return cmd
 }
 
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
 func (c *cli) statusCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
@@ -719,13 +726,9 @@ func (c *cli) statusCmd() *cobra.Command {
 				return c.printJSON(map[string]any{"agents": agents, "partitions": parts})
 			}
 			tw := c.table()
-			fmt.Fprintln(tw, "AGENT\tCLUSTER\tVERSION\tMODE\tURL")
+			fmt.Fprintln(tw, "AGENT\tSTATE\tGROUPS\tCLUSTER\tVERSION\tMODE\tURL")
 			for _, ag := range agents {
-				id := ag.ID
-				if id == "" {
-					id = "(unreachable)"
-				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", id, ag.Cluster, ag.Version, ag.Mode, ag.URL)
+				fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", dash(ag.ID), ag.State, len(ag.Groups), dash(ag.Cluster), dash(ag.Version), dash(ag.Mode), ag.URL)
 			}
 			fmt.Fprintln(tw)
 			if len(parts) == 0 {

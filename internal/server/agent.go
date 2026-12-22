@@ -429,27 +429,35 @@ func (a *Agent) reader(cg string, rules producer.Config) (*runtime.Actor, error)
 // asked for a group that belongs to it but whose owner is gone takes the
 // group over first.
 func (a *Agent) Produce(ctx context.Context, p writer.Produce) (writer.Result, error) {
+	res, _, err := a.route(ctx, p)
+	return res, err
+}
+
+// route is Produce that also says where the owner it names can be reached,
+// if that is known.
+func (a *Agent) route(ctx context.Context, p writer.Produce) (writer.Result, string, error) {
 	res, err := a.produce(ctx, p)
 	if err != nil || res.Code != core.NotOwner {
-		return res, err
+		return res, "", err
 	}
 	at := a.redirect(ctx, p.Topic, p.Partition, res.Owner)
 	if at.Self {
 		own, _, err := a.ownership(ctx, p.Topic, p.Partition, writer.TakeOver{Spare: at.Spare})
 		if err != nil {
-			return writer.Result{}, err
+			return writer.Result{}, "", err
 		}
 		switch own.Code {
 		case core.OK:
-			return a.produce(ctx, p)
+			res, err := a.produce(ctx, p)
+			return res, "", err
 		case core.NotOwner:
-			at.Agent = own.Owner
+			at.Agent, at.Endpoint = own.Owner, ""
 		default:
 			// Still this agent's to take: the client comes back here.
 		}
 	}
 	res.Owner = at.Agent
-	return res, nil
+	return res, at.Endpoint, nil
 }
 
 func (a *Agent) produce(ctx context.Context, p writer.Produce) (writer.Result, error) {

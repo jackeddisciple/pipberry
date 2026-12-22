@@ -26,6 +26,11 @@ service LogService {
   rpc DescribeAgent(DescribeAgentRequest) returns (DescribeAgentResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // DescribeCluster is what the answering agent knows of all agents from
+  // their heartbeats. It costs no storage request.
+  rpc DescribeCluster(DescribeClusterRequest) returns (DescribeClusterResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // TakeOverPartition makes the receiving agent claim the partition's
   // commit group with an epoch change. OK once it serves.
   rpc TakeOverPartition(TakeOverPartitionRequest) returns (TakeOverPartitionResponse) {
@@ -89,6 +94,8 @@ message ProduceResponse {
   string reason = 5;
   // DUPLICATE older than the dedup window: committed, offsets unknown.
   bool out_of_window = 6;
+  // Set with owner_hint when the answering agent knows where the owner is.
+  string owner_endpoint = 7;
 }
 
 enum ReadMode {
@@ -223,6 +230,37 @@ message DescribeAgentResponse {
   string cluster = 2;
   string version = 3;
   string mode = 4;
+}
+
+message DescribeClusterRequest {}
+
+message DescribeClusterResponse {
+  string cluster = 1;
+  // Sorted by agent ID, the answering agent included.
+  repeated ClusterAgent agents = 2;
+}
+
+message ClusterAgent {
+  string agent_id = 1;
+  // Where the agent says it can be reached.
+  string endpoint = 2;
+  AgentState state = 3;
+  // The groups its last heartbeat claims. Only the chain proves ownership.
+  repeated OwnedGroup owned_groups = 4;
+}
+
+message OwnedGroup {
+  string commit_group = 1;
+  uint64 epoch = 2;
+}
+
+enum AgentState {
+  AGENT_STATE_UNSPECIFIED = 0;
+  AGENT_STATE_LIVE = 1;
+  // Handing its groups over before it stops.
+  AGENT_STATE_LEAVING = 2;
+  // Its heartbeat has not changed for the lease timeout.
+  AGENT_STATE_DEAD = 3;
 }
 
 message TakeOverPartitionRequest {

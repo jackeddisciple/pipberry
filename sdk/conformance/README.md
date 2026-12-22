@@ -2,7 +2,8 @@
 
 Every SDK must give the same results on these vectors. Each file in `vectors/`
 describes simulated agents and what they do with each produce request (lose
-the reply, answer UNKNOWN_RESULT, NOT_OWNER with a hint, refuse the sequence),
+the reply, answer UNKNOWN_RESULT, NOT_OWNER with a hint and maybe an endpoint,
+refuse the sequence), which of them the client is not told about (`undialled`),
 the records the client sends, and what must follow: each record's offset or
 error category, every request the agents saw (a retry must resend identical
 bytes), and the final log.

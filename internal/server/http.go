@@ -24,6 +24,9 @@ type HTTPConfig struct {
 	// which suits local development only.
 	Tokens          []string
 	MaxRequestBytes int
+	// ForwardToOwner passes produces for groups of another agent on to it
+	// instead of sending the client there.
+	ForwardToOwner bool
 }
 
 // NewHandler serves the Connect API (Connect, gRPC and gRPC-Web, binary or
@@ -33,7 +36,11 @@ func NewHandler(a *Agent, cfg HTTPConfig) http.Handler {
 		cfg.MaxRequestBytes = DefaultMaxRequestBytes
 	}
 	mux := http.NewServeMux()
-	path, h := pipberryv1connect.NewLogServiceHandler(service{a},
+	s := service{a: a}
+	if cfg.ForwardToOwner {
+		s.fwd = newForwarder(a.ID())
+	}
+	path, h := pipberryv1connect.NewLogServiceHandler(s,
 		connect.WithInterceptors(agentHeader(a.ID()), bearer(cfg.Tokens)),
 		connect.WithReadMaxBytes(cfg.MaxRequestBytes),
 	)

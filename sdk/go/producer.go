@@ -380,7 +380,7 @@ func (p *Producer) produce(partition uint32, seq uint64, batch []*pending) (uint
 			return m.FirstOffset, committed, nil
 		case pipberryv1.Result_RESULT_NOT_OWNER:
 			last = fmt.Errorf("not owner, owner is %q", m.OwnerHint)
-			p.c.redirect(p.ctx, k, m.OwnerHint, ep)
+			p.c.redirect(p.ctx, k, m.OwnerHint, m.OwnerEndpoint, ep)
 		case pipberryv1.Result_RESULT_UNKNOWN_RESULT, pipberryv1.Result_RESULT_UNAVAILABLE:
 			last = fmt.Errorf("%s: %s", m.Result, m.Reason)
 			ambiguous = true

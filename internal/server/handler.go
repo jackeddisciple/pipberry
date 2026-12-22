@@ -15,11 +15,16 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core/topics"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/liveness"
 )
 
 // service maps the wire API onto the agent. Produce and Fetch carry every
 // protocol outcome in the response; admin calls use Connect error codes.
-type service struct{ a *Agent }
+type service struct {
+	a *Agent
+	// fwd is nil unless the agent passes produces on to their owner.
+	fwd *forwarder
+}
 
 var _ pipberryv1connect.LogServiceHandler = service{}
 
@@ -32,13 +37,16 @@ func (s service) Produce(ctx context.Context, req *connect.Request[pipberryv1.Pr
 	for i, r := range m.Records {
 		p.Records[i] = format.Record{Key: r.Key, Value: r.Value, Headers: headersIn(r.Headers)}
 	}
-	res, err := s.a.Produce(ctx, p)
+	res, endpoint, err := s.a.route(ctx, p)
 	if err != nil {
 		return nil, err
 	}
+	if s.fwd != nil && res.Code == core.NotOwner && endpoint != "" && res.Owner != s.a.ID() && req.Header().Get(ForwardedHeader) == "" {
+		return s.fwd.produce(ctx, res.Owner, endpoint, req)
+	}
 	return connect.NewResponse(&pipberryv1.ProduceResponse{
 		Result: ResultOf(res.Code), FirstOffset: res.Offsets.First, LastOffset: res.Offsets.Last,
-		OwnerHint: res.Owner, Reason: res.Reason, OutOfWindow: res.OutOfWindow,
+		OwnerHint: res.Owner, OwnerEndpoint: endpoint, Reason: res.Reason, OutOfWindow: res.OutOfWindow,
 	}), nil
 }
 
@@ -145,6 +153,28 @@ func (s service) HandOffPartition(ctx context.Context, req *connect.Request[pipb
 
 func (s service) DescribeAgent(context.Context, *connect.Request[pipberryv1.DescribeAgentRequest]) (*connect.Response[pipberryv1.DescribeAgentResponse], error) {
 	return connect.NewResponse(&pipberryv1.DescribeAgentResponse{AgentId: s.a.ID(), Cluster: s.a.Cluster(), Version: s.a.Version(), Mode: Mode}), nil
+}
+
+func (s service) DescribeCluster(ctx context.Context, _ *connect.Request[pipberryv1.DescribeClusterRequest]) (*connect.Response[pipberryv1.DescribeClusterResponse], error) {
+	v, err := s.a.Members(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := &pipberryv1.DescribeClusterResponse{Cluster: s.a.Cluster()}
+	for _, m := range v.Agents {
+		w := &pipberryv1.ClusterAgent{AgentId: m.Agent, Endpoint: m.Endpoint, State: agentStates[m.State]}
+		for _, g := range m.Owned {
+			w.OwnedGroups = append(w.OwnedGroups, &pipberryv1.OwnedGroup{CommitGroup: g.CG, Epoch: g.Epoch})
+		}
+		out.Agents = append(out.Agents, w)
+	}
+	return connect.NewResponse(out), nil
+}
+
+var agentStates = map[liveness.State]pipberryv1.AgentState{
+	liveness.Live:    pipberryv1.AgentState_AGENT_STATE_LIVE,
+	liveness.Leaving: pipberryv1.AgentState_AGENT_STATE_LEAVING,
+	liveness.Dead:    pipberryv1.AgentState_AGENT_STATE_DEAD,
 }
 
 func topicError(res topics.Result, err error) error {

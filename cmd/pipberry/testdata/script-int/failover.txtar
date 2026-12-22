@@ -23,7 +23,11 @@ waitfor http://127.0.0.1:$PORT_C/healthz
 
 kill -KILL a
 wait a
-env PIPBERRY_SERVER=http://127.0.0.1:$PORT_B,http://127.0.0.1:$PORT_C
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT_B
+eventually '^agent-a +dead ' pipberry status
+exec pipberry status
+stdout '^agent-b +live +\d +failover '
+stdout '^agent-c +live +\d +failover '
 eventually '^head \d+, epoch 2, owner agent-[bc]$' pipberry debug chain orders.g0 --config pipberry.yaml
 eventually '^head \d+, epoch 2, owner agent-[bc]$' pipberry debug chain orders.g1 --config pipberry.yaml
 eventually '^head \d+, epoch 2, owner agent-[bc]$' pipberry debug chain orders.g2 --config pipberry.yaml

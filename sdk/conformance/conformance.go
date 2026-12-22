@@ -66,6 +66,9 @@ type Agent struct {
 	ID      string   `json:"id"`
 	Script  []Action `json:"script,omitempty"`
 	Default string   `json:"default,omitempty"`
+	// Undialled agents are left out of the URLs a client is given. It has
+	// to learn about them from the others.
+	Undialled bool `json:"undialled,omitempty"`
 }
 
 // Action is what an agent does with one produce request:
@@ -76,12 +79,14 @@ type Agent struct {
 //	unknown              apply nothing, answer UNKNOWN_RESULT
 //	commit_then_unknown  apply it, answer UNKNOWN_RESULT
 //	unavailable          apply nothing, answer UNAVAILABLE
-//	not_owner            apply nothing, answer NOT_OWNER with Hint
+//	not_owner            apply nothing, answer NOT_OWNER with Hint, and with
+//	                     the hinted agent's endpoint if Endpoint is set
 //	invalid, out_of_order, unknown_producer
 //	                     apply nothing, answer that result
 type Action struct {
-	Action string `json:"action"`
-	Hint   string `json:"hint,omitempty"`
+	Action   string `json:"action"`
+	Hint     string `json:"hint,omitempty"`
+	Endpoint bool   `json:"endpoint,omitempty"`
 }
 
 type Producer struct {
@@ -202,6 +207,8 @@ func (v *Vector) validate() error {
 		return fmt.Errorf("name %q does not match the file name", v.Name)
 	case len(v.Agents) == 0 || v.Topic.Partitions == 0:
 		return errors.New("at least one agent and one partition")
+	case v.Agents[0].Undialled:
+		return errors.New("the client needs the first agent to start from")
 	case len(v.Expect.Results) != sent:
 		return fmt.Errorf("%d results expected for %d records", len(v.Expect.Results), sent)
 	}
@@ -254,11 +261,22 @@ func Start(v Vector) *Cluster {
 // URLs lists the agents in dial order: the first, then the rest as extra
 // endpoints.
 func (c *Cluster) URLs() []string {
-	out := make([]string, len(c.servers))
+	var out []string
 	for i, s := range c.servers {
-		out[i] = s.URL
+		if !c.v.Agents[i].Undialled {
+			out = append(out, s.URL)
+		}
 	}
 	return out
+}
+
+func (c *Cluster) urlOf(id string) string {
+	for i, a := range c.v.Agents {
+		if a.ID == id {
+			return c.servers[i].URL
+		}
+	}
+	return ""
 }
 
 func (c *Cluster) Close() {
@@ -419,7 +437,11 @@ func (g *agent) Produce(_ context.Context, req *connect.Request[pipberryv1.Produ
 	case "unavailable":
 		return answer(pipberryv1.Result_RESULT_UNAVAILABLE, "unavailable")
 	case "not_owner":
-		return answer(pipberryv1.Result_RESULT_NOT_OWNER, "not owner")
+		res, err := answer(pipberryv1.Result_RESULT_NOT_OWNER, "not owner")
+		if act.Endpoint {
+			res.Msg.OwnerEndpoint = c.urlOf(act.Hint)
+		}
+		return res, err
 	case "invalid":
 		return answer(pipberryv1.Result_RESULT_INVALID_REQUEST, "invalid")
 	case "out_of_order":

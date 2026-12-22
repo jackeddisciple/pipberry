@@ -65,7 +65,6 @@ func TestFileErrors(t *testing.T) {
 		"no bucket":         "storage:\n  bucket: \"\"\n",
 		"bad provider":      "storage:\n  provider: gcs\n",
 		"inline commits":    "write:\n  inline_threshold: 64KiB\n",
-		"forwarding":        "server:\n  forward_to_owner: true\n",
 		"tiny buffer":       "write:\n  group_buffer: 1MiB\n",
 		"agent below group": "write:\n  agent_buffer: 32MiB\n",
 		"zero delay":        "write:\n  max_batch_delay: 0s\n",

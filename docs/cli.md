@@ -9,7 +9,7 @@ pipberry consume <topic> --partition 0 --from beginning [--fresh] [--follow]
 pipberry partition describe <topic> <p>               owner, epoch, head, offsets, checkpoint
 pipberry partition takeover <topic> <p> [--agent id]  claim the group with an epoch change
 pipberry partition handoff <topic> <p> --to id [--force]  drain and seal for a successor
-pipberry status                                       agents and every partition
+pipberry status                                       every agent and every partition
 pipberry storage check [--config f | --memory p]      probe C1 to C7 and print a verdict
 pipberry debug chain <cg> [--from g] [--config f | --dir d]
 pipberry debug recover <cg> [--parallel n] [--timeout d] [--config f | --dir d]
@@ -56,7 +56,7 @@ for longer than a day.
 
 ## Moving ownership
 
-With several agents on one bucket, list them all in `--server`. `partition takeover` makes
+One agent in `--server` is enough, the others are found through it. `partition takeover` makes
 the agent named by `--agent` (default: the first URL) claim the partition's commit group; the
 old owner stops at its next commit or idle probe. `partition handoff` finds the owner, lets it
 commit what it accepted and seal the group for `--to`, which takes over on its next request.

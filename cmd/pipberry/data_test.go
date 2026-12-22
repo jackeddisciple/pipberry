@@ -91,7 +91,7 @@ func TestDataCommands(t *testing.T) {
 		t.Fatalf("list:\n%s", out)
 	}
 	status := pb(t, "status", srv).ok(t).stdout
-	if !strings.Contains(status, "dev    dev      "+version) || strings.Count(status, "serving") != 7 || !strings.Contains(status, "orders  0          serving  dev    1      2     2") {
+	if !strings.Contains(status, "dev    live   7       dev      "+version) || strings.Count(status, "serving") != 7 || !strings.Contains(status, "orders  0          serving  dev    1      2     2") {
 		t.Fatalf("status:\n%s", status)
 	}
 	var st struct {

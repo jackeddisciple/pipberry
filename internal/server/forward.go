@@ -1,0 +1,64 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"sync"
+
+	"connectrpc.com/connect"
+
+	pipberryv1 "github.com/jackeddisciple/pipberry/api/gen/pipberry/v1"
+	"github.com/jackeddisciple/pipberry/api/gen/pipberry/v1/pipberryv1connect"
+	"github.com/jackeddisciple/pipberry/internal/core"
+)
+
+// ForwardedHeader names the agent that passed a produce on to the owner. A
+// request that carries it is not passed on again.
+const ForwardedHeader = "Pipberry-Forwarded-By"
+
+// forwarder sends produces to the agents that own their groups, over
+// connections it keeps.
+type forwarder struct {
+	self string
+	http *http.Client
+
+	mu      sync.Mutex
+	clients map[string]pipberryv1connect.LogServiceClient
+}
+
+func newForwarder(self string) *forwarder {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConnsPerHost = 64
+	return &forwarder{self: self, http: &http.Client{Transport: tr}, clients: map[string]pipberryv1connect.LogServiceClient{}}
+}
+
+func (f *forwarder) client(endpoint string) pipberryv1connect.LogServiceClient {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.clients[endpoint]
+	if !ok {
+		c = pipberryv1connect.NewLogServiceClient(f.http, endpoint)
+		f.clients[endpoint] = c
+	}
+	return c
+}
+
+// produce passes the owner's answer on. Once the request is on its way
+// nothing short of an answer says it was not applied.
+func (f *forwarder) produce(ctx context.Context, owner, endpoint string, in *connect.Request[pipberryv1.ProduceRequest]) (*connect.Response[pipberryv1.ProduceResponse], error) {
+	req := connect.NewRequest(in.Msg)
+	req.Header().Set(ForwardedHeader, f.self)
+	if auth := in.Header().Get("Authorization"); auth != "" {
+		req.Header().Set("Authorization", auth)
+	}
+	res, err := f.client(endpoint).Produce(ctx, req)
+	switch {
+	case err == nil:
+		return connect.NewResponse(res.Msg), nil
+	case connect.CodeOf(err) == connect.CodeUnauthenticated:
+		return nil, connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("owner %s does not accept this token", owner))
+	default:
+		return connect.NewResponse(&pipberryv1.ProduceResponse{Result: ResultOf(core.UnknownResult), Reason: fmt.Sprintf("forwarded to owner %s: %v", owner, err)}), nil
+	}
+}

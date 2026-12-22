@@ -1,0 +1,87 @@
+{
+  "name": "not-owner-with-endpoint",
+  "description": "NOT_OWNER names an owner the client was never given, and where it is: the SDK resends the same sequence there and keeps routing the partition there.",
+  "topic": {
+    "name": "orders",
+    "partitions": 2
+  },
+  "agents": [
+    {
+      "id": "agent-a",
+      "script": [
+        {
+          "action": "not_owner",
+          "hint": "agent-c",
+          "endpoint": true
+        }
+      ]
+    },
+    {
+      "id": "agent-b",
+      "default": "not_owner"
+    },
+    {
+      "id": "agent-c",
+      "undialled": true
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "b"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "offset": 0
+      },
+      {
+        "offset": 1
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      },
+      {
+        "agent": "agent-c",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1,
+        "same_as": 0
+      },
+      {
+        "agent": "agent-c",
+        "partition": 0,
+        "sequence": 1,
+        "records": 1
+      }
+    ],
+    "log": {
+      "0": [
+        "a",
+        "b"
+      ]
+    }
+  }
+}

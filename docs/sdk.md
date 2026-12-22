@@ -24,10 +24,15 @@ Runnable versions are in [`examples/go`](../examples/go).
 - A record over `MaxRecordBytes` (8 MiB, the most any topic accepts) fails at once with
   `ErrInvalid` and uses no sequence. Records are measured as agents measure them: 16 bytes
   plus key and value, plus 4 bytes, key and value per header.
+- One endpoint is enough: agents say who and where the others are, and the client asks again
+  every 30 s while in use, so it outlives the agents it was given. It takes no `http` address
+  from an `https` endpoint and no loopback address from a remote one, so its token and records
+  are never sent anywhere weaker than where they were going.
 - `NOT_OWNER`, `UNKNOWN_RESULT`, `UNAVAILABLE`, timeouts and transport errors resend the
   identical request with the same sequence, with jittered backoff, until `RetryTimeout`
-  (2 minutes). A `NOT_OWNER` hint routes the partition to the endpoint of that agent; without
-  one the next endpoint is tried.
+  (2 minutes). `NOT_OWNER` routes the partition to the owner it names, at the endpoint the client
+  was given for that agent or else the one in the answer; without a name the next endpoint is
+  tried.
 - `COMMITTED` and `DUPLICATE` resolve each record's future with its offset.
 - `INVALID_REQUEST` and `TOPIC_NOT_FOUND` fail the batch and the sequence is reused, unless an
   earlier attempt was ambiguous: then the refusal cannot prove the sequence unused, so the
