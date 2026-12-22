@@ -69,8 +69,10 @@ type Store struct {
 	version  uint64
 	buckets  map[string]*bucket
 	degraded bool
-	// OnDelete sees each key just before a delete removes it, and OnSend
-	// each request as it leaves its caller.
+	// OnLand sees each object as a put stores it, OnDelete each key just
+	// before a delete removes it, and OnSend each request as it leaves its
+	// caller.
+	OnLand   func(key string, body []byte)
 	OnDelete func(key string)
 	OnSend   func(lane, op, key string)
 }
@@ -183,10 +185,12 @@ func (st *Store) apply(q *request, lat Latency, e effect, out store.Outcome) {
 	st.inflight--
 	ctx := context.Background()
 	var r store.Result
+	var landed []byte
 	switch eff := q.eff.(type) {
 	case core.StorePut:
 		if r = st.mem.Put(ctx, eff.Request()); r.Outcome == store.OK {
 			st.created[q.key] = true
+			landed = eff.Body
 		}
 	case core.StoreGet:
 		r = st.mem.Get(ctx, eff.Request())
@@ -199,6 +203,9 @@ func (st *Store) apply(q *request, lat Latency, e effect, out store.Outcome) {
 		r = st.mem.Delete(ctx, q.key)
 	}
 	st.tr.Line("store", "apply").S("op", q.op.String()).S("key", q.key).U("n", q.n).S("outcome", r.Outcome.String()).End()
+	if landed != nil && st.OnLand != nil {
+		st.OnLand(q.key, landed)
+	}
 	switch e {
 	case lose, delay:
 		return

@@ -1,7 +1,6 @@
 package sim
 
 import (
-	"fmt"
 	"slices"
 	"time"
 
@@ -151,29 +150,4 @@ func references(c *format.Commit, seg string) bool {
 		}
 	}
 	return false
-}
-
-// deleting is INV-10 at the moment a delete lands: the segment must not be
-// named by a record at any of its intent slots, and none of those slots
-// may be open, or a commit could still land there and reference it.
-func (w *World) deleting(key string) {
-	objs := w.st.Memory().Snapshot()
-	raw, ok := objs[key]
-	if !ok {
-		return
-	}
-	h, _, err := format.DecodeSegmentHeader(raw)
-	if err != nil {
-		return
-	}
-	for _, in := range h.Intents {
-		rec, ok := objs[format.LogKey(in.CG, in.Gen)]
-		if !ok {
-			w.violate("INV-10", fmt.Sprintf("%s deleted while its intent (%s, %d) was open", key, in.CG, in.Gen))
-			continue
-		}
-		if c, err := format.DecodeCommit(rec); err == nil && references(c, key) {
-			w.violate("INV-10", fmt.Sprintf("%s deleted while %s record %d references it", key, in.CG, in.Gen))
-		}
-	}
 }

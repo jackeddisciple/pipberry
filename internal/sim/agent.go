@@ -217,6 +217,7 @@ func (a *Agent) start(g *group, t Topic, p uint32) {
 	g.writer.Call(writer.Describe{}, func(b any) {
 		st := b.(writer.Status)
 		a.p.line("group.open").S("cg", g.cg).S("phase", st.Phase).U("head", st.Head).U("epoch", st.Epoch).S("owner", st.Owner).End()
+		a.w.watch.opened(a.p.name, g.cg, wr)
 		if st.Phase == "halted" {
 			a.p.Unhost("writer/" + g.cg)
 			g.writer = nil
@@ -239,7 +240,7 @@ func (a *Agent) receive(from string, call uint64, body any) {
 		case writer.Produce:
 			a.produce(b, reply)
 		case reader.Fetch:
-			a.fetch(b, reply)
+			a.fetch(from, b, reply)
 		case Ownership:
 			a.ownership(b, reply)
 		case AdminRequest:
@@ -293,7 +294,7 @@ func (a *Agent) groupBytes() int64 {
 	return DefaultGroupBytes
 }
 
-func (a *Agent) fetch(f reader.Fetch, reply func(any)) {
+func (a *Agent) fetch(from string, f reader.Fetch, reply func(any)) {
 	a.resolve(f.Topic, f.Partition, func(t Topic, code core.Code) {
 		if code != core.OK {
 			reply(reader.Result{Code: code, Reason: "no such partition"})
@@ -305,6 +306,7 @@ func (a *Agent) fetch(f reader.Fetch, reply func(any)) {
 				if res.Epoch > 0 && g.writer != nil {
 					g.writer.Notify(writer.Observe{Epoch: res.Epoch})
 				}
+				a.w.watch.served(from, a.p.name, f, &res)
 				reply(res)
 			})
 		})

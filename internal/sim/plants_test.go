@@ -26,8 +26,12 @@ func TestPlantsNameTheirInvariantAndScenario(t *testing.T) {
 	}
 }
 
-// Each planted bug trips the invariant it breaks. The core's need a build
-// tagged planted: make test-planted.
+// atEnd are the invariants only a finished run can judge.
+var atEnd = []string{"INV-15"}
+
+// Each planted bug trips the invariant it breaks, before anything else and
+// while the run goes on. The core's need a build tagged planted: make
+// test-planted.
 func TestPlantedBugsTripTheirInvariants(t *testing.T) {
 	for _, p := range AllPlants() {
 		if !slices.Contains(Plants(), p.Name) {
@@ -40,9 +44,13 @@ func TestPlantedBugsTripTheirInvariants(t *testing.T) {
 				cfg := sc.Build(seed)
 				cfg.Plant = p.Name
 				r := NewWorld(cfg).Run()
-				if slices.ContainsFunc(r.Violations, func(v Violation) bool { return v.Invariant == p.Invariant }) {
-					return
+				if len(r.Violations) == 0 || r.Violations[0].Invariant != p.Invariant {
+					continue
 				}
+				if v := r.Violations[0]; v.Event >= r.Events && !slices.Contains(atEnd, p.Invariant) {
+					t.Fatalf("seed %d: %s found only when the run ended, at event %d", seed, v.Invariant, v.Event)
+				}
+				return
 			}
 			t.Fatalf("60 seeds of %s and no %s", p.Scenario, p.Invariant)
 		})

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -346,39 +347,35 @@ func (m *Member) finish() {
 // and every commit a member was told landed is there with its bytes.
 func (c *checker) checkOffsets() {
 	for _, g := range c.w.consumerGroups {
-		if c.broken[c.w.groupOf(g.ref)] {
+		prefix := offsetPrefix(g.name, g.ref)
+		l := c.ledger(g.ref)
+		if l == nil || c.w.watch.offsets[prefix].broken {
 			continue
 		}
-		prefix := offsetPrefix(g.name, g.ref)
-		gens := map[uint64][]byte{}
-		var high uint64
-		for _, key := range core.SortedKeys(c.b) {
+		var prev, gen uint64
+		lo, _ := slices.BinarySearch(c.keys, prefix)
+		for _, key := range c.keys[lo:] {
 			if !strings.HasPrefix(key, prefix) {
-				continue
+				break
 			}
-			gen, ok := parseOffsetGen(prefix, key)
+			at, ok := parseOffsetGen(prefix, key)
 			if !ok {
 				c.fail("INV-14", "%s is not an offset chain key", key)
 				continue
 			}
-			gens[gen], high = c.b[key], max(high, gen)
-		}
-		var prev uint64
-		for gen := uint64(1); gen <= high; gen++ {
-			raw, ok := gens[gen]
-			if !ok {
-				c.fail("INV-14", "%s: generation %d is missing below %d", g.name, gen, high)
+			if gen++; at != gen {
+				c.fail("INV-14", "%s: generation %d is missing below %d", g.name, gen, at)
 				break
 			}
 			var oc OffsetCommit
-			if err := json.Unmarshal(raw, &oc); err != nil || oc.Gen != gen {
-				c.fail("INV-14", "%s: generation %d does not decode: %q", g.name, gen, raw)
+			if err := json.Unmarshal(c.b[key], &oc); err != nil || oc.Gen != gen {
+				c.fail("INV-14", "%s: generation %d does not decode: %q", g.name, gen, c.b[key])
 				break
 			}
 			if oc.Offset < prev {
 				c.fail("INV-14", "%s: generation %d moves the offset back from %d to %d", g.name, gen, prev, oc.Offset)
 			}
-			if limit := uint64(len(c.logs[g.ref])); oc.Offset > limit {
+			if limit := uint64(len(l.logs[g.ref])); oc.Offset > limit {
 				c.fail("INV-14", "%s: generation %d commits offset %d past the log's %d records", g.name, gen, oc.Offset, limit)
 			}
 			prev = oc.Offset

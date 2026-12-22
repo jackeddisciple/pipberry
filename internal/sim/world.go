@@ -167,6 +167,7 @@ type World struct {
 	admin          *Admin
 	gc             *GC
 	operator       *Operator
+	watch          *watcher
 	quiet          bool
 	quietAt        time.Duration
 
@@ -210,7 +211,8 @@ func NewWorld(cfg Config) *World {
 	tr := NewTrace(s, cfg.Keep)
 	w := &World{cfg: cfg, e: e, s: s, tr: tr, byName: map[string]*Agent{}, fired: map[string]int{}, replies: map[uint64]func(uint64, string, any){}, pauses: map[string]pauseTrigger{}}
 	w.st = NewStore(s, e, tr, cfg.Store)
-	w.st.OnDelete, w.st.OnSend = w.deleting, w.sent
+	w.watch = newWatcher(w)
+	w.st.OnLand, w.st.OnDelete, w.st.OnSend = w.watch.landed, w.watch.deleting, w.sent
 	w.net = NewNetwork(s, e, tr, cfg.Links)
 	for i, name := range cfg.Agents {
 		a := newAgent(w, name, i == 0)
@@ -237,7 +239,9 @@ func NewWorld(cfg Config) *World {
 	if cfg.Groups > 0 {
 		gs := e.Stream("scenario/groups")
 		for i := range cfg.Groups {
-			w.consumerGroups = append(w.consumerGroups, newConsumerGroup(w, i, refs[gs.IntN(len(refs))], between(gs, cfg.Members[0], cfg.Members[1])))
+			g := newConsumerGroup(w, i, refs[gs.IntN(len(refs))], between(gs, cfg.Members[0], cfg.Members[1]))
+			w.consumerGroups = append(w.consumerGroups, g)
+			w.watch.follow(g)
 		}
 	}
 	if cfg.Admin.On() {
@@ -355,6 +359,7 @@ func (w *World) reply(agent, client string, call uint64, body any) {
 func (w *World) acked(a Ack) {
 	w.acks = append(w.acks, a)
 	w.tr.Line(a.Client, "ack").S("agent", a.Agent).U("seq", a.Seq).U("first", a.Offsets.First).U("last", a.Offsets.Last).End()
+	w.watch.acked(&a)
 }
 
 func (w *World) unknown() { w.unknowns++ }
