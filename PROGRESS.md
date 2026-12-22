@@ -24,7 +24,7 @@ with none inconclusive, the largest partition 498 operations and the slowest che
 of 974,285 cached reads were stale, by 82 ms at most; the history checker agrees with a plain
 search on 400,000 random histories; all 16 planted bugs are caught by their own invariant (11
 to 60 of 60 seeds) and shrink by at least 90%, to 32 to 183 events with at most 820 reruns
-(docs/evidence/planted-bugs.md); an SC-11 failure goes from 4,552 events and 12 faults to 54
+(docs/evidence/bug-zoo.md); an SC-11 failure goes from 4,552 events and 12 faults to 54
 and 1 in 120 ms; 1,000 seeds give one digest in one process and in two; B-12 stays above 1,000
 seeds per minute per core in every scenario (docs/evidence/b12-simulator.md); make check, the
 MinIO suite, the kill -9 acceptance run, 7 corpus bundles and 13 fuzz targets green; coverage

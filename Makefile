@@ -59,7 +59,7 @@ test: ## Unit, property and golden tests with the race detector
 
 .PHONY: test-planted
 test-planted: ## Every bug planted in the core trips the invariant it breaks
-	@$(GO) test -tags planted -count=1 -run Plant ./internal/env/ ./internal/sim/ ./internal/check/ ./internal/minimize/
+	@$(GO) test -tags planted -count=1 -run Plant ./internal/env/ ./internal/sim/ ./internal/check/ ./internal/minimize/ ./internal/zoo/
 
 .PHONY: cover
 cover: ## Test coverage report for the engine module
@@ -171,6 +171,11 @@ sim-double: bin/pipberry ## DOUBLE_SEEDS (1,000) seeds twice in one process and 
 sim-bench: ## B-12: seeds/min and events/s for each scenario on one core
 	@GOMAXPROCS=1 $(GO) test -run '^$$' -bench BenchmarkSimulator -benchtime 200x -cpu 1 ./internal/sim/
 
+.PHONY: zoo
+zoo: ## Seeds to detection and minimized size of every planted bug, into docs/evidence/bug-zoo.md
+	@$(GO) build -tags planted -trimpath -ldflags '$(LDFLAGS)' -o bin/pipberry-planted ./cmd/pipberry
+	@bin/pipberry-planted sim zoo --bugs all --out $(SIM_OUT)/zoo --doc docs/evidence/bug-zoo.md
+
 .PHONY: corpus
 corpus: ## Replay every bundle in testdata/corpus: planted bugs still caught, fixed ones still fixed
 	@$(GO) run ./cmd/pipberry sim replay --corpus testdata/corpus
@@ -185,4 +190,4 @@ $(NOT_YET): ## Placeholder until the subsystem exists
 .PHONY: clean
 clean: ## Remove build and coverage output
 	@$(GO) clean -testcache
-	@rm -f coverage.out bin/pipberry bin/pipberry-verify
+	@rm -f coverage.out bin/pipberry bin/pipberry-planted bin/pipberry-verify

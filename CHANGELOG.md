@@ -43,7 +43,7 @@ $0. Only the in-memory store and MinIO were touched.
 - The result is the same whatever `--parallel` is, takes at most 2,000 reruns, prints a before
   and after summary, and is a normal bundle with a scenario of fixed values.
 - Every planted bug shrinks by at least 90%, held by a test. Sizes are in
-  [evidence](docs/evidence/planted-bugs.md).
+  [evidence](docs/evidence/bug-zoo.md).
 
 **Inspector (`internal/inspect`)**
 - `pipberry sim inspect <bundle>` prints a timeline with a lane per agent, client and the store:

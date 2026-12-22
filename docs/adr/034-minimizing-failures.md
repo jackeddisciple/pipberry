@@ -26,7 +26,7 @@ reviewer needs the few that do.
 ## Consequences
 
 - Every planted bug shrinks by at least 90%, most to under 100 events with one fault or none
-  ([sizes](../evidence/planted-bugs.md)). A test holds the 90%.
+  ([sizes](../evidence/bug-zoo.md)). A test holds the 90%.
 - The result is small, not the smallest: a different order of changes can end elsewhere.
 - Drawing and building a scenario are now separate steps, and the order of the draws is part of
   what a seed means.

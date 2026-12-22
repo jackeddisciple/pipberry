@@ -174,8 +174,13 @@ fails the command: it is not a pass.
 
 **Planted bugs.** `--plant <name>` turns one on. `gc-skips-slot-check`, `offsets-past-log`,
 `admits-any-store` and `skips-failover` are in every build; the others are in the core and need
-`go build -tags planted`. Release builds hold none of them. How often each is caught and how
-small it gets is in [evidence/planted-bugs.md](evidence/planted-bugs.md).
+`go build -tags planted`. Release builds hold none of them.
+
+**The bug zoo.** Twelve of them, BZ-01 to BZ-12, are the mistakes a protocol like this invites:
+acknowledging a timeout, committing again after one, reusing offsets, deleting by age and so on.
+`pipberry sim zoo` runs each in its scenario until it has been caught 25 times, takes the median
+number of seeds between finds and minimizes the first. `make zoo` does that for every planted
+bug and writes [evidence/bug-zoo.md](evidence/bug-zoo.md). `make test-planted` runs a short one.
 
 **Unsafe stores.** A store profile that breaks C1 or C2 is refused, in a run as by `server start`,
 unless the scenario sets `allow_unsafe`.
