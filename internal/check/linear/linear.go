@@ -61,6 +61,7 @@ type Partition struct {
 	// Cached reads may be stale: Stale of them were, Stalest by the most.
 	Cached, Stale int
 	Stalest       time.Duration
+	Took          time.Duration
 }
 
 type Report struct {
@@ -75,23 +76,51 @@ func (r Report) Findings() []Finding {
 	return out
 }
 
-func (r Report) Inconclusive() int {
-	n := 0
+func (r Report) Inconclusive() int { return r.Summary().Inconclusive }
+
+// Summary adds up a report, or several.
+type Summary struct {
+	Ops          int `json:"operations"`
+	Inconclusive int `json:"inconclusive"`
+	// Largest is the most operations one partition had, Slowest the longest
+	// one took to check.
+	Largest int           `json:"largest_partition"`
+	Slowest time.Duration `json:"slowest_check_ns"`
+	Cached  int           `json:"cached_reads"`
+	Stale   int           `json:"stale_reads"`
+	Stalest time.Duration `json:"stalest_ns"`
+}
+
+func (r Report) Summary() Summary {
+	var s Summary
 	for _, p := range r.Partitions {
+		one := Summary{Ops: p.Ops, Largest: p.Ops, Slowest: p.Took, Cached: p.Cached, Stale: p.Stale, Stalest: p.Stalest}
 		if p.Verdict == Inconclusive {
-			n++
+			one.Inconclusive = 1
 		}
+		s.Add(one)
 	}
-	return n
+	return s
+}
+
+func (s *Summary) Add(o Summary) {
+	s.Ops += o.Ops
+	s.Inconclusive += o.Inconclusive
+	s.Largest = max(s.Largest, o.Largest)
+	s.Slowest = max(s.Slowest, o.Slowest)
+	s.Cached += o.Cached
+	s.Stale += o.Stale
+	s.Stalest = max(s.Stalest, o.Stalest)
 }
 
 // Check judges each partition of a history by itself.
 func Check(ops []*history.Op, b Budget) Report {
 	var rep Report
 	for _, part := range history.Split(ops) {
-		p := Partition{Ref: part.Ref}
+		p, start := Partition{Ref: part.Ref}, time.Now()
 		p.fresh(part.Ops, b)
 		p.cached(part.Ops)
+		p.Took = time.Since(start)
 		rep.Partitions = append(rep.Partitions, p)
 	}
 	return rep
@@ -197,7 +226,7 @@ func describe(ops []*history.Op, bad *history.Op) string {
 	} else {
 		first = fmt.Sprintf("%s %s", bad.Client, said(bad, ref))
 	}
-	if !bad.FirstUnknown {
+	if !bad.FirstUnknown && (bad.Kind == history.Append || bad.SawEnd()) {
 		var most *history.Op
 		for _, o := range ops {
 			if o.Outcome == history.OK && !o.FirstUnknown && o.Return.Event < bad.Call.Event && reached(o) > at(bad) && (most == nil || reached(o) > reached(most)) {

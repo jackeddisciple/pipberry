@@ -51,6 +51,7 @@ func TestGoodHistories(t *testing.T) {
 		"one after another":        {appends("p", 1, 2, 0, "ab"), appends("p", 3, 4, 2, "c"), reads("c", 5, 6, 0, "abc", 3)},
 		"concurrent appends":       {appends("p", 1, 9, 1, "a"), appends("q", 2, 8, 0, "b"), reads("c", 10, 11, 0, "ba", 2)},
 		"a short read":             {appends("p", 1, 2, 0, "abc"), reads("c", 3, 4, 1, "b", 3)},
+		"a short read, old end":    {appends("p", 1, 2, 0, "ab"), appends("p", 3, 4, 2, "c"), reads("c", 5, 6, 0, "a", 2)},
 		"a read past the end":      {appends("p", 1, 2, 0, "a"), reads("c", 3, 4, 7, "", 1)},
 		"overlap, read before":     {appends("p", 1, 9, 0, "a"), reads("c", 2, 3, 0, "", 0)},
 		"overlap, read after":      {appends("p", 1, 9, 0, "a"), reads("c", 2, 3, 0, "a", 1)},
@@ -105,6 +106,8 @@ func TestBadHistories(t *testing.T) {
 			"INV-03", 0, "no order"},
 		"records past the end": {[]*history.Op{appends("p", 1, 2, 0, "ab"), reads("c", 3, 4, 0, "abc", 2)},
 			"INV-03", 1, "no order"},
+		"a short read of an end to come": {[]*history.Op{appends("p", 1, 2, 0, "ab"), reads("c", 3, 4, 0, "a", 3)},
+			"INV-03", 1, "no order"},
 		"a cached read of another record": {[]*history.Op{appends("p", 1, 2, 0, "a"), appends("p", 3, 4, 1, "b"), cached(reads("c", 5, 6, 0, "b", 1))},
 			"INV-04", 2, "not the record p was told is there"},
 		"cached reads that disagree": {[]*history.Op{appends("p", 1, 0, 0, "a"), appends("q", 2, 0, 0, "b"), cached(reads("c", 3, 4, 0, "a", 1)), cached(reads("d", 5, 6, 0, "b", 1))},
@@ -142,9 +145,10 @@ func TestStalenessIsMeasuredFromTheFirstMissedAck(t *testing.T) {
 		cached(reads("c", 25, 26, 0, "ab", 2)),
 		cached(reads("c", 50, 51, 0, "a", 1)),
 		cached(reads("c", 60, 61, 0, "abc", 3)),
+		cached(reads("c", 70, 71, 0, "a", 2)),
 	}
 	p := Check(ops, DefaultBudget).Partitions[0]
-	if p.Cached != 3 || p.Stale != 1 || p.Stalest != 30*time.Millisecond {
+	if p.Cached != 4 || p.Stale != 1 || p.Stalest != 30*time.Millisecond {
 		t.Fatalf("%+v", p)
 	}
 }

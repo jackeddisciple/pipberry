@@ -84,6 +84,11 @@ type Op struct {
 // Next is the offset after the operation's last record.
 func (o *Op) Next() uint64 { return o.First + uint64(len(o.Records)) }
 
+// SawEnd reports whether a read's answer depends on where the log ends: it
+// reached the end, or found nothing. A run that a size limit cut short does
+// not, and the end it names is only one the log had already reached.
+func (o *Op) SawEnd() bool { return len(o.Records) == 0 || o.Next() >= o.End }
+
 const (
 	fnvOffset = 14695981039346656037
 	fnvPrime  = 1099511628211

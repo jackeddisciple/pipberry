@@ -14,6 +14,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jackeddisciple/pipberry/internal/bundle"
+	simcheck "github.com/jackeddisciple/pipberry/internal/check"
+	"github.com/jackeddisciple/pipberry/internal/check/linear"
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
@@ -80,7 +82,8 @@ func (c *cli) simRunCmd() *cobra.Command {
 names the run: the same seed always gives the same hash. --seeds sweeps that many
 seeds from --from across --parallel workers and prints each failing seed. A
 failing run is written as a bundle under --bundles, for pipberry sim replay. Exit
-status is 1 when any run breaks an invariant.`,
+status is 1 when any run breaks an invariant or its history could not be checked
+within budget.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sweep := cmd.Flags().Changed("seeds")
@@ -115,7 +118,7 @@ status is 1 when any run breaks an invariant.`,
 				cfg := list[0].Build(seed)
 				cfg.Keep, cfg.Plant = trace, cmp.Or(plant, cfg.Plant)
 				w := sim.NewWorld(cfg)
-				r := w.Run()
+				r, hist := simcheck.Run(w)
 				if trace {
 					fmt.Fprint(c.stdout, r.Trace)
 				}
@@ -132,7 +135,7 @@ status is 1 when any run breaks an invariant.`,
 						return err
 					}
 				}
-				return c.printRun(list[0], r, dir)
+				return c.printRun(list[0], r, hist.Summary(), dir)
 			}
 			var out []sweepResult
 			left := maxSweepBundles
@@ -215,16 +218,18 @@ type runJSON struct {
 	Takeovers  int             `json:"takeovers"`
 	Buggified  map[string]int  `json:"buggified,omitempty"`
 	Alerts     []string        `json:"alerts,omitempty"`
+	History    linear.Summary  `json:"history"`
 	Violations []sim.Violation `json:"violations,omitempty"`
 	Bundle     string          `json:"bundle,omitempty"`
 	OK         bool            `json:"ok"`
 }
 
-func toJSON(sc sim.Scenario, r *sim.Result, dir string) runJSON {
+func toJSON(sc sim.Scenario, r *sim.Result, hist linear.Summary, dir string) runJSON {
+	hist.Slowest = 0 // the one number here that is not the seed's
 	j := runJSON{
 		Scenario: sc.ID, Seed: r.Seed, TraceHash: r.TraceHash, Events: r.Events, VirtualMs: r.Virtual.Milliseconds(),
 		Batches: r.Batches, Acked: r.Acked, Unknown: r.Unknown, Read: r.Read, StoreOps: r.StoreOps, Faults: r.Faults,
-		Takeovers: r.Takeovers, Buggified: r.Buggified, Violations: r.Violations, Bundle: dir, OK: r.OK(),
+		Takeovers: r.Takeovers, Buggified: r.Buggified, History: hist, Violations: r.Violations, Bundle: dir, OK: r.OK() && hist.Inconclusive == 0,
 	}
 	for _, a := range r.Alerts {
 		j.Alerts = append(j.Alerts, fmt.Sprintf("%s %s %s", a.Node, a.Machine, a.Code))
@@ -232,13 +237,34 @@ func toJSON(sc sim.Scenario, r *sim.Result, dir string) runJSON {
 	return j
 }
 
-func failed(n int) error {
-	return exitError{code: 1, msg: fmt.Sprintf("pipberry sim: %d run(s) broke an invariant", n)}
+// simVerdict is nil only if every run is clean and was checked in full.
+func simVerdict(failed, inconclusive int) error {
+	switch {
+	case failed > 0:
+		return exitError{code: 1, msg: fmt.Sprintf("pipberry sim: %d run(s) broke an invariant", failed)}
+	case inconclusive > 0:
+		return exitError{code: 1, msg: fmt.Sprintf("pipberry sim: %d history check(s) were inconclusive, which is not a pass", inconclusive)}
+	}
+	return nil
 }
 
-func (c *cli) printRun(sc sim.Scenario, r *sim.Result, dir string) error {
+func historyLine(s linear.Summary) string {
+	line := fmt.Sprintf("%d operations", s.Ops)
+	if s.Inconclusive > 0 {
+		line += fmt.Sprintf(", %d partitions INCONCLUSIVE", s.Inconclusive)
+	}
+	if s.Cached > 0 {
+		line += fmt.Sprintf(", %d cached reads, %d stale", s.Cached, s.Stale)
+	}
+	if s.Stale > 0 {
+		line += fmt.Sprintf(" by up to %v", s.Stalest.Round(time.Millisecond))
+	}
+	return line
+}
+
+func (c *cli) printRun(sc sim.Scenario, r *sim.Result, hist linear.Summary, dir string) error {
 	if c.json {
-		if err := c.printJSON(toJSON(sc, r, dir)); err != nil {
+		if err := c.printJSON(toJSON(sc, r, hist, dir)); err != nil {
 			return err
 		}
 	} else {
@@ -249,6 +275,7 @@ func (c *cli) printRun(sc sim.Scenario, r *sim.Result, dir string) error {
 		fmt.Fprintf(w, "events      %d over %v virtual\n", r.Events, r.Virtual.Round(time.Millisecond))
 		fmt.Fprintf(w, "batches     %d acked, %d unknown of %d\n", r.Acked, r.Unknown, r.Batches)
 		fmt.Fprintf(w, "reads       %d records\n", r.Read)
+		fmt.Fprintf(w, "history     %s\n", historyLine(hist))
 		fmt.Fprintf(w, "store       %d requests, %d faulted\n", r.StoreOps, r.Faults)
 		fmt.Fprintf(w, "takeovers   %d\n", r.Takeovers)
 		if len(r.Buggified) > 0 {
@@ -267,22 +294,23 @@ func (c *cli) printRun(sc sim.Scenario, r *sim.Result, dir string) error {
 		if dir != "" {
 			fmt.Fprintf(w, "bundle      %s\n", dir)
 		}
-		if r.OK() {
-			fmt.Fprintln(w, "result      ok")
-		} else {
+		switch {
+		case !r.OK():
 			fmt.Fprintf(w, "result      FAILED, %d violations\n", len(r.Violations))
+		case hist.Inconclusive > 0:
+			fmt.Fprintln(w, "result      INCONCLUSIVE")
+		default:
+			fmt.Fprintln(w, "result      ok")
 		}
 	}
-	if !r.OK() {
-		return failed(1)
-	}
-	return nil
+	return simVerdict(min(len(r.Violations), 1), hist.Inconclusive)
 }
 
 type sweepResult struct {
 	Scenario sim.Scenario
 	From     uint64
 	Results  []*sim.Result
+	History  []linear.Summary
 	// Bundles is where each failing seed's bundle is.
 	Bundles map[uint64]string
 	Elapsed time.Duration
@@ -292,7 +320,7 @@ type sweepResult struct {
 // own world on one goroutine, so results do not depend on the schedule.
 func runSweep(ctx context.Context, sc sim.Scenario, plant string, from uint64, n, parallel int) (sweepResult, error) {
 	start := time.Now()
-	out := sweepResult{Scenario: sc, From: from, Results: make([]*sim.Result, n), Bundles: map[uint64]string{}}
+	out := sweepResult{Scenario: sc, From: from, Results: make([]*sim.Result, n), History: make([]linear.Summary, n), Bundles: map[uint64]string{}}
 	next := make(chan int)
 	var wg sync.WaitGroup
 	for range min(parallel, n) {
@@ -300,7 +328,9 @@ func runSweep(ctx context.Context, sc sim.Scenario, plant string, from uint64, n
 			for i := range next {
 				cfg := sc.Build(from + uint64(i))
 				cfg.Plant = cmp.Or(plant, cfg.Plant)
-				out.Results[i] = sim.NewWorld(cfg).Run()
+				r, hist := simcheck.Run(sim.NewWorld(cfg))
+				r.History = nil
+				out.Results[i], out.History[i] = r, hist.Summary()
 			}
 		})
 	}
@@ -321,30 +351,33 @@ feed:
 }
 
 type sweepJSON struct {
-	Scenario  string    `json:"scenario"`
-	From      uint64    `json:"from"`
-	Seeds     int       `json:"seeds"`
-	Failed    []runJSON `json:"failed"`
-	Events    uint64    `json:"events"`
-	Takeovers int       `json:"takeovers"`
-	Faults    int       `json:"faults"`
-	Seconds   float64   `json:"seconds"`
+	Scenario  string         `json:"scenario"`
+	History   linear.Summary `json:"history"`
+	From      uint64         `json:"from"`
+	Seeds     int            `json:"seeds"`
+	Failed    []runJSON      `json:"failed"`
+	Events    uint64         `json:"events"`
+	Takeovers int            `json:"takeovers"`
+	Faults    int            `json:"faults"`
+	Seconds   float64        `json:"seconds"`
 }
 
 func (c *cli) printSweeps(sweeps []sweepResult) error {
-	bad := 0
+	bad, unsure := 0, 0
 	var js []sweepJSON
 	for _, s := range sweeps {
 		j := sweepJSON{Scenario: s.Scenario.ID, From: s.From, Seeds: len(s.Results), Failed: []runJSON{}, Seconds: s.Elapsed.Seconds()}
-		for _, r := range s.Results {
+		for i, r := range s.Results {
+			j.History.Add(s.History[i])
 			j.Events += r.Events
 			j.Takeovers += r.Takeovers
 			j.Faults += r.Faults
 			if !r.OK() {
-				j.Failed = append(j.Failed, toJSON(s.Scenario, r, s.Bundles[r.Seed]))
+				j.Failed = append(j.Failed, toJSON(s.Scenario, r, s.History[i], s.Bundles[r.Seed]))
 			}
 		}
 		bad += len(j.Failed)
+		unsure += j.History.Inconclusive
 		js = append(js, j)
 		if c.json {
 			continue
@@ -352,6 +385,9 @@ func (c *cli) printSweeps(sweeps []sweepResult) error {
 		fmt.Fprintf(c.stdout, "%s %s: %d seeds from %d, %d failed, %d events, %d faults, %d takeovers", s.Scenario.ID, s.Scenario.Name, j.Seeds, j.From, len(j.Failed), j.Events, j.Faults, j.Takeovers)
 		if s.Elapsed > 0 {
 			fmt.Fprintf(c.stdout, ", %.0f seeds/s", float64(j.Seeds)/s.Elapsed.Seconds())
+		}
+		if j.History.Inconclusive > 0 {
+			fmt.Fprintf(c.stdout, ", %d histories INCONCLUSIVE", j.History.Inconclusive)
 		}
 		fmt.Fprintln(c.stdout)
 		for _, f := range j.Failed {
@@ -367,8 +403,5 @@ func (c *cli) printSweeps(sweeps []sweepResult) error {
 			return err
 		}
 	}
-	if bad > 0 {
-		return failed(bad)
-	}
-	return nil
+	return simVerdict(bad, unsure)
 }

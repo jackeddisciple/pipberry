@@ -68,7 +68,9 @@ Decoded blocks go into an LRU cache charged by encoded size (default 256 MiB).
 
 Committed records never change, so a fetch needs the head only when its answer depends on where
 the chain ends: an empty answer, an unknown partition, or a run that reaches the known head. A
-run cut short by `max_bytes` is served at once in either mode.
+run cut short by `max_bytes` is served at once in either mode. The `high_watermark` it reports
+may then be older than the call, even in fresh mode: only an answer that is empty or reaches
+the high watermark says where the log ends.
 
 A writer on the same agent tells the reader the next offset it acknowledged per partition
 before the client hears the ack. A cached fetch on a partition whose known head is behind that

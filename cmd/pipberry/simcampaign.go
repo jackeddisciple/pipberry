@@ -78,7 +78,8 @@ func (c *cli) simCampaignCmd() *cobra.Command {
 running shards 1/n to n/n cover the campaign once. Failures are written as
 bundles under --bundles for pipberry sim replay; --report writes the report as
 JSON, with the machine, throughput, a digest of every trace and the fault mixes
-that failed. Exit status is 1 when any run breaks an invariant.`,
+that failed. Exit status is 1 when any run breaks an invariant or its history
+could not be checked within budget.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			list, err := pickScenarios(scenario, file)
@@ -99,10 +100,7 @@ that failed. Exit status is 1 when any run breaks an invariant.`,
 					return err
 				}
 				fmt.Fprintf(c.stdout, "double run  %d seeds agree under GOMAXPROCS 1 (%.1fs) and %d (%.1fs)\ndigest      %s\n", a.Seeds, a.Seconds, b.Machine.GOMAXPROCS, b.Seconds, a.Digest)
-				if a.Failed > 0 {
-					return failed(a.Failed)
-				}
-				return nil
+				return simVerdict(a.Failed, a.History.Inconclusive)
 			}
 			rep, err := campaign.Execute(cmd.Context(), p, nil)
 			if err != nil {
@@ -120,8 +118,8 @@ that failed. Exit status is 1 when any run breaks an invariant.`,
 			} else {
 				printCampaign(c.stdout, rep)
 			}
-			if rep.Failed > 0 {
-				return failed(rep.Failed)
+			if err := simVerdict(rep.Failed, rep.History.Inconclusive); err != nil {
+				return err
 			}
 			if expectDigest != "" && rep.Digest != expectDigest {
 				return exitError{code: 1, msg: fmt.Sprintf("pipberry sim: digest %s, expected %s: the same campaign traced differently", rep.Digest, expectDigest)}
@@ -168,6 +166,7 @@ func printCampaign(w io.Writer, r *campaign.Report) {
 	}
 	fmt.Fprintf(w, "campaign    %d seeds, shard %s, %d failed in %.1fs on %s/%s with %d workers\n", r.Seeds, r.Plan.Shard, r.Failed, r.Seconds, r.Machine.OS, r.Machine.Arch, r.Plan.Parallel)
 	fmt.Fprintf(w, "throughput  %.0f seeds/min/core, %.0f events/s/core\n", r.SeedsPerMinCore, r.EventsPerSecond)
+	fmt.Fprintf(w, "history     %s, largest partition %d, slowest check %v\n", historyLine(r.History), r.History.Largest, r.History.Slowest.Round(10*time.Microsecond))
 	fmt.Fprintf(w, "digest      %s\n", r.Digest)
 	for _, c := range r.Combos {
 		fmt.Fprintf(w, "combo       %d of %d failed with %s\n", c.Failed, c.Seeds, strings.Join(c.Features, " "))
@@ -288,6 +287,7 @@ func printReplay(w io.Writer, b *bundle.Bundle, o *bundle.Outcome, check error) 
 	for _, v := range o.Result.Violations {
 		fmt.Fprintf(w, "found       %s at event %d: %s\n", v.Invariant, v.Event, v.Detail)
 	}
+	fmt.Fprintf(w, "history     %s\n", historyLine(o.History))
 	match := "matches the bundle"
 	if !o.HashMatch {
 		match = "differs from the bundle's " + short(m.TraceSHA256)

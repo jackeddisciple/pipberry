@@ -320,7 +320,7 @@ func (r *Reader) current(f *fetch) bool {
 	if r.confirmedSeq > f.arrived {
 		return true
 	}
-	if f.req.Mode != Cached || !r.synced || r.env.Now()-r.confirmedAt > r.cfg.RefreshInterval {
+	if f.req.Mode != Cached && !env.Planted(r.env, env.PlantSkipsHeadProbe) || !r.synced || r.env.Now()-r.confirmedAt > r.cfg.RefreshInterval {
 		return false
 	}
 	p, _ := r.st.Partition(f.req.Ref())

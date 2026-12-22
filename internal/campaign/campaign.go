@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/bundle"
+	"github.com/jackeddisciple/pipberry/internal/check"
+	"github.com/jackeddisciple/pipberry/internal/check/linear"
 	"github.com/jackeddisciple/pipberry/internal/sim"
 )
 
@@ -77,6 +79,7 @@ type Run struct {
 	Takeovers  int             `json:"takeovers"`
 	Features   []string        `json:"features"`
 	Violations []sim.Violation `json:"violations,omitempty"`
+	History    linear.Summary  `json:"history"`
 }
 
 type Machine struct {
@@ -100,6 +103,9 @@ type ScenarioSummary struct {
 	Events    uint64 `json:"events"`
 	Faults    int    `json:"faults"`
 	Takeovers int    `json:"takeovers"`
+	// History sums the linearizability checks. An inconclusive one ran out
+	// of budget, and is neither a failure nor a pass.
+	History linear.Summary `json:"history"`
 }
 
 // Combo counts failures by the faults and workloads a seed had on.
@@ -129,12 +135,13 @@ type Report struct {
 		Parallel  int      `json:"parallel"`
 		Plant     string   `json:"plant,omitempty"`
 	} `json:"plan"`
-	Seeds     int     `json:"seeds"`
-	Failed    int     `json:"failed"`
-	Events    uint64  `json:"events"`
-	Faults    int     `json:"faults"`
-	Takeovers int     `json:"takeovers"`
-	Seconds   float64 `json:"seconds"`
+	Seeds     int            `json:"seeds"`
+	Failed    int            `json:"failed"`
+	Events    uint64         `json:"events"`
+	Faults    int            `json:"faults"`
+	Takeovers int            `json:"takeovers"`
+	History   linear.Summary `json:"history"`
+	Seconds   float64        `json:"seconds"`
 	// SeedsPerMinCore and EventsPerSecond are throughput per worker.
 	SeedsPerMinCore float64 `json:"seeds_per_min_core"`
 	EventsPerSecond float64 `json:"events_per_second"`
@@ -172,8 +179,8 @@ func Execute(ctx context.Context, p Plan, progress func(done, total int)) (*Repo
 				if p.Plant != "" {
 					cfg.Plant = p.Plant
 				}
-				r := sim.NewWorld(cfg).Run()
-				runs[i] = Run{Scenario: sc.ID, Seed: u.Seed, TraceHash: r.TraceHash, Events: r.Events, Faults: r.Faults, Takeovers: r.Takeovers, Features: r.Features, Violations: r.Violations}
+				r, hist := check.Run(sim.NewWorld(cfg))
+				runs[i] = Run{Scenario: sc.ID, Seed: u.Seed, TraceHash: r.TraceHash, Events: r.Events, Faults: r.Faults, Takeovers: r.Takeovers, Features: r.Features, Violations: r.Violations, History: hist.Summary()}
 				if progress != nil {
 					mu.Lock()
 					done++
@@ -226,6 +233,8 @@ func summarize(p Plan, runs []Run, took time.Duration) *Report {
 		s.Events += r.Events
 		s.Faults += r.Faults
 		s.Takeovers += r.Takeovers
+		s.History.Add(r.History)
+		rep.History.Add(r.History)
 		rep.Events += r.Events
 		rep.Faults += r.Faults
 		rep.Takeovers += r.Takeovers

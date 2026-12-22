@@ -33,4 +33,6 @@ const (
 	PlantCacheByOffset Plant = "cache-by-offset"
 	// PlantPartialFetch answers a fetch with the blocks that have arrived.
 	PlantPartialFetch Plant = "partial-fetch"
+	// PlantSkipsHeadProbe answers a fresh fetch from a cached head.
+	PlantSkipsHeadProbe Plant = "skips-head-probe"
 )

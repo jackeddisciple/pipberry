@@ -27,6 +27,8 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/jackeddisciple/pipberry/internal/check"
+	"github.com/jackeddisciple/pipberry/internal/check/linear"
 	"github.com/jackeddisciple/pipberry/internal/sim"
 )
 
@@ -141,7 +143,7 @@ func Capture(sc sim.Scenario, seed uint64, plant string, build Build) (*Bundle, 
 	}
 	cfg.Keep, cfg.Record = true, true
 	w := sim.NewWorld(cfg)
-	res := w.Run()
+	res, _ := check.Run(w)
 	sum := sha256.Sum256(sc.Source)
 	m := Manifest{
 		Bundle: Version, Build: build, Profile: cfg.Store.Profile.String(),
@@ -417,6 +419,7 @@ func (b *Bundle) Load() (sim.Scenario, uint64, error) {
 type Outcome struct {
 	Mode      string
 	Result    *sim.Result
+	History   linear.Summary
 	SameBuild bool
 	// HashMatch is whether the replay's trace hash is the bundle's.
 	HashMatch bool
@@ -455,8 +458,8 @@ func Replay(b *Bundle, mode string, build Build, allowMismatch bool) (*Outcome, 
 		return nil, fmt.Errorf("replay mode %q: want seed or decisions", mode)
 	}
 	start := time.Now()
-	res := sim.NewWorld(cfg).Run()
-	return &Outcome{Mode: mode, Result: res, SameBuild: same, HashMatch: res.TraceHash == m.TraceSHA256, Took: time.Since(start)}, nil
+	res, rep := check.Run(sim.NewWorld(cfg))
+	return &Outcome{Mode: mode, Result: res, History: rep.Summary(), SameBuild: same, HashMatch: res.TraceHash == m.TraceSHA256, Took: time.Since(start)}, nil
 }
 
 func equalJSON(a, b map[string]any) bool {
@@ -481,6 +484,9 @@ func (o *Outcome) Check(m Manifest) error {
 	case ExpectClean:
 		if !r.OK() {
 			return fmt.Errorf("bundle %s: expected a clean run, the replay found %v", m.ID, r.Violations)
+		}
+		if o.History.Inconclusive > 0 {
+			return fmt.Errorf("bundle %s: expected a clean run, but its history check was inconclusive", m.ID)
 		}
 	}
 	if o.SameBuild && m.Minimized == nil && !m.Fixed() && !o.HashMatch {

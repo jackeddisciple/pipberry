@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackeddisciple/pipberry/internal/check/linear"
 	"github.com/jackeddisciple/pipberry/internal/sim"
 )
 
@@ -112,11 +113,11 @@ func TestSimFailuresExitOne(t *testing.T) {
 	sc, _ := sim.Lookup("SC-01")
 	bad := &sim.Result{Seed: 9, Violations: []sim.Violation{{Invariant: "INV-01", Detail: "planted"}}}
 	var exit exitError
-	if err := c.printRun(sc, bad, ""); !errors.As(err, &exit) || exit.code != 1 || !strings.Contains(stdout.String(), "INV-01") {
+	if err := c.printRun(sc, bad, linear.Summary{}, ""); !errors.As(err, &exit) || exit.code != 1 || !strings.Contains(stdout.String(), "INV-01") {
 		t.Fatalf("single: %v\n%s", err, stdout.String())
 	}
 	stdout.Reset()
-	sweep := sweepResult{Scenario: sc, From: 9, Results: []*sim.Result{bad, {Seed: 10}}}
+	sweep := sweepResult{Scenario: sc, From: 9, Results: []*sim.Result{bad, {Seed: 10}}, History: make([]linear.Summary, 2)}
 	if err := c.printSweeps([]sweepResult{sweep}); !errors.As(err, &exit) || exit.code != 1 || !strings.Contains(stdout.String(), "FAIL SC-01 seed 9: INV-01") {
 		t.Fatalf("sweep: %v\n%s", err, stdout.String())
 	}
@@ -141,5 +142,25 @@ func TestSimDumpIsASnapshotTheDebugToolsRead(t *testing.T) {
 	}
 	if code := run([]string{"sim", "run", "--scenario", "SC-01", "--seeds", "2", "--dump", snap}, &stdout, &stderr); code != 2 {
 		t.Fatalf("dump of a sweep: exit %d", code)
+	}
+}
+
+// A history nobody had the budget to check is not a pass.
+func TestSimInconclusiveHistoriesAreNotAPass(t *testing.T) {
+	var stdout bytes.Buffer
+	c := &cli{stdout: &stdout}
+	sc, _ := sim.Lookup("SC-01")
+	unsure := linear.Summary{Ops: 9, Inconclusive: 1}
+	var exit exitError
+	if err := c.printRun(sc, &sim.Result{Seed: 9}, unsure, ""); !errors.As(err, &exit) || exit.code != 1 || !strings.Contains(stdout.String(), "result      INCONCLUSIVE") {
+		t.Fatalf("single: %v\n%s", err, stdout.String())
+	}
+	stdout.Reset()
+	sweep := sweepResult{Scenario: sc, Results: []*sim.Result{{Seed: 9}}, History: []linear.Summary{unsure}}
+	if err := c.printSweeps([]sweepResult{sweep}); !errors.As(err, &exit) || exit.code != 1 || !strings.Contains(stdout.String(), "1 histories INCONCLUSIVE") {
+		t.Fatalf("sweep: %v\n%s", err, stdout.String())
+	}
+	if simVerdict(0, 0) != nil {
+		t.Fatal("a clean run is not a pass")
 	}
 }

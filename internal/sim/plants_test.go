@@ -34,7 +34,8 @@ var atEnd = []string{"INV-15"}
 // test-planted.
 func TestPlantedBugsTripTheirInvariants(t *testing.T) {
 	for _, p := range AllPlants() {
-		if !slices.Contains(Plants(), p.Name) {
+		// Only a history shows INV-03: internal/check tests its plant.
+		if !slices.Contains(Plants(), p.Name) || p.Invariant == "INV-03" {
 			continue
 		}
 		t.Run(p.Name, func(t *testing.T) {

@@ -61,7 +61,7 @@ read:
 		for ; next < len(appends) && appends[next].Call.Event <= o.Return.Event; next++ {
 			total += uint64(len(appends[next].Records))
 		}
-		if stale := late.of(o); stale > 0 {
+		if stale := late.of(o); stale > 0 && o.SawEnd() {
 			p.Stale++
 			p.Stalest = max(p.Stalest, stale)
 		}

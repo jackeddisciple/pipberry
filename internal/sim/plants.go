@@ -37,6 +37,7 @@ var plants = []Plant{
 	{Name: PlantAdmitsAnyStore, Invariant: "INV-16", Scenario: "SC-01", About: "agents start on a store whose profile is unsupported"},
 	corePlant(env.PlantAckOnTimeout, "INV-01", "SC-03", "a commit that timed out is acknowledged"),
 	corePlant(env.PlantOffsetsAtSeal, "INV-02", "SC-02", "offsets are assigned before the commit ahead lands"),
+	corePlant(env.PlantSkipsHeadProbe, "INV-03", "SC-04", "a fresh fetch is answered from a cached head"),
 	corePlant(env.PlantCacheByOffset, "INV-04", "SC-01", "the block cache forgets which segment a block came from"),
 	corePlant(env.PlantPartialFetch, "INV-05", "SC-01", "a fetch answers before all its blocks arrived"),
 	corePlant(env.PlantSkipsDedup, "INV-06", "SC-04", "a retried batch is committed again"),
