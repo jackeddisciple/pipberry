@@ -23,7 +23,8 @@ const (
 )
 
 // goldenSnapshot is a small valid bucket: one segment, a six-record chain
-// that uses every record kind, the group's hint and its owner's heartbeat.
+// that uses every record kind, the group's hint, its owner's heartbeat and a
+// consumer group's offset chain.
 // Keys are bucket keys.
 func goldenSnapshot(t testing.TB) map[string][]byte {
 	t.Helper()
@@ -115,6 +116,18 @@ func goldenSnapshot(t testing.TB) map[string][]byte {
 		t.Fatal(err)
 	}
 	files[AgentKey("agent-c")] = beat
+
+	offset := &OffsetCommit{Format: OffsetFormat, Cluster: "c-golden", Group: "billing", Topic: "orders", Gen: 1, Offset: 1, Member: "worker-1", Agent: "agent-a", CreatedMs: goldenMs + 7000}
+	first, err := EncodeOffsetCommit(offset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files[offset.Chain().Key(1)] = first
+	offset.Gen, offset.Prev, offset.Offset, offset.CreatedMs = 2, &PrevLink{Gen: 1, SHA256: SumSHA256(first)}, 2, goldenMs+8000
+	offset.Member, offset.Metadata, offset.Agent = "worker-2", "took over from worker-1", "agent-c"
+	if files[offset.Chain().Key(2)], err = EncodeOffsetCommit(offset); err != nil {
+		t.Fatal(err)
+	}
 
 	var prev []byte
 	for _, c := range chain {
@@ -220,6 +233,8 @@ func TestGoldenDecodes(t *testing.T) {
 			_, err = DecodeHint(files[k])
 		case strings.HasPrefix(k, "agents/"):
 			_, err = DecodeHeartbeat(files[k])
+		case strings.HasPrefix(k, "groups/"):
+			_, err = DecodeOffsetCommit(files[k])
 		case strings.Contains(k, "/ckpt/"):
 			_, err = DecodeCheckpoint(files[k])
 		default:
@@ -254,6 +269,7 @@ func TestGoldenMatchesDocs(t *testing.T) {
 		"cluster":       string(files[ClusterKey()]) + "\n",
 		"hint":          string(files[HintKey(goldenCG)]) + "\n",
 		"heartbeat":     string(files[AgentKey("agent-c")]) + "\n",
+		"offset":        string(files[OffsetKey("billing", "orders", 0, 2)]) + "\n",
 		"checkpoint":    string(files[CheckpointKey(goldenCG, 6)]) + "\n",
 	}
 	if *update {

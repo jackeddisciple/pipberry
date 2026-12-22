@@ -163,6 +163,29 @@ The golden checkpoint at gen 6, which links to the one at gen 2:
 {"cg":"orders.g0","cluster":"c-golden","created_ms":1765411206000,"digest":"7c51719581d377eb048fa0bbc37bf50397a4cb08db07736ef2fee36413658a29","epoch":3,"format":1,"gen":6,"manifest":{"from":2},"owner":"agent-c","partitions":[{"log_start":1,"next":2,"partition":0,"producers":[{"id":"0192f3a1-7c2e-7b44-9a1d-5f0c2b8e6d31","last_seq":0,"last_write_ms":1765411202000,"recent":[{"first":0,"last":1,"seq":0}]}],"topic":"orders"}],"prev":{"gen":2,"sha256":"cddd43b4431415e2f618ff5df1bc5514ea99cd2d5057038e35e337dc003c923b"},"sealed":false,"sha256":"991da32543a6df97b6b83c8467f61e039fde261614a10d0e1597bca9b43c0a63"}
 ```
 
+## Consumer offsets
+
+A consumer group's offset in a partition is a chain of its own at
+`groups/<group>/<topic>/<partition>/log/<gen:020>.json`. Each commit creates the next generation
+with `If-None-Match: *`, and the newest generation is the group's offset
+([ADR-036](adr/036-consumer-offsets-are-chains.md)).
+
+| Field | Type | Notes |
+|---|---|---|
+| `format` | int | `1` |
+| `cluster`, `group`, `member`, `agent` | id | `member` committed, through `agent` |
+| `topic`, `partition` | | what the offset is for |
+| `gen` | uint64 | starts at 1 |
+| `prev` | `{gen, sha256}` | the generation before and the hash of its stored bytes; absent only in generation 1 |
+| `offset` | uint64 | the next offset to read; everything before it is done |
+| `metadata` | string | up to 4,096 bytes of UTF-8 from the member; absent when empty |
+| `created_ms` | int64 | informational |
+
+<!-- golden:offset -->
+```json
+{"agent":"agent-c","cluster":"c-golden","created_ms":1765411208000,"format":1,"gen":2,"group":"billing","member":"worker-2","metadata":"took over from worker-1","offset":2,"partition":0,"prev":{"gen":1,"sha256":"baa7cce3b7de77b9d4df7f8bccd8b4aa3ba42546982f61ad85a62e4a83d23a4b"},"topic":"orders"}
+```
+
 ## Topic revisions
 
 A topic's configuration is a short chain of revisions at `topics/<topic>/rev-<rev:010>.json`,

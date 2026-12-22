@@ -1,0 +1,1 @@
+{"agent":"agent-c","cluster":"c-golden","created_ms":1765411208000,"format":1,"gen":2,"group":"billing","member":"worker-2","metadata":"took over from worker-1","offset":2,"partition":0,"prev":{"gen":1,"sha256":"baa7cce3b7de77b9d4df7f8bccd8b4aa3ba42546982f61ad85a62e4a83d23a4b"},"topic":"orders"}
