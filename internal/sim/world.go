@@ -379,7 +379,7 @@ func (w *World) reply(agent, client string, call uint64, body any) {
 
 func (w *World) acked(a Ack) {
 	w.acks = append(w.acks, a)
-	w.tr.Line(a.Client, "ack").S("agent", a.Agent).U("seq", a.Seq).U("first", a.Offsets.First).U("last", a.Offsets.Last).End()
+	w.tr.Line(a.Client, "ack").S("agent", a.Agent).S("part", partName(a.Ref)).U("seq", a.Seq).U("first", a.Offsets.First).U("last", a.Offsets.Last).End()
 	w.watch.acked(&a)
 }
 

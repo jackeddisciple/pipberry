@@ -1,0 +1,2044 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "description": "a producer was told its batch is committed",
+      "properties": {
+        "ev": {
+          "const": "ack"
+        },
+        "f": {
+          "properties": {
+            "agent": {
+              "description": "who answered",
+              "type": "string"
+            },
+            "first": {
+              "description": "first offset",
+              "type": "integer"
+            },
+            "last": {
+              "description": "last offset",
+              "type": "integer"
+            },
+            "part": {
+              "description": "topic/partition",
+              "type": "string"
+            },
+            "seq": {
+              "description": "the batch's sequence",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "agent",
+            "part",
+            "seq",
+            "first",
+            "last"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "a client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "ack",
+      "type": "object"
+    },
+    {
+      "description": "a topic request was answered",
+      "properties": {
+        "ev": {
+          "const": "admin.reply"
+        },
+        "f": {
+          "properties": {
+            "agent": {
+              "description": "who answered",
+              "type": "string"
+            },
+            "outcome": {
+              "description": "the catalog's answer",
+              "type": "string"
+            },
+            "topic": {
+              "description": "the topic",
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent",
+            "outcome",
+            "topic"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "admin"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "admin.reply",
+      "type": "object"
+    },
+    {
+      "description": "a topic request was sent",
+      "properties": {
+        "ev": {
+          "const": "admin.send"
+        },
+        "f": {
+          "properties": {
+            "agent": {
+              "description": "who it went to",
+              "type": "string"
+            },
+            "op": {
+              "description": "the request",
+              "type": "string"
+            },
+            "topic": {
+              "description": "the topic",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "topic",
+            "agent"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "admin"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "admin.send",
+      "type": "object"
+    },
+    {
+      "description": "the store carried a request out",
+      "properties": {
+        "ev": {
+          "const": "apply"
+        },
+        "f": {
+          "properties": {
+            "key": {
+              "description": "the key, or a list's prefix",
+              "type": "string"
+            },
+            "n": {
+              "description": "request number, shared by its send, apply, fault, timeout and reply",
+              "type": "integer"
+            },
+            "op": {
+              "description": "put, get, list or delete",
+              "type": "string"
+            },
+            "outcome": {
+              "description": "ok, not_found, precondition_failed, conflict, throttled, transient, ambiguous, fatal or budget_exhausted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "key",
+            "n",
+            "outcome"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "store"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "apply",
+      "type": "object"
+    },
+    {
+      "description": "a rare path was forced",
+      "properties": {
+        "ev": {
+          "const": "buggify"
+        },
+        "f": {
+          "properties": {
+            "site": {
+              "description": "where",
+              "type": "string"
+            }
+          },
+          "required": [
+            "site"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent or client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "buggify",
+      "type": "object"
+    },
+    {
+      "description": "a consumer read to the end",
+      "properties": {
+        "ev": {
+          "const": "consumer.done"
+        },
+        "f": {
+          "properties": {
+            "next": {
+              "description": "the offset after the last it read",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "next"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "a client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "consumer.done",
+      "type": "object"
+    },
+    {
+      "description": "the process died and lost its memory",
+      "properties": {
+        "ev": {
+          "const": "crash"
+        },
+        "f": {
+          "properties": {
+            "inc": {
+              "description": "the incarnation that died",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "inc"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "crash",
+      "type": "object"
+    },
+    {
+      "description": "the clock's rate changed",
+      "properties": {
+        "ev": {
+          "const": "drift"
+        },
+        "f": {
+          "properties": {
+            "ppm": {
+              "description": "parts per million, signed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "ppm"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "drift",
+      "type": "object"
+    },
+    {
+      "description": "a machine returned an effect",
+      "properties": {
+        "ev": {
+          "const": "effect"
+        },
+        "f": {
+          "properties": {
+            "after": {
+              "description": "of a timer, in nanoseconds",
+              "type": "integer"
+            },
+            "body": {
+              "description": "the reply's type",
+              "type": "string"
+            },
+            "code": {
+              "description": "of an alert",
+              "type": "string"
+            },
+            "eff": {
+              "description": "put, get, list, timer, reply or alert",
+              "type": "string"
+            },
+            "id": {
+              "description": "of a request or timer",
+              "type": "integer"
+            },
+            "key": {
+              "description": "of a put or get",
+              "type": "string"
+            },
+            "machine": {
+              "description": "writer/<group>, reader/<group> or catalog",
+              "type": "string"
+            },
+            "prefix": {
+              "description": "of a list",
+              "type": "string"
+            },
+            "reason": {
+              "description": "of an alert",
+              "type": "string"
+            },
+            "to": {
+              "description": "the client a reply goes to",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "machine",
+            "eff"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "effect",
+      "type": "object"
+    },
+    {
+      "description": "a fault hit a request",
+      "properties": {
+        "ev": {
+          "const": "fault"
+        },
+        "f": {
+          "properties": {
+            "kind": {
+              "description": "the fault",
+              "type": "string"
+            },
+            "n": {
+              "description": "request number, shared by its send, apply, fault, timeout and reply",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "n"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "store"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "fault",
+      "type": "object"
+    },
+    {
+      "description": "the GC deletes a segment",
+      "properties": {
+        "ev": {
+          "const": "gc.delete"
+        },
+        "f": {
+          "properties": {
+            "key": {
+              "description": "the segment",
+              "type": "string"
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "gc"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "gc.delete",
+      "type": "object"
+    },
+    {
+      "description": "a GC pass began",
+      "properties": {
+        "ev": {
+          "const": "gc.pass"
+        },
+        "f": {
+          "properties": {
+            "grace": {
+              "description": "how old an orphan must be, in nanoseconds",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "grace"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "gc"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "gc.pass",
+      "type": "object"
+    },
+    {
+      "description": "a writer recovered its group",
+      "properties": {
+        "ev": {
+          "const": "group.open"
+        },
+        "f": {
+          "properties": {
+            "cg": {
+              "description": "the commit group",
+              "type": "string"
+            },
+            "epoch": {
+              "description": "the epoch in effect",
+              "type": "integer"
+            },
+            "head": {
+              "description": "the newest generation",
+              "type": "integer"
+            },
+            "owner": {
+              "description": "its owner",
+              "type": "string"
+            },
+            "phase": {
+              "description": "the writer's phase",
+              "type": "string"
+            }
+          },
+          "required": [
+            "cg",
+            "phase",
+            "head",
+            "epoch",
+            "owner"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "group.open",
+      "type": "object"
+    },
+    {
+      "description": "messages one way began to vanish",
+      "properties": {
+        "ev": {
+          "const": "half_open"
+        },
+        "f": {
+          "properties": {
+            "from": {
+              "description": "sender",
+              "type": "string"
+            },
+            "to": {
+              "description": "receiver",
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "net"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "half_open",
+      "type": "object"
+    },
+    {
+      "description": "a machine was handed an event",
+      "properties": {
+        "ev": {
+          "const": "handle"
+        },
+        "f": {
+          "properties": {
+            "body": {
+              "description": "the request's type",
+              "type": "string"
+            },
+            "ev": {
+              "description": "start, request, store or timer",
+              "type": "string"
+            },
+            "from": {
+              "description": "the client asking",
+              "type": "integer"
+            },
+            "id": {
+              "description": "of a store result or timer",
+              "type": "integer"
+            },
+            "machine": {
+              "description": "writer/<group>, reader/<group> or catalog",
+              "type": "string"
+            },
+            "outcome": {
+              "description": "ok, not_found, precondition_failed, conflict, throttled, transient, ambiguous, fatal or budget_exhausted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "machine",
+            "ev"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "handle",
+      "type": "object"
+    },
+    {
+      "description": "every partition healed",
+      "properties": {
+        "ev": {
+          "const": "heal"
+        },
+        "f": {
+          "properties": {},
+          "required": [],
+          "type": "object"
+        },
+        "lane": {
+          "const": "net"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "heal",
+      "type": "object"
+    },
+    {
+      "description": "an agent will join late",
+      "properties": {
+        "ev": {
+          "const": "join"
+        },
+        "f": {
+          "properties": {
+            "agent": {
+              "description": "who",
+              "type": "string"
+            },
+            "at": {
+              "description": "when, in nanoseconds",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "agent",
+            "at"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "operator"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "join",
+      "type": "object"
+    },
+    {
+      "description": "the clock jumped",
+      "properties": {
+        "ev": {
+          "const": "jump"
+        },
+        "f": {
+          "properties": {
+            "by": {
+              "description": "how far, signed, in nanoseconds",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "by"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "jump",
+      "type": "object"
+    },
+    {
+      "description": "an agent hands off and leaves for good",
+      "properties": {
+        "ev": {
+          "const": "leave"
+        },
+        "f": {
+          "properties": {
+            "agent": {
+              "description": "who",
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "operator"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "leave",
+      "type": "object"
+    },
+    {
+      "description": "a group member died and lost its position",
+      "properties": {
+        "ev": {
+          "const": "member.crash"
+        },
+        "f": {
+          "properties": {
+            "inc": {
+              "description": "the incarnation that died",
+              "type": "integer"
+            },
+            "next": {
+              "description": "the offset it was at",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "inc",
+            "next"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "a client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "member.crash",
+      "type": "object"
+    },
+    {
+      "description": "a group member finished",
+      "properties": {
+        "ev": {
+          "const": "member.done"
+        },
+        "f": {
+          "properties": {
+            "committed": {
+              "description": "the offset its group committed",
+              "type": "integer"
+            },
+            "next": {
+              "description": "the offset it reached",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "next",
+            "committed"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "a client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "member.done",
+      "type": "object"
+    },
+    {
+      "description": "a message was lost",
+      "properties": {
+        "ev": {
+          "const": "net.drop"
+        },
+        "f": {
+          "properties": {
+            "m": {
+              "description": "message number, shared by its send, copies, drop and receipt",
+              "type": "integer"
+            },
+            "reason": {
+              "description": "drop, half_open or partition",
+              "type": "string"
+            },
+            "to": {
+              "description": "receiver",
+              "type": "string"
+            }
+          },
+          "required": [
+            "to",
+            "m",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent or client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "net.drop",
+      "type": "object"
+    },
+    {
+      "description": "a message will arrive twice",
+      "properties": {
+        "ev": {
+          "const": "net.dup"
+        },
+        "f": {
+          "properties": {
+            "m": {
+              "description": "message number, shared by its send, copies, drop and receipt",
+              "type": "integer"
+            },
+            "to": {
+              "description": "receiver",
+              "type": "string"
+            }
+          },
+          "required": [
+            "to",
+            "m"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent or client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "net.dup",
+      "type": "object"
+    },
+    {
+      "description": "a message arrived",
+      "properties": {
+        "ev": {
+          "const": "net.recv"
+        },
+        "f": {
+          "properties": {
+            "from": {
+              "description": "sender",
+              "type": "string"
+            },
+            "m": {
+              "description": "message number, shared by its send, copies, drop and receipt",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "from",
+            "m"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent or client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "net.recv",
+      "type": "object"
+    },
+    {
+      "description": "a message was sent",
+      "properties": {
+        "ev": {
+          "const": "net.send"
+        },
+        "f": {
+          "properties": {
+            "kind": {
+              "description": "produce, fetch, ownership, admin or reply",
+              "type": "string"
+            },
+            "m": {
+              "description": "message number, shared by its send, copies, drop and receipt",
+              "type": "integer"
+            },
+            "to": {
+              "description": "receiver",
+              "type": "string"
+            }
+          },
+          "required": [
+            "to",
+            "kind",
+            "m"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent or client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "net.send",
+      "type": "object"
+    },
+    {
+      "description": "a member's offset commit landed",
+      "properties": {
+        "ev": {
+          "const": "offsets.commit"
+        },
+        "f": {
+          "properties": {
+            "gen": {
+              "description": "the generation",
+              "type": "integer"
+            },
+            "offset": {
+              "description": "the offset",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "gen",
+            "offset"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "a client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "offsets.commit",
+      "type": "object"
+    },
+    {
+      "description": "a member read its group's offset",
+      "properties": {
+        "ev": {
+          "const": "offsets.loaded"
+        },
+        "f": {
+          "properties": {
+            "gen": {
+              "description": "the generation",
+              "type": "integer"
+            },
+            "offset": {
+              "description": "the offset",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "gen",
+            "offset"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "a client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "offsets.loaded",
+      "type": "object"
+    },
+    {
+      "description": "another member took the generation",
+      "properties": {
+        "ev": {
+          "const": "offsets.raced"
+        },
+        "f": {
+          "properties": {
+            "gen": {
+              "description": "the generation",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "gen"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "a client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "offsets.raced",
+      "type": "object"
+    },
+    {
+      "description": "a takeover or handoff was answered",
+      "properties": {
+        "ev": {
+          "const": "ownership"
+        },
+        "f": {
+          "properties": {
+            "agent": {
+              "description": "who answered",
+              "type": "string"
+            },
+            "code": {
+              "description": "the answer",
+              "type": "string"
+            },
+            "epoch": {
+              "description": "the epoch now",
+              "type": "integer"
+            },
+            "owner": {
+              "description": "the owner now",
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent",
+            "code",
+            "owner",
+            "epoch"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "operator"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "ownership",
+      "type": "object"
+    },
+    {
+      "description": "messages between two nodes began to fail",
+      "properties": {
+        "ev": {
+          "const": "partition"
+        },
+        "f": {
+          "properties": {
+            "from": {
+              "description": "one side",
+              "type": "string"
+            },
+            "one_way": {
+              "description": "true or false",
+              "type": "string"
+            },
+            "to": {
+              "description": "the other",
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "to",
+            "one_way"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "net"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "partition",
+      "type": "object"
+    },
+    {
+      "description": "the process stopped running",
+      "properties": {
+        "ev": {
+          "const": "pause"
+        },
+        "f": {
+          "properties": {},
+          "required": [],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "pause",
+      "type": "object"
+    },
+    {
+      "description": "a producer finished",
+      "properties": {
+        "ev": {
+          "const": "producer.done"
+        },
+        "f": {
+          "properties": {
+            "acked": {
+              "description": "batches acknowledged",
+              "type": "integer"
+            },
+            "why": {
+              "description": "done, refused, rejected or retry_timeout",
+              "type": "string"
+            }
+          },
+          "required": [
+            "why",
+            "acked"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "a client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "producer.done",
+      "type": "object"
+    },
+    {
+      "description": "a producer changed pace",
+      "properties": {
+        "ev": {
+          "const": "producer.rate"
+        },
+        "f": {
+          "properties": {
+            "mode": {
+              "description": "steady, burst or slow",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "a client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "producer.rate",
+      "type": "object"
+    },
+    {
+      "description": "the faults stopped",
+      "properties": {
+        "ev": {
+          "const": "quiet"
+        },
+        "f": {
+          "properties": {},
+          "required": [],
+          "type": "object"
+        },
+        "lane": {
+          "const": "world"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "quiet",
+      "type": "object"
+    },
+    {
+      "description": "the store lost its quorum, or got it back",
+      "properties": {
+        "ev": {
+          "const": "quorum"
+        },
+        "f": {
+          "properties": {
+            "state": {
+              "description": "lost or back",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "store"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "quorum",
+      "type": "object"
+    },
+    {
+      "description": "a fetch was answered",
+      "properties": {
+        "ev": {
+          "const": "read"
+        },
+        "f": {
+          "properties": {
+            "agent": {
+              "description": "who answered",
+              "type": "string"
+            },
+            "end": {
+              "description": "the high watermark",
+              "type": "integer"
+            },
+            "first": {
+              "description": "the offset asked for",
+              "type": "integer"
+            },
+            "mode": {
+              "description": "cached or fresh",
+              "type": "string"
+            },
+            "part": {
+              "description": "topic/partition",
+              "type": "string"
+            },
+            "records": {
+              "description": "records returned",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "agent",
+            "part",
+            "mode",
+            "first",
+            "records",
+            "end"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "a client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "read",
+      "type": "object"
+    },
+    {
+      "description": "a chain record landed",
+      "properties": {
+        "ev": {
+          "const": "record"
+        },
+        "f": {
+          "properties": {
+            "agent": {
+              "description": "its writer",
+              "type": "string"
+            },
+            "cg": {
+              "description": "the commit group",
+              "type": "string"
+            },
+            "epoch": {
+              "description": "the epoch",
+              "type": "integer"
+            },
+            "gen": {
+              "description": "the generation",
+              "type": "integer"
+            },
+            "kind": {
+              "description": "genesis, append, epoch_change, seal or trim",
+              "type": "string"
+            },
+            "records": {
+              "description": "records appended",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cg",
+            "gen",
+            "kind",
+            "epoch",
+            "agent",
+            "records"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "store"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "record",
+      "type": "object"
+    },
+    {
+      "description": "the process came back",
+      "properties": {
+        "ev": {
+          "const": "restart"
+        },
+        "f": {
+          "properties": {
+            "inc": {
+              "description": "the new incarnation",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "inc"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "restart",
+      "type": "object"
+    },
+    {
+      "description": "a paused process runs again",
+      "properties": {
+        "ev": {
+          "const": "resume"
+        },
+        "f": {
+          "properties": {},
+          "required": [],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "resume",
+      "type": "object"
+    },
+    {
+      "description": "an agent hands off and restarts",
+      "properties": {
+        "ev": {
+          "const": "roll"
+        },
+        "f": {
+          "properties": {
+            "agent": {
+              "description": "who",
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "operator"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "roll",
+      "type": "object"
+    },
+    {
+      "description": "the process changed speed",
+      "properties": {
+        "ev": {
+          "const": "slow"
+        },
+        "f": {
+          "properties": {
+            "factor": {
+              "description": "times slower than full speed",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "factor"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "slow",
+      "type": "object"
+    },
+    {
+      "description": "the network split in two",
+      "properties": {
+        "ev": {
+          "const": "split"
+        },
+        "f": {
+          "properties": {
+            "a": {
+              "description": "one side, comma separated",
+              "type": "string"
+            },
+            "b": {
+              "description": "the other",
+              "type": "string"
+            }
+          },
+          "required": [
+            "a",
+            "b"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "net"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "split",
+      "type": "object"
+    },
+    {
+      "description": "the request budget refused a request",
+      "properties": {
+        "ev": {
+          "const": "store.refused"
+        },
+        "f": {
+          "properties": {
+            "id": {
+              "description": "the effect's id",
+              "type": "integer"
+            },
+            "outcome": {
+              "description": "ok, not_found, precondition_failed, conflict, throttled, transient, ambiguous, fatal or budget_exhausted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "outcome"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "store.refused",
+      "type": "object"
+    },
+    {
+      "description": "a store answer arrived",
+      "properties": {
+        "ev": {
+          "const": "store.reply"
+        },
+        "f": {
+          "properties": {
+            "n": {
+              "description": "request number, shared by its send, apply, fault, timeout and reply",
+              "type": "integer"
+            },
+            "outcome": {
+              "description": "ok, not_found, precondition_failed, conflict, throttled, transient, ambiguous, fatal or budget_exhausted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "n",
+            "outcome"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent or client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "store.reply",
+      "type": "object"
+    },
+    {
+      "description": "a store request was sent",
+      "properties": {
+        "ev": {
+          "const": "store.send"
+        },
+        "f": {
+          "properties": {
+            "key": {
+              "description": "the key, or a list's prefix",
+              "type": "string"
+            },
+            "n": {
+              "description": "request number, shared by its send, apply, fault, timeout and reply",
+              "type": "integer"
+            },
+            "op": {
+              "description": "put, get, list or delete",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "key",
+            "n"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent or client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "store.send",
+      "type": "object"
+    },
+    {
+      "description": "a store request timed out: it may have been carried out",
+      "properties": {
+        "ev": {
+          "const": "store.timeout"
+        },
+        "f": {
+          "properties": {
+            "n": {
+              "description": "request number, shared by its send, apply, fault, timeout and reply",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "n"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent or client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "store.timeout",
+      "type": "object"
+    },
+    {
+      "description": "the agent refused to start on this store",
+      "properties": {
+        "ev": {
+          "const": "store.unsupported"
+        },
+        "f": {
+          "properties": {
+            "why": {
+              "description": "the reason",
+              "type": "string"
+            }
+          },
+          "required": [
+            "why"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "store.unsupported",
+      "type": "object"
+    },
+    {
+      "description": "a run broke an invariant",
+      "properties": {
+        "ev": {
+          "const": "violation"
+        },
+        "f": {
+          "properties": {
+            "detail": {
+              "description": "how",
+              "type": "string"
+            },
+            "inv": {
+              "description": "the invariant",
+              "type": "string"
+            }
+          },
+          "required": [
+            "inv",
+            "detail"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "check"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "violation",
+      "type": "object"
+    }
+  ],
+  "title": "One line of a Pipberry simulation trace, version 1"
+}

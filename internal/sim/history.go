@@ -1,9 +1,12 @@
 package sim
 
 import (
+	"strconv"
+
 	"github.com/jackeddisciple/pipberry/internal/check/history"
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
+	"github.com/jackeddisciple/pipberry/internal/format"
 )
 
 func (w *World) point() history.Point {
@@ -33,6 +36,15 @@ func (w *World) answered(op *history.Op, agent string, res *reader.Result) {
 	}
 	op.Records, op.End = hashes(res.Records, func(r *reader.Record) ([]byte, []byte) { return r.Key, r.Value }), res.HighWatermark
 	w.heard(op, agent, history.OK)
+	mode := reader.Cached
+	if op.Fresh {
+		mode = reader.Fresh
+	}
+	w.tr.Line(op.Client, "read").S("agent", agent).S("part", partName(op.Ref)).S("mode", mode.String()).U("first", op.First).U("records", uint64(len(op.Records))).U("end", op.End).End()
+}
+
+func partName(ref format.PartitionRef) string {
+	return ref.Topic + "/" + strconv.FormatUint(uint64(ref.Partition), 10)
 }
 
 func hashes[T any](records []T, of func(*T) (key, value []byte)) []uint64 {

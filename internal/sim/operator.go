@@ -58,7 +58,7 @@ func (w *World) retire(name string, s *Stream, leave bool) {
 	if !a.p.Up() {
 		return
 	}
-	kind := "restart"
+	kind := "roll"
 	if leave {
 		kind = "leave"
 	}

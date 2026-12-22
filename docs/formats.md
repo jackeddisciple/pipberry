@@ -255,6 +255,11 @@ A run's trace hash is the SHA-256 of these bytes, so `zstd -dc trace.jsonl.zst |
 recomputes it. `pipberry sim run --trace` prints the same events as text,
 `<ns> <lane> <ev> k=v`.
 
+[`schemas/trace.schema.json`](schemas/trace.schema.json) is the JSON Schema of one line: a
+union on `ev`, where each event has one shape. It is generated from the table the simulator's
+traces are tested against. Within version 1 events and optional fields may be added, so readers
+skip what they do not know; renaming, removing or retyping one is a new version.
+
 ## Decision logs
 
 Each draw that changed a run is a decision, one JSON object per line:

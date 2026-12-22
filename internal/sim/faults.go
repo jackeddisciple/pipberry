@@ -203,12 +203,12 @@ func (st *Store) degrade(on bool) {
 		return
 	}
 	st.degraded = on
-	state := "off"
+	state := "back"
 	if on {
-		state = "on"
+		state = "lost"
 	}
 	st.mem.SetDegraded(on)
-	st.tr.Line("store", "fault").S("kind", QuorumLoss.String()).S("state", state).End()
+	st.tr.Line("store", "quorum").S("state", state).End()
 }
 
 func (st *Store) errorOutcome() store.Outcome {

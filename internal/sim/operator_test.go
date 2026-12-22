@@ -35,7 +35,7 @@ func TestOperatorRollsJoinsLeavesAndCollects(t *testing.T) {
 			t.Fatalf("seed %d: %v", seed, r.Violations)
 		}
 		counts["deleted"] += r.Deleted
-		for _, k := range []string{"operator restart", "operator join", "operator leave", "gc gc.pass", "code=OK owner="} {
+		for _, k := range []string{"operator roll", "operator join", "operator leave", "gc gc.pass", "code=OK owner="} {
 			counts[k] += strings.Count(r.Trace, k)
 		}
 	}

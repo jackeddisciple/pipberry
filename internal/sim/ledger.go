@@ -20,8 +20,10 @@ import (
 type ledger struct {
 	rules producer.Config
 	// object reads a segment.
-	object  func(key string) ([]byte, bool)
-	report  func(inv, detail string)
+	object func(key string) ([]byte, bool)
+	report func(inv, detail string)
+	// landed, if set, sees each record that extends its chain.
+	landed  func(*format.Commit)
 	groups  map[string]*groupLedger
 	decoded map[string]*format.Segment
 	logs    map[format.PartitionRef][]format.Record
@@ -139,6 +141,9 @@ func (l *ledger) record(cg string, gen uint64, raw []byte) {
 	if err != nil {
 		l.breaks(g, "INV-08", "%s record %d: %v", cg, gen, err)
 		return
+	}
+	if l.landed != nil {
+		l.landed(c)
 	}
 	if o, ok := g.owners[c.Epoch]; ok && o != c.Writer.Agent {
 		l.breaks(g, "INV-13", "%s record %d: %s and %s both committed at epoch %d", cg, gen, o, c.Writer.Agent, c.Epoch)

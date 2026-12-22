@@ -41,7 +41,16 @@ type offsetWatch struct {
 func newWatcher(w *World) *watcher {
 	o := &watcher{w: w, segs: map[string][]byte{}, ckpts: map[string][]byte{}, offsets: map[string]*offsetWatch{}, blamed: map[string]bool{}}
 	o.l = newLedger(w.cfg.Writer.Producers, func(key string) ([]byte, bool) { b, ok := o.segs[key]; return b, ok }, w.violate)
+	o.l.landed = o.trace
 	return o
+}
+
+func (o *watcher) trace(c *format.Commit) {
+	records := uint64(0)
+	for i := range c.Entries {
+		records += c.Entries[i].Offsets.Last - c.Entries[i].Offsets.First + 1
+	}
+	o.w.tr.Line("store", "record").S("cg", c.CG).U("gen", c.Gen).S("kind", string(c.Kind)).U("epoch", c.Epoch).S("agent", c.Writer.Agent).U("records", records).End()
 }
 
 func (o *watcher) follow(g *ConsumerGroup) {
