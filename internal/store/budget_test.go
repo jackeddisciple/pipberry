@@ -91,3 +91,32 @@ func TestConcurrentSpendingNeverPassesTheCap(t *testing.T) {
 		t.Fatalf("%d puts got through, %d counted", ok, a)
 	}
 }
+
+func TestAMeterCapsEveryClientThatSharesIt(t *testing.T) {
+	m := store.NewMeter(store.Budget{ClassA: 100, ClassB: 60, Reserve: 10})
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 50 {
+				_ = m.Take(store.OpPut, false)
+				_ = m.Take(store.OpGet, false)
+				_ = m.Take(store.OpDelete, false)
+			}
+		})
+	}
+	wg.Wait()
+	if got, want := m.Usage(), (store.Usage{Put: 100, Get: 50, Delete: 400}); got != want {
+		t.Fatalf("used %v, want %v", got, want)
+	}
+	if err := m.Take(store.OpList, false); !errors.Is(err, store.ErrBudget) {
+		t.Fatalf("a list past the class A cap: %v", err)
+	}
+	for i := range 10 {
+		if err := m.Take(store.OpGet, true); err != nil {
+			t.Fatalf("reserved read %d: %v", i, err)
+		}
+	}
+	if err := m.Take(store.OpGet, true); !errors.Is(err, store.ErrBudget) {
+		t.Fatalf("the reserve is finite: %v", err)
+	}
+}

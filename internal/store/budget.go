@@ -22,56 +22,98 @@ type Budget struct {
 // Limited is a Store that refuses requests past its Budget with Exhausted.
 type Limited struct {
 	Store
-	b       Budget
-	a, b1   atomic.Uint64
-	reserve atomic.Uint64
+	spend spend
 }
 
 func Limit(s Store, b Budget) *Limited {
-	b.Reserve = min(b.Reserve, b.ClassB)
-	return &Limited{Store: s, b: b}
+	l := &Limited{Store: s}
+	l.spend.cap(b)
+	return l
 }
 
 // Spent reports the requests sent so far per class, reserved reads included.
 func (l *Limited) Spent() (classA, classB uint64) {
-	return l.a.Load(), l.b1.Load() + l.reserve.Load()
+	return l.spend.a.Load(), l.spend.b.Load() + l.spend.reserve.Load()
 }
 
 func (l *Limited) Put(ctx context.Context, req PutRequest) Result {
-	if !take(&l.a, l.b.ClassA, l.b.ClassA != 0) {
+	if !l.spend.on(OpPut, false) {
 		return l.refuse(OpPut, req.Key)
 	}
 	return l.Store.Put(ctx, req)
 }
 
 func (l *Limited) List(ctx context.Context, req ListRequest) Result {
-	if !take(&l.a, l.b.ClassA, l.b.ClassA != 0) {
+	if !l.spend.on(OpList, false) {
 		return l.refuse(OpList, req.Prefix)
 	}
 	return l.Store.List(ctx, req)
 }
 
 func (l *Limited) Get(ctx context.Context, req GetRequest) Result {
-	if !l.read(req.Reserved) {
+	if !l.spend.on(OpGet, req.Reserved) {
 		return l.refuse(OpGet, req.Key)
 	}
 	return l.Store.Get(ctx, req)
 }
 
 func (l *Limited) Head(ctx context.Context, key string) Result {
-	if !l.read(false) {
+	if !l.spend.on(OpHead, false) {
 		return l.refuse(OpHead, key)
 	}
 	return l.Store.Head(ctx, key)
 }
 
-// read spends class B: the open part first, then the reserve if allowed.
-func (l *Limited) read(reserved bool) bool {
-	capped := l.b.ClassB != 0
-	if take(&l.b1, l.b.ClassB-l.b.Reserve, capped) {
+func (l *Limited) refuse(op Op, key string) Result {
+	return Result{Outcome: Exhausted, Code: "BudgetExhausted", Err: fmt.Errorf("%w: %s %q", ErrBudget, op, key)}
+}
+
+// Meter counts and caps the HTTP requests of every client that shares it,
+// SDK retries included, so a run made of many clients has one budget.
+type Meter struct {
+	spend spend
+	count Counter
+}
+
+func NewMeter(b Budget) *Meter {
+	m := &Meter{}
+	m.spend.cap(b)
+	return m
+}
+
+// Take spends one request before it is sent. After an error it must not be.
+func (m *Meter) Take(op Op, reserved bool) error {
+	if !m.spend.on(op, reserved) {
+		return fmt.Errorf("%w: %s", ErrBudget, op)
+	}
+	m.count.Add(op)
+	return nil
+}
+
+func (m *Meter) Usage() Usage { return m.count.Usage() }
+
+type spend struct {
+	limit         Budget
+	a, b, reserve atomic.Uint64
+}
+
+func (s *spend) cap(b Budget) {
+	b.Reserve = min(b.Reserve, b.ClassB)
+	s.limit = b
+}
+
+// on spends one request. Class B spends the open part first, then the
+// reserve if allowed.
+func (s *spend) on(op Op, reserved bool) bool {
+	switch op.Class() {
+	case ClassA:
+		return take(&s.a, s.limit.ClassA, s.limit.ClassA != 0)
+	case ClassB:
+		return take(&s.b, s.limit.ClassB-s.limit.Reserve, s.limit.ClassB != 0) ||
+			reserved && take(&s.reserve, s.limit.Reserve, true)
+	default:
 		return true
 	}
-	return reserved && take(&l.reserve, l.b.Reserve, true)
 }
 
 // take counts one request, unless capped and limit is reached.
@@ -85,8 +127,4 @@ func take(n *atomic.Uint64, limit uint64, capped bool) bool {
 			return true
 		}
 	}
-}
-
-func (l *Limited) refuse(op Op, key string) Result {
-	return Result{Outcome: Exhausted, Code: "BudgetExhausted", Err: fmt.Errorf("%w: %s %q", ErrBudget, op, key)}
 }

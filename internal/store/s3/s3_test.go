@@ -47,6 +47,7 @@ func TestRequestsAreBilledByClass(t *testing.T) {
 		"DELETE /b/k":                       store.OpDelete,
 		"PATCH /b/k":                        store.OpPut,
 		"GET /b/k?partNumber=1&versionId=x": store.OpGet,
+		"GET /b?versions&prefix=x":          store.OpList,
 	}
 	for line, want := range cases {
 		method, path, _ := strings.Cut(line, " ")

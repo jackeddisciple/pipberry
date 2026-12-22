@@ -46,9 +46,14 @@ type Config struct {
 	// ReadAttempts bounds SDK attempts for GET, HEAD and LIST (default 3).
 	// Writes always make exactly one attempt so the caller sees every outcome.
 	ReadAttempts int
-	// HTTPClient replaces the transport, for example to route through a
-	// fault proxy.
+	// HTTPClient replaces the transport.
 	HTTPClient aws.HTTPClient
+	// ConnectTo is a host:port to connect to in place of the endpoint's own
+	// address, such as a fault proxy. URL, TLS server name and signature
+	// still name the endpoint.
+	ConnectTo string
+	// Meter, if set, counts and caps the requests of all clients sharing it.
+	Meter *store.Meter
 }
 
 const (
@@ -89,12 +94,15 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 		cfg.ReadAttempts = DefaultReadAttempts
 	}
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = awshttp.NewBuildableClient()
+		var err error
+		if cfg.HTTPClient, err = httpClient(cfg); err != nil {
+			return nil, err
+		}
 	}
 	st := &Store{bucket: cfg.Bucket, prefix: prefix, timeout: cfg.RequestTimeout, usage: &store.Counter{}}
 	opts := []func(*config.LoadOptions) error{
 		config.WithRegion(cfg.Region),
-		config.WithHTTPClient(countingClient{inner: cfg.HTTPClient, usage: st.usage}),
+		config.WithHTTPClient(countingClient{inner: cfg.HTTPClient, usage: st.usage, meter: cfg.Meter}),
 		config.WithRetryer(func() aws.Retryer {
 			return retry.NewStandard(func(o *retry.StandardOptions) {
 				o.MaxAttempts = cfg.ReadAttempts
@@ -119,6 +127,31 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 	})
 	return st, nil
+}
+
+func httpClient(cfg Config) (aws.HTTPClient, error) {
+	c := awshttp.NewBuildableClient()
+	if cfg.ConnectTo == "" {
+		return c, nil
+	}
+	u, err := url.Parse(cfg.Endpoint)
+	if err != nil || u.Host == "" {
+		return nil, fmt.Errorf("s3: connecting to %s needs an endpoint to stand in for", cfg.ConnectTo)
+	}
+	host := u.Hostname()
+	return c.WithTransportOptions(func(tr *http.Transport) {
+		dial := tr.DialContext
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			// Credential requests share this client and go where they mean to.
+			if h, _, err := net.SplitHostPort(addr); err == nil && (h == host || strings.HasSuffix(h, "."+host)) {
+				addr = cfg.ConnectTo
+			}
+			return dial(ctx, network, addr)
+		}
+		// One request per connection at a time, so that cutting one
+		// connection loses one reply.
+		tr.ForceAttemptHTTP2 = false
+	}), nil
 }
 
 // Usage counts every HTTP request sent, SDK retries included.
@@ -180,6 +213,9 @@ func (s *Store) Get(ctx context.Context, req store.GetRequest) store.Result {
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
+	if req.Reserved {
+		ctx = context.WithValue(ctx, reserved{}, true)
+	}
 	out, err := s.client.GetObject(ctx, in)
 	if err != nil {
 		return classify(err)
@@ -298,6 +334,9 @@ func (s *Store) Delete(ctx context.Context, key string) store.Result {
 // request may or may not have been applied, so it is Ambiguous. A 2xx that
 // still failed (a garbled body) is Ambiguous too, never OK.
 func classify(err error) store.Result {
+	if errors.Is(err, store.ErrBudget) {
+		return store.Result{Outcome: store.Exhausted, Code: "BudgetExhausted", Err: err}
+	}
 	var resp interface{ HTTPStatusCode() int }
 	if !errors.As(err, &resp) {
 		return store.Result{Outcome: store.Ambiguous, Err: err}
@@ -319,17 +358,27 @@ func classify(err error) store.Result {
 type countingClient struct {
 	inner aws.HTTPClient
 	usage *store.Counter
+	meter *store.Meter
 }
 
+// reserved marks the context of a read that may spend a meter's reserve.
+type reserved struct{}
+
 func (c countingClient) Do(req *http.Request) (*http.Response, error) {
-	c.usage.Add(opOf(req))
+	op := opOf(req)
+	if c.meter != nil {
+		if err := c.meter.Take(op, req.Context().Value(reserved{}) != nil); err != nil {
+			return nil, err
+		}
+	}
+	c.usage.Add(op)
 	return c.inner.Do(req)
 }
 
 func opOf(r *http.Request) store.Op {
 	switch r.Method {
 	case http.MethodGet:
-		if r.URL.Query().Has("list-type") {
+		if q := r.URL.Query(); q.Has("list-type") || q.Has("versions") {
 			return store.OpList
 		}
 		return store.OpGet
