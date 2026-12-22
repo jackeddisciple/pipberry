@@ -67,6 +67,11 @@ func (sp *Spec) Fix(seed uint64) *Spec {
 		o.GC = &GCSpec{Every: o.GC.Every, Grace: o.GC.Grace.fix(s)}
 	}
 
+	s = e.Stream("scenario/trim")
+	if o.Trim = drawn(s, o.Trim, func(t *TrimSpec) **Pct { return &t.On }); o.Trim != nil {
+		o.Trim.Keep = o.Trim.Keep.fix(s)
+	}
+
 	s = e.Stream("scenario/chaos")
 	ch := &out.Chaos
 	ch.Disrupt = drawn(s, ch.Disrupt, func(c *DisruptSpec) **Pct { return &c.On })

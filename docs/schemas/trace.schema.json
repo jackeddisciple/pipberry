@@ -239,6 +239,58 @@
       "type": "object"
     },
     {
+      "description": "a reader went on at the log start",
+      "properties": {
+        "ev": {
+          "const": "client.skip"
+        },
+        "f": {
+          "properties": {
+            "agent": {
+              "description": "who sent it there",
+              "type": "string"
+            },
+            "from": {
+              "description": "the trimmed offset it asked for",
+              "type": "integer"
+            },
+            "part": {
+              "description": "topic/partition",
+              "type": "string"
+            },
+            "to": {
+              "description": "the log start",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "agent",
+            "part",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "a client",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "client.skip",
+      "type": "object"
+    },
+    {
       "description": "a consumer read to the end",
       "properties": {
         "ev": {
@@ -1089,7 +1141,7 @@
         "f": {
           "properties": {
             "kind": {
-              "description": "produce, fetch, commit_offset, fetch_offset, ownership, admin or reply",
+              "description": "produce, fetch, commit_offset, fetch_offset, ownership, trim, admin or reply",
               "type": "string"
             },
             "m": {
@@ -2072,6 +2124,62 @@
         "f"
       ],
       "title": "store.unsupported",
+      "type": "object"
+    },
+    {
+      "description": "a trim was answered",
+      "properties": {
+        "ev": {
+          "const": "trim"
+        },
+        "f": {
+          "properties": {
+            "agent": {
+              "description": "who answered",
+              "type": "string"
+            },
+            "before": {
+              "description": "the offset asked for",
+              "type": "integer"
+            },
+            "code": {
+              "description": "the answer",
+              "type": "string"
+            },
+            "part": {
+              "description": "topic/partition",
+              "type": "string"
+            },
+            "start": {
+              "description": "the log start now",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "agent",
+            "part",
+            "code",
+            "before",
+            "start"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "operator"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "trim",
       "type": "object"
     },
     {

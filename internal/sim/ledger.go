@@ -27,6 +27,8 @@ type ledger struct {
 	groups  map[string]*groupLedger
 	decoded map[string]*format.Segment
 	logs    map[format.PartitionRef][]format.Record
+	// starts is where trims put each log's start; logs keeps what is below.
+	starts map[format.PartitionRef]uint64
 	// batches is where each (partition, producer, sequence) was committed.
 	batches map[batchKey]batchAt
 }
@@ -57,7 +59,7 @@ type batchAt struct {
 func newLedger(rules producer.Config, object func(string) ([]byte, bool), report func(inv, detail string)) *ledger {
 	return &ledger{
 		rules: rules, object: object, report: report, groups: map[string]*groupLedger{}, decoded: map[string]*format.Segment{},
-		logs: map[format.PartitionRef][]format.Record{}, batches: map[batchKey]batchAt{},
+		logs: map[format.PartitionRef][]format.Record{}, starts: map[format.PartitionRef]uint64{}, batches: map[batchKey]batchAt{},
 	}
 }
 
@@ -161,6 +163,9 @@ func (l *ledger) record(cg string, gen uint64, raw []byte) {
 		if !l.entry(g, gen, &c.Entries[i]) {
 			return
 		}
+	}
+	for i := range c.Trims {
+		l.starts[c.Trims[i].Ref()] = c.Trims[i].LogStart
 	}
 }
 

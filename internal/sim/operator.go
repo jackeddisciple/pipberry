@@ -18,6 +18,7 @@ type OperatorConfig struct {
 	// stop until the quiet. Neither is ever the first agent.
 	Joins, Leaves int
 	GC            GCConfig
+	Trim          TrimConfig
 }
 
 // operate schedules the operator's work for the run.
@@ -47,6 +48,9 @@ func (w *World) operate() {
 	if cfg.GC.On() {
 		w.gc = newGC(w)
 		w.gc.start()
+	}
+	if cfg.Trim.On() {
+		w.trims()
 	}
 }
 

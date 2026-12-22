@@ -268,6 +268,8 @@ type Writer struct {
 	since     time.Duration
 	successor string
 	handoffs  []core.ClientRef
+	// trims wait for the pipeline to drain.
+	trims []trim
 
 	told ownership.Holding
 
@@ -318,6 +320,7 @@ type flush struct {
 	gen       uint64
 	createdMs int64
 	reqs      []*accepted
+	trims     []trim
 
 	segKey   string
 	segBody  []byte
@@ -372,6 +375,7 @@ const (
 	opHintTick
 	opDoubt
 	opStall
+	opTrimCheck
 )
 
 type op struct {
@@ -379,7 +383,9 @@ type op struct {
 	f     *flush
 	ck    *ckWrite
 	gen   uint64
-	retry bool // a backoff timer that reissues kind
+	trims []trim
+	own   uint64 // the writer's epoch when a trim check was sent
+	retry bool   // a backoff timer that reissues kind
 }
 
 // New returns a writer that bootstraps the group with a genesis record when
@@ -476,8 +482,10 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 			w.observe(b.Epoch)
 		case HandOff:
 			w.handOffRequest(ev.From, b)
+		case Trim:
+			w.trimRequest(ev.From, b)
 		default:
-			w.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("writer takes Produce, Describe, Limits, TakeOver, HandOff or Observe, not %T", ev.Body)})
+			w.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("writer takes Produce, Describe, Limits, TakeOver, HandOff, Trim or Observe, not %T", ev.Body)})
 		}
 	case core.StoreResult:
 		if w.rec != nil && w.rec.Owns(ev.ID) {
@@ -491,6 +499,9 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 		} else if o, ok := w.ops[ev.ID]; ok && o.kind == opDoubt {
 			delete(w.ops, ev.ID)
 			w.doubted(ev.ID, o.gen, ev)
+		} else if o, ok := w.ops[ev.ID]; ok && o.kind == opTrimCheck {
+			delete(w.ops, ev.ID)
+			w.trimChecked(o, ev)
 		} else if o, ok := w.ops[ev.ID]; ok && o.ck != nil {
 			delete(w.ops, ev.ID)
 			w.ckptResult(o, ev)
@@ -532,6 +543,7 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 		w.describers = nil
 	}
 	w.sealIfDrained()
+	w.tryTrim()
 	w.checkDoubts()
 	w.armProbe()
 	// One per instant, so an always on site cannot spin on a fast store.
@@ -704,10 +716,6 @@ func (w *Writer) produce(from core.ClientRef, p Produce) {
 	w.accept(from, p, k)
 }
 
-func (w *Writer) skipsDedup(d producer.Decision) bool {
-	return env.Planted(w.env, env.PlantSkipsDedup) && d.Verdict == producer.Duplicate
-}
-
 func (w *Writer) accept(from core.ClientRef, p Produce, k producer.Key) {
 	a := &accepted{from: from, req: p, key: k}
 	w.pending[k] = append(w.pending[k], a)
@@ -740,7 +748,7 @@ func (w *Writer) unqueue(a *accepted) {
 // and the pipeline has room: at most one commit in flight plus one segment
 // uploaded ahead of it.
 func (w *Writer) trySeal() {
-	if (w.phase != serving && w.phase != sealing) || !w.open.due || len(w.open.reqs) == 0 || w.sealed != nil {
+	if (w.phase != serving && w.phase != sealing) || !w.open.due || len(w.open.reqs) == 0 || w.sealed != nil || w.phase == serving && len(w.trims) > 0 {
 		return
 	}
 	gen := w.st.Head() + 1
@@ -805,7 +813,7 @@ func (w *Writer) recheck(reqs []*accepted, createdMs int64) []*accepted {
 	s := table.Stage(createdMs)
 	kept := reqs[:0:0]
 	for _, a := range reqs {
-		if d := s.Commit(a.key, producer.Batch{Seq: a.req.Seq}); d.Verdict != producer.Accept && !w.skipsDedup(d) {
+		if d := s.Commit(a.key, producer.Batch{Seq: a.req.Seq}); d.Verdict != producer.Accept && !w.skipsRecheck(d) {
 			w.unqueue(a)
 			w.answer(a, verdictResult(d))
 			continue
@@ -829,7 +837,7 @@ func (w *Writer) issue(kind opKind, f *flush) {
 		w.emit(core.StorePut{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw, Cond: store.IfAbsent(), SHA256: f.sum})
 	case opCommitRead, opConflictRead, opBudgetRead:
 		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Reserved: true})
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick, opDoubt, opStall:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick, opDoubt, opStall, opTrimCheck:
 	}
 }
 
@@ -898,7 +906,7 @@ func (w *Writer) storeResult(o op, r core.StoreResult) {
 		w.commitRead(f, r, o.kind == opConflictRead)
 	case opBudgetRead:
 		w.budgetRead(f, r)
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick, opDoubt, opStall:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick, opDoubt, opStall, opTrimCheck:
 	}
 }
 
@@ -996,6 +1004,9 @@ func (w *Writer) tryCommit() {
 	if env.Planted(w.env, env.PlantLinkAtSeal) {
 		c.Prev.SHA256 = f.early.HeadHash()
 	}
+	if w.own != c.Epoch && env.Planted(w.env, env.PlantWritesBeforeEpoch) {
+		c.Epoch++
+	}
 	base := w.st
 	if env.Planted(w.env, env.PlantOffsetsAtSeal) {
 		base = f.early
@@ -1006,7 +1017,10 @@ func (w *Writer) tryCommit() {
 		if _, ok := next[ref]; !ok {
 			p, _ := base.Partition(ref)
 			next[ref] = p.Next
-			c.Entries = append(c.Entries, format.Entry{Topic: ref.Topic, Partition: ref.Partition, Offsets: format.OffsetRange{First: p.Next}})
+			if a.offsets.Last > 0 && env.Planted(w.env, env.PlantReusesOffsets) {
+				next[ref] = a.offsets.First
+			}
+			c.Entries = append(c.Entries, format.Entry{Topic: ref.Topic, Partition: ref.Partition, Offsets: format.OffsetRange{First: next[ref]}})
 		}
 		n := uint64(len(a.req.Records))
 		a.offsets = format.OffsetRange{First: next[ref], Last: next[ref] + n - 1}
@@ -1046,6 +1060,10 @@ func (w *Writer) commitPut(f *flush, r core.StoreResult) {
 			w.resolved(f)
 			return
 		}
+		if w.recommits(f) {
+			w.issue(opConflictRead, f)
+			return
+		}
 		w.backoff(opCommitPut, f, &f.tries)
 	case store.Exhausted:
 		if !f.maybeLanded {
@@ -1069,6 +1087,8 @@ func (w *Writer) commitPut(f *flush, r core.StoreResult) {
 // an earlier attempt of ours landed; anything else is decided by the chain.
 func (w *Writer) commitRead(f *flush, r core.StoreResult, afterConflict bool) {
 	switch {
+	case r.Outcome == store.OK && f.maybeLanded && bytes.Equal(r.Body, f.raw) && w.recommits(f):
+		w.recommit(f)
 	case r.Outcome == store.OK && bytes.Equal(r.Body, f.raw):
 		w.resolved(f)
 	case r.Outcome == store.OK:
@@ -1119,6 +1139,8 @@ func (w *Writer) foreign(f *flush, body []byte) {
 	switch {
 	case err == nil && f.kind == format.KindAppend && env.Planted(w.env, env.PlantIgnoresFence):
 		w.pressOn(f, next)
+	case err == nil && f.kind == format.KindAppend && other.Kind == format.KindEpochChange && env.Planted(w.env, env.PlantReusesOffsets):
+		w.reclaim(f, other, next)
 	case err == nil && other.Kind == format.KindEpochChange:
 		w.lost(f, other, next)
 	case err == nil && f.kind == format.KindEpochChange:
@@ -1134,19 +1156,6 @@ func (w *Writer) foreign(f *flush, body []byte) {
 		}
 		w.failInflight(core.UnknownResult, core.AlertImpossible, why, found, attempt(f))
 	}
-}
-
-// pressOn is PlantIgnoresFence: the same append again, one slot later.
-func (w *Writer) pressOn(f *flush, head *chain.State) {
-	c := *f.commit
-	c.Gen, c.Prev = head.Head()+1, &format.PrevLink{Gen: head.Head(), SHA256: head.HeadHash()}
-	raw, err := format.EncodeCommit(&c)
-	if err != nil {
-		w.stop(core.AlertImpossible, err.Error())
-		return
-	}
-	f.gen, f.commit, f.raw, f.sum = c.Gen, &c, raw, format.SumSHA256(raw)
-	w.issue(opCommitPut, f)
 }
 
 // foreignGenesis settles a genesis create that found slot 1 taken. A genesis
@@ -1177,6 +1186,7 @@ func (w *Writer) foreignGenesis(f *flush, g *format.Commit, found core.Object) {
 func (w *Writer) lost(f *flush, other *format.Commit, next *chain.State) {
 	w.inflight = nil
 	w.stepDown(f.gen, other, next, f.reqs)
+	w.answerTrims(f.trims, core.NotOwner, fmt.Sprintf("slot %d holds epoch %d", f.gen, other.Epoch))
 }
 
 // stepDown hands the group to the epoch change found at gen. A claim is
@@ -1203,7 +1213,7 @@ func (w *Writer) resolved(f *flush) {
 	w.inflight, w.rec, w.headOK = nil, nil, true
 	w.ck.delta.Add(f.commit)
 	w.mark()
-	if f.kind != format.KindAppend {
+	if f.kind != format.KindAppend && f.kind != format.KindTrim {
 		w.owned(f)
 		if f.kind == format.KindSeal {
 			w.answerHandoffs(OwnershipResult{Code: core.OK, Owner: w.st.Successor(), Epoch: w.st.Epoch()})
@@ -1219,6 +1229,7 @@ func (w *Writer) resolved(f *flush) {
 		w.unqueue(a)
 		w.answer(a, Result{Code: core.Committed, Offsets: a.offsets})
 	}
+	w.answerTrims(f.trims, core.OK, "")
 	w.tryCommit()
 	w.trySeal()
 }
@@ -1243,6 +1254,7 @@ func (w *Writer) failInflight(code core.Code, alert core.AlertCode, why string, 
 		for _, a := range f.reqs {
 			w.answer(a, Result{Code: code, Reason: why})
 		}
+		w.answerTrims(f.trims, code, why)
 	}
 }
 
@@ -1352,7 +1364,8 @@ func (w *Writer) unknown(f *flush, why string) {
 		w.unqueue(a)
 		w.answer(a, Result{Code: core.UnknownResult, Reason: why})
 	}
-	f.answered = true
+	w.answerTrims(f.trims, core.UnknownResult, why)
+	f.trims, f.answered = nil, true
 }
 
 // recheckLater schedules the next look at an uncertain slot, backing off

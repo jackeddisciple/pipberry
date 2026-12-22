@@ -274,6 +274,10 @@ func (c *Consumer) reply(call uint64, from string, mode reader.Mode, body any) {
 	c.call = 0
 	res := body.(reader.Result)
 	c.w.answered(c.op, from, &res)
+	if c.w.skipped(c.name, from, c.ref, &c.next, &res) {
+		c.w.s.After(c.r.Between(0, 20*time.Millisecond), c.poll)
+		return
+	}
 	if res.Code != core.OK {
 		if res.Code == core.OffsetOutOfRange || res.Code == core.TopicNotFound || res.Code == core.InvalidRequest {
 			c.w.violate("INV-05", fmt.Sprintf("%s at %d: %s answered %v: %s", c.name, c.next, from, res.Code, res.Reason))

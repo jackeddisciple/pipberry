@@ -45,6 +45,11 @@ func (w *Writer) decide() {
 		w.release()
 		w.tryCommit()
 	case ownership.TakeOver:
+		if len(w.held) > 0 && env.Planted(w.env, env.PlantWritesBeforeEpoch) {
+			w.phase, w.why = serving, ""
+			w.release()
+			return
+		}
 		w.takeOver(d.Reason, d.Why)
 	default:
 		w.phase, w.why, w.owner, w.claim = fenced, d.Why, d.Hint, false
@@ -69,6 +74,9 @@ func (w *Writer) takeOver(reason format.ChangeReason, why string) {
 	ms := w.nowMs()
 	w.lastMs = ms
 	c := ownership.EpochChange(w.st, w.cfg.Agent, reason, w.ulid(ms), ms)
+	if w.own > 0 && env.Planted(w.env, env.PlantEpochFromMemory) {
+		c.Epoch, c.Change.From = w.own+1, w.own
+	}
 	w.phase, w.why = takingOver, fmt.Sprintf("taking over at epoch %d: %s", c.Epoch, why)
 	w.control(c)
 }

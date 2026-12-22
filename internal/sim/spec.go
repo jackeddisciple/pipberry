@@ -55,12 +55,19 @@ type LivenessSpec struct {
 }
 
 // OperatorSpec is the operator's work: rolling restarts with handoffs,
-// agents joining and leaving, and GC passes.
+// agents joining and leaving, GC passes and trims.
 type OperatorSpec struct {
-	Rolling DurRange `yaml:"rolling,omitempty"`
-	Joins   IntRange `yaml:"joins,omitempty"`
-	Leaves  IntRange `yaml:"leaves,omitempty"`
-	GC      *GCSpec  `yaml:"gc,omitempty,flow"`
+	Rolling DurRange  `yaml:"rolling,omitempty"`
+	Joins   IntRange  `yaml:"joins,omitempty"`
+	Leaves  IntRange  `yaml:"leaves,omitempty"`
+	GC      *GCSpec   `yaml:"gc,omitempty,flow"`
+	Trim    *TrimSpec `yaml:"trim,omitempty,flow"`
+}
+
+type TrimSpec struct {
+	Every DurRange `yaml:"every"`
+	Keep  IntRange `yaml:"keep,omitempty"`
+	On    *Pct     `yaml:"on,omitempty"`
 }
 
 type GCSpec struct {
@@ -648,6 +655,13 @@ func (sp *Spec) Validate() error {
 			bad("gc every must be positive")
 		}
 	}
+	if t := o.Trim; t != nil {
+		durs("trim every", t.Every, time.Minute)
+		ints("trim keep", t.Keep, 0, 10_000)
+		if t.Every[0] <= 0 {
+			bad("trim every must be positive")
+		}
+	}
 	if err := CheckPlant(sp.Plant); err != nil {
 		bad("%v", err)
 	}
@@ -720,6 +734,9 @@ func (sp *Spec) Build(seed uint64) Config {
 	cfg.Operator = OperatorConfig{Rolling: o.Rolling, Joins: o.Joins[0], Leaves: o.Leaves[0]}
 	if g := o.GC; g != nil {
 		cfg.Operator.GC = GCConfig{Every: g.Every, Grace: g.Grace[0]}
+	}
+	if t := o.Trim; t != nil {
+		cfg.Operator.Trim = TrimConfig{Every: t.Every, Keep: t.Keep[0]}
 	}
 	if d := sp.Chaos.Disrupt; d != nil {
 		cfg.Disrupt = Disruption{Crash: d.Crash, Takeover: d.Takeover, Handoff: d.Handoff, Every: d.Every, Down: d.Down, Stay: Prob(d.Stay)}

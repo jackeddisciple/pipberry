@@ -82,6 +82,7 @@ func (w *Writer) resume() {
 func (w *Writer) reread() {
 	if f := w.inflight; f != nil && f.parked {
 		w.inflight = nil
+		w.answerTrims(f.trims, core.Unavailable, "the head read differently twice")
 	}
 	w.answerHandoffs(OwnershipResult{Code: core.Unavailable, Owner: w.cfg.Agent, Epoch: w.st.Epoch(), Reason: "the head read differently twice"})
 	w.phase, w.why, w.opening = recovering, "the head read differently twice", true

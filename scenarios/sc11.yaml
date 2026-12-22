@@ -1,7 +1,7 @@
 id: SC-11
 name: retention-and-gc
-about: garbage collection racing commits, delayed creates and takeovers, while an admin changes retention and grows topics
-invariants: [INV-09, INV-10]
+about: trims and garbage collection racing commits, delayed creates and takeovers, while an admin changes retention and grows topics
+invariants: [INV-02, INV-09, INV-10]
 
 cluster:
   agents: [2, 3]
@@ -35,3 +35,4 @@ chaos:
 
 operator:
   gc: {every: [500ms, 3s], grace: [0s, 5s]}
+  trim: {every: [500ms, 4s], keep: [0, 60]}

@@ -249,6 +249,12 @@ Only Serving and Committing accept or acknowledge writes. The writer reports the
   and then creates the seal. Requests held during the seal get `NOT_OWNER` naming the
   successor. Without `Force` it is refused until the owner has served `MinDwell` (30 s in an
   agent).
+- **Trim.** `Trim{topic, partition, before}` drops a partition's records below an offset, or all
+  it holds if that is past the end, with a `trim` record. It waits for the pipeline to drain,
+  since a batch uploaded ahead names the slot it would take, and no batch is sealed while it
+  waits. Trims that wait together share a record. One that would move nothing writes nothing,
+  but the slot past the head is read before it is answered: an owner that was replaced knows
+  neither what the log holds nor where it starts. Nothing in the server asks for trims yet.
 - **Checkpoints.** With `CheckpointEvery` (1,000 in an agent) the owner writes a checkpoint at
   its head after that many commits, and with `CheckpointInterval` (5 min) that long after the
   first commit since the last one. It is built from the committed state and the appends

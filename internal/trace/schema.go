@@ -68,6 +68,7 @@ var Kinds = []Kind{
 	{"admin.send", LaneAdmin, "a topic request was sent", []FieldSpec{str("op", "the request"), str("topic", "the topic"), str("agent", "who it went to")}},
 	{"apply", LaneStore, "the store carried a request out", []FieldSpec{str("op", "put, get, list or delete"), str("key", "the key, or a list's prefix"), request, outcome}},
 	{"buggify", LaneAny, "a rare path was forced", []FieldSpec{str("site", "where")}},
+	{"client.skip", LaneClient, "a reader went on at the log start", []FieldSpec{str("agent", "who sent it there"), str("part", "topic/partition"), num("from", "the trimmed offset it asked for"), num("to", "the log start")}},
 	{"consumer.done", LaneClient, "a consumer read to the end", []FieldSpec{num("next", "the offset after the last it read")}},
 	{"crash", LaneAgent, "the process died and lost its memory", []FieldSpec{num("inc", "the incarnation that died")}},
 	{"death", LaneAgent, "the process will never come back", nil},
@@ -95,7 +96,7 @@ var Kinds = []Kind{
 	{"net.drop", LaneAny, "a message was lost", []FieldSpec{str("to", "receiver"), message, str("reason", "drop, half_open or partition")}},
 	{"net.dup", LaneAny, "a message will arrive twice", []FieldSpec{str("to", "receiver"), message}},
 	{"net.recv", LaneAny, "a message arrived", []FieldSpec{str("from", "sender"), message}},
-	{"net.send", LaneAny, "a message was sent", []FieldSpec{str("to", "receiver"), str("kind", "produce, fetch, commit_offset, fetch_offset, ownership, admin or reply"), message}},
+	{"net.send", LaneAny, "a message was sent", []FieldSpec{str("to", "receiver"), str("kind", "produce, fetch, commit_offset, fetch_offset, ownership, trim, admin or reply"), message}},
 	{"offsets.commit", LaneClient, "a member's offset commit landed", []FieldSpec{num("gen", "the generation"), num("offset", "the offset")}},
 	{"offsets.loaded", LaneClient, "a member read its group's offset", []FieldSpec{num("gen", "the generation"), num("offset", "the offset")}},
 	{"offsets.raced", LaneClient, "another member took the generation", []FieldSpec{num("gen", "the generation")}},
@@ -119,6 +120,7 @@ var Kinds = []Kind{
 	{"store.send", LaneAny, "a store request was sent", []FieldSpec{str("op", "put, get, list or delete"), str("key", "the key, or a list's prefix"), request}},
 	{"store.timeout", LaneAny, "a store request timed out: it may have been carried out", []FieldSpec{request}},
 	{"store.unsupported", LaneAgent, "the agent refused to start on this store", []FieldSpec{str("why", "the reason")}},
+	{"trim", LaneOperator, "a trim was answered", []FieldSpec{str("agent", "who answered"), str("part", "topic/partition"), str("code", "the answer"), num("before", "the offset asked for"), num("start", "the log start now")}},
 	{"violation", LaneCheck, "a run broke an invariant", []FieldSpec{str("inv", "the invariant"), str("detail", "how")}},
 }
 

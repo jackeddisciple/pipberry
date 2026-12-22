@@ -38,7 +38,8 @@ by run number.
 Each `append` entry adds an extent to its partition: the offset range, the commit's
 `created_ms` and one slice per block (offsets, segment, byte range, SHA-256, producer and
 sequence). Extents are contiguous and found by binary search. A `trim` drops extents below the
-new log start.
+new log start, which may lie inside a batch. A fetch below it answers `OFFSET_OUT_OF_RANGE`
+with the log start, where the reader can go on.
 
 ## Serving a fetch
 

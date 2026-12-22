@@ -190,6 +190,8 @@ type Reader struct {
 	reads map[blockKey]*blockRead
 	cache *blockCache
 	ops   map[uint64]op
+	// newest, for a planted bug: how far through seg/ it has looked.
+	newest string
 
 	env env.Env
 	out []core.Effect
@@ -204,6 +206,8 @@ type fetch struct {
 	done     bool
 	// reach marks a Reach: it wants to know where the log ends, not a record.
 	reach bool
+	// peeked, for a planted bug: it has been through seg/.
+	peeked bool
 
 	plan  []planned
 	parts [][]format.Record
@@ -219,6 +223,8 @@ const (
 	opBlock
 	opRefresh
 	opDeadline
+	opPeekList
+	opPeekGet
 )
 
 type op struct {
@@ -398,8 +404,18 @@ func (r *Reader) evaluate(f *fetch) {
 	case r.env.Now() < f.deadline:
 		r.park(f)
 	default:
-		r.finish(f, Result{Code: core.OK, HighWatermark: p.Next, LogStart: p.LogStart})
+		r.atEnd(f)
 	}
+}
+
+// atEnd answers a fetch that found nothing past the offset it asked for.
+func (r *Reader) atEnd(f *fetch) {
+	p, _ := r.st.Partition(f.req.Ref())
+	if !f.peeked && f.req.Offset == p.Next && env.Planted(r.env, env.PlantReadsFromListing) {
+		r.peek(f)
+		return
+	}
+	r.finish(f, Result{Code: core.OK, HighWatermark: p.Next, LogStart: p.LogStart})
 }
 
 func (r *Reader) wait(f *fetch) {
@@ -426,8 +442,7 @@ func (r *Reader) expire(f *fetch) {
 		r.fail(f, r.halted)
 		return
 	}
-	p, _ := r.st.Partition(f.req.Ref())
-	r.finish(f, Result{Code: core.OK, HighWatermark: p.Next, LogStart: p.LogStart})
+	r.atEnd(f)
 }
 
 // armRefresh keeps the head refreshing every RefreshInterval while fetches
@@ -517,6 +532,7 @@ func (r *Reader) timerFired(o op) {
 		if r.reads[o.block] != nil {
 			r.getBlock(o.block)
 		}
+	case opPeekList, opPeekGet:
 	}
 }
 
@@ -536,6 +552,10 @@ func (r *Reader) storeResult(o op, res core.StoreResult) {
 		}
 	case opBlock:
 		r.blockResult(o.block, res)
+	case opPeekList:
+		r.peekedList(o.fetch, res)
+	case opPeekGet:
+		r.peekedGet(o.fetch, res)
 	case opRefresh, opDeadline:
 	}
 }

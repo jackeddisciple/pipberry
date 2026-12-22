@@ -197,6 +197,10 @@ func (m *Member) poll() {
 func (m *Member) reply(from string, mode reader.Mode, res reader.Result) {
 	m.call = 0
 	m.w.answered(m.op, from, &res)
+	if m.w.skipped(m.name, from, m.g.ref, &m.next, &res) {
+		m.w.s.After(m.r.Between(0, 20*time.Millisecond), m.alive(m.poll))
+		return
+	}
 	if res.Code != core.OK {
 		if res.Code == core.OffsetOutOfRange || res.Code == core.TopicNotFound || res.Code == core.InvalidRequest {
 			m.w.violate("INV-05", fmt.Sprintf("%s at %d: %s answered %v: %s", m.name, m.next, from, res.Code, res.Reason))

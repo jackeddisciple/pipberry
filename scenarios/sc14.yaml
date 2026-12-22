@@ -74,3 +74,4 @@ operator:
   joins: [0, 1]
   leaves: [0, 1]
   gc: {every: [1s, 4s], grace: [0s, 5s]}
+  trim: {every: [1s, 5s], keep: [0, 100], on: 50}

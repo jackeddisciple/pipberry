@@ -364,6 +364,8 @@ func kindOf(body any) string {
 		return "fetch"
 	case Ownership:
 		return "ownership"
+	case writer.Trim:
+		return "trim"
 	case AdminRequest:
 		return "admin"
 	case offsets.Commit:

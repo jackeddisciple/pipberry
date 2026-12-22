@@ -279,6 +279,8 @@ func (a *Agent) receive(from string, call uint64, body any) {
 			a.fetch(from, b, reply)
 		case Ownership:
 			a.ownership(b, reply)
+		case writer.Trim:
+			a.trim(b, reply)
 		case AdminRequest:
 			a.admin(b, reply)
 		case offsets.Commit:
@@ -476,6 +478,22 @@ func (a *Agent) leave(fn func()) {
 	if live := a.p.Hosted("liveness"); live != nil {
 		live.Call(liveness.Leave{}, func(any) { fn() })
 	}
+}
+
+func (a *Agent) trim(t writer.Trim, reply func(any)) {
+	a.resolve(t.Topic, t.Partition, func(topic Topic, code core.Code) {
+		if code != core.OK {
+			reply(writer.TrimResult{Code: code})
+			return
+		}
+		a.withGroup(topic, t.Partition, func(g *group) {
+			if g.writer == nil {
+				reply(writer.TrimResult{Code: core.Unavailable, Reason: "group did not open"})
+				return
+			}
+			g.writer.Call(t, reply)
+		})
+	})
 }
 
 func (a *Agent) ownership(o Ownership, reply func(any)) {

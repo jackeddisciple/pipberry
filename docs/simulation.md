@@ -63,7 +63,7 @@ Sections: `cluster`, `workload` (producers with rate changes, consumers, consume
 an `admin`), `store` (`profile`, `allow_unsafe`, `faults` rules, `windows` at random or `at` a
 fixed time, `throttle`, `budget`), `network`,
 `buggify`, `chaos` (`disrupt`, `split_brain`, `pause`, `clocks`, `slow`, `deaths`), `operator`
-(`rolling` restarts, `joins`, `leaves`, `gc`), `writer` overrides, `liveness` and `plant`. Anything with
+(`rolling` restarts, `joins`, `leaves`, `gc`, `trim`), `writer` overrides, `liveness` and `plant`. Anything with
 `on: <pct>` is switched on for that share of seeds.
 
 ## Workloads
@@ -80,7 +80,9 @@ fixed time, `throttle`, `budget`), `network`,
   producer. Topic chains must end where the admin was told they did.
 - **The operator** takes over and hands off groups, rolls restarts that hand groups off
   first, starts agents late and retires others early, and runs the GC. With liveness on, an
-  agent that is told to stop decides itself who gets its groups.
+  agent that is told to stop decides itself who gets its groups. It also trims partitions,
+  sometimes past their end, and holds each answer against the chain. A reader that asks for a
+  trimmed record goes on at the log start.
 - **The GC** deletes a segment only once every slot its intents name is filled and no record
   in those slots references it. INV-10 is checked the moment each delete lands.
 
@@ -125,7 +127,7 @@ every client is done and every write has landed.
 | SC-08 | clock-chaos | skew up to ±10 min, drift up to ±10%, wall jumps | all safety |
 | SC-09 | slow-and-throttled-store | latency spikes, 503 bursts, slow agents | INV-15 |
 | SC-10 | store-outage | the store failing or hanging up to a minute, budgets running out | INV-01, INV-15 |
-| SC-11 | retention-and-gc | GC racing commits and delayed creates, retention changing | INV-09, INV-10 |
+| SC-11 | retention-and-gc | trims and GC racing commits and delayed creates, retention changing | INV-02, INV-09, INV-10 |
 | SC-12 | checkpoint-churn | checkpoints every few commits, some read back corrupt | INV-11, INV-12 |
 | SC-13 | consumer-offsets | group members racing offset commits, crashing and resuming | INV-14 |
 | SC-14 | swarm | a random subset of every fault, chaos and buggify site | all |
@@ -142,18 +144,18 @@ against it that a test requires it to catch.
 | ID | What must hold | Checked when | Planted bug |
 |---|---|---|---|
 | INV-01 | An acknowledged record is in the log at its offset | a client is told | `ack-on-timeout` |
-| INV-02 | Offsets are contiguous and never reused | a record lands | `offsets-at-seal` |
+| INV-02 | Offsets are contiguous and never reused | a record lands, a trim is answered | `offsets-at-seal`, `reuses-offsets`, `trims-past-end` |
 | INV-03 | Appends and fresh reads of a partition are linearizable | the history is complete | `skips-head-probe` |
-| INV-04 | A read returns only what is committed there | a fetch is answered, and from the history | `cache-by-offset` |
+| INV-04 | A read returns only what is committed there | a fetch is answered, and from the history | `cache-by-offset`, `reads-from-listing` |
 | INV-05 | A read is contiguous, in order, from where it asked | a fetch is answered | `partial-fetch` |
-| INV-06 | No producer sequence is committed twice | a record lands | `skips-dedup` |
-| INV-07 | Epochs never go back, appends carry the one in effect | a record lands | `ignores-fence` |
+| INV-06 | No producer sequence is committed twice | a record lands | `skips-dedup`, `recommits-on-timeout` |
+| INV-07 | Epochs never go back, appends carry the one in effect | a record lands | `ignores-fence`, `writes-before-epoch` |
 | INV-08 | Generations are contiguous and every link matches | a record lands | `link-at-seal` |
 | INV-09 | A referenced block exists and matches its hash and count | a record lands | `commit-before-upload` |
 | INV-10 | No segment is deleted while a record may name it | a delete lands | `gc-skips-slot-check` |
 | INV-11 | A recovered writer equals the reference model | recovery ends | `recovery-skips-producers` |
 | INV-12 | A checkpoint equals replay up to it | a checkpoint lands | `checkpoint-skips-producers` |
-| INV-13 | No two agents commit at one epoch | a record lands | `serves-unclaimed` |
+| INV-13 | No two agents commit at one epoch | a record lands | `serves-unclaimed`, `epoch-from-memory` |
 | INV-14 | Offset chains are contiguous, never go back or past the log, and members are told the truth about them | an offset commit lands, a member gets an answer | `offsets-past-log` |
 | INV-15 | Once faults stop, every group finds an owner unasked, takes a write and every request is answered | the quiet period | `forgets-retry`, `skips-failover` |
 | INV-16 | Nothing is acknowledged on a store that breaks C1 or C2 | a client is told | `admits-any-store` |

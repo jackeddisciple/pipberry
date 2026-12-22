@@ -66,6 +66,7 @@ func runStream(t *testing.T, seed uint64) {
 
 	accepted := map[producer.Key]uint64{}
 	var log []sent
+	var trims []trimmed
 	for range 1 + r.IntN(60) {
 		switch x := r.IntN(10); {
 		case x < 7:
@@ -108,6 +109,14 @@ func runStream(t *testing.T, seed uint64) {
 			s.req = p
 			s.ref = c.d.Call("w", p)
 			log = append(log, s)
+		case x == 7 && r.IntN(2) == 0:
+			ref := parts[r.IntN(len(parts))]
+			tr := trimmed{ref: ref, before: uint64(r.IntN(60))}
+			ph, _ := w.Phase()
+			at, _ := w.State().Partition(ref)
+			tr.early, tr.had = ph == "bootstrapping", at.Next
+			tr.call = c.d.Call("w", Trim{Topic: ref.Topic, Partition: ref.Partition, Before: tr.before})
+			trims = append(trims, tr)
 		case x < 9:
 			for range r.IntN(6) {
 				c.d.Step()
@@ -168,9 +177,36 @@ func runStream(t *testing.T, seed uint64) {
 			}
 		}
 	}
+	asked := map[format.PartitionRef]uint64{}
+	for _, tr := range trims {
+		res, _ := c.d.Reply(tr.call)
+		got := res.(TrimResult)
+		if tr.early && got.Code == core.Unavailable {
+			continue
+		}
+		asked[tr.ref] = max(asked[tr.ref], tr.before)
+		if p, _ := w.State().Partition(tr.ref); got.Code != core.OK || got.LogStart < min(tr.before, tr.had) || got.LogStart > p.LogStart {
+			t.Errorf("seed %d: trim of %v below %d of %d: %+v, it ends at %+v", seed, tr.ref, tr.before, tr.had, got, p)
+		}
+	}
+	for _, ref := range parts {
+		if p, _ := w.State().Partition(ref); p.LogStart > asked[ref] {
+			t.Errorf("seed %d: %v starts at %d, nobody asked for more than %d", seed, ref, p.LogStart, asked[ref])
+		}
+	}
 	if committed != len(blocks) {
 		t.Errorf("seed %d: %d blocks committed for %d accepted requests", seed, len(blocks), committed)
 	}
+}
+
+type trimmed struct {
+	call   core.ClientRef
+	ref    format.PartitionRef
+	before uint64
+	// had is what the log held when the trim was asked for.
+	had uint64
+	// early trims came before the group had a genesis.
+	early bool
 }
 
 type blockID struct {

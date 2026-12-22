@@ -5,8 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/coretest"
+	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/env"
+	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
 
@@ -108,20 +111,51 @@ operator:
   joins: [0, 1]
   leaves: 1
   gc: {every: [1s, 2s], grace: [0s, 3s]}
+  trim: {every: [1s, 2s], keep: [5, 9], on: 100}
 plant: gc-skips-slot-check
 `)
 	cfg := sp.Build(3)
-	if cfg.Operator.Rolling != [2]time.Duration{2 * time.Second, 4 * time.Second} || cfg.Operator.Leaves != 1 || !cfg.Operator.GC.On() || cfg.Plant != PlantGCSkipsSlotCheck {
+	if cfg.Operator.Rolling != [2]time.Duration{2 * time.Second, 4 * time.Second} || cfg.Operator.Leaves != 1 || !cfg.Operator.GC.On() || !cfg.Operator.Trim.On() || cfg.Operator.Trim.Keep < 5 || cfg.Plant != PlantGCSkipsSlotCheck {
 		t.Fatalf("%+v %q", cfg.Operator, cfg.Plant)
 	}
 	for src, want := range map[string]string{
 		minimal + "plant: gremlins\n":                          `unknown plant "gremlins"`,
 		minimal + "operator:\n  gc: {every: 0s}\n":             "gc every must be positive",
+		minimal + "operator:\n  trim: {every: 0s}\n":           "trim every must be positive",
 		minimal + "operator:\n  joins: 9\n":                    "operator joins",
 		minimal + "strict: true\nplant: gc-skips-slot-check\n": "strict scenario has no faults",
 	} {
 		if _, err := ParseSpec([]byte(src)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v", want, err)
 		}
+	}
+}
+
+// What an owner says it trimmed is held against the chain.
+func TestAFalseTrimAnswerIsCaught(t *testing.T) {
+	ref := format.PartitionRef{Topic: "orders", Partition: 0}
+	for name, tc := range map[string]struct {
+		res writer.TrimResult
+		ok  bool
+	}{
+		"true":             {writer.TrimResult{Code: core.OK, LogStart: 3}, true},
+		"not that far":     {writer.TrimResult{Code: core.OK, LogStart: 2}, false},
+		"further than was": {writer.TrimResult{Code: core.OK, LogStart: 4}, false},
+		"refused":          {writer.TrimResult{Code: core.NotOwner}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := NewWorld(Config{Seed: 1, Agents: agentNames(1), Writer: SimWriter(), Topics: []Topic{{Name: "orders", Partitions: 1, CGSize: 1}}})
+			w.watch.l.logs[ref], w.watch.l.starts[ref] = make([]format.Record, 5), 3
+			w.operator.Trim("agent-a", ref, 3)
+			for call, reply := range w.replies {
+				reply(call, "agent-a", tc.res)
+			}
+			if tc.ok != (len(w.violations) == 0) {
+				t.Fatal(w.violations)
+			}
+			if !tc.ok {
+				caught(t, w.violations, "INV-02")
+			}
+		})
 	}
 }

@@ -60,6 +60,7 @@ func sections(r *result) []edit {
 	spec := func(f func(*sim.Spec) bool) { out = append(out, func(in *input) bool { return f(in.spec) }) }
 	spec(func(s *sim.Spec) bool { return drop(&s.Workload.Admin) })
 	spec(func(s *sim.Spec) bool { return drop(&s.Operator.GC) })
+	spec(func(s *sim.Spec) bool { return drop(&s.Operator.Trim) })
 	spec(func(s *sim.Spec) bool { return clear(&s.Operator.Rolling) })
 	spec(func(s *sim.Spec) bool { return clear(&s.Operator) })
 	spec(func(s *sim.Spec) bool { return drop(&s.Network) })
@@ -294,6 +295,12 @@ func delays(r *result) []edit {
 			return nil
 		}
 		return &s.Operator.GC.Every
+	})
+	often(func(s *sim.Spec) *sim.DurRange {
+		if s.Operator.Trim == nil {
+			return nil
+		}
+		return &s.Operator.Trim.Every
 	})
 	often(func(s *sim.Spec) *sim.DurRange {
 		if s.Workload.Admin == nil {
