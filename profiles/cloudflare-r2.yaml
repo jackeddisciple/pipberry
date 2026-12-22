@@ -5,10 +5,10 @@ bucket_class: standard
 suite_revision: TBD
 measured: TBD
 documented:
-  source: "Cloudflare R2 docs: conditional PutObject headers are evaluated atomically, at most one concurrent create succeeds. Checked 2026-12-09."
+  source: "developers.cloudflare.com/r2, reference/consistency and api/s3/api: conditional headers on PutObject and CompleteMultipartUpload are evaluated atomically, reads and lists after a write are strongly consistent, SHA-256 on a single PutObject is not mentioned. Checked 2026-12-23."
   create_if_absent: true
-  strong_read_after_write: TBD
-  strong_list: TBD
+  strong_read_after_write: true
+  strong_list: true
   if_match: true
   checksum_sha256: TBD
   ranged_get: true
@@ -16,7 +16,11 @@ free_tier:
   class_a_per_month: 1000000
   class_b_per_month: 10000000
   storage_gb_month: 10
-  source: "developers.cloudflare.com/r2/pricing, checked 2026-12-09"
+  source: "developers.cloudflare.com/r2/pricing, Standard storage only, checked 2026-12-23"
+prices:
+  class_a_per_million_usd: 4.50
+  class_b_per_million_usd: 0.36
+  source: "developers.cloudflare.com/r2/pricing, Standard storage, a refused conditional write is billed too, checked 2026-12-23"
 observed:
   create_if_absent: {trials: 0, writers: 0, multiple_winners: 0}
   read_after_create: {trials: 0, stale_reads: 0}

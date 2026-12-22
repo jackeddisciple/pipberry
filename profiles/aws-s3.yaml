@@ -12,6 +12,10 @@ documented:
   if_match: true
   checksum_sha256: true
   ranged_get: true
+prices:
+  class_a_per_million_usd: 5.00
+  class_b_per_million_usd: 0.40
+  source: "S3 Standard list prices for us-east-1 as the verifier has them. The table on aws.amazon.com/s3/pricing could not be read on 2026-12-23: confirm before a run."
 observed:
   create_if_absent: {trials: 0, writers: 0, multiple_winners: 0}
   read_after_create: {trials: 0, stale_reads: 0}

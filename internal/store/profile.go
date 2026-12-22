@@ -26,6 +26,7 @@ type Profile struct {
 	Measured      string     `yaml:"measured"`
 	Documented    Documented `yaml:"documented"`
 	FreeTier      *FreeTier  `yaml:"free_tier,omitempty"`
+	Prices        *Prices    `yaml:"prices,omitempty"`
 	Observed      Observed   `yaml:"observed"`
 	Verdict       Verdicts   `yaml:"verdict"`
 }
@@ -46,6 +47,13 @@ type FreeTier struct {
 	ClassBPerMonth uint64 `yaml:"class_b_per_month"`
 	StorageGBMonth uint64 `yaml:"storage_gb_month"`
 	Source         string `yaml:"source"`
+}
+
+// Prices are list prices of requests past the free tier.
+type Prices struct {
+	ClassAPerMillionUSD float64 `yaml:"class_a_per_million_usd"`
+	ClassBPerMillionUSD float64 `yaml:"class_b_per_million_usd"`
+	Source              string  `yaml:"source"`
 }
 
 type Observed struct {
@@ -222,6 +230,9 @@ func (p *Profile) Validate() error {
 	if p.FreeTier != nil && p.FreeTier.Source == "" {
 		return bad("free_tier needs a source and the date it was checked")
 	}
+	if q := p.Prices; q != nil && (q.Source == "" || !(q.ClassAPerMillionUSD >= 0) || !(q.ClassBPerMillionUSD >= 0)) {
+		return bad("prices need a source and the date it was checked, and cannot be negative")
+	}
 	o := p.Observed
 	switch {
 	case o.CreateIfAbsent.MultipleWinners > o.CreateIfAbsent.Trials:
@@ -244,6 +255,19 @@ func (p *Profile) Validate() error {
 		return bad("supported needs lab evidence for C1 and C2")
 	}
 	return nil
+}
+
+// CostUSD is what requests cost past the free tier, as if nothing else had
+// used any of it this month. It is not known without prices.
+func (p *Profile) CostUSD(classA, classB uint64) (usd float64, known bool) {
+	if p.Prices == nil {
+		return 0, false
+	}
+	if f := p.FreeTier; f != nil {
+		classA -= min(classA, f.ClassAPerMonth)
+		classB -= min(classB, f.ClassBPerMonth)
+	}
+	return (float64(classA)*p.Prices.ClassAPerMillionUSD + float64(classB)*p.Prices.ClassBPerMillionUSD) / 1e6, true
 }
 
 // Admit decides whether Pipberry may run in authoritative mode against this

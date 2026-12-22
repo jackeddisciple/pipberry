@@ -12,8 +12,8 @@ stderr 'unknown command "frobnicate"'
 # Commands still to come say so, with exit status 2.
 ! exec pipberry gc plan
 stderr 'pipberry gc: not yet implemented'
-! exec pipberry provider
-stderr 'pipberry provider: not yet implemented'
+! exec pipberry bench
+stderr 'pipberry bench: not yet implemented'
 
 -- help.golden --
 An object storage native distributed log

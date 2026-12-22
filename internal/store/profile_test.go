@@ -173,3 +173,31 @@ func TestCommittedProfilesParse(t *testing.T) {
 		t.Fatalf("missing profile: %v", err)
 	}
 }
+
+func TestCostStartsWhereTheFreeTierEnds(t *testing.T) {
+	p, err := ParseProfile([]byte(r2Example + `prices: {class_a_per_million_usd: 4.50, class_b_per_million_usd: 0.36, source: "checked"}` + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		a, b uint64
+		want float64
+	}{{0, 0, 0}, {1_000_000, 10_000_000, 0}, {2_000_000, 10_000_000, 4.5}, {500, 11_000_000, 0.36}} {
+		if usd, known := p.CostUSD(c.a, c.b); !known || usd != c.want {
+			t.Errorf("%d class A and %d class B: $%v %v, want $%v", c.a, c.b, usd, known, c.want)
+		}
+	}
+	p.FreeTier = nil
+	if usd, _ := p.CostUSD(1_000_000, 1_000_000); usd != 4.86 {
+		t.Errorf("without a free tier: $%v", usd)
+	}
+	p.Prices = nil
+	if _, known := p.CostUSD(1, 1); known {
+		t.Error("a price out of nowhere")
+	}
+	for _, bad := range []string{`{class_a_per_million_usd: 1, class_b_per_million_usd: 1}`, `{class_a_per_million_usd: -1, class_b_per_million_usd: 1, source: x}`, `{class_a_per_million_usd: .nan, class_b_per_million_usd: 1, source: x}`} {
+		if _, err := ParseProfile([]byte(r2Example + "prices: " + bad + "\n")); err == nil || !strings.Contains(err.Error(), "prices need") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}

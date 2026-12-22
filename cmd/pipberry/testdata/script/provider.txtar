@@ -1,0 +1,48 @@
+# The lab passes a correct store and fails broken ones.
+exec pipberry provider suites
+stdout '^PL-01 +create-if-absent race +8000 A +1000 B  exactly one winner per trial$'
+stdout '^PL-15 '
+
+exec pipberry provider test --memory s3-strong --suites PL-01,PL-02,PL-04 --trials 20 --out good.json
+stdout '^projected requests: put=190 get=45 '
+stdout '^  PL-01   pass  +20 trials'
+stdout '^result: pass$'
+stdout '^requests used: put=190 get=45 '
+grep '"suite_revision": "[0-9a-f]+"' good.json
+grep '"status": "pass"' good.json
+
+# Raw results are never overwritten.
+! exec pipberry provider test --memory s3-strong --suites PL-02 --trials 5 --out good.json
+stderr 'good.json exists, and raw results are never overwritten'
+! stdout .
+
+! exec pipberry provider test --memory nonatomic-create --suites PL-01 --trials 20
+stdout '^  PL-01   fail'
+stdout 'violations in all'
+stdout '^result: fail$'
+
+! exec pipberry provider test --memory stale-get --suites PL-04 --trials 20 --json
+stdout '"status": "fail"'
+stderr '^result: fail$'
+
+# A provider that may bill gets nothing until someone says how much.
+exec pipberry provider test --profile cloudflare-r2 --bucket lab --dry-run
+stdout '^caps: at most [0-9]+ class A and [0-9]+ class B requests, \$0 after what is free each month$'
+stdout '^dry run, nothing sent$'
+! exec pipberry provider test --profile cloudflare-r2 --bucket lab
+stderr 'may be billed, pass --allow-spend'
+! exec pipberry provider test --profile aws-s3 --bucket lab --allow-spend 0
+stderr 'the run may cost up to \$0\.[0-9]+ and --allow-spend is \$0$'
+! exec pipberry provider test --profile cloudflare-r2 --bucket lab --allow-spend 0 --max-class-a 100
+stderr 'more than its caps of 100 and'
+! exec pipberry provider test --profile cloudflare-r2 --bucket lab --create-bucket
+stderr '--create-bucket is for local endpoints'
+
+! exec pipberry provider test --bucket lab
+stderr '--profile is required'
+! exec pipberry provider test --memory s3-strong --suites PL-99
+stderr 'no suite "PL-99"'
+! exec pipberry provider test --memory s3-strong --trials 0
+stderr 'trials 0 is not between'
+! exec pipberry provider test --profile minio --bucket lab --allow-spend free
+stderr 'want an amount in US dollars'

@@ -1,0 +1,16 @@
+# A short pass of the whole lab on MinIO, faults and kills included, through
+# the command people run.
+exec pipberry provider test --profile minio --endpoint $PIPBERRY_S3_ENDPOINT --bucket pipberry-lab --create-bucket --trials 40 --ramp 100 --end-to-end 6s --out run.json
+stdout '^  PL-01   pass '
+stdout '^  PL-01Q  skipped '
+stdout '^  PL-07   pass '
+stdout '^  PL-08   pass '
+stdout '^  PL-15   pass '
+stdout '^result: pass$'
+grep '"verifier_errors": 0' run.json
+! grep pipberry-lab run.json
+
+# A cap that is too small for the run sends nothing.
+! exec pipberry provider test --profile minio --endpoint $PIPBERRY_S3_ENDPOINT --bucket pipberry-lab --max-class-a 100
+stderr 'more than its caps of 100'
+! stdout '^  PL-01'

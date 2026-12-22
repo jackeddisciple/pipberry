@@ -141,6 +141,13 @@ func (u Usage) MarshalJSON() ([]byte, error) {
 	}{plain(u), u.ByClass(ClassA), u.ByClass(ClassB)})
 }
 
+// UnmarshalJSON takes back what MarshalJSON writes. The totals follow from
+// the rest.
+func (u *Usage) UnmarshalJSON(b []byte) error {
+	type plain Usage
+	return json.Unmarshal(b, (*plain)(u))
+}
+
 func (u Usage) String() string {
 	return fmt.Sprintf("put=%d get=%d head=%d list=%d delete=%d (A=%d B=%d)",
 		u.Put, u.Get, u.Head, u.List, u.Delete, u.ByClass(ClassA), u.ByClass(ClassB))

@@ -15,6 +15,7 @@ import (
 	"github.com/rogpeppe/go-internal/testscript"
 
 	"github.com/jackeddisciple/pipberry/internal/audit/audittest"
+	"github.com/jackeddisciple/pipberry/internal/faultproxy"
 )
 
 func TestMain(m *testing.M) {
@@ -36,6 +37,9 @@ func scripts(t *testing.T, dir string) {
 		Setup: func(e *testscript.Env) error {
 			e.Setenv("REPO", root)
 			e.Setenv("PIPBERRY_VERIFY", verify)
+			if proxy := filepath.Join(root, "bin", faultproxy.Program); fileExists(proxy) {
+				e.Setenv("PIPBERRY_TOXIPROXY", proxy)
+			}
 			for k, def := range map[string]string{"PIPBERRY_S3_ENDPOINT": devMinIO, "PIPBERRY_S3_ACCESS_KEY": devAccessKey, "PIPBERRY_S3_SECRET_KEY": devSecretKey} {
 				e.Setenv(k, cmpOr(os.Getenv(k), def))
 			}
@@ -69,6 +73,11 @@ func freeport(ts *testscript.TestScript, neg bool, args []string) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	ts.Check(ln.Close())
 	ts.Setenv(args[0], strconv.Itoa(port))
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func cmpOr(v, def string) string {
