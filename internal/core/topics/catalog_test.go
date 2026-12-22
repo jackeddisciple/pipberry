@@ -2,6 +2,7 @@ package topics
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -475,5 +476,152 @@ func TestKnownTopicCostsOneProbe(t *testing.T) {
 	}
 	if len(gets) != 1 || gets[0] != format.TopicRevisionKey("orders", 2) {
 		t.Fatalf("describe read %v", gets)
+	}
+}
+
+// Requests for one topic wait for each other, not for those of another.
+func TestATroubledTopicDoesNotHoldUpTheOthers(t *testing.T) {
+	w := newWorld(t)
+	w.add("a", "c1")
+	w.want("a", orders, OK)
+	w.want("a", Create{Name: "users", Partitions: 1}, OK)
+	w.add("b", "c1")
+	w.want("b", Ready{}, OK)
+	w.s.Inject(memory.Rule{Prefix: "topics/orders/", Fault: memory.Fault{Reject: store.Transient}})
+	stuck := []core.ClientRef{w.d.Call("b", Describe{Name: "orders"}), w.d.Call("b", Alter{Name: "orders", Partitions: u32(9)})}
+	w.d.Settle()
+	for i, body := range []any{Describe{Name: "users"}, Create{Name: "carts", Partitions: 1}, Alter{Name: "users", Partitions: u32(3)}, Describe{Name: "users"}} {
+		ref := w.d.Call("b", body)
+		w.d.Settle()
+		if r, ok := w.d.Reply(ref); !ok || r.(Result).Outcome != OK {
+			t.Fatalf("request %d, %T, waits for another topic: %+v", i, body, r)
+		}
+	}
+	for _, ref := range stuck {
+		if _, ok := w.d.Reply(ref); ok {
+			t.Fatal("answered for a topic nobody can read")
+		}
+	}
+	w.d.RunUntilIdle(5 * time.Minute)
+	for _, ref := range stuck {
+		if r, _ := w.d.Reply(ref); r.(Result).Outcome != Unavailable {
+			t.Fatalf("%+v", r)
+		}
+	}
+}
+
+// A listing reads every topic while they change under it, on this agent and
+// on another.
+func TestAListingBesideChangesBreaksNothing(t *testing.T) {
+	for seed := range uint64(200) {
+		w := newWorld(t)
+		w.d = coretest.New(w.s, w.d.Clock(), seed)
+		w.d.Shuffle = true
+		w.add("a", "c1")
+		w.add("bb", "c1")
+		w.want("a", orders, OK)
+		w.want("a", Create{Name: "users", Partitions: 1}, OK)
+		var refs []core.ClientRef
+		for i := range uint32(6) {
+			for _, n := range []string{"a", "bb"} {
+				refs = append(refs, w.d.Call(n, List{}), w.d.Call(n, Alter{Name: "orders", Partitions: u32(5 + i)}), w.d.Call(n, Describe{Name: "orders"}), w.d.Call(n, Alter{Name: "users", RetentionMs: i64(int64(i))}))
+			}
+		}
+		w.d.RunUntilIdle(5 * time.Minute)
+		for i, ref := range refs {
+			r, ok := w.d.Reply(ref)
+			if !ok {
+				t.Fatalf("seed %d: request %d has no answer", seed, i)
+			}
+			switch res := r.(Result); res.Outcome {
+			case OK, Conflict, Invalid:
+				if len(res.Skipped) > 0 {
+					t.Fatalf("seed %d: request %d skipped %v", seed, i, res.Skipped)
+				}
+			default:
+				t.Fatalf("seed %d: request %d answered %+v", seed, i, res)
+			}
+		}
+		for _, n := range []string{"a", "bb"} {
+			if r := w.want(n, Describe{Name: "orders"}, OK); r.Topic.Partitions != 10 {
+				t.Fatalf("seed %d: %s ends at %+v", seed, n, r.Topic)
+			}
+		}
+	}
+}
+
+// hand runs a catalog against the store at once, except for the first PUT
+// after hold, whose answer it keeps.
+type hand struct {
+	c       *Catalog
+	s       *memory.Store
+	env     env.Env
+	refs    core.ClientRef
+	hold    bool
+	held    core.StoreResult
+	gets    int
+	replies map[core.ClientRef]Result
+}
+
+func (h *hand) send(ev core.Event) {
+	for _, eff := range h.c.Handle(ev, h.env) {
+		switch e := eff.(type) {
+		case core.StorePut:
+			r := core.ResultFor(e.ID, h.s.Put(context.Background(), e.Request()))
+			if h.hold {
+				h.hold, h.held = false, r
+				continue
+			}
+			h.send(r)
+		case core.StoreGet:
+			h.gets++
+			h.send(core.ResultFor(e.ID, h.s.Get(context.Background(), e.Request())))
+		case core.StoreList:
+			h.send(core.ResultFor(e.ID, h.s.List(context.Background(), e.Request())))
+		case core.Reply:
+			h.replies[e.To] = e.Body.(Result)
+		}
+	}
+}
+
+func (h *hand) call(body any) Result {
+	h.refs++
+	h.send(core.Request{From: h.refs, Body: body})
+	return h.replies[h.refs]
+}
+
+// The answer to a create may come long after it landed. A listing that has
+// read past it by then keeps what it knows.
+func TestALateAnswerDoesNotTakeTheCacheBack(t *testing.T) {
+	s := memory.New(memory.Config{})
+	var hands [2]*hand
+	for i := range hands {
+		c, err := New(Config{Cluster: "c1", Agent: "agent-a"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hands[i] = &hand{c: c, s: s, env: env.NewSystem(), replies: map[core.ClientRef]Result{}}
+		hands[i].send(core.Start{})
+	}
+	a, b := hands[0], hands[1]
+	a.call(orders)
+	a.hold = true
+	a.call(Alter{Name: "orders", Partitions: u32(5)})
+	alter := a.refs
+	for _, n := range []uint32{6, 7} {
+		if r := b.call(Alter{Name: "orders", Partitions: u32(n)}); r.Outcome != OK {
+			t.Fatalf("%+v", r)
+		}
+	}
+	if r := a.call(List{}); r.Outcome != OK || r.Topics[0].Rev != 4 {
+		t.Fatalf("%+v", r)
+	}
+	a.send(a.held)
+	if r := a.replies[alter]; r.Outcome != OK || r.Topic.Rev != 2 {
+		t.Fatalf("%+v", r)
+	}
+	a.gets = 0
+	if r := a.call(Describe{Name: "orders"}); r.Outcome != OK || r.Topic.Rev != 4 || a.gets != 1 {
+		t.Fatalf("%+v after %d GETs", r.Topic, a.gets)
 	}
 }

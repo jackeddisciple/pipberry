@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/env"
@@ -15,6 +16,7 @@ import (
 const (
 	DefaultMaxGroupBytes = 64 << 20
 	DefaultMaxAgentBytes = 512 << 20
+	DefaultStallAfter    = time.Second
 	// RequestOverhead is charged per request on top of its Size, so empty
 	// requests cannot queue without bound.
 	RequestOverhead = 64
@@ -46,13 +48,16 @@ type Config struct {
 	OnTell func(name string, body any)
 }
 
-// Workers sizes the executor pools. Segment uploads have their own pool so a
-// burst of large uploads never delays a commit create.
+// Workers is how many store calls of each class run at once. Segment uploads
+// are a class of their own so a burst of large ones never delays a commit
+// create.
 type Workers struct {
 	SegmentPuts int
 	Puts        int
 	Gets        int
 	Lists       int
+	// StallAfter is when a call that has not returned stops counting.
+	StallAfter time.Duration
 }
 
 func (w Workers) withDefaults() Workers {
@@ -62,7 +67,10 @@ func (w Workers) withDefaults() Workers {
 		}
 		return n
 	}
-	return Workers{SegmentPuts: def(w.SegmentPuts, 8), Puts: def(w.Puts, 16), Gets: def(w.Gets, 32), Lists: def(w.Lists, 4)}
+	if w.StallAfter <= 0 {
+		w.StallAfter = DefaultStallAfter
+	}
+	return Workers{SegmentPuts: def(w.SegmentPuts, 8), Puts: def(w.Puts, 16), Gets: def(w.Gets, 32), Lists: def(w.Lists, 4), StallAfter: w.StallAfter}
 }
 
 // Runtime hosts actors. Nothing is shared between actors except the pools.
@@ -94,11 +102,9 @@ func New(cfg Config) *Runtime {
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	sizes := [numPools]int{poolSegments: cfg.Workers.SegmentPuts, poolPuts: cfg.Workers.Puts, poolGets: cfg.Workers.Gets, poolLists: cfg.Workers.Lists}
 	for i, n := range sizes {
-		p := newPool()
-		r.pools[i] = p
-		for range n {
-			r.wg.Go(func() { p.work(r.ctx, cfg.Store) })
-		}
+		r.pools[i] = newPool(n, cfg.Workers.StallAfter, &r.wg, func(id laneID, eff core.Effect) {
+			id.actor.post(Exec(r.ctx, cfg.Store, eff))
+		})
 	}
 	return r
 }

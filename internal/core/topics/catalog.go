@@ -130,7 +130,9 @@ const (
 	halted
 )
 
-// Catalog serves topic requests one at a time, in arrival order.
+// Catalog serves the requests for one topic one at a time, in arrival
+// order. Topics do not wait for each other, and listings have a line of
+// their own, so what a listing reads may change under it.
 type Catalog struct {
 	cfg   Config
 	ids   core.IDs
@@ -140,10 +142,12 @@ type Catalog struct {
 	boot    *put
 	waiters []core.ClientRef
 	cache   map[string]*entry
-	queue   []core.Request
-	job     *job
-	jobs    uint64
-	ops     map[uint64]op
+	// early holds requests that came before cluster.json was settled.
+	early []core.Request
+	lines map[string][]core.Request
+	jobs  map[uint64]*job
+	begun uint64
+	ops   map[uint64]op
 
 	env env.Env
 	out []core.Effect
@@ -157,6 +161,7 @@ type entry struct {
 
 type job struct {
 	n       uint64
+	line    string
 	req     core.Request
 	started time.Duration
 
@@ -210,6 +215,7 @@ type op struct {
 	kind  opKind
 	job   uint64
 	name  string
+	rev   uint64
 	retry bool
 }
 
@@ -220,7 +226,7 @@ func New(cfg Config) (*Catalog, error) {
 			return nil, fmt.Errorf("topics: %w", err)
 		}
 	}
-	return &Catalog{cfg: cfg, cache: map[string]*entry{}, ops: map[uint64]op{}}, nil
+	return &Catalog{cfg: cfg, cache: map[string]*entry{}, lines: map[string][]core.Request{}, jobs: map[uint64]*job{}, ops: map[uint64]op{}}, nil
 }
 
 func (c *Catalog) Handle(ev core.Event, e env.Env) []core.Effect {
@@ -246,6 +252,13 @@ func (c *Catalog) Handle(ev core.Event, e env.Env) []core.Effect {
 	return out
 }
 
+// Lane keeps store calls for one topic from holding up the others.
+func (c *Catalog) Lane(key string) string {
+	rest, _ := strings.CutPrefix(key, topicsPrefix)
+	name, _, _ := strings.Cut(rest, "/")
+	return name
+}
+
 func (c *Catalog) emit(eff core.Effect) { c.out = append(c.out, eff) }
 
 func (c *Catalog) reply(to core.ClientRef, r Result) { c.emit(core.Reply{To: to, Body: r}) }
@@ -261,7 +274,7 @@ func (c *Catalog) start() {
 		return
 	}
 	c.boot = &put{key: format.ClusterKey(), body: body, sum: format.SumSHA256(body)}
-	c.issue(op{kind: opBootPut})
+	c.issue(nil, op{kind: opBootPut})
 }
 
 func (c *Catalog) bootResult(o op, r core.StoreResult) {
@@ -269,7 +282,7 @@ func (c *Catalog) bootResult(o op, r core.StoreResult) {
 	case o.kind == opBootPut && r.Outcome == store.OK:
 		c.becomeReady()
 	case o.kind == opBootPut && (r.Outcome == store.PreconditionFailed || r.Outcome == store.Conflict):
-		c.issue(op{kind: opBootRead})
+		c.issue(nil, op{kind: opBootRead})
 	case o.kind == opBootRead && r.Outcome == store.OK:
 		info, err := format.DecodeClusterInfo(r.Body)
 		switch {
@@ -295,7 +308,11 @@ func (c *Catalog) becomeReady() {
 		c.reply(w, Result{Outcome: OK})
 	}
 	c.waiters = nil
-	c.next()
+	early := c.early
+	c.early = nil
+	for _, r := range early {
+		c.enqueue(r)
+	}
 }
 
 func (c *Catalog) halt(why string) {
@@ -305,14 +322,10 @@ func (c *Catalog) halt(why string) {
 		c.reply(w, refused)
 	}
 	c.waiters = nil
-	if c.job != nil {
-		c.reply(c.job.req.From, refused)
-		c.job = nil
+	for _, r := range c.early {
+		c.reply(r.From, refused)
 	}
-	for _, q := range c.queue {
-		c.reply(q.From, refused)
-	}
-	c.queue = nil
+	c.early = nil
 }
 
 // ---- requests --------------------------------------------------------------
@@ -329,57 +342,82 @@ func (c *Catalog) request(r core.Request) {
 		}
 		return
 	}
-	if c.phase == halted {
+	switch c.phase {
+	case starting:
+		c.early = append(c.early, r)
+	case ready:
+		c.enqueue(r)
+	case halted:
 		c.reply(r.From, Result{Outcome: Unavailable, Reason: c.why})
+	}
+}
+
+func lineOf(body any) string {
+	switch b := body.(type) {
+	case Create:
+		return b.Name
+	case Alter:
+		return b.Name
+	case Describe:
+		return b.Name
+	}
+	return ""
+}
+
+func (c *Catalog) enqueue(r core.Request) {
+	line := lineOf(r.Body)
+	c.lines[line] = append(c.lines[line], r)
+	if len(c.lines[line]) == 1 {
+		c.next(line)
+	}
+}
+
+// next starts the request at the front of a line, which stays there until
+// it is answered.
+func (c *Catalog) next(line string) {
+	c.begun++
+	j := &job{n: c.begun, line: line, req: c.lines[line][0], started: c.env.Now(), loaders: map[string]*loader{}}
+	c.jobs[j.n] = j
+	c.begin(j)
+}
+
+func (c *Catalog) answer(j *job, r Result) {
+	c.reply(j.req.From, r)
+	delete(c.jobs, j.n)
+	if c.lines[j.line] = c.lines[j.line][1:]; len(c.lines[j.line]) == 0 {
+		delete(c.lines, j.line)
 		return
 	}
-	c.queue = append(c.queue, r)
-	c.next()
+	c.next(j.line)
 }
 
-func (c *Catalog) next() {
-	for c.job == nil && c.phase == ready && len(c.queue) > 0 {
-		req := c.queue[0]
-		c.queue = c.queue[1:]
-		c.jobs++
-		c.job = &job{n: c.jobs, req: req, started: c.env.Now(), loaders: map[string]*loader{}}
-		c.begin()
-	}
-}
-
-func (c *Catalog) answer(r Result) {
-	c.reply(c.job.req.From, r)
-	c.job = nil
-	c.next()
-}
-
-func (c *Catalog) begin() {
-	switch b := c.job.req.Body.(type) {
+func (c *Catalog) begin(j *job) {
+	switch b := j.req.Body.(type) {
 	case Create:
 		if why := checkCreate(&b); why != "" {
-			c.answer(Result{Outcome: Invalid, Reason: why})
+			c.answer(j, Result{Outcome: Invalid, Reason: why})
 			return
 		}
-		c.job.req.Body = b
-		c.load([]string{b.Name})
+		j.req.Body = b
+		c.load(j, []string{b.Name})
 	case Alter:
-		c.loadOne(b.Name)
+		c.loadOne(j, b.Name)
 	case Describe:
-		c.loadOne(b.Name)
+		c.loadOne(j, b.Name)
 	case List:
-		c.job.listing, c.job.names = true, map[string]bool{}
-		c.list()
+		j.listing, j.names = true, map[string]bool{}
+		c.list(j)
 	default:
-		c.answer(Result{Outcome: Invalid, Reason: fmt.Sprintf("topics takes Create, Alter, Describe or List, not %T", b)})
+		c.answer(j, Result{Outcome: Invalid, Reason: fmt.Sprintf("topics takes Create, Alter, Describe or List, not %T", b)})
 	}
 }
 
-func (c *Catalog) loadOne(name string) {
+func (c *Catalog) loadOne(j *job, name string) {
 	if err := format.ValidateTopic(name); err != nil {
-		c.answer(Result{Outcome: Invalid, Reason: err.Error()})
+		c.answer(j, Result{Outcome: Invalid, Reason: err.Error()})
 		return
 	}
-	c.load([]string{name})
+	c.load(j, []string{name})
 }
 
 func checkCreate(b *Create) string {
@@ -408,19 +446,17 @@ func checkCreate(b *Create) string {
 // ---- loading ---------------------------------------------------------------
 
 // load probes each topic's next revision until 404, through the cache.
-func (c *Catalog) load(names []string) {
-	j := c.job
+func (c *Catalog) load(j *job, names []string) {
 	for _, n := range names {
 		if _, dup := j.loaders[n]; !dup {
 			j.loaders[n] = &loader{name: n}
 			j.pending = append(j.pending, n)
 		}
 	}
-	c.pumpLoads()
+	c.pumpLoads(j)
 }
 
-func (c *Catalog) pumpLoads() {
-	j := c.job
+func (c *Catalog) pumpLoads(j *job) {
 	for j.active < c.cfg.Parallel && len(j.pending) > 0 {
 		name := j.pending[0]
 		j.pending = j.pending[1:]
@@ -428,38 +464,43 @@ func (c *Catalog) pumpLoads() {
 			continue
 		}
 		j.active++
-		c.probe(name)
+		c.probe(j, name)
 	}
 	if j.active == 0 && len(j.pending) == 0 {
-		c.loaded()
+		c.loaded(j)
 	}
 }
 
-func (c *Catalog) probe(name string) {
+func (c *Catalog) probe(j *job, name string) {
 	rev := uint64(1)
-	if e := c.cache[name]; e != nil {
+	if e := c.cache[name]; e != nil && e.rev != nil {
 		rev = e.rev.Rev + 1
 	}
-	c.issueKey(op{kind: opLoad, job: c.job.n, name: name}, format.TopicRevisionKey(name, rev))
+	c.issueKey(op{kind: opLoad, job: j.n, name: name, rev: rev}, format.TopicRevisionKey(name, rev))
 }
 
-func (c *Catalog) loadResult(name string, r core.StoreResult) {
-	l := c.job.loaders[name]
+func (c *Catalog) loadResult(j *job, o op, r core.StoreResult) {
+	name := o.name
+	l, e := j.loaders[name], c.cache[name]
 	switch {
 	case r.Outcome == store.OK:
-		if c.apply(name, r.Body) == nil {
-			c.probe(name)
+		if e != nil && e.broken != "" {
+			break
+		}
+		// A request in another line may have been here first.
+		if e != nil && e.rev.Rev >= o.rev || c.apply(name, r.Body) == nil {
+			c.probe(j, name)
 			return
 		}
 	case r.Outcome == store.NotFound:
-	case r.Outcome.Retryable() && !c.late():
-		c.backoff(op{kind: opLoad, job: c.job.n, name: name}, &l.tries)
+	case r.Outcome.Retryable() && !c.late(j):
+		c.backoff(op{kind: opLoad, job: j.n, name: name}, &l.tries)
 		return
 	default:
 		l.failed = fmt.Sprintf("reading topic %s: %v", name, r.Outcome)
 	}
-	c.job.active--
-	c.pumpLoads()
+	j.active--
+	c.pumpLoads(j)
 }
 
 // apply caches raw as the topic's next revision if it is a valid successor,
@@ -509,29 +550,28 @@ func (c *Catalog) checkNext(name string, prev *entry, next *format.TopicRevision
 	return nil
 }
 
-func (c *Catalog) loaded() {
-	j := c.job
+func (c *Catalog) loaded(j *job) {
 	if j.listing {
-		c.listed()
+		c.listed(j)
 		return
 	}
 	switch b := j.req.Body.(type) {
 	case Create:
-		c.loadedCreate(b)
+		c.loadedCreate(j, b)
 	case Alter:
-		c.loadedAlter(b)
+		c.loadedAlter(j, b)
 	case Describe:
-		if e, r := c.lookup(b.Name); e != nil {
-			c.answer(Result{Outcome: OK, Topic: e.rev})
+		if e, r := c.lookup(j, b.Name); e != nil {
+			c.answer(j, Result{Outcome: OK, Topic: e.rev})
 		} else {
-			c.answer(r)
+			c.answer(j, r)
 		}
 	}
 }
 
 // lookup returns the loaded topic, or the answer to give when there is none.
-func (c *Catalog) lookup(name string) (*entry, Result) {
-	if l := c.job.loaders[name]; l != nil && l.failed != "" {
+func (c *Catalog) lookup(j *job, name string) (*entry, Result) {
+	if l := j.loaders[name]; l != nil && l.failed != "" {
 		return nil, Result{Outcome: Unavailable, Reason: l.failed}
 	}
 	e := c.cache[name]
@@ -549,17 +589,17 @@ func sameSpec(r *format.TopicRevision, b Create) bool {
 		r.RetentionBytes == b.RetentionBytes && r.MaxRecordBytes == b.MaxRecordBytes
 }
 
-func (c *Catalog) loadedCreate(b Create) {
-	if l := c.job.loaders[b.Name]; l.failed != "" {
-		c.answer(Result{Outcome: Unavailable, Reason: l.failed})
+func (c *Catalog) loadedCreate(j *job, b Create) {
+	if l := j.loaders[b.Name]; l.failed != "" {
+		c.answer(j, Result{Outcome: Unavailable, Reason: l.failed})
 		return
 	}
 	if e := c.cache[b.Name]; e != nil {
-		c.existing(e, b)
+		c.existing(j, e, b)
 		return
 	}
 	ms := c.wallMs()
-	c.startPut(&format.TopicRevision{
+	c.startPut(j, &format.TopicRevision{
 		Format: format.TopicFormat, Cluster: c.cfg.Cluster, Topic: b.Name, TopicID: c.ulid(ms), Rev: 1,
 		Agent: c.cfg.Agent, CreatedMs: ms, Partitions: b.Partitions, CGSize: b.CGSize,
 		RetentionMs: b.RetentionMs, RetentionBytes: b.RetentionBytes, MaxRecordBytes: b.MaxRecordBytes,
@@ -569,14 +609,14 @@ func (c *Catalog) loadedCreate(b Create) {
 
 // existing answers a create of a topic that is already there: identical
 // settings make the create idempotent, anything else is a clash.
-func (c *Catalog) existing(e *entry, b Create) {
+func (c *Catalog) existing(j *job, e *entry, b Create) {
 	switch {
 	case e.broken != "":
-		c.answer(Result{Outcome: Unavailable, Reason: e.broken})
+		c.answer(j, Result{Outcome: Unavailable, Reason: e.broken})
 	case sameSpec(e.rev, b):
-		c.answer(Result{Outcome: OK, Topic: e.rev})
+		c.answer(j, Result{Outcome: OK, Topic: e.rev})
 	default:
-		c.answer(Result{Outcome: Exists, Topic: e.rev, Reason: fmt.Sprintf("topic %s exists with other settings", b.Name)})
+		c.answer(j, Result{Outcome: Exists, Topic: e.rev, Reason: fmt.Sprintf("topic %s exists with other settings", b.Name)})
 	}
 }
 
@@ -599,69 +639,68 @@ func altered(rev format.TopicRevision, b Alter) format.TopicRevision {
 
 // baseResult settles an alter whose base revision is behind the head by
 // what went in the slot after the base: this change, or another one.
-func (c *Catalog) baseResult(b Alter, r core.StoreResult) {
+func (c *Catalog) baseResult(j *job, b Alter, r core.StoreResult) {
 	head := c.cache[b.Name].rev
 	switch {
 	case r.Outcome == store.OK:
 		rev, err := format.DecodeTopicRevision(r.Body)
 		switch {
 		case err != nil:
-			c.answer(Result{Outcome: Unavailable, Reason: fmt.Sprintf("reading %s: %v", c.job.base.key, err)})
+			c.answer(j, Result{Outcome: Unavailable, Reason: fmt.Sprintf("reading %s: %v", j.base.key, err)})
 		case altered(*rev, b) == *rev:
-			c.answer(Result{Outcome: OK, Topic: head})
+			c.answer(j, Result{Outcome: OK, Topic: head})
 		default:
-			c.answer(Result{Outcome: Conflict, Topic: head, Reason: fmt.Sprintf("topic %s changed after revision %d; retry", b.Name, b.IfRev)})
+			c.answer(j, Result{Outcome: Conflict, Topic: head, Reason: fmt.Sprintf("topic %s changed after revision %d; retry", b.Name, b.IfRev)})
 		}
-	case r.Outcome.Retryable() && !c.late():
-		c.backoff(op{kind: opBaseRead, job: c.job.n}, &c.job.base.tries)
+	case r.Outcome.Retryable() && !c.late(j):
+		c.backoff(op{kind: opBaseRead, job: j.n}, &j.base.tries)
 	default:
-		c.answer(Result{Outcome: Unavailable, Reason: fmt.Sprintf("reading %s: %v", c.job.base.key, r.Outcome)})
+		c.answer(j, Result{Outcome: Unavailable, Reason: fmt.Sprintf("reading %s: %v", j.base.key, r.Outcome)})
 	}
 }
 
-func (c *Catalog) loadedAlter(b Alter) {
-	e, r := c.lookup(b.Name)
+func (c *Catalog) loadedAlter(j *job, b Alter) {
+	e, r := c.lookup(j, b.Name)
 	if e == nil {
-		c.answer(r)
+		c.answer(j, r)
 		return
 	}
 	if b.IfRev != 0 && b.IfRev != e.rev.Rev {
 		if b.IfRev > e.rev.Rev {
-			c.answer(Result{Outcome: Conflict, Topic: e.rev, Reason: fmt.Sprintf("topic %s is at revision %d, not %d", b.Name, e.rev.Rev, b.IfRev)})
+			c.answer(j, Result{Outcome: Conflict, Topic: e.rev, Reason: fmt.Sprintf("topic %s is at revision %d, not %d", b.Name, e.rev.Rev, b.IfRev)})
 			return
 		}
-		c.job.base = &baseRead{key: format.TopicRevisionKey(b.Name, b.IfRev+1)}
-		c.issue(op{kind: opBaseRead, job: c.job.n})
+		j.base = &baseRead{key: format.TopicRevisionKey(b.Name, b.IfRev+1)}
+		c.issue(j, op{kind: opBaseRead, job: j.n})
 		return
 	}
 	next := altered(*e.rev, b)
 	if next.Partitions < e.rev.Partitions {
-		c.answer(Result{Outcome: Invalid, Reason: fmt.Sprintf("partitions can only grow, from %d", e.rev.Partitions)})
+		c.answer(j, Result{Outcome: Invalid, Reason: fmt.Sprintf("partitions can only grow, from %d", e.rev.Partitions)})
 		return
 	}
 	if next == *e.rev {
-		c.answer(Result{Outcome: OK, Topic: e.rev})
+		c.answer(j, Result{Outcome: OK, Topic: e.rev})
 		return
 	}
 	next.Rev, next.Prev = e.rev.Rev+1, &format.RevLink{Rev: e.rev.Rev, SHA256: format.SumSHA256(e.raw)}
 	next.Agent, next.CreatedMs = c.cfg.Agent, max(c.wallMs(), e.rev.CreatedMs)
 	if err := next.Validate(); err != nil {
-		c.answer(Result{Outcome: Invalid, Reason: err.Error()})
+		c.answer(j, Result{Outcome: Invalid, Reason: err.Error()})
 		return
 	}
-	c.startPut(&next)
+	c.startPut(j, &next)
 }
 
 // ---- listing ---------------------------------------------------------------
 
 const topicsPrefix = "topics/"
 
-func (c *Catalog) list() {
-	c.issue(op{kind: opList, job: c.job.n})
+func (c *Catalog) list(j *job) {
+	c.issue(j, op{kind: opList, job: j.n})
 }
 
-func (c *Catalog) listResult(r core.StoreResult) {
-	j := c.job
+func (c *Catalog) listResult(j *job, r core.StoreResult) {
 	switch {
 	case r.Outcome == store.OK:
 		for _, key := range r.Keys {
@@ -673,22 +712,22 @@ func (c *Catalog) listResult(r core.StoreResult) {
 		}
 		if r.Truncated && len(r.Keys) > 0 {
 			j.listAfter = r.Keys[len(r.Keys)-1]
-			c.list()
+			c.list(j)
 			return
 		}
-		c.load(core.SortedKeys(j.names))
-	case r.Outcome.Retryable() && !c.late():
+		c.load(j, core.SortedKeys(j.names))
+	case r.Outcome.Retryable() && !c.late(j):
 		c.backoff(op{kind: opList, job: j.n}, &j.listTries)
 	default:
-		c.answer(Result{Outcome: Unavailable, Reason: fmt.Sprintf("listing topics: %v", r.Outcome)})
+		c.answer(j, Result{Outcome: Unavailable, Reason: fmt.Sprintf("listing topics: %v", r.Outcome)})
 	}
 }
 
-func (c *Catalog) listed() {
+func (c *Catalog) listed(j *job) {
 	var res Result
 	res.Outcome = OK
-	for _, name := range core.SortedKeys(c.job.names) {
-		e, r := c.lookup(name)
+	for _, name := range core.SortedKeys(j.names) {
+		e, r := c.lookup(j, name)
 		switch {
 		case e != nil:
 			res.Topics = append(res.Topics, e.rev)
@@ -696,127 +735,139 @@ func (c *Catalog) listed() {
 			res.Skipped = append(res.Skipped, r.Reason)
 		}
 	}
-	c.answer(res)
+	c.answer(j, res)
 }
 
 // ---- creating a revision ---------------------------------------------------
 
-func (c *Catalog) startPut(rev *format.TopicRevision) {
+func (c *Catalog) startPut(j *job, rev *format.TopicRevision) {
 	body, err := format.EncodeTopicRevision(rev)
 	if err != nil {
-		c.answer(Result{Outcome: Invalid, Reason: err.Error()})
+		c.answer(j, Result{Outcome: Invalid, Reason: err.Error()})
 		return
 	}
-	c.job.put = &put{key: format.TopicRevisionKey(rev.Topic, rev.Rev), body: body, sum: format.SumSHA256(body), rev: rev}
-	c.issue(op{kind: opPut, job: c.job.n})
+	j.put = &put{key: format.TopicRevisionKey(rev.Topic, rev.Rev), body: body, sum: format.SumSHA256(body), rev: rev}
+	c.issue(j, op{kind: opPut, job: j.n})
 }
 
-func (c *Catalog) putResult(r core.StoreResult) {
-	p := c.job.put
+func (c *Catalog) putResult(j *job, r core.StoreResult) {
+	p := j.put
 	switch r.Outcome {
 	case store.OK:
-		c.landed(p)
+		c.landed(j, p)
 	case store.PreconditionFailed:
-		c.issue(op{kind: opRead, job: c.job.n})
+		c.issue(j, op{kind: opRead, job: j.n})
 	case store.Conflict:
 		p.maybeLanded = true
-		c.issue(op{kind: opConflictRead, job: c.job.n})
+		c.issue(j, op{kind: opConflictRead, job: j.n})
 	case store.Throttled, store.Transient, store.Ambiguous:
 		p.maybeLanded = true
-		c.retryOrGiveUp(opPut)
+		c.retryOrGiveUp(j, opPut)
 	case store.NotFound, store.Fatal, store.Exhausted:
-		c.gaveUp(fmt.Sprintf("creating %s: %v", p.key, r.Outcome))
+		c.gaveUp(j, fmt.Sprintf("creating %s: %v", p.key, r.Outcome))
 	}
 }
 
-func (c *Catalog) readResult(r core.StoreResult, afterConflict bool) {
-	p := c.job.put
+func (c *Catalog) readResult(j *job, r core.StoreResult, afterConflict bool) {
+	p := j.put
 	switch {
 	case r.Outcome == store.OK && bytes.Equal(r.Body, p.body):
-		c.landed(p)
+		c.landed(j, p)
 	case r.Outcome == store.OK:
-		c.foreign(r.Body)
+		c.foreign(j, r.Body)
 	case r.Outcome == store.NotFound && afterConflict:
-		c.retryOrGiveUp(opPut)
+		c.retryOrGiveUp(j, opPut)
 	case r.Outcome == store.NotFound:
 		p.maybeLanded = true
-		c.gaveUp(fmt.Sprintf("%s: 412 then 404, the store broke read-after-write (C2)", p.key))
+		c.gaveUp(j, fmt.Sprintf("%s: 412 then 404, the store broke read-after-write (C2)", p.key))
 	case r.Outcome.Retryable():
 		p.maybeLanded = true
 		kind := opRead
 		if afterConflict {
 			kind = opConflictRead
 		}
-		c.retryOrGiveUp(kind)
+		c.retryOrGiveUp(j, kind)
 	default:
 		p.maybeLanded = true
-		c.gaveUp(fmt.Sprintf("reading back %s: %v", p.key, r.Outcome))
+		c.gaveUp(j, fmt.Sprintf("reading back %s: %v", p.key, r.Outcome))
 	}
 }
 
-func (c *Catalog) landed(p *put) {
-	c.cache[p.rev.Topic] = &entry{rev: p.rev, raw: p.body}
-	c.answer(Result{Outcome: OK, Topic: p.rev, Changed: true})
+func (c *Catalog) landed(j *job, p *put) {
+	if c.behind(p.rev) {
+		c.cache[p.rev.Topic] = &entry{rev: p.rev, raw: p.body}
+	}
+	c.answer(j, Result{Outcome: OK, Topic: p.rev, Changed: true})
+}
+
+// behind reports whether the cache has yet to see rev's slot: a listing may
+// have read it already.
+func (c *Catalog) behind(rev *format.TopicRevision) bool {
+	e := c.cache[rev.Topic]
+	return e == nil || e.broken == "" && e.rev.Rev < rev.Rev
 }
 
 // foreign settles a slot someone else filled first.
-func (c *Catalog) foreign(raw []byte) {
-	name := c.job.put.rev.Topic
-	if err := c.apply(name, raw); err != nil {
-		c.answer(Result{Outcome: Unavailable, Reason: c.cache[name].broken})
+func (c *Catalog) foreign(j *job, raw []byte) {
+	name := j.put.rev.Topic
+	if c.behind(j.put.rev) {
+		_ = c.apply(name, raw)
+	}
+	if why := c.cache[name].broken; why != "" {
+		c.answer(j, Result{Outcome: Unavailable, Reason: why})
 		return
 	}
-	switch b := c.job.req.Body.(type) {
+	switch b := j.req.Body.(type) {
 	case Create:
-		c.existing(c.cache[name], b)
+		c.existing(j, c.cache[name], b)
 		return
 	case Alter:
 		if rev := c.cache[name].rev; altered(*rev, b) == *rev {
-			c.answer(Result{Outcome: OK, Topic: rev})
+			c.answer(j, Result{Outcome: OK, Topic: rev})
 			return
 		}
 	}
-	c.answer(Result{Outcome: Conflict, Topic: c.cache[name].rev, Reason: fmt.Sprintf("topic %s changed concurrently; retry", name)})
+	c.answer(j, Result{Outcome: Conflict, Topic: c.cache[name].rev, Reason: fmt.Sprintf("topic %s changed concurrently; retry", name)})
 }
 
-func (c *Catalog) gaveUp(why string) {
-	if c.job.put.maybeLanded {
-		c.answer(Result{Outcome: Unknown, Reason: why + "; the revision may have been written, ask again"})
+func (c *Catalog) gaveUp(j *job, why string) {
+	if j.put.maybeLanded {
+		c.answer(j, Result{Outcome: Unknown, Reason: why + "; the revision may have been written, ask again"})
 		return
 	}
-	c.answer(Result{Outcome: Unavailable, Reason: why})
+	c.answer(j, Result{Outcome: Unavailable, Reason: why})
 }
 
-func (c *Catalog) retryOrGiveUp(kind opKind) {
-	if c.late() {
-		c.gaveUp(fmt.Sprintf("%s still ambiguous after %v", c.job.put.key, c.cfg.Deadline))
+func (c *Catalog) retryOrGiveUp(j *job, kind opKind) {
+	if c.late(j) {
+		c.gaveUp(j, fmt.Sprintf("%s still ambiguous after %v", j.put.key, c.cfg.Deadline))
 		return
 	}
-	c.backoff(op{kind: kind, job: c.job.n}, &c.job.put.tries)
+	c.backoff(op{kind: kind, job: j.n}, &j.put.tries)
 }
 
 // ---- effects ---------------------------------------------------------------
 
-func (c *Catalog) late() bool { return c.env.Now()-c.job.started >= c.cfg.Deadline }
+func (c *Catalog) late(j *job) bool { return c.env.Now()-j.started >= c.cfg.Deadline }
 
-func (c *Catalog) issue(o op) {
+func (c *Catalog) issue(j *job, o op) {
 	switch o.kind {
 	case opBootPut:
 		c.issuePut(o, c.boot)
 	case opBootRead:
 		c.issueKey(o, c.boot.key)
 	case opPut:
-		c.issuePut(o, c.job.put)
+		c.issuePut(o, j.put)
 	case opRead, opConflictRead:
-		c.issueKey(o, c.job.put.key)
+		c.issueKey(o, j.put.key)
 	case opBaseRead:
-		c.issueKey(o, c.job.base.key)
+		c.issueKey(o, j.base.key)
 	case opList:
 		id := c.ids.Next()
 		c.ops[id] = o
-		c.emit(core.StoreList{ID: id, Prefix: topicsPrefix, StartAfter: c.job.listAfter, Max: c.cfg.ListPage})
+		c.emit(core.StoreList{ID: id, Prefix: topicsPrefix, StartAfter: j.listAfter, Max: c.cfg.ListPage})
 	case opLoad:
-		c.probe(o.name)
+		c.probe(j, o.name)
 	}
 }
 
@@ -849,10 +900,10 @@ func (c *Catalog) retry(o op) {
 	switch {
 	case o.kind == opBootPut || o.kind == opBootRead:
 		if c.boot != nil {
-			c.issue(o)
+			c.issue(nil, o)
 		}
-	case c.job != nil && c.job.n == o.job:
-		c.issue(o)
+	case c.jobs[o.job] != nil:
+		c.issue(c.jobs[o.job], o)
 	}
 }
 
@@ -863,20 +914,21 @@ func (c *Catalog) storeResult(o op, r core.StoreResult) {
 		}
 		return
 	}
-	if c.job == nil || c.job.n != o.job {
+	j := c.jobs[o.job]
+	if j == nil {
 		return
 	}
 	switch o.kind {
 	case opLoad:
-		c.loadResult(o.name, r)
+		c.loadResult(j, o, r)
 	case opList:
-		c.listResult(r)
+		c.listResult(j, r)
 	case opPut:
-		c.putResult(r)
+		c.putResult(j, r)
 	case opRead, opConflictRead:
-		c.readResult(r, o.kind == opConflictRead)
+		c.readResult(j, r, o.kind == opConflictRead)
 	case opBaseRead:
-		c.baseResult(c.job.req.Body.(Alter), r)
+		c.baseResult(j, j.req.Body.(Alter), r)
 	case opBootPut, opBootRead:
 	}
 }

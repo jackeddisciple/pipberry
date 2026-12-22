@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -168,15 +167,11 @@ func (a *Actor) perform(effects []core.Effect) {
 	for _, eff := range effects {
 		switch e := eff.(type) {
 		case core.StorePut:
-			p := poolPuts
-			if strings.HasPrefix(e.Key, "seg/") {
-				p = poolSegments
-			}
-			a.rt.pools[p].submit(task{actor: a, eff: e})
+			a.submit(putClass(e.Key), e.Key, e)
 		case core.StoreGet:
-			a.rt.pools[poolGets].submit(task{actor: a, eff: e})
+			a.submit(poolGets, e.Key, e)
 		case core.StoreList:
-			a.rt.pools[poolLists].submit(task{actor: a, eff: e})
+			a.submit(poolLists, e.Prefix, e)
 		case core.SetTimer:
 			a.after(e)
 		case core.Reply:

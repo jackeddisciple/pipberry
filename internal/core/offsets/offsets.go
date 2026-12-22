@@ -9,6 +9,7 @@ import (
 	"container/list"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
@@ -187,6 +188,13 @@ func (m *Machine) take(id uint64, retry bool) (op, bool) {
 	}
 	delete(m.ops, id)
 	return o, o.chain.job != nil && o.chain.job.n == o.job
+}
+
+// Lane keeps store calls for one consumer group from holding up the others.
+func (m *Machine) Lane(key string) string {
+	rest, _ := strings.CutPrefix(key, "groups/")
+	group, _, _ := strings.Cut(rest, "/")
+	return group
 }
 
 func (m *Machine) emit(eff core.Effect) { m.out = append(m.out, eff) }
