@@ -23,7 +23,8 @@ const (
 )
 
 // goldenSnapshot is a small valid bucket: one segment, a six-record chain
-// that uses every record kind, and the group's hint. Keys are bucket keys.
+// that uses every record kind, the group's hint and its owner's heartbeat.
+// Keys are bucket keys.
 func goldenSnapshot(t testing.TB) map[string][]byte {
 	t.Helper()
 	files := map[string][]byte{}
@@ -106,6 +107,14 @@ func goldenSnapshot(t testing.TB) map[string][]byte {
 		t.Fatal(err)
 	}
 	files[HintKey(goldenCG)] = hint
+	beat, err := EncodeHeartbeat(&Heartbeat{
+		Format: HeartbeatFormat, Cluster: "c-golden", Agent: "agent-c", Incarnation: NewULID(uint64(goldenMs)+5000, [10]byte{0xcc}), Seq: 41,
+		Endpoint: "http://agent-c.internal:9090", Owned: []OwnedGroup{{CG: goldenCG, Epoch: 3}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files[AgentKey("agent-c")] = beat
 
 	var prev []byte
 	for _, c := range chain {
@@ -209,6 +218,8 @@ func TestGoldenDecodes(t *testing.T) {
 			_, err = DecodeTopicRevision(files[k])
 		case k == HintKey(goldenCG):
 			_, err = DecodeHint(files[k])
+		case strings.HasPrefix(k, "agents/"):
+			_, err = DecodeHeartbeat(files[k])
 		case strings.Contains(k, "/ckpt/"):
 			_, err = DecodeCheckpoint(files[k])
 		default:
@@ -242,6 +253,7 @@ func TestGoldenMatchesDocs(t *testing.T) {
 		"topic-rev":     string(files[TopicRevisionKey("orders", 1)]) + "\n",
 		"cluster":       string(files[ClusterKey()]) + "\n",
 		"hint":          string(files[HintKey(goldenCG)]) + "\n",
+		"heartbeat":     string(files[AgentKey("agent-c")]) + "\n",
 		"checkpoint":    string(files[CheckpointKey(goldenCG, 6)]) + "\n",
 	}
 	if *update {

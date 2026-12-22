@@ -23,6 +23,7 @@ func TestScope(t *testing.T) {
 		module + "internal/core":              true,
 		module + "internal/core/writer":       true,
 		module + "internal/core/writer_test":  true,
+		module + "internal/liveness":          true,
 		module + "internal/check/refmodel":    true,
 		module + "internal/check/history":     true,
 		module + "internal/sim":               true,

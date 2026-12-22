@@ -14,7 +14,7 @@ import (
 const module = "github.com/jackeddisciple/pipberry/"
 
 // DefaultScope lists the package trees that must be deterministic.
-var DefaultScope = module + "internal/core," + module + "internal/check/refmodel," + module + "internal/check/history," + module + "internal/sim"
+var DefaultScope = module + "internal/core," + module + "internal/liveness," + module + "internal/check/refmodel," + module + "internal/check/history," + module + "internal/sim"
 
 var Analyzer = &analysis.Analyzer{
 	Name: "pipberrylint",

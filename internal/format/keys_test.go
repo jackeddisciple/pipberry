@@ -112,6 +112,9 @@ func FuzzParseKeys(f *testing.F) {
 		if cg, gen, err := ParseCheckpointKey(key); err == nil && CheckpointKey(cg, gen) != key {
 			t.Fatalf("checkpoint key %q reparses as %q", key, CheckpointKey(cg, gen))
 		}
+		if id, err := ParseAgentKey(key); err == nil && AgentKey(id) != key {
+			t.Fatalf("agent key %q reparses as %q", key, AgentKey(id))
+		}
 		if s, err := ParseSegmentKey(key); err == nil {
 			again := SegmentKey(s.Hour.UnixMilli(), s.Agent, s.Epoch, s.ULID)
 			if again != key {

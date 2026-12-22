@@ -95,8 +95,8 @@ simulated agent at `runtime.small_mailbox`. `gc.eager` is reserved for the GC ex
 ## pipberrylint
 
 `tools/pipberrylint` is a `go/analysis` checker that runs in `make check` and CI. In
-`internal/core/...`, `internal/check/refmodel`, `internal/check/history` and the simulator,
-`internal/sim/...`, it rejects:
+`internal/core/...`, `internal/liveness`, `internal/check/refmodel`, `internal/check/history` and
+the simulator, `internal/sim/...`, it rejects:
 
 - `time.Now`, `Since`, `Until`, `Sleep`, `After`, `AfterFunc`, `Tick`, `NewTimer` and
   `NewTicker`;

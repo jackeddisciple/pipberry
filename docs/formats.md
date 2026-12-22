@@ -106,6 +106,31 @@ costs extra requests, never correctness.
 {"cg":"orders.g0","cluster":"c-golden","epoch":3,"format":1,"head_at_least":6,"latest_ckpt":0,"owner":"agent-c","updated_ms":1765411206000}
 ```
 
+## Heartbeat
+
+`agents/<agent>.json` says an agent is alive, where to reach it and which groups it serves. The
+agent overwrites it unconditionally every heartbeat interval. It is advisory, like the hint: it
+decides who should take a group over, never who may write to it
+([ADR-035](adr/035-heartbeats-suggest-the-chain-decides.md)).
+
+| Field | Type | Notes |
+|---|---|---|
+| `format` | int | `1` |
+| `cluster`, `agent` | id | |
+| `incarnation` | ULID | new for every start of the process |
+| `seq` | uint64 | starts at 1 and grows with every heartbeat of an incarnation |
+| `endpoint` | string | `http(s)://host[:port]`, no path, query or credentials; absent when the agent serves no API |
+| `leaving` | bool | `true` while the agent shuts down; absent otherwise |
+| `owned_groups` | `[{cg, epoch}]` | strictly ordered by `cg`; absent when empty |
+
+There is no timestamp: observers go by whether `incarnation` or `seq` changed between two of
+their own reads, so clocks never have to agree.
+
+<!-- golden:heartbeat -->
+```json
+{"agent":"agent-c","cluster":"c-golden","endpoint":"http://agent-c.internal:9090","format":1,"incarnation":"01KC5BABW8SG00000000000000","owned_groups":[{"cg":"orders.g0","epoch":3}],"seq":41}
+```
+
 ## Checkpoints
 
 `cg/<cg>/ckpt/<99999999999999999999 - gen:020>.json` holds a group's state right after record
@@ -329,8 +354,8 @@ run was at first. Its `scenario.yaml` holds fixed values where the original had 
 ## Golden vectors
 
 `testdata/formats/snapshot` is a small valid bucket: one segment, a six-record chain for
-group `orders.g0` that uses every record kind, and the group's hint. Regenerate with `make golden` only together
-with a version bump and an ADR.
+group `orders.g0` that uses every record kind, the group's hint and its owner's heartbeat.
+Regenerate with `make golden` only together with a version bump and an ADR.
 
 The append record at generation 2, as stored:
 
