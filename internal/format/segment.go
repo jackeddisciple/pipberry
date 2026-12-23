@@ -329,6 +329,18 @@ func DecodeSegment(b []byte) (*Segment, error) {
 	return seg, nil
 }
 
+// SegmentHeaderLen is the length a segment's first bytes say its header has,
+// or 0 if they are not the start of one.
+func SegmentHeaderLen(b []byte) int {
+	r := cursor{b: b}
+	magic := r.bytes(len(SegmentMagic))
+	version, _, n := r.u16(), r.u16(), r.u32()
+	if r.err != nil || !bytes.Equal(magic, []byte(SegmentMagic)) || version != SegmentFormat {
+		return 0
+	}
+	return int(n)
+}
+
 // DecodeSegmentHeader parses the header from a prefix of a segment and returns
 // its length, so GC can read intents with one small ranged GET.
 func DecodeSegmentHeader(b []byte) (SegmentHeader, int, error) {

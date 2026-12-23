@@ -163,6 +163,8 @@ func Exec(ctx context.Context, s store.Store, eff core.Effect) core.StoreResult 
 		return core.ResultFor(e.ID, s.Get(ctx, e.Request()))
 	case core.StoreList:
 		return core.ResultFor(e.ID, s.List(ctx, e.Request()))
+	case core.StoreDelete:
+		return core.ResultFor(e.ID, s.Delete(ctx, e.Key))
 	default:
 		panic("runtime: not a store effect")
 	}

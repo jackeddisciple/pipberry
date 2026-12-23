@@ -40,6 +40,8 @@ type Config struct {
 	// Reserved marks record reads as deciding a write already sent, so a
 	// request budget lets them spend its reserve.
 	Reserved bool
+	// DeltaLimit is how many appends Result.Delta may hold.
+	DeltaLimit int
 }
 
 func (c Config) withDefaults() Config {
@@ -201,6 +203,7 @@ func Start(cfg Config, from *chain.State, ids *core.IDs, e env.Env) (*Run, []cor
 	cfg = cfg.withDefaults()
 	r := &Run{cfg: cfg, ids: ids, st: chain.New(cfg.Producers), ops: map[uint64]op{}, fetched: map[uint64][]byte{}, tries: map[uint64]int{}}
 	r.env, r.out = e, nil
+	r.delta.Limit = cfg.DeltaLimit
 	switch {
 	case cfg.validate() != nil:
 		r.fail(core.AlertImpossible, cfg.validate().Error(), nil)
@@ -216,7 +219,7 @@ func Start(cfg Config, from *chain.State, ids *core.IDs, e env.Env) (*Run, []cor
 	default:
 		r.st = from.Clone()
 		r.next = r.st.Head() + 1
-		r.delta = chain.NewDelta(r.st.Head())
+		r.delta = r.newDelta()
 		r.probe()
 	}
 	return r, r.flush()
@@ -488,7 +491,8 @@ func (r *Run) distrust(gen uint64, raw []byte, err error) {
 	r.ops, r.fetched, r.tries = map[uint64]op{}, map[uint64][]byte{}, map[uint64]int{}
 	r.inflight, r.probing, r.beyond, r.listAfter, r.listTries = 0, false, 0, "", 0
 	r.planning, r.planEnd, r.next = true, 0, 1
-	r.st, r.delta, r.ckptRef, r.watched = chain.New(r.cfg.Producers), chain.Delta{}, nil, nil
+	r.st, r.ckptRef, r.watched = chain.New(r.cfg.Producers), nil, nil
+	r.delta = r.newDelta()
 	r.report.Checkpoint = ""
 	r.plan()
 }
@@ -500,9 +504,15 @@ func (r *Run) startAt(st *chain.State) {
 	if st != nil {
 		r.st = st
 		r.next = st.Head() + 1
-		r.delta = chain.NewDelta(st.Head())
+		r.delta = r.newDelta()
 	}
 	r.plan()
+}
+
+func (r *Run) newDelta() chain.Delta {
+	d := chain.NewDelta(r.st.Head())
+	d.Limit = r.cfg.DeltaLimit
+	return d
 }
 
 func (r *Run) list() {

@@ -82,7 +82,7 @@ only when the environment eventually behaves:
 | Writes to a group eventually succeed | The store is reachable, some agent is alive, budget remains, and membership settles long enough for one owner to commit |
 | A crashed owner is eventually replaced | Survivors' heartbeats reach the store and the lease timeout elapses on their monotonic clocks |
 | Ambiguous commits are eventually resolved | The store answers a GET of the attempted key |
-| Orphan segments are eventually collected | GC runs and every intent slot of the segment is filled |
+| Orphan and trimmed segments are eventually [collected](protocols/retention.md) | GC runs and every intent slot of the segment is filled |
 | Pending requests eventually complete | Faults stop for a quiet period |
 
 Every fault at a store boundary, and what the client sees for it, has a test listed in the

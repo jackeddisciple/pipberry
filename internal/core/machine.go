@@ -37,12 +37,14 @@ type Request struct {
 // StoreResult answers the store effect with the same ID. Effects from one
 // Handle call may complete in any order, so machines match by ID only.
 type StoreResult struct {
-	ID        uint64
-	Outcome   store.Outcome
-	ETag      string
-	Body      []byte
-	Size      int64
+	ID      uint64
+	Outcome store.Outcome
+	ETag    string
+	Body    []byte
+	Size    int64
+	// Keys are a List page, Sizes their sizes in bytes.
 	Keys      []string
+	Sizes     []int64
 	Truncated bool
 }
 
@@ -77,6 +79,12 @@ type StoreList struct {
 	Prefix     string
 	StartAfter string
 	Max        int
+}
+
+// StoreDelete removes Key for good. Only the collector may ask for it.
+type StoreDelete struct {
+	ID  uint64
+	Key string
 }
 
 type SetTimer struct {
@@ -133,13 +141,14 @@ const (
 	AlertCorruptCheckpoint AlertCode = "corrupt_checkpoint"
 )
 
-func (StorePut) isEffect()  {}
-func (StoreGet) isEffect()  {}
-func (StoreList) isEffect() {}
-func (SetTimer) isEffect()  {}
-func (Reply) isEffect()     {}
-func (Alert) isEffect()     {}
-func (Tell) isEffect()      {}
+func (StorePut) isEffect()    {}
+func (StoreGet) isEffect()    {}
+func (StoreList) isEffect()   {}
+func (StoreDelete) isEffect() {}
+func (SetTimer) isEffect()    {}
+func (Reply) isEffect()       {}
+func (Alert) isEffect()       {}
+func (Tell) isEffect()        {}
 
 // RefusedBy is the alert for a store call refused for good: a budget
 // refusal, or a configuration error such as 403.
@@ -166,7 +175,10 @@ func (l StoreList) Request() store.ListRequest {
 func ResultFor(id uint64, r store.Result) StoreResult {
 	out := StoreResult{ID: id, Outcome: r.Outcome, ETag: r.ETag, Body: r.Body, Size: r.Size, Truncated: r.Truncated}
 	if len(r.Objects) > 0 {
-		out.Keys = r.Keys()
+		out.Keys, out.Sizes = r.Keys(), make([]int64, len(r.Objects))
+		for i, o := range r.Objects {
+			out.Sizes[i] = o.Size
+		}
 	}
 	return out
 }

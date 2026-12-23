@@ -16,7 +16,7 @@ pipberry sim campaign --scenario all --seeds 2000 --bundles ./b    # bundles eve
 pipberry sim campaign --scenario all --seeds 2000 --verify 2       # audits every other bucket
 pipberry sim replay --bundle ./b/sc11-0x35-b5cfd4126e66            # by seed or decisions
 pipberry sim minimize ./b/sc11-0x35-b5cfd4126e66                   # shrink it
-pipberry sim inspect ./b/sc11-0x35-c3c5a78cdad2                    # read it as a timeline
+pipberry sim inspect ./b/sc11-0x35-4ebb148a13ec                    # read it as a timeline
 make sim-smoke | sim-campaign SHARD=1/4 | sim-nightly | sim-double | sim-bench | corpus
 ```
 
@@ -99,8 +99,8 @@ them ([results](evidence/sim-real.md)).
 - **Retention**: owners check their groups as the server does, by the scenario's age and size or
   by the newest revision of a topic the admin made. A trim that no policy and no operator asked
   for breaks INV-02.
-- **The GC** deletes a segment only once every slot its intents name is filled and no record
-  in those slots references it. INV-10 is checked the moment each delete lands.
+- **The GC** hosts the real [collector](protocols/retention.md), a new one for each pass. Passes
+  overlap, and one in ten dies partway. INV-10 is checked the moment each delete lands.
 
 ## Faults and chaos
 
@@ -260,7 +260,7 @@ pipberry sim inspect --html sim-out/bundles/<small> > bug.html
 pipberry sim diff sim-out/bundles/<small>              # after a fix: what it changed
 ```
 
-The GC bug planted in the corpus goes from 4,552 events, 12 faults and 12 nodes to 54, 1 and 2.
+The GC bug planted in the corpus goes from 4,860 events, 13 faults and 12 nodes to 60, 1 and 2.
 A segment is deleted while the delayed commit that names it is still on its way:
 
 ```
@@ -268,14 +268,12 @@ A segment is deleted while the delayed commit that names it is still on its way:
              │ store
              │ │ gc
              │ │ │ check
-    0.093629 │ ■ │ │  store    agent-a put orders.g1 record 1: ok, genesis at epoch 1
-    0.116660 ▲ │ │ │  agent-a  opens orders.g1: serving at record 1, epoch 1
-    0.122942 │ ■ │ │  store    agent-a put orders.g0 record 1: ok, genesis at epoch 1
-    0.132441 │ □ │ │  store    agent-a put segment agent-a-1…N8KVFN: ok
-    0.134365 ▲ │ │ │  agent-a  opens orders.g0: serving at record 1, epoch 1
-    0.153030 │ ! │ │  store    delayed_apply hits agent-a's put orders.g1 record 2
-    0.257708 │ │ □ │  gc       deletes segment agent-a-1…N8KVFN
-    0.265133 │ │ │ ✗  check    INV-10 …deleted while its intent (orders.g1, 2) was open
+    0.113483 │ ■ │ │  store    agent-a put orders.g0 record 1: ok, genesis at epoch 1
+    0.121103 ▲ │ │ │  agent-a  opens orders.g0: serving at record 1, epoch 1
+    0.136910 │ □ │ │  store    agent-a put segment agent-a-1…EV7C8K: ok
+    0.167016 │ ! │ │  store    delayed_apply hits agent-a's put orders.g0 record 2
+    0.564537 │ │ □ │  gc       deletes segment agent-a-1…EV7C8K
+    0.586595 │ │ │ ✗  check    INV-10 …deleted while its intent (orders.g0, 2) was open
 ```
 
 Fix the bug with a unit test that fails first, then copy the bundle into the corpus with

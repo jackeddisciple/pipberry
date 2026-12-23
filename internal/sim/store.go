@@ -69,7 +69,7 @@ type Store struct {
 	inflight int
 	n        uint64
 	injected uint64
-	// created holds every key a put created; the core never deletes.
+	// created holds every key a put created, deleted since or not.
 	created map[string]bool
 
 	faults   StoreFaults
@@ -141,17 +141,12 @@ func (st *Store) Do(lane string, eff core.Effect, done func(store.Result)) {
 		q.op, q.key, lat = store.OpGet, e.Key, st.cfg.Get
 	case core.StoreList:
 		q.op, q.key, lat = store.OpList, e.Prefix, st.cfg.List
+	case core.StoreDelete:
+		q.op, q.key, lat = store.OpDelete, e.Key, st.cfg.Put
 	default:
 		panic("sim: not a store effect")
 	}
 	st.send(q, lat, up)
-}
-
-// Delete sends a delete for lane. Machines never delete, so this is not an
-// effect: only the simulated GC calls it.
-func (st *Store) Delete(lane, key string, done func(store.Result)) {
-	st.n++
-	st.send(&request{n: st.n, lane: lane, op: store.OpDelete, key: key, done: done}, st.cfg.Put, 0)
 }
 
 func (st *Store) send(q *request, lat Latency, up int) {
@@ -210,7 +205,7 @@ func (st *Store) apply(q *request, lat Latency, e effect, out store.Outcome) {
 		r = st.mem.Get(ctx, eff.Request())
 	case core.StoreList:
 		r = st.mem.List(ctx, eff.Request())
-	case nil:
+	case core.StoreDelete:
 		if st.OnDelete != nil {
 			st.OnDelete(q.key)
 		}

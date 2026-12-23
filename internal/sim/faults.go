@@ -336,6 +336,8 @@ func (g *Guard) Admit(eff core.Effect) store.Result {
 		return g.l.Get(ctx, e.Request())
 	case core.StoreList:
 		return g.l.List(ctx, e.Request())
+	case core.StoreDelete:
+		return g.l.Delete(ctx, e.Key)
 	default:
 		panic("sim: not a store effect")
 	}

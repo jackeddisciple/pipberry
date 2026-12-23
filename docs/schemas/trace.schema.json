@@ -464,7 +464,7 @@
               "type": "string"
             },
             "machine": {
-              "description": "writer/<group>, reader/<group>, catalog or liveness",
+              "description": "writer/<group>, reader/<group>, catalog, liveness or pass-<n>",
               "type": "string"
             },
             "prefix": {
@@ -591,7 +591,7 @@
         "f": {
           "properties": {
             "grace": {
-              "description": "how old an orphan must be, in nanoseconds",
+              "description": "how old a segment must be, in nanoseconds",
               "type": "integer"
             }
           },
@@ -741,7 +741,7 @@
               "type": "integer"
             },
             "machine": {
-              "description": "writer/<group>, reader/<group>, catalog or liveness",
+              "description": "writer/<group>, reader/<group>, catalog, liveness or pass-<n>",
               "type": "string"
             },
             "outcome": {

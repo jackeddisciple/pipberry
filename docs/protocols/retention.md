@@ -1,0 +1,45 @@
+# Retention and garbage collection
+
+Version 0.1. Retention moves log starts. Garbage collection deletes the segments nobody can read
+any more, and those no commit ever named. The two never talk: the chain is all they share.
+
+## Retention
+
+The owner of a group checks its partitions every `retention.check_interval` (5 min) against the
+topic's newest revision ([ADR-038](../adr/038-owners-enforce-retention.md)):
+
+| Policy | Lets go of |
+|---|---|
+| `retention_ms` | The oldest commits made longer ago than that. An idle log can become empty |
+| `retention_bytes` | The oldest commits until the rest fits. The newest commit always stays |
+
+What goes is trimmed with one `trim` record per group, whole commits only. A log start never moves
+back. A read below it answers `OFFSET_OUT_OF_RANGE` with the log start, and so does a read whose
+segment is collected under it.
+
+## Garbage collection
+
+`internal/core/gc` is a state machine like the writer. One run ([ADR-010](../adr/010-slot-filled-garbage-collection.md)):
+
+1. **List** `seg/`, oldest hour first, up to the hour in which the grace begins.
+2. **Skip** segments a loaded group needs, without a request.
+3. **Read the header** of any other and take its intents.
+4. **Load each group** an intent names, once per run: checkpoints back to the log start, then
+   every record after the newest one up to a 404, then the head once more.
+5. **Read each intent slot.** Above the head it is open and the segment stays. A record that names
+   the segment at or above a log start makes it live.
+6. **Delete** the segment once every slot holds a record and nothing live names it.
+
+| Verdict | Means | Goes |
+|---|---|---|
+| `live` | Holds a record at or above a log start | no |
+| `open_slot` | A commit at one of its slots may still land | no |
+| `unreadable` | Its header, a slot or a group could not be read or trusted | no |
+| `orphan` | No record names it and none ever can | yes |
+| `trimmed` | All it holds lies below the log start | yes |
+
+A failed request is sent up to 8 times and then left to the next run. A group the store says
+nothing about for 30 s counts as unreadable. A run that hits its request budget stops.
+
+Trims only ever free more, and later records can only fill slots above the head a run saw. So
+a run may act on what it loaded at the start, and any number of runs may overlap or die partway.

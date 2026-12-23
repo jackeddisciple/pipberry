@@ -1,7 +1,9 @@
 package sim
 
 import (
+	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
@@ -11,7 +13,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
 
-// GCConfig runs the simulated garbage collector during the active phase.
+// GCConfig runs garbage collections during the active phase.
 type GCConfig struct {
 	// Every bounds the gap between passes. Zero turns the GC off.
 	Every [2]time.Duration
@@ -21,22 +23,31 @@ type GCConfig struct {
 
 func (c GCConfig) On() bool { return c.Every[1] > 0 }
 
-// GC deletes orphan segments by the slot-filled rule, as the collector
-// will: it lists seg/ to find candidates, reads each candidate's intents,
-// and deletes it only if every intent slot holds a record and none of
-// those records names it. A commit may name a segment only at one of its
-// intent slots, so that is the only place a reference can be.
+// maxPasses is how many collections may run at once: nothing keeps two
+// operators, or two cron jobs, from starting one each.
+const maxPasses = 2
+
+// GC is the operator's collector process. Each pass is a new collector, as
+// each run of the command is, and some die partway.
 type GC struct {
 	w       *World
 	r       *Stream
-	running bool
-	// grace is the current pass's grace; eager passes use none.
-	grace   time.Duration
-	queue   []string
+	p       *Process
+	passes  uint64
+	running int
 	deleted int
+	// trimmed counts the deleted segments that once held live records.
+	trimmed int
+	// overlapped and died count passes that ran beside another, and those
+	// that ended partway.
+	overlapped, died int
 }
 
-func newGC(w *World) *GC { return &GC{w: w, r: w.e.Stream("operator/gc")} }
+func newGC(w *World) *GC {
+	g := &GC{w: w, r: w.e.Stream("operator/gc"), p: NewProcess(w.s, "gc")}
+	g.p.Wire(Wiring{Store: w.st, Trace: w.tr, Entropy: w.e, Alert: w.alert, Cost: w.cfg.Cost, Plant: env.Plant(w.cfg.Plant), Tell: g.told})
+	return g
+}
 
 func (g *GC) start() {
 	cfg := g.w.cfg.Operator.GC
@@ -46,108 +57,60 @@ func (g *GC) start() {
 }
 
 func (g *GC) pass(grace time.Duration) {
-	if g.running {
+	if g.running == maxPasses {
 		return
 	}
-	g.running, g.grace, g.queue = true, grace, nil
+	c, err := gc.New(gc.Config{Cluster: g.w.cfg.Cluster, Parallel: 1 + g.r.IntN(16), ListPage: 3 + g.r.IntN(200), Producers: g.w.cfg.Writer.Producers})
+	if err != nil {
+		panic(fmt.Sprintf("sim: %v", err))
+	}
+	if g.running > 0 {
+		g.overlapped++
+	}
+	g.running++
+	g.passes++
 	g.w.tr.Line("gc", "gc.pass").D("grace", grace).End()
-	g.list("")
-}
-
-func (g *GC) list(after string) {
-	g.w.st.Do("gc", core.StoreList{Prefix: "seg/", StartAfter: after, Max: 100}, func(r store.Result) {
-		if r.Outcome != store.OK {
-			g.done()
-			return
-		}
-		keys := r.Keys()
-		g.queue = append(g.queue, keys...)
-		if r.Truncated && len(keys) > 0 {
-			g.list(keys[len(keys)-1])
-			return
-		}
-		g.next()
-	})
-}
-
-func (g *GC) next() {
-	if len(g.queue) == 0 {
-		g.done()
-		return
+	name := "pass-" + strconv.FormatUint(g.passes, 10)
+	g.p.Host(name, c).Call(gc.Collect{Grace: grace}, func(any) { g.done(name) })
+	if g.r.Hit(Percent(10)) {
+		g.w.s.After(g.r.Between(0, time.Second), func() {
+			if g.p.Hosted(name) != nil {
+				g.p.Unhost(name)
+				g.running--
+				g.died++
+			}
+		})
 	}
-	key := g.queue[0]
-	g.queue = g.queue[1:]
-	g.examine(key)
 }
 
 // done ends a pass. With gc.eager on, another pass with no grace may start
 // at once, racing whatever commits are in flight.
-func (g *GC) done() {
-	g.running = false
+func (g *GC) done(name string) {
+	g.p.Unhost(name)
+	g.running--
 	if !g.w.quiet && g.w.buggify("gc", env.SiteGCEager) {
 		g.pass(0)
 	}
 }
 
-func (g *GC) examine(key string) {
-	g.w.st.Do("gc", core.StoreGet{Key: key}, func(r store.Result) {
-		if r.Outcome != store.OK {
-			g.next()
-			return
+func (g *GC) told(_ string, body any) {
+	v, ok := body.(gc.Verdict)
+	switch {
+	case !ok:
+	case v.Why.Goes() && !v.Failed:
+		g.deleted++
+		if v.Why == gc.Trimmed {
+			g.trimmed++
 		}
-		h, _, err := format.DecodeSegmentHeader(r.Body)
-		if err != nil || g.w.s.Wall().UnixMilli()-h.CreatedMs < g.grace.Milliseconds() {
-			g.next()
-			return
-		}
-		g.slots(key, h, 0, map[format.Intent]bool{}, false)
-	})
+	case v.Why == gc.Open && g.w.cfg.Plant == PlantGCSkipsSlotCheck:
+		g.w.tr.Line("gc", "gc.delete").S("key", v.Key).End()
+		g.w.st.Do("gc", core.StoreDelete{Key: v.Key}, func(store.Result) { g.deleted++ })
+	}
 }
 
-// slots reads each intent slot in turn: filled records whether it holds a
-// record, and named whether one of them references the segment.
-func (g *GC) slots(key string, h format.SegmentHeader, i int, filled map[format.Intent]bool, named bool) {
-	if i == len(h.Intents) {
-		g.decide(key, h, filled, named)
-		return
-	}
-	in := h.Intents[i]
-	g.w.st.Do("gc", core.StoreGet{Key: format.LogKey(in.CG, in.Gen)}, func(r store.Result) {
-		switch r.Outcome {
-		case store.OK:
-			filled[in] = true
-			if c, err := format.DecodeCommit(r.Body); err != nil || references(c, key) {
-				named = true
-			}
-		case store.NotFound:
-			filled[in] = g.w.cfg.Plant == PlantGCSkipsSlotCheck
-		default:
-			g.next()
-			return
-		}
-		g.slots(key, h, i+1, filled, named)
+// references reports whether c names seg in an entry that counts.
+func references(c *format.Commit, seg string, counts func(*format.Entry) bool) bool {
+	return slices.ContainsFunc(c.Entries, func(e format.Entry) bool {
+		return counts(&e) && slices.ContainsFunc(e.Blocks, func(b format.BlockRef) bool { return b.Segment == seg })
 	})
-}
-
-func (g *GC) decide(key string, h format.SegmentHeader, filled map[format.Intent]bool, named bool) {
-	if named || !gc.SlotsFilled(h, func(in format.Intent) bool { return filled[in] }) {
-		g.next()
-		return
-	}
-	g.w.tr.Line("gc", "gc.delete").S("key", key).End()
-	g.w.st.Delete("gc", key, func(r store.Result) {
-		if r.Outcome == store.OK {
-			g.deleted++
-		}
-		g.next()
-	})
-}
-
-func references(c *format.Commit, seg string) bool {
-	for _, e := range c.Entries {
-		if slices.ContainsFunc(e.Blocks, func(b format.BlockRef) bool { return b.Segment == seg }) {
-			return true
-		}
-	}
-	return false
 }

@@ -47,9 +47,9 @@ func TestZeroPutConditionIsIfAbsent(t *testing.T) {
 func TestResultForCopiesEveryDecisionField(t *testing.T) {
 	r := store.Result{
 		Outcome: store.OK, ETag: `"e"`, Body: []byte("b"), Size: 10, Truncated: true,
-		Objects: []store.ObjectInfo{{Key: "a"}, {Key: "b"}}, Status: 200, Err: errors.New("detail"),
+		Objects: []store.ObjectInfo{{Key: "a", Size: 4}, {Key: "b", Size: 6}}, Status: 200, Err: errors.New("detail"),
 	}
-	want := StoreResult{ID: 3, Outcome: store.OK, ETag: `"e"`, Body: []byte("b"), Size: 10, Keys: []string{"a", "b"}, Truncated: true}
+	want := StoreResult{ID: 3, Outcome: store.OK, ETag: `"e"`, Body: []byte("b"), Size: 10, Keys: []string{"a", "b"}, Sizes: []int64{4, 6}, Truncated: true}
 	if diff := cmp.Diff(want, ResultFor(3, r)); diff != "" {
 		t.Fatalf("(-want +got):\n%s", diff)
 	}

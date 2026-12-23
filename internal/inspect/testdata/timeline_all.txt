@@ -49,7 +49,7 @@ marks       ✗ violation  ◆ new epoch  ■ commit  □ write  ✓ ack  ! faul
     0.400000 │ │ │ ✓ │ │ │ │ │ │  producer-0  batch 0 is committed: orders/0 offsets 0..2, says agent-b
     0.410000 │ │ ● │ │ │ │ │ │ │  consumer-0  cached read of orders/0 at 0: 0 records, end 0, says agent-b
     0.420000 │ │ ● │ │ │ │ │ │ │  consumer-0  fresh read of orders/0 at 0: 1 record, end 1, says agent-b
-    0.500000 │ │ │ │ │ │ │ ● │ │  gc          looks for orphans older than 0s
+    0.500000 │ │ │ │ │ │ │ ● │ │  gc          looks for segments to delete older than 0s
     0.500000 │ │ │ │ │ │ │ □ │ │  gc          deletes segment agent-a-1…N8KVFN
     0.500000 │ │ │ │ │ │ │ ● │ │  gc          sends delete segment agent-a-1…N8KVFN
     0.505000 │ │ │ │ □ │ │ │ │ │  store       gc delete segment agent-a-1…N8KVFN: ok

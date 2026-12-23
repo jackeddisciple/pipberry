@@ -144,7 +144,7 @@ func (d *Driver) Send(name string, ev core.Event) {
 	}
 	for _, eff := range effects {
 		switch e := eff.(type) {
-		case core.StorePut, core.StoreGet, core.StoreList:
+		case core.StorePut, core.StoreGet, core.StoreList, core.StoreDelete:
 			d.queue = append(d.queue, queued{node: name, n: n, eff: e})
 		case core.SetTimer:
 			if e.After < 0 {
@@ -288,6 +288,11 @@ func (d *Driver) exec(q queued) core.StoreResult {
 		id = e.ID
 		if !answered {
 			r = d.store.List(ctx, e.Request())
+		}
+	case core.StoreDelete:
+		id = e.ID
+		if !answered {
+			r = d.store.Delete(ctx, e.Key)
 		}
 	}
 	return core.ResultFor(id, r)

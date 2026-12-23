@@ -348,6 +348,11 @@ func (h *Hosted) exec(eff core.Effect) {
 		}
 		return
 	}
+	if d, ok := eff.(core.StoreDelete); ok {
+		p.line("gc.delete").S("key", d.Key).End()
+		h.store(d.ID, eff)
+		return
+	}
 	l := p.line("effect").S("machine", h.name)
 	switch e := eff.(type) {
 	case core.StorePut:

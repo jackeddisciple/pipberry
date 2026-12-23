@@ -172,6 +172,8 @@ func (a *Actor) perform(effects []core.Effect) {
 			a.submit(poolGets, e.Key, e)
 		case core.StoreList:
 			a.submit(poolLists, e.Prefix, e)
+		case core.StoreDelete:
+			a.submit(poolPuts, e.Key, e)
 		case core.SetTimer:
 			a.after(e)
 		case core.Reply:

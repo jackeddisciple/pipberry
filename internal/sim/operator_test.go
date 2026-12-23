@@ -49,6 +49,26 @@ func TestOperatorRollsJoinsLeavesAndCollects(t *testing.T) {
 	}
 }
 
+// Collections overlap, die partway and take what trims let go of.
+func TestCollectionsOverlapDieAndTakeTrimmedSegments(t *testing.T) {
+	var trimmed, overlapped, died int
+	for seed := range seeds(t, 40) {
+		cfg := operatorWorld(seed, "")
+		cfg.Operator.GC.Every = [2]time.Duration{50 * time.Millisecond, 500 * time.Millisecond}
+		cfg.Operator.Trim = TrimConfig{Every: [2]time.Duration{300 * time.Millisecond, time.Second}, Keep: 3}
+		w := NewWorld(cfg)
+		if r := w.Run(); !r.OK() {
+			t.Fatalf("seed %d: %v", seed, r.Violations)
+		}
+		trimmed += w.gc.trimmed
+		overlapped += w.gc.overlapped
+		died += w.gc.died
+	}
+	if trimmed == 0 || overlapped == 0 || died == 0 {
+		t.Fatalf("%d trimmed segments deleted, %d passes overlapped, %d died", trimmed, overlapped, died)
+	}
+}
+
 // A GC that skips the slot-filled rule deletes segments a late commit
 // still lands on: the delete check and the end-of-run replay catch it.
 func TestAPlantedGCBugIsCaught(t *testing.T) {
@@ -75,7 +95,7 @@ func TestDeletingALiveSegmentIsCaughtWhenItLands(t *testing.T) {
 	}
 	w.violations = nil
 	landed := false
-	w.Store().Delete("gc", live, func(store.Result) { landed = true })
+	w.Store().Do("gc", core.StoreDelete{Key: live}, func(store.Result) { landed = true })
 	w.Scheduler().Run(func() bool { return landed }, Limits{Time: w.Scheduler().Now() + time.Minute})
 	caught(t, w.violations, "INV-10")
 	if _, ok := w.Store().Memory().Snapshot()[live]; ok {

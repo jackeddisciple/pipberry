@@ -77,7 +77,8 @@ func (w *World) groups() []string {
 }
 
 // intact reports whether the bucket still holds g's records as they
-// landed, no others, and every segment they reference.
+// landed, no others, and every segment they reference that the collector
+// was not free to take.
 func (c *checker) intact(g *groupLedger) bool {
 	if g == nil || len(c.logs[g.cg]) != len(g.raws) {
 		return false
@@ -91,6 +92,9 @@ func (c *checker) intact(g *groupLedger) bool {
 		}
 		for _, e := range g.recs[i].Entries {
 			for _, blk := range e.Blocks {
+				if _, gone := c.w.watch.gone[blk.Segment]; gone {
+					continue
+				}
 				if seg, ok := c.b[blk.Segment]; !ok || !bytes.Equal(seg, c.w.watch.segs[blk.Segment]) {
 					return false
 				}
@@ -100,12 +104,21 @@ func (c *checker) intact(g *groupLedger) bool {
 	return true
 }
 
+// object reads a segment as it was: replay needs what was trimmed too.
+func (c *checker) object(key string) ([]byte, bool) {
+	if raw, ok := c.w.watch.gone[key]; ok {
+		return raw, true
+	}
+	raw, ok := c.b[key]
+	return raw, ok
+}
+
 // group settles cg's chain, then checks live writers and checkpoints
 // against it at their heads.
 func (c *checker) group(cg string) {
 	l := c.w.watch.l
 	if g := l.groups[cg]; g == nil || !g.broken && !c.intact(g) {
-		l = newLedger(l.rules, func(key string) ([]byte, bool) { b, ok := c.b[key]; return b, ok }, c.report)
+		l = newLedger(l.rules, c.object, c.report)
 		for gen := uint64(1); ; gen++ {
 			raw, ok := c.b[format.LogKey(cg, gen)]
 			if !ok {

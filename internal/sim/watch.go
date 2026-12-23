@@ -22,6 +22,8 @@ type watcher struct {
 	w    *World
 	l    *ledger
 	segs map[string][]byte
+	// gone holds the segments the collector was free to delete.
+	gone map[string][]byte
 	// ckpts holds the checkpoints that agreed with replay as they landed.
 	ckpts   map[string][]byte
 	offsets map[format.OffsetChain]*offsetWatch
@@ -44,7 +46,7 @@ type offsetWatch struct {
 }
 
 func newWatcher(w *World) *watcher {
-	o := &watcher{w: w, segs: map[string][]byte{}, ckpts: map[string][]byte{}, offsets: map[format.OffsetChain]*offsetWatch{}, blamed: map[string]bool{}, allowed: map[format.PartitionRef]uint64{}, revs: map[string]uint64{}}
+	o := &watcher{w: w, segs: map[string][]byte{}, gone: map[string][]byte{}, ckpts: map[string][]byte{}, offsets: map[format.OffsetChain]*offsetWatch{}, blamed: map[string]bool{}, allowed: map[format.PartitionRef]uint64{}, revs: map[string]uint64{}}
 	o.l = newLedger(w.cfg.Writer.Producers, func(key string) ([]byte, bool) { b, ok := o.segs[key]; return b, ok }, w.violate)
 	o.l.landed = func(c *format.Commit) {
 		o.trace(c)
@@ -194,9 +196,9 @@ func (o *watcher) brokenAt(ref format.PartitionRef) bool {
 	return g != nil && g.broken
 }
 
-// deleting is INV-10 at the moment a delete lands: the segment must not be
-// named by a record at any of its intent slots, and none of those slots
-// may be open, or a commit could still land there and reference it.
+// deleting is INV-10 at the moment a delete lands: no record at any of its
+// intent slots may need the segment, and none of those slots may be open, or
+// a commit could still land there and reference it.
 func (o *watcher) deleting(key string) {
 	raw, ok := o.segs[key]
 	if !ok {
@@ -207,15 +209,22 @@ func (o *watcher) deleting(key string) {
 	if err != nil {
 		return
 	}
+	trimmed := true
+	needed := func(e *format.Entry) bool { return e.Offsets.Last >= o.l.starts[e.Ref()] }
 	for _, in := range h.Intents {
 		g := o.l.groups[in.CG]
 		if g == nil || in.Gen > uint64(len(g.recs)) {
 			o.w.violate("INV-10", fmt.Sprintf("%s deleted while its intent (%s, %d) was open", key, in.CG, in.Gen))
+			trimmed = false
 			continue
 		}
-		if c := g.recs[in.Gen-1]; c != nil && references(c, key) {
+		if c := g.recs[in.Gen-1]; c != nil && references(c, key, needed) {
 			o.w.violate("INV-10", fmt.Sprintf("%s deleted while %s record %d references it", key, in.CG, in.Gen))
+			trimmed = false
 		}
+	}
+	if trimmed {
+		o.gone[key] = raw
 	}
 }
 

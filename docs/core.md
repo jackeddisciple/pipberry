@@ -15,7 +15,7 @@ type Machine interface {
 
 | Events | Effects |
 |---|---|
-| `Start`, `Request{From, Body}`, `StoreResult{ID, Outcome, ...}`, `TimerFired{ID}` | `StorePut`, `StoreGet`, `StoreList`, `SetTimer`, `Reply{To, Body}`, `Alert{Code, Reason, Objects}`, `Tell{Body}` |
+| `Start`, `Request{From, Body}`, `StoreResult{ID, Outcome, ...}`, `TimerFired{ID}` | `StorePut`, `StoreGet`, `StoreList`, `StoreDelete`, `SetTimer`, `Reply{To, Body}`, `Alert{Code, Reason, Objects}`, `Tell{Body}` |
 
 - Each store effect and timer carries an ID that comes back with its result. Effects can
   complete in any order.
@@ -31,6 +31,7 @@ type Machine interface {
   read saw a newer epoch (`writer.Observe`).
 - `StoreGet.Reserved` marks a read that decides a write already sent. A request budget lets
   it spend the reserve that every other request is refused.
+- `StoreDelete` is for the collector alone ([retention](protocols/retention.md)).
 - Time, randomness and buggify come only from `env`. Attempt IDs and segment keys are drawn
   from `env.Rand()`, so a seed reproduces them.
 - Result codes are closed: `OK`, `COMMITTED`, `DUPLICATE`, `NOT_OWNER`, `UNKNOWN_RESULT`,
@@ -100,7 +101,7 @@ A test runs the same machine under both drivers and requires identical effect lo
 `internal/env` (`env.Sites()` lists them); production's env always answers false, and the
 simulator turns sites on per seed. The writer asks at `writer.tiny_batches`,
 `writer.delay_commit`, `hint.fail`, `ckpt.now` and `owner.idle_probe`; the runtime and the
-simulated agent at `runtime.small_mailbox`. `gc.eager` is reserved for the GC executor.
+simulated agent at `runtime.small_mailbox`. `gc.eager` starts another collection at once.
 
 ## pipberrylint
 

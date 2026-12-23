@@ -379,3 +379,17 @@ func TestHintUseNames(t *testing.T) {
 		}
 	}
 }
+
+func TestADeltaKeepsAsManyAppendsAsAskedFor(t *testing.T) {
+	w := newWorld(t, memory.Config{})
+	w.seed(12)
+	for limit, want := range map[int]int{3: 3, 100: 12} {
+		cfg := config()
+		cfg.DeltaLimit, cfg.NoCheckpoints = limit, true
+		r := w.recover(cfg)
+		ok(t, r)
+		if n := len(r.Delta.Commits); n != want || r.Delta.From != uint64(13-want) && want != 12 {
+			t.Fatalf("limit %d: %d commits from %d", limit, n, r.Delta.From)
+		}
+	}
+}

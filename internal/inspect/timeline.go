@@ -374,7 +374,7 @@ func plain(e *trace.Event) (Class, string, bool) {
 	case "roll":
 		return f(Step, "restarts %s", e.Str("agent"))
 	case "gc.pass":
-		return detail(Step, "looks for orphans older than %v", span("grace"))
+		return detail(Step, "looks for segments to delete older than %v", span("grace"))
 	case "gc.delete":
 		return f(Write, "deletes %s", name(e.Str("key")))
 	case "admin.send":

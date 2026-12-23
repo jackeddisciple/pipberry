@@ -1,0 +1,16 @@
+id: SC-11
+name: retention-and-gc
+about: retention, trims and garbage collection racing commits, delayed creates and takeovers, while an admin changes retention and grows topics
+invariants: [INV-02, INV-09, INV-10]
+cluster:
+  agents: 1
+  topics: [{name: orders, partitions: 1, cg_size: 1}]
+  retention: {every: 1.549585884s, age: 7.589405121s}
+workload:
+  producers: 1
+  records: 1
+active: 563ms
+store:
+  faults: [{kind: delayed_apply, op: put, match: /log/, p: 10.8376}]
+operator:
+  gc: {every: 375ms}

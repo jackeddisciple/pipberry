@@ -190,13 +190,13 @@ in its manifest. Exit status is 1 when this build no longer shows the violation.
 ```
 $ pipberry sim minimize testdata/corpus/sc11-0x35-b5cfd4126e66
                 before      after
-events            4552         54
-faults              12          1
+events            4860         60
+faults              13          1
 nodes               12          2
-virtual         18.89s      265ms
-reruns      344 of 2000 in 120ms
-violation   INV-10 at event 54: seg/2026/01/01/00/agent-a-1-01KDVDNA3SD3PBEXVA53N8KVFN.seg deleted while its intent (orders.g1, 2) was open
-bundle      sim-out/bundles/sc11-0x35-c3c5a78cdad2
+virtual        18.426s      587ms
+reruns      492 of 2000 in 203ms
+violation   INV-10 at event 60: seg/2026/01/01/00/agent-a-1-01KDVDNA3Y0BP4CDH6T0EV7C8K.seg deleted while its intent (orders.g0, 2) was open
+bundle      sim-out/bundles/sc11-0x35-4ebb148a13ec
 ```
 
 `sim zoo` turns on each of the twelve bugs of the [zoo](evidence/bug-zoo.md) in the scenario meant

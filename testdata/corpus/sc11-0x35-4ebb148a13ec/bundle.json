@@ -1,19 +1,19 @@
 {
   "bundle": 1,
-  "id": "c3c5a78cdad2",
+  "id": "4ebb148a13ec",
   "build": {
-    "commit": "0d554e5e3e6da9cfcb4177b88627b6775d439c88",
+    "commit": "e309954263e513cf62e63767dc7cf2e87ed09c6c",
     "go": "go1.27.5",
-    "sim": "0.0.9",
+    "sim": "0.1.5",
     "dirty": true
   },
   "scenario": {
     "id": "SC-11",
     "name": "retention-and-gc",
     "file": "scenario.yaml",
-    "sha256": "a2f91a3dbf27e70d622d65ec260a71e7153f520e18c5394a8405c1f4b45ebe95",
+    "sha256": "1a5e66a96a4b50155f5ce1a82aeadab1d5eb7da0587cac0cf0f9c35345e26092",
     "params": {
-      "active_ms": 266,
+      "active_ms": 563,
       "agents": 1,
       "consumers": 0,
       "features": [
@@ -21,7 +21,7 @@
         "store.delayed_apply"
       ],
       "groups": 0,
-      "partitions": 3,
+      "partitions": 1,
       "producers": 1,
       "profile": "s3-strong",
       "topics": 1
@@ -36,18 +36,18 @@
   "decision_count": 1,
   "violation": {
     "invariant": "INV-10",
-    "at_event": 54,
-    "virtual_ms": 265,
-    "detail": "seg/2026/01/01/00/agent-a-1-01KDVDNA3SD3PBEXVA53N8KVFN.seg deleted while its intent (orders.g1, 2) was open"
+    "at_event": 60,
+    "virtual_ms": 586,
+    "detail": "seg/2026/01/01/00/agent-a-1-01KDVDNA3Y0BP4CDH6T0EV7C8K.seg deleted while its intent (orders.g0, 2) was open"
   },
-  "events": 54,
-  "virtual_ms": 265,
+  "events": 60,
+  "virtual_ms": 586,
   "trace": "trace.jsonl.zst",
-  "trace_sha256": "93eec855dc186e71249aff81f1433001f4b03d0bdadc86a52d43f938141716e4",
+  "trace_sha256": "9f6d9af74da974016d92d7b2c5dae82a0a1c9b2003e4f549e46cbf888a6f65d1",
   "minimized": {
-    "events": 54,
+    "events": 60,
     "faults": 1,
-    "from_events": 4552
+    "from_events": 4860
   },
   "note": "a delayed commit still owns its intent slot when the gc deletes the segment it will name; minimized from b5cfd4126e66"
 }
