@@ -112,6 +112,7 @@ var Kinds = []Kind{
 	{"record", LaneStore, "a chain record landed", []FieldSpec{str("cg", "the commit group"), num("gen", "the generation"), str("kind", "genesis, append, epoch_change, seal or trim"), num("epoch", "the epoch"), str("agent", "its writer"), num("records", "records appended")}},
 	{"restart", LaneAgent, "the process came back", []FieldSpec{num("inc", "the new incarnation")}},
 	{"resume", LaneAgent, "a paused process runs again", nil},
+	{"retention", LaneAgent, "an owner trimmed what its topic's retention lets go of", []FieldSpec{str("part", "topic/partition"), str("code", "the writer's answer"), num("before", "the offset asked for"), num("start", "the log start now")}},
 	{"roll", LaneOperator, "an agent hands off and restarts", []FieldSpec{str("agent", "who")}},
 	{"slow", LaneAgent, "the process changed speed", []FieldSpec{num("factor", "times slower than full speed")}},
 	{"split", LaneNet, "the network split in two", []FieldSpec{str("a", "one side, comma separated"), str("b", "the other")}},

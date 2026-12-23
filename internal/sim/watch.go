@@ -25,6 +25,10 @@ type watcher struct {
 	// ckpts holds the checkpoints that agreed with replay as they landed.
 	ckpts   map[string][]byte
 	offsets map[format.OffsetChain]*offsetWatch
+	// allowed is the most anyone asked to trim of each log, and revs each
+	// topic's newest revision.
+	allowed map[format.PartitionRef]uint64
+	revs    map[string]uint64
 	// blamed clients already have a violation; one each is enough.
 	blamed map[string]bool
 	// unsafe: a write was acknowledged that no agent should have taken.
@@ -40,9 +44,12 @@ type offsetWatch struct {
 }
 
 func newWatcher(w *World) *watcher {
-	o := &watcher{w: w, segs: map[string][]byte{}, ckpts: map[string][]byte{}, offsets: map[format.OffsetChain]*offsetWatch{}, blamed: map[string]bool{}}
+	o := &watcher{w: w, segs: map[string][]byte{}, ckpts: map[string][]byte{}, offsets: map[format.OffsetChain]*offsetWatch{}, blamed: map[string]bool{}, allowed: map[format.PartitionRef]uint64{}, revs: map[string]uint64{}}
 	o.l = newLedger(w.cfg.Writer.Producers, func(key string) ([]byte, bool) { b, ok := o.segs[key]; return b, ok }, w.violate)
-	o.l.landed = o.trace
+	o.l.landed = func(c *format.Commit) {
+		o.trace(c)
+		o.trimmed(c)
+	}
 	return o
 }
 
@@ -65,6 +72,10 @@ func (o *watcher) landed(key string, body []byte) {
 		o.segs[key] = body
 	case strings.HasPrefix(key, "groups/"):
 		o.offset(key, body)
+	case strings.HasPrefix(key, "topics/"):
+		if rev, err := format.DecodeTopicRevision(body); err == nil {
+			o.revs[rev.Topic] = max(o.revs[rev.Topic], rev.Rev)
+		}
 	case strings.Contains(key, "/log/"):
 		if cg, gen, err := format.ParseLogKey(key); err == nil {
 			o.l.record(cg, gen, body)

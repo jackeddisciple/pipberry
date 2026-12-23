@@ -60,7 +60,7 @@ chaos:
   pause: {every: [3s, 10s], for: [5s, 60s], takeover: 70}
 ```
 
-Sections: `cluster`, `workload` (producers with rate changes, consumers, consumer `groups`,
+Sections: `cluster` (agents, topics, `retention`), `workload` (producers with rate changes, consumers, consumer `groups`,
 an `admin`), `store` (`profile`, `allow_unsafe`, `faults` rules, `windows` at random or `at` a
 fixed time, `throttle`, `budget`, `measured`), `network`, `buggify`, `chaos` (`disrupt`, `split_brain`, `pause`, `clocks`, `slow`, `deaths`), `operator`
 (`rolling` restarts, `joins`, `leaves`, `gc`, `trim`), `writer` overrides, `liveness` and `plant`. Anything with
@@ -96,6 +96,9 @@ them ([results](evidence/sim-real.md)).
   agent that is told to stop decides itself who gets its groups. It also trims partitions,
   sometimes past their end, and holds each answer against the chain. A reader that asks for a
   trimmed record goes on at the log start.
+- **Retention**: owners check their groups as the server does, by the scenario's age and size or
+  by the newest revision of a topic the admin made. A trim that no policy and no operator asked
+  for breaks INV-02.
 - **The GC** deletes a segment only once every slot its intents name is filled and no record
   in those slots references it. INV-10 is checked the moment each delete lands.
 
@@ -140,7 +143,7 @@ every client is done and every write has landed.
 | SC-08 | clock-chaos | skew up to ±10 min, drift up to ±10%, wall jumps | all safety |
 | SC-09 | slow-and-throttled-store | latency spikes, 503 bursts, slow agents | INV-15 |
 | SC-10 | store-outage | the store failing or hanging up to a minute, budgets running out | INV-01, INV-15 |
-| SC-11 | retention-and-gc | trims and GC racing commits and delayed creates, retention changing | INV-02, INV-09, INV-10 |
+| SC-11 | retention-and-gc | retention by age and size, trims and GC racing commits and delayed creates | INV-02, INV-09, INV-10 |
 | SC-12 | checkpoint-churn | checkpoints every few commits, some read back corrupt | INV-11, INV-12 |
 | SC-13 | consumer-offsets | group members racing offset commits, crashing and resuming | INV-14 |
 | SC-14 | swarm | a random subset of every fault, chaos and buggify site | all |

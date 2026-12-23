@@ -270,6 +270,7 @@ func agentConfig(o serveOptions, addr net.Addr, log *slog.Logger) server.AgentCo
 		},
 		Catalog:       topics.Config{Deadline: cfg.Storage.CommitDeadline.D()},
 		MaxGroupBytes: int64(cfg.Write.GroupBuffer), MaxAgentBytes: int64(cfg.Write.AgentBuffer),
+		RetentionInterval: cfg.Retention.CheckInterval.D(),
 	}
 }
 

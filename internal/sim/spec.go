@@ -78,6 +78,20 @@ type GCSpec struct {
 type ClusterSpec struct {
 	Agents IntRange    `yaml:"agents"`
 	Topics []TopicSpec `yaml:"topics,omitempty,flow"`
+	// Retention has owners trim these topics, and the admin's by their own
+	// revisions.
+	Retention *RetentionSpec `yaml:"retention,omitempty,flow"`
+}
+
+// RetentionSpec is how often owners check, and what they keep: AgeOn and
+// BytesOn are the chances that a seed has each rule.
+type RetentionSpec struct {
+	Every   DurRange `yaml:"every"`
+	Age     DurRange `yaml:"age,omitempty"`
+	AgeOn   *Pct     `yaml:"age_on,omitempty"`
+	Bytes   IntRange `yaml:"bytes,omitempty"`
+	BytesOn *Pct     `yaml:"bytes_on,omitempty"`
+	On      *Pct     `yaml:"on,omitempty"`
 }
 
 type TopicSpec struct {
@@ -112,6 +126,8 @@ type AdminSpec struct {
 	Partitions Bounds   `yaml:"partitions,omitempty"`
 	Grow       Bounds   `yaml:"grow,omitempty"`
 	Batches    Bounds   `yaml:"batches,omitempty"`
+	// Retention bounds the ages the admin sets, 1h to 7d if not given.
+	Retention DurRange `yaml:"retention,omitempty"`
 }
 
 type StoreSpec struct {
@@ -498,6 +514,14 @@ func (sp *Spec) Validate() error {
 		ints("partitions of "+t.Name, t.Partitions, 1, 64)
 		ints("cg_size of "+t.Name, t.CGSize, 1, 16)
 	}
+	if r := c.Retention; r != nil {
+		durs("retention every", r.Every, time.Minute)
+		durs("retention age", r.Age, time.Hour)
+		ints("retention bytes", r.Bytes, 0, 1<<30)
+		if r.Every[0] <= 0 {
+			bad("retention every must be positive")
+		}
+	}
 	w := sp.Workload
 	ints("producers", w.Producers, 0, 64)
 	ints("consumers", w.Consumers, 0, 64)
@@ -520,6 +544,7 @@ func (sp *Spec) Validate() error {
 		bounds("admin partitions", a.Partitions, 1, 16)
 		bounds("admin grow", a.Grow, 1, 16)
 		bounds("admin batches", a.Batches, 1, 1000)
+		durs("admin retention", a.Retention, 7*24*time.Hour)
 	}
 	durs("active", sp.Active, 10*time.Minute)
 	if p, err := memory.ParseProfile(cmpOr(sp.Store.Profile, memory.S3Strong.String())); err != nil {
@@ -707,12 +732,15 @@ func (sp *Spec) Build(seed uint64) Config {
 	for _, t := range sp.Cluster.Topics {
 		cfg.Topics = append(cfg.Topics, Topic{Name: t.Name, Partitions: uint32(t.Partitions[0]), CGSize: uint32(t.CGSize[0])})
 	}
+	if r := sp.Cluster.Retention; r != nil {
+		cfg.Retention = RetentionConfig{Every: r.Every[0], Age: r.Age[0], Bytes: int64(r.Bytes[0])}
+	}
 	w := sp.Workload
 	cfg.Producers, cfg.Consumers, cfg.Groups = w.Producers[0], w.Consumers[0], w.Groups[0]
 	cfg.Batches, cfg.Records, cfg.ValueBytes, cfg.Members = w.Batches.ends(), w.Records.ends(), w.ValueBytes.ends(), w.Members.ends()
 	cfg.Think, cfg.RateChange, cfg.MemberCrash = w.Think[0], w.RateChange[0], w.MemberCrash[0]
 	if a := w.Admin; a != nil {
-		cfg.Admin = AdminConfig{Every: a.Every, Topics: a.Topics[0], Partitions: a.Partitions.ends(), Grow: a.Grow.ends(), Batches: a.Batches.ends()}
+		cfg.Admin = AdminConfig{Every: a.Every, Topics: a.Topics[0], Partitions: a.Partitions.ends(), Grow: a.Grow.ends(), Batches: a.Batches.ends(), Retention: a.Retention}
 	}
 	st := sp.Store
 	cfg.Store.Profile, _ = memory.ParseProfile(cmpOr(st.Profile, memory.S3Strong.String()))

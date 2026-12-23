@@ -10,8 +10,8 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/format"
 )
 
-// TrimConfig has the operator trim partitions during the active phase, as
-// retention will.
+// TrimConfig has the operator trim partitions during the active phase,
+// wherever it likes.
 type TrimConfig struct {
 	// Every bounds the gap between trims. Zero turns them off.
 	Every [2]time.Duration
@@ -51,6 +51,7 @@ func (w *World) trims() {
 func (o *Operator) Trim(agent string, ref format.PartitionRef, before uint64) {
 	o.n++
 	_, had := o.w.watch.l.extent(ref)
+	o.w.watch.allow(ref, before)
 	o.w.call(o.name, agent, writer.Trim{Topic: ref.Topic, Partition: ref.Partition, Before: before}, func(_ uint64, from string, body any) {
 		res := body.(writer.TrimResult)
 		o.w.tr.Line(o.name, "trim").S("agent", from).S("part", partName(ref)).S("code", res.Code.String()).U("before", before).U("start", res.LogStart).End()

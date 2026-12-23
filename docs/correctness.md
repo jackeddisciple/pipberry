@@ -68,6 +68,8 @@ Guarantees hold per partition (offsets and order) and per commit group (ownershi
 - Availability while the store is unreachable or the request budget is exhausted. Pipberry fails
   closed and never acknowledges a write it has not committed.
 - Meaningful record timestamps. They come from the owner's wall clock and are informational.
+  Retention by age is as wrong as the clocks of the two owners involved are apart
+  ([ADR-038](adr/038-owners-enforce-retention.md)).
 - Protection against principals holding delete or overwrite rights on the prefix.
 
 ## Safety and liveness
@@ -94,7 +96,7 @@ against each proves the check can fail ([checks](simulation.md#checks)).
 | Guarantee | Checked by |
 |---|---|
 | G1 | INV-01 every acknowledged record is in the log at its offset; INV-09 its bytes match |
-| G2 | INV-02 offsets are contiguous and never reused |
+| G2 | INV-02 offsets are contiguous and never reused, and nothing is trimmed that neither retention nor an operator asked for |
 | G3, G5 | INV-03 each partition's history of appends and fresh reads is linearizable |
 | G4 | INV-04 reads return only what is committed; INV-05 in order, from where they asked |
 | G6 | INV-06 no sequence is committed twice |

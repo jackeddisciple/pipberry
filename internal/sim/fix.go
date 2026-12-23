@@ -72,6 +72,19 @@ func (sp *Spec) Fix(seed uint64) *Spec {
 		o.Trim.Keep = o.Trim.Keep.fix(s)
 	}
 
+	s = e.Stream("scenario/retention")
+	if out.Cluster.Retention = drawn(s, out.Cluster.Retention, func(r *RetentionSpec) **Pct { return &r.On }); out.Cluster.Retention != nil {
+		r := out.Cluster.Retention
+		r.Every, r.Age, r.Bytes = r.Every.fix(s), r.Age.fix(s), r.Bytes.fix(s)
+		if !on(s, r.AgeOn) {
+			r.Age = DurRange{}
+		}
+		if !on(s, r.BytesOn) {
+			r.Bytes = IntRange{}
+		}
+		r.AgeOn, r.BytesOn = nil, nil
+	}
+
 	s = e.Stream("scenario/chaos")
 	ch := &out.Chaos
 	ch.Disrupt = drawn(s, ch.Disrupt, func(c *DisruptSpec) **Pct { return &c.On })

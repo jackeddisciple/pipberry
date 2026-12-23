@@ -32,6 +32,7 @@ type Config struct {
 	Read       Read       `yaml:"read"`
 	Liveness   Liveness   `yaml:"liveness"`
 	Checkpoint Checkpoint `yaml:"checkpoint"`
+	Retention  Retention  `yaml:"retention"`
 	GC         GC         `yaml:"gc"`
 	Simulation Simulation `yaml:"simulation"`
 }
@@ -91,6 +92,12 @@ type Checkpoint struct {
 	MaxInterval      Duration `yaml:"max_interval"`
 }
 
+// Retention is how often owners look for records to trim. What to keep is
+// up to each topic.
+type Retention struct {
+	CheckInterval Duration `yaml:"check_interval"`
+}
+
 type GC struct {
 	Grace      Duration `yaml:"grace"`
 	PruneChain bool     `yaml:"prune_chain"`
@@ -118,6 +125,7 @@ func Defaults() Config {
 		Read:       Read{Cache: 256 << 20, HeadRefresh: Duration(100 * time.Millisecond)},
 		Liveness:   Liveness{HeartbeatInterval: Duration(2 * time.Second), ListingInterval: Duration(5 * time.Second), LeaseTimeout: Duration(10 * time.Second), MinDwell: Duration(30 * time.Second)},
 		Checkpoint: Checkpoint{EveryGenerations: 1000, MaxInterval: Duration(5 * time.Minute)},
+		Retention:  Retention{CheckInterval: Duration(5 * time.Minute)},
 		GC:         GC{Grace: Duration(24 * time.Hour)},
 		Simulation: Simulation{Profile: "s3-strong"},
 	}
@@ -207,6 +215,7 @@ func (c *Config) Validate() error {
 		"write.max_batch_delay": w.MaxBatchDelay, "read.head_refresh": c.Read.HeadRefresh,
 		"liveness.heartbeat_interval": c.Liveness.HeartbeatInterval, "liveness.listing_interval": c.Liveness.ListingInterval, "liveness.lease_timeout": c.Liveness.LeaseTimeout,
 		"liveness.min_dwell": c.Liveness.MinDwell, "checkpoint.max_interval": c.Checkpoint.MaxInterval, "gc.grace": c.GC.Grace,
+		"retention.check_interval": c.Retention.CheckInterval,
 	} {
 		if d <= 0 {
 			return bad(key, "must be positive")

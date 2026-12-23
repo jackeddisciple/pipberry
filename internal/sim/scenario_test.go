@@ -243,6 +243,7 @@ func TestEveryScenarioDoesWhatItSays(t *testing.T) {
 			n["admin"] += r.count(" admin.reply ")
 			n["trims"] += r.count(" kind=trim ")
 			n["trims past the end"] += r.count(" operator trim ") - r.count(" kind=trim ")
+			n["retention"] += r.count(" retention ")
 			n["skips"] += r.count(" client.skip ")
 		},
 		"SC-12": func(r scenarioRun, n tally) {

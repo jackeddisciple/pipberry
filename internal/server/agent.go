@@ -56,6 +56,9 @@ type AgentConfig struct {
 	// MaxGroupBytes and MaxAgentBytes cap unanswered request bytes.
 	MaxGroupBytes, MaxAgentBytes int64
 	OpenTimeout                  time.Duration
+	// RetentionInterval is how often the agent trims the groups it owns by
+	// their topics' retention. Zero never does.
+	RetentionInterval time.Duration
 	// Liveness makes the agent part of a cluster that moves groups by
 	// itself. Nil means groups move only when a client or operator asks.
 	Liveness *liveness.Config
@@ -80,8 +83,8 @@ type Agent struct {
 	readers map[string]*runtime.Actor
 	live    *runtime.Actor
 
-	// work are orders of the liveness layer being carried out, at most as
-	// many at once as moving has room for.
+	// work is retention and the orders of the liveness layer being carried
+	// out, at most as many of those at once as moving has room for.
 	ctx    context.Context
 	cancel context.CancelFunc
 	work   sync.WaitGroup
@@ -170,6 +173,7 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 		a.Close()
 		return nil, err
 	}
+	a.startRetention()
 	log.Info("agent ready", "agent", cfg.Agent, "cluster", cfg.Cluster, "mode", Mode)
 	return a, nil
 }

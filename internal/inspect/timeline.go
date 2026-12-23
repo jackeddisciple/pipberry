@@ -363,6 +363,8 @@ func plain(e *trace.Event) (Class, string, bool) {
 			return f(Step, "%s answers %s to a trim of %s", e.Str("agent"), e.Str("code"), e.Str("part"))
 		}
 		return f(Step, "%s starts %s at offset %d", e.Str("agent"), e.Str("part"), e.Int("start"))
+	case "retention":
+		return f(Step, "retention trims %s below %d: %s", e.Str("part"), e.Int("before"), e.Str("code"))
 	case "client.skip":
 		return f(Step, "skips from offset %d to the log start, %d", e.Int("from"), e.Int("to"))
 	case "join":

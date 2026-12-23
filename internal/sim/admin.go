@@ -22,6 +22,8 @@ type AdminConfig struct {
 	Partitions, Grow [2]int
 	// Batches bounds each new partition's producer.
 	Batches [2]int
+	// Retention bounds the age a change sets.
+	Retention [2]time.Duration
 }
 
 func (c AdminConfig) On() bool { return c.Every[1] > 0 }
@@ -120,7 +122,7 @@ func (a *Admin) grow(t *adminTopic) {
 }
 
 func (a *Admin) retain(t *adminTopic) {
-	ms := int64(a.r.Between(time.Hour, 7*24*time.Hour) / time.Millisecond)
+	ms := int64(a.r.Between(a.w.cfg.Admin.Retention[0], a.w.cfg.Admin.Retention[1]) / time.Millisecond)
 	a.send(&adminOp{t: t, body: topics.Alter{Name: t.name, RetentionMs: &ms, IfRev: t.rev}, apply: func(rev *format.TopicRevision) {
 		t.retentionMs, t.rev = rev.RetentionMs, rev.Rev
 	}})

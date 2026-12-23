@@ -111,6 +111,7 @@ func (a *Agent) boot() {
 		}
 		a.p.Host("liveness", m)
 	}
+	a.retention()
 	if !a.eager {
 		return
 	}

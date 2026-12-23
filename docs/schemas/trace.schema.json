@@ -1808,6 +1808,58 @@
       "type": "object"
     },
     {
+      "description": "an owner trimmed what its topic's retention lets go of",
+      "properties": {
+        "ev": {
+          "const": "retention"
+        },
+        "f": {
+          "properties": {
+            "before": {
+              "description": "the offset asked for",
+              "type": "integer"
+            },
+            "code": {
+              "description": "the writer's answer",
+              "type": "string"
+            },
+            "part": {
+              "description": "topic/partition",
+              "type": "string"
+            },
+            "start": {
+              "description": "the log start now",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "part",
+            "code",
+            "before",
+            "start"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "description": "an agent",
+          "type": "string"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "retention",
+      "type": "object"
+    },
+    {
       "description": "an agent hands off and restarts",
       "properties": {
         "ev": {

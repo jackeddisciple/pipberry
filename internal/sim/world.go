@@ -61,6 +61,7 @@ type Config struct {
 	Members     [2]int
 	MemberCrash Prob
 	Admin       AdminConfig
+	Retention   RetentionConfig
 	Operator    OperatorConfig
 	// Plant turns on one of Plants, a bug the run should catch.
 	Plant string
@@ -106,6 +107,9 @@ func (c Config) withDefaults() Config {
 	}
 	if len(c.Agents) == 0 {
 		c.Agents = []string{"agent-a"}
+	}
+	if c.Admin.Retention[1] == 0 {
+		c.Admin.Retention = [2]time.Duration{time.Hour, 7 * 24 * time.Hour}
 	}
 	if len(c.Topics) == 0 {
 		c.Topics = []Topic{{Name: "orders", Partitions: 2, CGSize: 1}}

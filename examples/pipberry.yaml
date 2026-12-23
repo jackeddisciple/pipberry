@@ -43,6 +43,8 @@ liveness:
 checkpoint:
   every_generations: 1000
   max_interval: 5m
+retention:
+  check_interval: 5m               # how often owners trim by their topics' retention
 gc:
   grace: 24h
   prune_chain: false
