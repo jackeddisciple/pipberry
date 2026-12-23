@@ -56,8 +56,9 @@ tidy-check: ## Fail if go.mod or go.sum are not tidy
 	@for m in $(MODULES); do (cd $$m && $(GO) mod tidy -diff) || exit 1; done
 
 .PHONY: test
-test: ## Unit, property and golden tests with the race detector
-	@for m in $(MODULES); do (cd $$m && $(GO) test -race -shuffle=on -count=1 -timeout 30m ./...) || exit 1; done
+test: ## Unit, property and golden tests with the race detector, or a SHARD=i/n of the packages
+	@for m in $(MODULES); do (cd $$m && $(GO) test -race -shuffle=on -count=1 -timeout 30m \
+	  $$($(GO) list ./... | awk -v s=$(SHARD) 'BEGIN {split(s, p, "/")} NR % p[2] == p[1] % p[2]')) || exit 1; done
 
 .PHONY: test-planted
 test-planted: ## Every bug planted in the core trips the invariant it breaks
@@ -199,7 +200,7 @@ sim-calibrated: build ## SIM_SEEDS seeds across every scenario on a store as fas
 .PHONY: sim-campaign
 sim-campaign: build ## 1,000 seeds per scenario, or its SHARD=i/n, a tenth audited, with bundles and a report in SIM_OUT
 	@mkdir -p $(SIM_OUT)
-	@bin/pipberry sim campaign --scenario all --seeds 14000 --shard $(SHARD) --verify 10 --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/campaign.json
+	@bin/pipberry sim campaign --scenario all --seeds 15000 --shard $(SHARD) --verify 10 --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/campaign.json
 
 .PHONY: sim-nightly
 sim-nightly: build ## SEEDS (100,000) swarm seeds from today's date, or its SHARD=i/n, every 20th audited

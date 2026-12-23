@@ -9,7 +9,7 @@ cluster:
 workload:
   producers: 1
   records: 1
-active: 563ms
+active: 587ms
 store:
   faults: [{kind: delayed_apply, op: put, match: /log/, p: 10.8376}]
 operator:

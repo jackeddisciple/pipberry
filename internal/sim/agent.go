@@ -224,6 +224,7 @@ func (a *Agent) start(g *group, t Topic, p uint32) {
 	}
 	g.reader = a.reader(g.cg)
 	g.writer = a.p.Host("writer/"+g.cg, wr)
+	g.writer.after = a.w.watch.recoveries(a.p.name, g.cg, wr)
 	g.writer.Call(writer.Describe{}, func(b any) {
 		st := b.(writer.Status)
 		a.p.line("group.open").S("cg", g.cg).S("phase", st.Phase).U("head", st.Head).U("epoch", st.Epoch).S("owner", st.Owner).End()

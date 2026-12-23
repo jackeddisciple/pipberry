@@ -27,7 +27,7 @@ data only through the block references in commit records.
    ignored and probing takes over. Records already fetched are applied without a second read,
    and only one probe is ever in flight. In a cluster whose chains may be
    [pruned](retention.md#pruning), the milestone after the missing record has to be missing
-   too, or the reader starts over from the newest checkpoint.
+   too, or the reader starts over from the newest checkpoint. Fetches wait for that.
 3. **Validate.** Every record goes through the same chain rules as the writer (hash link,
    generation, epoch, ownership, offsets, producer sequences). Record 1 must name the expected
    cluster and group. A record that breaks the chain halts the reader: every fetch answers

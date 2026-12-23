@@ -24,8 +24,9 @@ and a standalone machine that answers `Recover` requests.
 5. **Probes.** Once the plan is exhausted, GET `log/<head+1>` until a 404. A 404 inside the
    plan ends it early and hands over to probing. LIST and the hint only choose what to read;
    probes decide where the chain ends. If the cluster's chains may be [pruned](retention.md#pruning),
-   the milestone after the missing record is read next. If it exists, the run started too far
-   back and starts over from the newest checkpoint, at most 3 times.
+   the milestone after the missing record is read next. If it exists and the record is still
+   missing after that, the run started too far back and starts over from the newest checkpoint, at
+   most 3 times.
 6. **Validated replay.** Every record goes through the same chain rules as the writer and
    reader: hash links, generations, epochs, ownership, offsets and producer sequences, and
    record 1 must name this cluster and group.
@@ -50,6 +51,7 @@ A checkpoint is an optimisation, so a bad one never stops recovery. Each of thes
 | A checkpoint deleted between the LIST and its GET | Older checkpoint, no alert |
 | In a prunable cluster: a record after `G` does not continue the state | Older checkpoint, then genesis |
 | In a prunable cluster: record `G` is missing | The newest checkpoint again, once, no alert |
+| In a prunable cluster: a record does not link to the replayed one before it | The newest checkpoint again, at most 3 times: that one was a late takeover |
 
 The last kind of finding cannot tell a wrong checkpoint from a wrong record, so the run forgets
 everything it read and replays from genesis, where the chain's own links decide. A record

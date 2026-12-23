@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/chain"
 	"github.com/jackeddisciple/pipberry/internal/core/coretest"
 	"github.com/jackeddisciple/pipberry/internal/core/offsets"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
+	"github.com/jackeddisciple/pipberry/internal/core/recovery"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
 )
@@ -25,12 +27,16 @@ type watcher struct {
 	// gone holds the segments the collector was free to delete.
 	gone map[string][]byte
 	// ckpts holds the checkpoints that agreed with replay as they landed.
-	ckpts   map[string][]byte
+	ckpts map[string][]byte
+	// pruned is what the GC took from each group's log.
+	pruned  map[string]*prunedLog
 	offsets map[format.OffsetChain]*offsetWatch
 	// allowed is the most anyone asked to trim of each log, and revs each
 	// topic's newest revision.
 	allowed map[format.PartitionRef]uint64
 	revs    map[string]uint64
+	// at is when each record of a group landed.
+	at map[string][]time.Duration
 	// blamed clients already have a violation; one each is enough.
 	blamed map[string]bool
 	// unsafe: a write was acknowledged that no agent should have taken.
@@ -46,9 +52,10 @@ type offsetWatch struct {
 }
 
 func newWatcher(w *World) *watcher {
-	o := &watcher{w: w, segs: map[string][]byte{}, gone: map[string][]byte{}, ckpts: map[string][]byte{}, offsets: map[format.OffsetChain]*offsetWatch{}, blamed: map[string]bool{}, allowed: map[format.PartitionRef]uint64{}, revs: map[string]uint64{}}
+	o := &watcher{w: w, segs: map[string][]byte{}, gone: map[string][]byte{}, ckpts: map[string][]byte{}, pruned: map[string]*prunedLog{}, offsets: map[format.OffsetChain]*offsetWatch{}, blamed: map[string]bool{}, allowed: map[format.PartitionRef]uint64{}, revs: map[string]uint64{}, at: map[string][]time.Duration{}}
 	o.l = newLedger(w.cfg.Writer.Producers, func(key string) ([]byte, bool) { b, ok := o.segs[key]; return b, ok }, w.violate)
 	o.l.landed = func(c *format.Commit) {
+		o.at[c.CG] = append(o.at[c.CG], o.w.s.Now())
 		o.trace(c)
 		o.trimmed(c)
 	}
@@ -79,7 +86,7 @@ func (o *watcher) landed(key string, body []byte) {
 			o.revs[rev.Topic] = max(o.revs[rev.Topic], rev.Rev)
 		}
 	case strings.Contains(key, "/log/"):
-		if cg, gen, err := format.ParseLogKey(key); err == nil {
+		if cg, gen, err := format.ParseLogKey(key); err == nil && !o.late(cg, gen, body) {
 			o.l.record(cg, gen, body)
 		}
 	case strings.Contains(key, "/ckpt/"):
@@ -96,6 +103,9 @@ func (o *watcher) checkpoint(key, cg string, gen uint64, body []byte) {
 		return
 	}
 	o.ckpts[key] = body
+	if o.w.cfg.Stride != 0 {
+		o.prunedLog(cg).landed(gen)
+	}
 }
 
 func checkpointProblem(l *ledger, key, cg string, gen uint64, body []byte) string {
@@ -122,6 +132,28 @@ func (o *watcher) opened(agent, cg string, wr *writer.Writer) {
 	}
 	if why := o.l.agrees(cg, st.Head(), agent+"'s writer", coretest.ModelState(st)); why != "" {
 		o.w.violate("INV-11", why)
+	}
+}
+
+// recoveries is INV-11 whenever a writer has read its chain again: it may not
+// stop short of what the log held when it began.
+func (o *watcher) recoveries(agent, cg string, wr *writer.Writer) func() {
+	since := uint64(0)
+	var run *recovery.Run
+	return func() {
+		was := run
+		if run = wr.Recovery(); run == was || o.w.cfg.Store.Profile.Broken() {
+			return
+		}
+		if was != nil {
+			if res, done := was.Done(); done && res.Code == core.OK && res.State.Head() < since {
+				o.w.violate("INV-11", fmt.Sprintf("%s's writer recovered %s up to %d, and it held %d records when that began", agent, cg, res.State.Head(), since))
+			}
+		}
+		since = 0
+		if g := o.l.groups[cg]; g != nil && !g.broken {
+			since = uint64(len(g.recs))
+		}
 	}
 }
 
@@ -196,10 +228,29 @@ func (o *watcher) brokenAt(ref format.PartitionRef) bool {
 	return g != nil && g.broken
 }
 
-// deleting is INV-10 at the moment a delete lands: no record at any of its
-// intent slots may need the segment, and none of those slots may be open, or
-// a commit could still land there and reference it.
+// deleting sees each key just before a delete that lands removes it.
 func (o *watcher) deleting(key string) {
+	if !o.w.st.Has(key) {
+		return
+	}
+	switch {
+	case strings.Contains(key, "/log/"):
+		if cg, gen, err := format.ParseLogKey(key); err == nil {
+			o.pruning(cg, gen)
+		}
+	case strings.Contains(key, "/ckpt/"):
+		if cg, gen, err := format.ParseCheckpointKey(key); err == nil {
+			o.droppingCheckpoint(cg, gen)
+		}
+	default:
+		o.collecting(key)
+	}
+}
+
+// collecting is INV-10 at the moment a delete lands: no record at any of the
+// segment's intent slots may need it, and none of those slots may be open, or
+// a commit could still land there and reference it.
+func (o *watcher) collecting(key string) {
 	raw, ok := o.segs[key]
 	if !ok {
 		return

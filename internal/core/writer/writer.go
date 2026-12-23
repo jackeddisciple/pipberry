@@ -354,6 +354,9 @@ type flush struct {
 	// this record, so the slot had never been pruned. gone: the slot refused
 	// the record and then read as empty.
 	placed, gone bool
+	// other is the record found in its slot, until the milestone after it
+	// tells whether the slot was pruned.
+	other []byte
 	// early is the head as it was at sealing, for planted bugs only.
 	early *chain.State
 }
@@ -377,6 +380,8 @@ const (
 	opCkptPut
 	opCkptRead
 	opCkptTick
+	opCkptNewest // looks for a checkpoint to link to
+	opCkptBase
 	opHintPut
 	opHintRead
 	opHintTick
@@ -464,6 +469,9 @@ func (w *Writer) State() *chain.State { return w.st.Clone() }
 // Phase reports bootstrapping, recovering, taking_over, serving, uncertain,
 // fenced or halted, with the reason.
 func (w *Writer) Phase() (string, string) { return w.phase.String(), w.why }
+
+// Recovery is the run that is reading the chain, or nil.
+func (w *Writer) Recovery() *recovery.Run { return w.rec }
 
 func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 	w.env, w.out = e, nil
@@ -847,7 +855,7 @@ func (w *Writer) issue(kind opKind, f *flush) {
 		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Reserved: true})
 	case opMilestone:
 		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, w.cfg.Stride.Milestone(f.gen)), Reserved: true})
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick, opDoubt, opStall, opTrimCheck:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opCkptNewest, opCkptBase, opHintPut, opHintRead, opHintTick, opDoubt, opStall, opTrimCheck:
 	}
 }
 
@@ -891,7 +899,10 @@ func (w *Writer) timer(id uint64, o op) {
 			w.recheckSlot(o.f)
 		}
 	case o.kind == opStall:
-		if w.current(o.f) {
+		if w.current(o.f) && o.f.kind == format.KindEpochChange {
+			w.startDeadline(o.f)
+			w.issue(opCommitPut, o.f)
+		} else if w.current(o.f) {
 			o.f.stalled = false
 			w.tryCommit()
 		}
@@ -918,7 +929,7 @@ func (w *Writer) storeResult(o op, r core.StoreResult) {
 		w.budgetRead(f, r)
 	case opMilestone:
 		w.milestoneRead(f, r)
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick, opDoubt, opStall, opTrimCheck:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opCkptNewest, opCkptBase, opHintPut, opHintRead, opHintTick, opDoubt, opStall, opTrimCheck:
 	}
 }
 
@@ -1137,6 +1148,8 @@ func (w *Writer) milestoneRead(f *flush, r core.StoreResult) {
 	switch {
 	case r.Outcome == store.NotFound && f.gone:
 		w.lostWrite(f)
+	case r.Outcome == store.NotFound && f.other != nil:
+		w.foreign(f, f.other)
 	case r.Outcome == store.NotFound:
 		f.placed = true
 		w.resolved(f)
@@ -1182,6 +1195,12 @@ func (w *Writer) foreign(f *flush, body []byte) {
 	}
 	next := w.st.Clone()
 	err = next.Apply(other, body)
+	if (err != nil || f.maybeLanded) && other.Kind == format.KindEpochChange && f.other == nil && w.cfg.Stride.Milestone(f.gen) != 0 {
+		// Ours may have been there and pruned before this one arrived.
+		f.other = body
+		w.issue(opMilestone, f)
+		return
+	}
 	switch {
 	case err == nil && f.kind == format.KindAppend && env.Planted(w.env, env.PlantIgnoresFence):
 		w.pressOn(f, next)
@@ -1193,7 +1212,7 @@ func (w *Writer) foreign(f *flush, body []byte) {
 		// The owner wrote first, so it is alive: look again after a pause.
 		w.inflight = nil
 		w.st, w.headOK = next, false
-		w.ck.delta.Add(other)
+		w.ck.saw(other)
 		w.retakeLater()
 	default:
 		why := fmt.Sprintf("impossible: slot %d holds a %s at epoch %d by %s", f.gen, other.Kind, other.Epoch, other.Writer.Agent)
@@ -1246,7 +1265,7 @@ func (w *Writer) stepDown(gen uint64, other *format.Commit, next *chain.State, r
 	}
 	w.failQueued(core.NotOwner)
 	w.mark()
-	w.ck.delta.Add(other)
+	w.ck.saw(other)
 	w.adopt(next, false)
 }
 
@@ -1255,7 +1274,7 @@ func (w *Writer) stepDown(gen uint64, other *format.Commit, next *chain.State, r
 // create would succeed in a pruned slot too. An owner's own records cannot,
 // as only an epoch change can come between them and those are never pruned.
 func (w *Writer) resolved(f *flush) {
-	if f.kind == format.KindEpochChange && !f.placed && w.cfg.Stride.Milestone(f.gen) != 0 {
+	if f.kind == format.KindEpochChange && !f.placed && w.cfg.Stride.Milestone(f.gen) != 0 && !env.Planted(w.env, env.PlantTrustsSlot) {
 		w.issue(opMilestone, f)
 		return
 	}

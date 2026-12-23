@@ -34,8 +34,10 @@ A topic can limit how long and how much each partition keeps. Something has to t
   as you would watch disks.
 - A check costs one GET per topic with open groups. A limit by age costs nothing more until something is
   old enough; then, and always for a limit by size, the reader catches up with the head first,
-  one GET per commit it has not seen.
-- The simulator holds every trim against the policy and the operator's requests (INV-02).
+  one GET per commit it has not seen. It also does so for a partition it knows of nothing in, once
+  its last look at the head is older than the limit: whatever landed since is younger than that.
+- The simulator holds every trim against the policy and the operator's requests, and everything
+  that stays against the policy (INV-02).
 
 ## Alternatives considered
 

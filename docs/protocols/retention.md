@@ -65,9 +65,14 @@ checkpoint. So whoever finds a record missing reads that milestone next:
 | Record `g` | Then its milestone | Means |
 |---|---|---|
 | 404 | 404 | `g` was never written: the end of the chain, or a hole if a later record exists |
-| 404 | exists | the log went on and was pruned: start over from the newest checkpoint |
+| 404 | exists | read `g` once more. Still 404: the log went on and was pruned, so start over from the newest checkpoint |
 
 A new owner does the same after its epoch change has landed, and serves only if the milestone is missing.
+
+A takeover that was sent long ago may still land in a slot that was pruned. It links to the record
+before it, but the next one that is left does not link to it. So a broken link right after a replayed
+record also means starting over from the newest checkpoint, at most 3 times. If it is still broken then,
+it is damage and raises `corrupt_chain`.
 
 The collector prunes after it has collected the segments. For each log with something to prune it:
 
@@ -76,7 +81,8 @@ The collector prunes after it has collected the segments. For each log with some
    the state with each checkpoint on the way.
 3. **Deletes** the records, oldest first, then the checkpoints nothing leads back to any more.
 
-If anything does not fit, the log stays whole and the run says why. A log with no new records to
+If anything does not fit, the log stays whole and the run says why. A run that sees records vanish
+which it had listed leaves that log to the other run that is pruning it. A log with no new records to
 prune costs a few requests. What a stopped run or a late create left behind goes with the next one,
 except for epoch changes: those stay, whoever wrote them.
 

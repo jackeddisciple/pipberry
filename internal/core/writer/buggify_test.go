@@ -70,6 +70,28 @@ func TestBuggifyDelayCommitWaitsBetweenSegmentAndCommit(t *testing.T) {
 	}
 }
 
+func TestBuggifySlowTakeoverWaitsBeforeItsCreate(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		c := buggified(t, env.SiteSlowTakeover, on, agentConfig("agent-a"))
+		c.produce("w", produce(prodA, 0, 1))
+		c.add("b", agentConfig("agent-b"), c.recoverState())
+		if r := c.takeOver("b"); r.Code != core.OK {
+			t.Fatalf("on %v: %+v", on, r)
+		}
+		var by core.Event
+		for _, e := range c.d.Log() {
+			for _, eff := range e.Effects {
+				if p, ok := eff.(core.StorePut); ok && p.Key == format.LogKey("orders.g0", 3) && by == nil {
+					by = e.Event
+				}
+			}
+		}
+		if _, timer := by.(core.TimerFired); timer != on {
+			t.Fatalf("on %v: the takeover was sent on a %T", on, by)
+		}
+	}
+}
+
 func TestBuggifyHintFailSendsNoHint(t *testing.T) {
 	cfg := testConfig()
 	cfg.HintEvery = 1

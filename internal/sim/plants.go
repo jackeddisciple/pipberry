@@ -60,6 +60,9 @@ var plants = []Plant{
 	corePlant(env.PlantLinkAtSeal, "", "INV-08", "SC-02", "a commit links to a head that has moved"),
 	corePlant(env.PlantCommitBeforeUpload, "", "INV-09", "SC-02", "a commit does not wait for its segment"),
 	corePlant(env.PlantServesUnclaimed, "", "INV-13", "SC-11", "a writer serves at another agent's epoch"),
+	corePlant(env.PlantPrunesTakeovers, "", "INV-08", "SC-15", "pruning deletes epoch changes like any other record"),
+	corePlant(env.PlantTrustsMissing, "", "INV-11", "SC-15", "a pruned record is taken for the end of the chain"),
+	corePlant(env.PlantTrustsSlot, "", "INV-12", "SC-15", "a takeover that landed in a pruned slot is believed"),
 	corePlant(env.PlantForgetsRetry, "", "INV-15", "SC-03", "a commit that timed out is never looked at again"),
 }
 

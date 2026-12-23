@@ -73,6 +73,7 @@ func sections(r *result) []edit {
 	spec(func(s *sim.Spec) bool { return s.Chaos.Deaths == nil && drop(&s.Liveness) })
 	spec(func(s *sim.Spec) bool { return drop(&s.Store.Throttle) })
 	spec(func(s *sim.Spec) bool { return drop(&s.Store.Budget) })
+	spec(func(s *sim.Spec) bool { return drop(&s.Cluster.Prune) })
 	spec(func(s *sim.Spec) bool { return clear(&s.Writer) })
 	spec(func(s *sim.Spec) bool { return clear(&s.Workload.RateChange) })
 	spec(func(s *sim.Spec) bool { return clear(&s.Workload.MemberCrash) })
@@ -157,6 +158,13 @@ func amounts(r *result) []edit {
 		})
 	}
 	each(1, func(s *sim.Spec) *sim.IntRange { return &s.Cluster.Agents })
+	each(2, func(s *sim.Spec) *sim.IntRange {
+		if s.Cluster.Prune == nil {
+			return nil
+		}
+		return &s.Cluster.Prune.Stride
+	})
+	each(1, func(s *sim.Spec) *sim.IntRange { return &s.Writer.CheckpointEvery })
 	each(0, func(s *sim.Spec) *sim.IntRange { return &s.Workload.Producers })
 	each(0, func(s *sim.Spec) *sim.IntRange { return &s.Workload.Consumers })
 	each(0, func(s *sim.Spec) *sim.IntRange { return &s.Workload.Groups })

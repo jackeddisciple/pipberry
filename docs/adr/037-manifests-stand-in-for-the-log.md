@@ -20,8 +20,8 @@ lists for groups whose log was pruned.
   newest back until the manifests reach every live offset, checks the newest one against the
   record it names, and replays only the records after it.
 - A manifest that does not continue the next one, or is of format 1 where times are needed, ends
-  that walk. The load then starts from the older checkpoint, and from genesis in the end, so a
-  gap costs requests and never an answer.
+  that walk. The load then goes back to a checkpoint the last manifest passed over, or starts from
+  the older one, and from genesis in the end, so a gap costs requests and never an answer.
 - Readers and the collector use the same loader. Recovery keeps its own path: a writer needs the
   state only, not the history.
 

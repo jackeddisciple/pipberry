@@ -36,7 +36,7 @@ func keyOf(b planned) blockKey {
 }
 
 func (r *Reader) serve(f *fetch, plan []planned) {
-	f.plan = plan
+	f.plan, f.ready = plan, 0
 	f.parts = make([][]format.Record, len(f.plan))
 	for i, b := range f.plan {
 		k := keyOf(b)
@@ -126,7 +126,7 @@ func (r *Reader) missing(k blockKey) {
 			continue
 		}
 		r.clock++
-		f.lost, f.arrived, f.plan, f.parts, f.ready = k.segment, r.clock, nil, nil, 0
+		f.lost, f.arrived, f.plan, f.parts = k.segment, r.clock, nil, nil
 		r.wait(f)
 	}
 }
@@ -162,6 +162,11 @@ func (r *Reader) delivered(k blockKey, recs []format.Record) {
 // Timestamps are relative to the commit's created_ms, which the writer also
 // stamps on the segment.
 func (r *Reader) assemble(f *fetch) {
+	if !r.synced {
+		// The log is being read again, and where it ends is part of the answer.
+		r.wait(f)
+		return
+	}
 	var out []Record
 	for i, b := range f.plan {
 		for j, rec := range f.parts[i] {

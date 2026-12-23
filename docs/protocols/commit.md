@@ -77,6 +77,7 @@ Segment uploads for later batches may overlap it.
 | 200 | We created `g + 1` | Apply, acknowledge | `COMMITTED` |
 | 412, read-back returns our exact bytes | An earlier attempt of ours landed | Apply, acknowledge | `COMMITTED` |
 | 412, record has a higher epoch | A takeover fenced us | Step down, drop buffers | `NOT_OWNER` |
+| The same after an ambiguous attempt, and the slot was [pruned](retention.md#pruning) | Ours may have landed there first | Recover | `UNKNOWN_RESULT` |
 | 412, record at our epoch from another writer | Impossible under the protocol | Halt the group, alert, dump state | `UNKNOWN_RESULT` |
 | 412, then the read-back is 404 | Provider violates C2, unless the slot was [pruned](retention.md#pruning) | Halt, mark the profile violated; if pruned, recover | `UNKNOWN_RESULT` |
 | 409 | Unexpected for log keys | Treat as ambiguous, read back | pending |

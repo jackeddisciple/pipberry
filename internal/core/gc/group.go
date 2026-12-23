@@ -143,6 +143,9 @@ func (c *Collector) groupEvent(id uint64, ev core.Event) {
 			c.load(g)
 			return
 		}
+		if res.Pruned {
+			c.emit(core.Alert{Code: core.AlertCorruptChain, Reason: "gc: " + g.cg + ": " + res.Reason})
+		}
 		if res.Code != core.OK {
 			c.settle(g, res.Reason)
 			return

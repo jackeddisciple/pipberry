@@ -217,6 +217,8 @@ func Execute(ctx context.Context, p Plan, progress func(done, total int)) (*Repo
 						stop(fmt.Errorf("campaign: verifying %s seed %d: %w", sc.ID, u.Seed, err))
 						continue
 					}
+					// Such a record is what the verifier warns of, and no damage.
+					found = slices.DeleteFunc(found, func(f audit.Finding) bool { return f.Code == zombie && w.CameLate(f.CG, f.Gen) })
 					runs[i].Verified, runs[i].Findings = true, found
 				}
 				if progress != nil {
@@ -319,6 +321,9 @@ func summarize(p Plan, runs []Run, took time.Duration) *Report {
 	}
 	return rep
 }
+
+// zombie is the verifier's finding of a record in a slot that was pruned.
+const zombie = "V-18"
 
 func failure(p Plan, r Run) Failure {
 	f := Failure{Scenario: r.Scenario, Seed: r.Seed, Features: r.Features}

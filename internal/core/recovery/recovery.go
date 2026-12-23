@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -123,8 +124,8 @@ type Result struct {
 	Code   core.Code
 	State  *chain.State
 	Reason string
-	// Pruned is set if the run failed because the log no longer goes back to
-	// where it was told to start.
+	// Pruned is set if the run could not go on from where it was told to
+	// start, most likely because the log was pruned past it.
 	Pruned bool
 	Report Report
 	// Watched holds the bytes of Config.Watch when replay applied it.
@@ -184,6 +185,8 @@ type Run struct {
 	listAfter string
 	listTries int
 	planEnd   uint64
+	// passed is a milestone that is known to exist, and so does any before it.
+	passed uint64
 	// beyond is the first generation a LIST showed past a gap in its keys.
 	beyond   uint64
 	next     uint64
@@ -455,7 +458,7 @@ func (r *Run) checkpointChecked(o op, res core.StoreResult) {
 		// Both may have been pruned since the listing. If it is still the
 		// newest one, only its record is missing.
 		r.goneAt = o.key
-		r.restart(ck.Gen)
+		r.restart(ck.Gen, missing, nil)
 	case res.Outcome == store.NotFound:
 		r.reject(o.key, r.ckptRaw, fmt.Sprintf("record %d does not exist", ck.Gen))
 	case res.Outcome.Retryable():
@@ -529,16 +532,20 @@ func (r *Run) forget() {
 	r.report.Checkpoint = ""
 }
 
-// restart starts over from the newest checkpoint: record gen was pruned, so
-// the run began too far back.
-func (r *Run) restart(gen uint64) {
+const missing = "is missing although later ones exist"
+
+// restart starts over from the newest checkpoint: record gen was pruned, or
+// the one before it was, so the run began too far back.
+func (r *Run) restart(gen uint64, why string, objs []core.Object) {
 	if r.cfg.NoCheckpoints {
-		r.result = &Result{Code: core.Unavailable, State: r.st, Report: r.report, Pruned: true,
-			Reason: fmt.Sprintf("record %d was pruned: the log goes back only to a checkpoint", gen)}
+		if why == missing {
+			why = "was pruned: the log goes back only to a checkpoint"
+		}
+		r.result = &Result{Code: core.Unavailable, State: r.st, Report: r.report, Pruned: true, Reason: fmt.Sprintf("record %d %s", gen, why)}
 		return
 	}
 	if r.report.Restarts++; r.report.Restarts > MaxRestarts {
-		r.fail(core.AlertCorruptChain, fmt.Sprintf("record %d is missing although later ones exist, whichever checkpoint the log is read from", gen), nil)
+		r.fail(core.AlertCorruptChain, fmt.Sprintf("record %d %s, whichever checkpoint the log is read from", gen, why), objs)
 		return
 	}
 	r.forget()
@@ -666,11 +673,14 @@ func (r *Run) probeResult(gen uint64, res core.StoreResult) {
 			r.probe()
 		}
 	case res.Outcome == store.NotFound:
-		if m := r.cfg.Stride.Milestone(gen); m != 0 {
+		switch m := r.cfg.Stride.Milestone(gen); {
+		case m == 0 || env.Planted(r.env, env.PlantTrustsMissing):
+			r.ended(gen)
+		case m <= r.passed:
+			r.restart(gen, missing, nil)
+		default:
 			r.issue(op{kind: opMilestone, gen: m})
-			return
 		}
-		r.ended(gen)
 	case res.Outcome.Retryable():
 		n := r.tries[gen]
 		r.backoff(op{kind: opProbe, gen: gen}, &n)
@@ -687,7 +697,10 @@ func (r *Run) milestoneResult(m uint64, res core.StoreResult) {
 	gen := r.st.Head() + 1
 	switch {
 	case res.Outcome == store.OK:
-		r.restart(gen)
+		// Only a record still missing now was pruned: it may have landed, and
+		// the milestone after it, between the two reads.
+		r.passed = m
+		r.probe()
 	case res.Outcome == store.NotFound:
 		r.ended(gen)
 	case res.Outcome.Retryable():
@@ -761,13 +774,8 @@ func (r *Run) drain() bool {
 		if err == nil && gen == 1 && (c.Cluster != r.cfg.Cluster || c.CG != r.cfg.CG) {
 			err = fmt.Errorf("record 1 is for %s/%s", c.Cluster, c.CG)
 		}
-		if err != nil && r.ckptRef != nil {
-			r.distrust(gen, raw, err)
-			return false
-		}
 		if err != nil {
-			r.fail(core.AlertCorruptChain, fmt.Sprintf("record %d breaks the chain: %v", gen, err),
-				[]core.Object{{Key: format.LogKey(r.cfg.CG, gen), Body: raw}})
+			r.unfit(gen, raw, err)
 			return false
 		}
 		r.report.Applied++
@@ -775,6 +783,22 @@ func (r *Run) drain() bool {
 		if gen == r.cfg.Watch {
 			r.watched = raw
 		}
+	}
+}
+
+// unfit deals with a record that does not continue the state.
+func (r *Run) unfit(gen uint64, raw []byte, err error) {
+	why := fmt.Sprintf("breaks the chain: %v", err)
+	objs := []core.Object{{Key: format.LogKey(r.cfg.CG, gen), Body: raw}}
+	switch {
+	case r.cfg.Stride != 0 && errors.Is(err, chain.ErrPrevHash) && (r.ckptRef == nil || r.ckptRef.Gen < gen-1):
+		// The record before it may be a takeover that arrived after the real
+		// one was pruned.
+		r.restart(gen, why, objs)
+	case r.ckptRef != nil:
+		r.distrust(gen, raw, err)
+	default:
+		r.fail(core.AlertCorruptChain, fmt.Sprintf("record %d %s", gen, why), objs)
 	}
 }
 

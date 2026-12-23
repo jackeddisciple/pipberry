@@ -100,7 +100,7 @@ A test runs the same machine under both drivers and requires identical effect lo
 `env.Buggify(site)` lets a machine push itself into a rare path. The sites are constants in
 `internal/env` (`env.Sites()` lists them); production's env always answers false, and the
 simulator turns sites on per seed. The writer asks at `writer.tiny_batches`,
-`writer.delay_commit`, `hint.fail`, `ckpt.now` and `owner.idle_probe`; the runtime and the
+`writer.delay_commit`, `writer.slow_takeover`, `hint.fail`, `ckpt.now` and `owner.idle_probe`; the runtime and the
 simulated agent at `runtime.small_mailbox`. `gc.eager` starts another collection at once.
 
 ## pipberrylint

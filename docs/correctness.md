@@ -96,7 +96,7 @@ against each proves the check can fail ([checks](simulation.md#checks)).
 | Guarantee | Checked by |
 |---|---|
 | G1 | INV-01 every acknowledged record is in the log at its offset; INV-09 its bytes match |
-| G2 | INV-02 offsets are contiguous and never reused, and nothing is trimmed that neither retention nor an operator asked for |
+| G2 | INV-02 offsets are contiguous and never reused, nothing is trimmed that neither retention nor an operator asked for, and what retention lets go of goes |
 | G3, G5 | INV-03 each partition's history of appends and fresh reads is linearizable |
 | G4 | INV-04 reads return only what is committed; INV-05 in order, from where they asked |
 | G6 | INV-06 no sequence is committed twice |

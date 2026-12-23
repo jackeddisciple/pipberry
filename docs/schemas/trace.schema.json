@@ -464,7 +464,7 @@
               "type": "string"
             },
             "machine": {
-              "description": "writer/<group>, reader/<group>, catalog, liveness or pass-<n>",
+              "description": "writer/<group>, reader/<group>, catalog, liveness, pass-<n> or prune-<n>",
               "type": "string"
             },
             "prefix": {
@@ -619,6 +619,62 @@
       "type": "object"
     },
     {
+      "description": "the GC pruned a log, or left it whole",
+      "properties": {
+        "ev": {
+          "const": "gc.prune"
+        },
+        "f": {
+          "properties": {
+            "below": {
+              "description": "everything from this record on stays",
+              "type": "integer"
+            },
+            "cg": {
+              "description": "the commit group",
+              "type": "string"
+            },
+            "checkpoints": {
+              "description": "checkpoints deleted",
+              "type": "integer"
+            },
+            "kept": {
+              "description": "why the log was left whole",
+              "type": "string"
+            },
+            "records": {
+              "description": "records deleted",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cg",
+            "below",
+            "records",
+            "checkpoints",
+            "kept"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "gc"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "gc.prune",
+      "type": "object"
+    },
+    {
       "description": "a writer recovered its group",
       "properties": {
         "ev": {
@@ -741,7 +797,7 @@
               "type": "integer"
             },
             "machine": {
-              "description": "writer/<group>, reader/<group>, catalog, liveness or pass-<n>",
+              "description": "writer/<group>, reader/<group>, catalog, liveness, pass-<n> or prune-<n>",
               "type": "string"
             },
             "outcome": {
@@ -879,6 +935,47 @@
         "f"
       ],
       "title": "jump",
+      "type": "object"
+    },
+    {
+      "description": "a create landed in a slot that was pruned",
+      "properties": {
+        "ev": {
+          "const": "late"
+        },
+        "f": {
+          "properties": {
+            "cg": {
+              "description": "the commit group",
+              "type": "string"
+            },
+            "gen": {
+              "description": "the generation",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cg",
+            "gen"
+          ],
+          "type": "object"
+        },
+        "lane": {
+          "const": "store"
+        },
+        "ns": {
+          "description": "virtual time in nanoseconds",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ns",
+        "lane",
+        "ev",
+        "f"
+      ],
+      "title": "late",
       "type": "object"
     },
     {

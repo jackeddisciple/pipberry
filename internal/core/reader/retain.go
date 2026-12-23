@@ -24,22 +24,24 @@ func (r *Reader) retain(from core.ClientRef, p Retain) {
 }
 
 func (r *Reader) evaluateRetain(f *fetch) {
-	trims := r.expired(*f.retain)
+	trims, unseen := r.expired(*f.retain)
 	// Old commits stay old, so a head that lags matters only when sizes
-	// count or some would go.
-	if (f.retain.Bytes > 0 || trims != nil) && r.confirmedSeq <= f.arrived {
+	// count, some would go or some may be old that this reader never saw.
+	if (f.retain.Bytes > 0 || trims != nil || unseen) && r.confirmedSeq <= f.arrived {
 		r.wait(f)
 		return
 	}
 	r.finish(f, Result{Code: core.OK, Trims: trims})
 }
 
-func (r *Reader) expired(p Retain) []format.Trim {
-	var out []format.Trim
+// expired also tells whether commits past the known head may be too old. They
+// are younger than the last look at it, and none goes before one that stays.
+func (r *Reader) expired(p Retain) (out []format.Trim, unseen bool) {
 	cutoff := r.env.Wall().UnixMilli() - p.Ms
 	for _, ref := range r.st.Partitions() {
 		pi := r.index[ref]
-		if pi == nil {
+		if pi == nil || len(pi.extents) == 0 {
+			unseen = unseen || p.Ms > 0 && r.confirmedMs < cutoff
 			continue
 		}
 		n := 0
@@ -61,7 +63,7 @@ func (r *Reader) expired(p Retain) []format.Trim {
 			out = append(out, format.Trim{Topic: ref.Topic, Partition: ref.Partition, LogStart: pi.extents[n-1].last + 1})
 		}
 	}
-	return out
+	return out, unseen
 }
 
 func (e *extent) bytes() (n int64) {

@@ -377,6 +377,13 @@ func plain(e *trace.Event) (Class, string, bool) {
 		return detail(Step, "looks for segments to delete older than %v", span("grace"))
 	case "gc.delete":
 		return f(Write, "deletes %s", name(e.Str("key")))
+	case "gc.prune":
+		if why := e.Str("kept"); why != "" {
+			return detail(Step, "leaves the log of %s whole: %s", e.Str("cg"), why)
+		}
+		return f(Write, "prunes %s before record %d: %s and %s", e.Str("cg"), e.Int("below"), count(e.Int("records"), "record"), count(e.Int("checkpoints"), "checkpoint"))
+	case "late":
+		return f(Step, "a create lands too late in %s, where record %d was pruned", e.Str("cg"), e.Int("gen"))
 	case "admin.send":
 		return f(Step, "asks %s for %s of %s", e.Str("agent"), e.Str("op"), e.Str("topic"))
 	case "admin.reply":

@@ -1,6 +1,7 @@
 package gc
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core/chain"
 	"github.com/jackeddisciple/pipberry/internal/core/manifest"
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
+	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
@@ -37,6 +39,11 @@ type log struct {
 	rules producer.Config
 	phase phase
 	round int
+	lost  uint64 // the last record that was listed and gone when read
+	// cut is the record after a takeover that came too late, which looks like
+	// part of the log without a gap. Each one found is worth another round.
+	cut   uint64
+	cuts  int
 	out   int // requests in flight, but for those of walk
 	moved bool
 	done  bool
@@ -168,18 +175,32 @@ func (p *Pruner) recordsListed(l *log, o pruneOp, res core.StoreResult) {
 		p.hole(l, 1)
 		return
 	}
-	l.whole = l.spans[n-1].first
+	l.whole = max(l.spans[n-1].first, l.cut)
 	l.phase, l.asked = probing, l.floor
 }
 
 // hole deals with a record that has to be there and is not.
 func (p *Pruner) hole(l *log, gen uint64) {
+	before, listed := l.lost, l.lists(gen)
+	if listed {
+		l.lost = gen
+	}
 	if p.again(l) {
+		return
+	}
+	// It went since it was listed. If it did so before and is listed again,
+	// the store shows what it cannot read.
+	if listed && gen != before && gen < l.floor && p.cfg.Stride.Milestone(gen) != 0 {
+		p.keep(l, "another run is pruning it")
 		return
 	}
 	why := fmt.Sprintf("record %d is missing", gen)
 	p.alert(core.AlertCorruptChain, l, why)
 	p.keep(l, why)
+}
+
+func (l *log) lists(gen uint64) bool {
+	return slices.ContainsFunc(l.spans, func(s span) bool { return s.first <= gen && gen <= s.last })
 }
 
 // feed asks for what a log needs next.
@@ -399,7 +420,7 @@ func (p *Pruner) recordResult(l *log, o pruneOp, res core.StoreResult) {
 		return
 	}
 	switch {
-	case c.Kind == format.KindEpochChange:
+	case c.Kind == format.KindEpochChange && !env.Planted(p.env, env.PlantPrunesTakeovers):
 	case l.phase == probing:
 		l.fresh = true
 	default:
@@ -427,13 +448,20 @@ func (p *Pruner) replay(l *log) {
 		}
 		delete(l.got, gen)
 		c, err := l.st.ApplyBytes(raw)
+		if errors.Is(err, chain.ErrPrevHash) && l.changes[gen-1] && gen <= l.floor && p.cfg.Stride.Milestone(gen-1) != 0 {
+			// The takeover before it is no part of the log: it arrived after
+			// the record there was pruned.
+			l.cut, l.cuts = gen, l.cuts+1
+			p.again(l)
+			return
+		}
 		if err != nil {
 			p.damaged(l, gen, err)
 			return
 		}
 		switch {
 		case c.Kind == format.KindEpochChange:
-			l.changes[gen] = true
+			l.changes[gen] = !env.Planted(p.env, env.PlantPrunesTakeovers)
 		case gen < l.floor && p.cfg.Stride.Milestone(gen) != 0:
 			l.records++
 		}

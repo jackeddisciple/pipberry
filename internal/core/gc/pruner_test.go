@@ -13,6 +13,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core/chain"
 	"github.com/jackeddisciple/pipberry/internal/core/coretest"
 	"github.com/jackeddisciple/pipberry/internal/core/manifest"
+	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/core/recovery"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/env"
@@ -687,6 +688,37 @@ func TestASegmentWhoseSlotsWerePrunedCanGo(t *testing.T) {
 	}
 }
 
+// A collector that knows the log may be pruned looks again at a record that
+// does not fit, and still reports it if that changes nothing.
+func TestABrokenRecordInAPrunableLogIsReportedByTheCollector(t *testing.T) {
+	w := history(t)
+	st := w.commits(w.s.Snapshot(), 0).State
+	key := format.LogKey(cg, st.Head())
+	c, err := format.DecodeCommit(w.s.Snapshot()[key])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range slices.Sorted(maps.Keys(w.s.Snapshot())) {
+		if _, gen, err := format.ParseCheckpointKey(k); err == nil && gen == st.Head() {
+			w.s.Delete(t.Context(), k)
+		}
+	}
+	c.Prev.SHA256[0]++
+	raw, err := format.EncodeCommit(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.put(key, raw)
+	seg := w.orphan(format.Intent{CG: cg, Gen: 3})
+	r, _ := w.collect(func(c *Config) { c.Stride = stride }, Collect{})
+	if r.Deleted != 0 || !slices.Contains(w.segments(), seg) {
+		t.Fatalf("got %+v", r)
+	}
+	if a := w.d.Alerts(); len(a) != 1 || a[0].Code != core.AlertCorruptChain || !strings.Contains(a[0].Reason, "breaks the chain") {
+		t.Fatalf("alerts %v", a)
+	}
+}
+
 func TestManyLogsAreFoundOneByOne(t *testing.T) {
 	w := history(t)
 	b := w.s.Snapshot()
@@ -739,5 +771,106 @@ func TestASilentStoreLeavesTheLog(t *testing.T) {
 	r, told := w.prune(func(c *Config) { c.Stall = time.Second }, Prune{})
 	if r.Code != core.OK || r.Kept != 1 || len(told) != 1 || w.clock.Now()-start > 10*time.Second {
 		t.Fatalf("got %+v %+v after %v", r, told, w.clock.Now()-start)
+	}
+}
+
+// Takeovers that came late sit in slots an earlier run emptied, right before
+// records that stay. They are not part of the log, so pruning goes on.
+func TestLateTakeoversDoNotStopLaterRuns(t *testing.T) {
+	tight := func(c *Config) { c.Stride = 2 }
+	w := history(t)
+	full := w.s.Snapshot()
+	first, _ := w.prune(tight, Prune{})
+	st, last := chain.New(producer.Config{}), uint64(0)
+	left := gensOf(w.s.Snapshot(), "log")
+	late := 0
+	for gen := uint64(1); full[format.LogKey(cg, gen)] != nil; gen++ {
+		if !slices.Contains(left, gen) && slices.Contains(left, gen+1) {
+			coretest.Zombie(t, w.s, st, "agent-z")
+			late++
+		}
+		if _, err := st.ApplyBytes(full[format.LogKey(cg, gen)]); err != nil {
+			t.Fatal(err)
+		}
+		last = gen
+	}
+	w.append(40)
+	r, told := w.prune(tight, Prune{})
+	if first.Records == 0 || late < 3 || r.Code != core.OK || r.Kept != 0 || r.Records < 10 {
+		t.Fatalf("%d late takeovers, then %+v, told %+v", late, r, told)
+	}
+	for _, gen := range gensOf(w.s.Snapshot(), "log") {
+		if gen < last-stride && gen%2 != 0 && gen != 1 {
+			if c, err := format.DecodeCommit(w.s.Snapshot()[format.LogKey(cg, gen)]); err != nil || c.Kind != format.KindEpochChange {
+				t.Fatalf("record %d is still there: %v", gen, err)
+			}
+		}
+	}
+	if a := w.d.Alerts(); len(a) != 0 {
+		t.Fatalf("alerts %v", a)
+	}
+}
+
+// That holds for a run that has looked again too often to do so once more.
+func TestARunOnItsLastLookLeavesALogToAnother(t *testing.T) {
+	w := history(t)
+	gone, _ := allowed(t, w.s.Snapshot())
+	damaged, last := 0, gone[len(gone)/2]
+	w.d.Intercept = func(node string, eff core.Effect) (store.Result, bool) {
+		get, ok := eff.(core.StoreGet)
+		if !ok || !strings.HasPrefix(node, "prune") {
+			return store.Result{}, false
+		}
+		_, gen, err := format.ParseLogKey(get.Key)
+		switch {
+		case err != nil || !slices.Contains(gone, gen):
+		case damaged < maxRestarts:
+			damaged++
+			return store.Result{Outcome: store.OK, Body: []byte("{}")}, true
+		case gen == last:
+			for _, g := range gone[:len(gone)/2+1] {
+				w.s.Delete(t.Context(), format.LogKey(cg, g))
+			}
+		}
+		return store.Result{}, false
+	}
+	r, told := w.prune(func(c *Config) { c.Parallel = 1 }, Prune{})
+	if damaged != maxRestarts || r.Kept != 1 || r.Deleted != 0 || !strings.Contains(told[0].Kept, "another run") {
+		t.Fatalf("after %d damaged reads: %+v, told %+v", damaged, r, told)
+	}
+	if a := w.d.Alerts(); len(a) != 0 {
+		t.Fatalf("alerts %v", a)
+	}
+}
+
+// Another run that deletes just ahead of this one is no damage: this one
+// leaves the log to it. A record that is listed again and again and cannot
+// be read is.
+func TestARunLeavesALogToTheOneAheadOfIt(t *testing.T) {
+	for name, ahead := range map[string]bool{"another run": true, "a store that lists what it lost": false} {
+		t.Run(name, func(t *testing.T) {
+			w := history(t)
+			gone, _ := allowed(t, w.s.Snapshot())
+			w.d.Intercept = func(node string, eff core.Effect) (store.Result, bool) {
+				get, ok := eff.(core.StoreGet)
+				if !ok || !strings.HasPrefix(node, "prune") {
+					return store.Result{}, false
+				}
+				if _, gen, err := format.ParseLogKey(get.Key); err != nil || !slices.Contains(gone, gen) || gen > gone[len(gone)-1]-stride {
+					return store.Result{}, false
+				}
+				if ahead {
+					w.s.Delete(t.Context(), get.Key)
+				}
+				return store.Result{Outcome: store.NotFound}, true
+			}
+			r, told := w.prune(func(c *Config) { c.Parallel = 1 }, Prune{})
+			if r.Code != core.OK || r.Kept != 1 || r.Deleted != 0 || len(told) != 1 {
+				t.Fatalf("got %+v, told %+v", r, told)
+			}
+			if al := w.d.Alerts(); ahead != (len(al) == 0) || ahead != strings.Contains(told[0].Kept, "another run") {
+				t.Fatalf("alerts %v, told %+v", al, told)
+			}
+		})
 	}
 }

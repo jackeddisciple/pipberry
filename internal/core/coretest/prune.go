@@ -3,7 +3,10 @@ package coretest
 import (
 	"testing"
 
+	"github.com/jackeddisciple/pipberry/internal/core/chain"
+	"github.com/jackeddisciple/pipberry/internal/core/ownership"
 	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
 
@@ -29,4 +32,24 @@ func Prune(t testing.TB, s *memory.Store, cg string, stride format.Stride, ancho
 		gone = append(gone, gen)
 	}
 	return gone
+}
+
+// Zombie puts an epoch change by agent into the slot after st, as an agent
+// does whose takeover arrives after the record there was pruned. It returns
+// the state that agent would then believe in.
+func Zombie(t testing.TB, s *memory.Store, st *chain.State, agent string) *chain.State {
+	t.Helper()
+	c := ownership.EpochChange(st, agent, format.ReasonTakeover, "01HV0000000000000000000000", 1)
+	raw, err := format.EncodeCommit(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := st.Clone()
+	if err := next.Apply(c, raw); err != nil {
+		t.Fatal(err)
+	}
+	if r := s.Put(t.Context(), store.PutRequest{Key: format.LogKey(c.CG, c.Gen), Body: raw, Cond: store.IfAbsent()}); r.Outcome != store.OK {
+		t.Fatalf("slot %d is not empty: %v", c.Gen, r.Outcome)
+	}
+	return next
 }

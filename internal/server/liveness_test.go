@@ -77,12 +77,28 @@ func waitMembers(t testing.TB, a *Agent, want ...string) {
 	})
 }
 
+// waitNamed waits until all have heard that agent owns that many groups. One
+// that no heartbeat has named is found by the first request for it only.
+func waitNamed(t testing.TB, all []*Agent, agent string, groups int) {
+	t.Helper()
+	for _, a := range all {
+		eventually(t, fmt.Sprintf("%s hears of %d groups of %s", a.ID(), groups, agent), func() bool {
+			v, err := a.Members(testCtx(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return slices.ContainsFunc(v.Agents, func(m liveness.AgentView) bool { return m.Agent == agent && len(m.Owned) == groups })
+		})
+	}
+}
+
 func TestSurvivorsServeTheGroupsOfADeadAgentWithoutBeingAsked(t *testing.T) {
 	s := memory.New(memory.Config{})
 	a, b, c := startLive(t, s, "agent-a"), startLive(t, s, "agent-b"), startLive(t, s, "agent-c")
 	mustCreate(t, a, "orders", 8)
 	mustProduce(t, a, writer.Produce{Topic: "orders", Producer: producerA, Records: recs("a", 2)}, core.Committed)
 	waitMembers(t, b, "agent-a", "agent-b", "agent-c")
+	waitNamed(t, []*Agent{b, c}, "agent-a", 8)
 	a.Close()
 	eventually(t, "every group has a new owner", func() bool { return assigned(t, s, "orders", 8, "agent-b", "agent-c") })
 	res, _ := follow(t, []*Agent{b, c}, 0, writer.Produce{Topic: "orders", Producer: producerA, Seq: 1, Records: recs("b", 1)})

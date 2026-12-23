@@ -463,3 +463,57 @@ func TestALoadBelowACheckpointLeavesItOut(t *testing.T) {
 		t.Fatalf("loaded %d, the newest is %d", res.State.Head(), all.State.Head())
 	}
 }
+
+// A manifest may span checkpoints written meanwhile. If the one it links to
+// cannot be used, those it spans still lead back, and in a pruned log they
+// are all there is.
+func TestAChainThatBreaksOffGoesBackToWhatItSkipped(t *testing.T) {
+	bad := func(i int) func(*world, []string) {
+		return func(w *world, keys []string) { w.put(keys[i], []byte(`{}`)) }
+	}
+	for name, tc := range map[string]struct {
+		from   uint64 // what the newest links to; there are checkpoints at 4, 8, 12 and so on
+		other  bool   // it does so by other bytes
+		breaks func(w *world, keys []string)
+		skips  int // checkpoints passed over
+	}{
+		"nothing wrong":                {from: 4},
+		"a skipped one is unreadable":  {from: 4, breaks: bad(2)},
+		"other bytes":                  {from: 4, other: true, skips: 1},
+		"one that is gone":             {from: 6, skips: 1},
+		"one that is gone, one is bad": {from: 6, breaks: bad(1), skips: 2},
+		"one older than all":           {from: 2, skips: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.append(p0, 32)
+			keys := w.checkpoints()
+			sums, all := map[uint64]format.Hash{}, []format.ManifestCommit(nil)
+			for _, key := range slices.Backward(keys) {
+				raw := w.s.Snapshot()[key]
+				ck, err := format.DecodeCheckpoint(raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sums[ck.Gen] = format.SumSHA256(raw)
+				all = append(all, ck.Manifest.Commits...)
+			}
+			w.edit(keys[0], func(ck *format.Checkpoint) {
+				sum := sums[tc.from]
+				if tc.other || sum == (format.Hash{}) {
+					sum[0]++
+				}
+				ck.Prev = &format.PrevLink{Gen: tc.from, SHA256: sum}
+				ck.Manifest = format.Manifest{From: tc.from, Commits: slices.DeleteFunc(all, func(c format.ManifestCommit) bool { return c.Gen <= tc.from })}
+			})
+			if tc.breaks != nil {
+				tc.breaks(w, keys)
+			}
+			res, _ := w.load(nil)
+			if _, want, _ := format.ParseCheckpointKey(keys[tc.skips]); res.State.Head() != want {
+				t.Fatalf("the load starts at %d, not at %d", res.State.Head(), want)
+			}
+			w.verify(res)
+		})
+	}
+}

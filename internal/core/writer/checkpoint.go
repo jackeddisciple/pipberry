@@ -22,6 +22,10 @@ type ckState struct {
 	// newest attempted, so a refusal waits for the next interval.
 	last  *recovery.CheckpointRef
 	tried uint64
+	// other is the newest record that another agent may have written since
+	// last was. Whoever had the group then wrote checkpoints too, and in a
+	// cluster that prunes last may be gone.
+	other uint64
 	due   bool
 	timer uint64
 	out   *ckWrite
@@ -33,6 +37,17 @@ type ckWrite struct {
 	raw   []byte
 	sum   format.Hash
 	tries int
+	// damaged counts the unreadable answers for a checkpoint to link to.
+	damaged int
+}
+
+// maxDamaged is how often such a checkpoint is read before an older one is.
+const maxDamaged = 3
+
+// saw takes a record of another agent.
+func (k *ckState) saw(c *format.Commit) {
+	k.delta.Add(c)
+	k.other = max(k.other, c.Gen)
 }
 
 func (w *Writer) ckGen() uint64 {
@@ -46,8 +61,12 @@ func (w *Writer) ckGen() uint64 {
 func (w *Writer) ckptRecovered(res *recovery.Result, cold bool) {
 	if !cold {
 		w.ck.delta.Extend(res.Delta)
+		if head := res.State.Head(); head > w.st.Head() {
+			w.ck.other = max(w.ck.other, head)
+		}
 		return
 	}
+	w.ck.other = res.State.Head()
 	w.ck.delta = res.Delta.Clone()
 	w.ck.last = res.Checkpoint
 	w.ck.tried = w.ckGen()
@@ -84,6 +103,11 @@ func (w *Writer) maybeCheckpoint() {
 
 func (w *Writer) writeCheckpoint() {
 	gen := w.st.Head()
+	if w.cfg.Stride != 0 && w.ckGen() < w.ck.other {
+		w.ck.out, w.ck.tried, w.ck.due = &ckWrite{gen: gen}, gen, false
+		w.ckIssue(opCkptNewest, w.ck.out)
+		return
+	}
 	d := &w.ck.delta
 	if d.Through != gen {
 		// A record reached the state without passing the delta: the
@@ -117,10 +141,60 @@ func (w *Writer) writeCheckpoint() {
 func (w *Writer) ckIssue(kind opKind, c *ckWrite) {
 	id := w.ids.Next()
 	w.ops[id] = op{kind: kind, ck: c}
-	if kind == opCkptPut {
+	switch kind {
+	case opCkptPut:
 		w.emit(core.StorePut{ID: id, Key: c.key, Body: c.raw, Cond: store.IfAbsent(), SHA256: c.sum})
-	} else {
+	case opCkptNewest:
+		w.emit(core.StoreList{ID: id, Prefix: "cg/" + w.cfg.CG + "/ckpt/", StartAfter: c.key, Max: 1})
+	default:
 		w.emit(core.StoreGet{ID: id, Key: c.key})
+	}
+}
+
+// newest takes the next older key of a listing that starts at the newest
+// checkpoint. One older than the records this writer has seen is no use.
+func (w *Writer) newest(c *ckWrite, keys []string) {
+	if len(keys) == 0 {
+		w.rebase(c, nil)
+		return
+	}
+	c.key, c.damaged = keys[0], 0
+	switch _, gen, err := format.ParseCheckpointKey(c.key); {
+	case err != nil || gen > w.st.Head():
+		w.ckIssue(opCkptNewest, c)
+	case w.ck.last != nil && w.ck.last.Gen == gen:
+		w.rebase(c, w.ck.last)
+	case gen < w.ck.delta.From:
+		w.rebase(c, nil)
+	default:
+		w.ckIssue(opCkptBase, c)
+	}
+}
+
+func (w *Writer) baseRead(c *ckWrite, r core.StoreResult) {
+	ck, err := format.DecodeCheckpoint(r.Body)
+	if r.Outcome != store.OK || err != nil || ck.Cluster != w.cfg.Cluster || ck.CG != w.cfg.CG || format.CheckpointKey(ck.CG, ck.Gen) != c.key {
+		kind := opCkptNewest
+		if c.damaged++; r.Outcome == store.OK && c.damaged < maxDamaged {
+			kind = opCkptBase
+		}
+		w.ckIssue(kind, c)
+		return
+	}
+	w.rebase(c, &recovery.CheckpointRef{Key: c.key, Gen: ck.Gen, SHA256: format.SumSHA256(r.Body)})
+}
+
+// rebase has the next checkpoint go on from the newest one that is stored.
+func (w *Writer) rebase(c *ckWrite, to *recovery.CheckpointRef) {
+	w.ck.out, w.ck.last = nil, to
+	if w.ck.other <= c.gen {
+		w.ck.other = 0
+	}
+	if to != nil {
+		w.ck.delta.Advance(to.Gen)
+	}
+	if w.headOK && (w.phase == serving || w.phase == takingOver) {
+		w.writeCheckpoint()
 	}
 }
 
@@ -141,6 +215,10 @@ func (w *Writer) ckptResult(o op, r core.StoreResult) {
 		return
 	}
 	switch {
+	case r.Outcome == store.OK && o.kind == opCkptNewest:
+		w.newest(c, r.Keys)
+	case r.Outcome == store.OK && o.kind == opCkptBase, r.Outcome == store.NotFound && o.kind == opCkptBase:
+		w.baseRead(c, r)
 	case r.Outcome == store.OK && o.kind == opCkptPut:
 		w.stored(c, c.sum)
 	case r.Outcome == store.OK:

@@ -42,7 +42,7 @@ func TestScenarioCatalog(t *testing.T) {
 			}
 		}
 	}
-	for i := 1; i <= 14; i++ {
+	for i := 1; i <= 15; i++ {
 		if id := fmt.Sprintf("SC-%02d", i); !ids[id] {
 			t.Fatalf("%s missing", id)
 		}
@@ -258,6 +258,13 @@ func TestEveryScenarioDoesWhatItSays(t *testing.T) {
 		},
 		"SC-14": func(r scenarioRun, n tally) {
 			n["mix "+strings.Join(r.Features, ",")]++
+		},
+		"SC-15": func(r scenarioRun, n tally) {
+			n["pruned"] += int(r.w.gc.pruned)
+			n["late creates"] += r.count(" store late ")
+			n["slow takeovers"] += r.Buggified["writer.slow_takeover"]
+			n["yields"] += r.count(`kept="another run is pruning it"`)
+			n["corrupt reads"] += r.count("kind=corrupt")
 		},
 	}
 	for _, id := range core.SortedKeys(checks) {

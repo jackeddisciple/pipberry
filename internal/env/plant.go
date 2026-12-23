@@ -52,4 +52,12 @@ const (
 	PlantReadsFromListing Plant = "reads-from-listing"
 	// PlantSkipsHeadProbe answers a fresh fetch from a cached head.
 	PlantSkipsHeadProbe Plant = "skips-head-probe"
+	// PlantTrustsMissing takes a record that is missing for the end of the
+	// chain, although it may have been pruned.
+	PlantTrustsMissing Plant = "trusts-missing"
+	// PlantTrustsSlot serves once its epoch change has a slot, although the
+	// record there before may have been pruned.
+	PlantTrustsSlot Plant = "trusts-slot"
+	// PlantPrunesTakeovers prunes epoch changes like any other record.
+	PlantPrunesTakeovers Plant = "prunes-takeovers"
 )

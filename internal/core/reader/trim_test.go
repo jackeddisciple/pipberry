@@ -146,6 +146,43 @@ func TestRetentionByAgeStopsAtTheFirstCommitYoungEnough(t *testing.T) {
 	}
 }
 
+// A log nobody reads can fill up behind a reader that saw it empty.
+func TestRetentionByAgeLooksAgainWhereItSawNothing(t *testing.T) {
+	w, s := memWorld(t, memory.Config{})
+	w.addWriter()
+	r := w.addReader("c1")
+	w.produce(1)
+	w.trim(1)
+	spent := func(want uint64, start uint64) {
+		t.Helper()
+		before := s.Usage()
+		res := w.retain(r, Retain{Ms: 5_000})
+		var got uint64
+		if len(res.Trims) == 1 {
+			got = res.Trims[0].LogStart
+		}
+		if used := s.Usage().Sub(before); res.Code != core.OK || got != start || used.Get+used.List != want {
+			t.Fatalf("got %+v for %v, want %d requests and a trim to %d", res, used, want, start)
+		}
+	}
+	w.retain(r, Retain{Ms: 1})
+	w.d.Advance(4 * time.Second)
+	w.produce(2)
+	// Whatever landed since the last look is too young to go.
+	spent(0, 0)
+	w.d.Advance(4 * time.Second)
+	spent(2, 0)
+	w.d.Advance(4 * time.Second)
+	spent(1, 3)
+	w.trim(3)
+	w.d.Advance(10 * time.Second)
+	spent(2, 0)
+	w.d.Advance(4 * time.Second)
+	spent(0, 0)
+	w.d.Advance(4 * time.Second)
+	spent(1, 0)
+}
+
 // Clocks jump. A commit stamped before its elders does not take them along.
 func TestRetentionByAgeKeepsWhatFollowsAYoungCommit(t *testing.T) {
 	w, _ := memWorld(t, memory.Config{})

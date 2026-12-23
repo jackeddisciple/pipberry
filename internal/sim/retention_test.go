@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/format"
 )
@@ -27,7 +28,18 @@ func TestOwnersEnforceRetention(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			counts := map[string]int{" kind=trim ": 0, " retention ": 0, " part=orders/": 0, " part=events-0/": 0, " client.skip ": 0}
-			for seed := range seeds(t, 40) {
+			missing := func() string {
+				for _, k := range core.SortedKeys(counts) {
+					if counts[k] == 0 && (name != "size" || k != " part=events-0/") {
+						return k
+					}
+				}
+				return ""
+			}
+			for seed := range uint64(40) {
+				if seed >= seeds(t, 40) && missing() == "" {
+					break
+				}
 				res := NewWorld(retentionWorld(seed, r)).Run()
 				if !res.OK() {
 					t.Fatalf("seed %d: %v", seed, res.Violations)
@@ -40,10 +52,8 @@ func TestOwnersEnforceRetention(t *testing.T) {
 					}
 				}
 			}
-			for k, n := range counts {
-				if n == 0 && (name != "size" || k != " part=events-0/") {
-					t.Errorf("no %q in any run: %v", k, counts)
-				}
+			if k := missing(); k != "" {
+				t.Errorf("no %q in any run: %v", k, counts)
 			}
 		})
 	}
@@ -91,6 +101,46 @@ func TestTrimsNobodyAskedForAreCaught(t *testing.T) {
 			t.Errorf("%s: %v", name, w.violations)
 		}
 	}
+	// The clock jumped back before the newest commits, so these are the old
+	// ones, and only size lets go of what came before.
+	size := func(from int) (n int64) {
+		for _, c := range g.recs {
+			for _, e := range c.Entries {
+				for _, b := range e.Blocks {
+					if e.Ref() == ref && e.Offsets.First >= ends[from] {
+						n += int64(b.Range.Length)
+					}
+				}
+			}
+		}
+		return n
+	}
+	newest := len(ends) - 1
+	for _, c := range g.recs {
+		for _, e := range c.Entries {
+			if e.Ref() == ref {
+				c.CreatedMs = wall - 100
+			}
+			if e.Ref() == ref && e.Offsets.Last+1 >= ends[newest-1] {
+				c.CreatedMs = wall - 5000
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		p  reader.Retain
+		at int
+		ok bool
+	}{
+		"size, then age":         {reader.Retain{Ms: 4000, Bytes: size(newest - 2)}, newest, true},
+		"a young one in between": {reader.Retain{Ms: 4000, Bytes: size(newest-2) + 1<<30}, newest, false},
+		"young, and age alone":   {reader.Retain{Ms: 4000}, newest, false},
+	} {
+		w.violations = nil
+		w.watch.retained("agent-a", wall, tc.p, trim(ends[tc.at]))
+		if got := len(w.violations) == 0; got != tc.ok {
+			t.Errorf("%s: %v", name, w.violations)
+		}
+	}
 	w.violations = nil
 	w.watch.allowed[ref] = ends[0]
 	w.watch.trimmed(&format.Commit{CG: cg, Gen: 9, Trims: trim(ends[0])})
@@ -99,4 +149,43 @@ func TestTrimsNobodyAskedForAreCaught(t *testing.T) {
 	}
 	w.watch.trimmed(&format.Commit{CG: cg, Gen: 9, Trims: trim(ends[1])})
 	caught(t, w.violations, "INV-02")
+}
+
+func TestOldRecordsThatStayAreCaught(t *testing.T) {
+	w, _ := checked(t)
+	cg := busiest(w)
+	g := w.watch.l.groups[cg]
+	wall := g.recs[len(g.recs)-1].CreatedMs + 60_000
+	w.s.now += time.Minute
+	for name, tc := range map[string]struct {
+		p    reader.Retain
+		goes bool
+	}{
+		"old":            {reader.Retain{Ms: 20_000}, true},
+		"young":          {reader.Retain{Ms: 3_600_000}, false},
+		"too big":        {reader.Retain{Bytes: 1}, true},
+		"small":          {reader.Retain{Bytes: 1 << 40}, false},
+		"nobody minds":   {reader.Retain{}, false},
+		"big but young":  {reader.Retain{Ms: 3_600_000, Bytes: 1}, true},
+		"old and little": {reader.Retain{Ms: 20_000, Bytes: 1 << 40}, true},
+	} {
+		w.violations = nil
+		due := w.watch.due(cg, wall, tc.p)
+		w.watch.kept("agent-a", tc.p, due, due)
+		if len(w.violations) != 0 || (len(due) > 0) != tc.goes {
+			t.Fatalf("%s: %+v is due, %v", name, due, w.violations)
+		}
+		w.watch.kept("agent-a", tc.p, due, nil)
+		if tc.goes {
+			caught(t, w.violations, "INV-02")
+		}
+	}
+	// What landed only now may be stamped long before.
+	at := w.watch.at[cg]
+	for i := range at {
+		at[i] = w.s.now
+	}
+	if due := w.watch.due(cg, wall, reader.Retain{Ms: 20_000}); len(due) != 0 {
+		t.Fatalf("%+v", due)
+	}
 }

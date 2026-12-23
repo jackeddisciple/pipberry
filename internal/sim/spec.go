@@ -81,6 +81,13 @@ type ClusterSpec struct {
 	// Retention has owners trim these topics, and the admin's by their own
 	// revisions.
 	Retention *RetentionSpec `yaml:"retention,omitempty,flow"`
+	// Prune makes it a cluster whose logs the GC may prune.
+	Prune *PruneSpec `yaml:"prune,omitempty,flow"`
+}
+
+type PruneSpec struct {
+	Stride IntRange `yaml:"stride"`
+	On     *Pct     `yaml:"on,omitempty"`
 }
 
 // RetentionSpec is how often owners check, and what they keep: AgeOn and
@@ -678,6 +685,9 @@ func (sp *Spec) Validate() error {
 			bad("disrupt weights %d, %d, %d must be percents adding up to 100", d.Crash, d.Takeover, d.Handoff)
 		}
 	}
+	if p := sp.Cluster.Prune; p != nil {
+		ints("prune stride", p.Stride, 2, 1024)
+	}
 	o := sp.Operator
 	durs("operator rolling", o.Rolling, time.Minute)
 	ints("operator joins", o.Joins, 0, 7)
@@ -734,6 +744,9 @@ func (sp *Spec) Build(seed uint64) Config {
 	}
 	if r := sp.Cluster.Retention; r != nil {
 		cfg.Retention = RetentionConfig{Every: r.Every[0], Age: r.Age[0], Bytes: int64(r.Bytes[0])}
+	}
+	if p := sp.Cluster.Prune; p != nil {
+		cfg.Stride = format.Stride(p.Stride[0])
 	}
 	w := sp.Workload
 	cfg.Producers, cfg.Consumers, cfg.Groups = w.Producers[0], w.Consumers[0], w.Groups[0]

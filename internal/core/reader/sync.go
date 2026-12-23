@@ -11,6 +11,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core/chain"
 	"github.com/jackeddisciple/pipberry/internal/core/manifest"
 	"github.com/jackeddisciple/pipberry/internal/core/recovery"
+	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
@@ -33,6 +34,7 @@ type syncRun struct {
 	probing    bool
 	probeSeq   uint64
 	probeAt    time.Duration
+	probeMs    int64
 }
 
 func (r *Reader) logPrefix() string { return "cg/" + r.cfg.CG + "/log/" }
@@ -114,11 +116,10 @@ func (r *Reader) distrust(gen uint64, raw []byte, err error) {
 }
 
 // outrun starts over from the newest checkpoint after the log was pruned past
-// the record this reader wants next.
-func (r *Reader) outrun() {
-	gen := r.st.Head() + 1
+// the record this reader wants next. It halts for why if that does not help.
+func (r *Reader) outrun(why string) {
 	if r.outruns++; r.outruns > recovery.MaxRestarts {
-		r.halt(fmt.Sprintf("record %d is missing although later ones exist", gen))
+		r.halt(why)
 		return
 	}
 	r.below = 0
@@ -252,7 +253,7 @@ func (r *Reader) probe() {
 	s := r.sync
 	s.probing = true
 	r.clock++
-	s.probeSeq, s.probeAt = r.clock, r.env.Now()
+	s.probeSeq, s.probeAt, s.probeMs = r.clock, r.env.Now(), r.env.Wall().UnixMilli()
 	id := r.ids.Next()
 	r.ops[id] = op{kind: opProbe, run: s.n}
 	r.emit(core.StoreGet{ID: id, Key: format.LogKey(r.cfg.CG, r.st.Head()+1)})
@@ -269,11 +270,14 @@ func (r *Reader) probeResult(res core.StoreResult) {
 			r.probe()
 		}
 	case res.Outcome == store.NotFound:
-		if r.cfg.Stride.Milestone(r.st.Head()+1) != 0 {
+		switch m := r.cfg.Stride.Milestone(r.st.Head() + 1); {
+		case m == 0 || env.Planted(r.env, env.PlantTrustsMissing):
+			r.confirmed()
+		case m <= r.passed:
+			r.outrun(fmt.Sprintf("record %d is missing although later ones exist", r.st.Head()+1))
+		default:
 			r.milestone()
-			return
 		}
-		r.confirmed()
 	case res.Outcome.Retryable():
 		r.backoff(op{kind: opProbe, run: s.n}, &s.probeTries)
 	default:
@@ -296,7 +300,10 @@ func (r *Reader) milestoneResult(res core.StoreResult) {
 	case res.Outcome == store.NotFound:
 		r.confirmed()
 	case res.Outcome == store.OK:
-		r.outrun()
+		// Only a record still missing now was pruned: it may have landed, and
+		// the milestone after it, between the two reads.
+		r.passed = r.cfg.Stride.Milestone(r.st.Head() + 1)
+		r.probe()
 	case res.Outcome.Retryable():
 		r.backoff(op{kind: opMilestone, run: s.n}, &s.probeTries)
 	default:
@@ -309,7 +316,7 @@ func (r *Reader) milestoneResult(res core.StoreResult) {
 func (r *Reader) confirmed() {
 	s := r.sync
 	r.sync, r.synced, r.outruns = nil, true, 0
-	r.confirmedSeq, r.confirmedAt = s.probeSeq, s.probeAt
+	r.confirmedSeq, r.confirmedAt, r.confirmedMs = s.probeSeq, s.probeAt, s.probeMs
 	r.refreshed()
 }
 
@@ -319,6 +326,12 @@ func (r *Reader) confirmed() {
 func (r *Reader) apply(raw []byte) bool {
 	gen := r.st.Head() + 1
 	c, err := r.st.ApplyBytes(raw)
+	if errors.Is(err, chain.ErrPrevHash) && r.cfg.Stride != 0 && r.base < gen-1 {
+		// The record before it may be a takeover that arrived after the real
+		// one was pruned.
+		r.outrun(fmt.Sprintf("record %d breaks the chain: %v", gen, err))
+		return false
+	}
 	if err != nil && r.base > 0 {
 		r.distrust(gen, raw, err)
 		return false

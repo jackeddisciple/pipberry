@@ -2,6 +2,7 @@ package sim
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
@@ -76,11 +77,13 @@ func (a *Agent) retain(g *group, p reader.Retain) {
 		if b.(writer.Status).Phase != "serving" {
 			return
 		}
+		due := a.w.watch.due(g.cg, a.p.clock.Wall().UnixMilli(), p)
 		g.reader.Call(p, func(b any) {
 			res := b.(reader.Result)
 			if res.Code != core.OK {
 				return
 			}
+			a.w.watch.kept(a.p.name, p, due, res.Trims)
 			a.w.watch.retained(a.p.name, a.p.clock.Wall().UnixMilli(), p, res.Trims)
 			for _, t := range res.Trims {
 				g.writer.Call(writer.Trim{Topic: t.Topic, Partition: t.Partition, Before: t.LogStart}, func(b any) {
@@ -93,7 +96,7 @@ func (a *Agent) retain(g *group, p reader.Retain) {
 }
 
 // retained is INV-02 as an owner decides what its policy lets go of: whole
-// commits, all of them too old, or together with those after them too big.
+// commits, each of them too old, or together with those after it too big.
 func (o *watcher) retained(agent string, wallMs int64, p reader.Retain, trims []format.Trim) {
 	for _, t := range trims {
 		if why := o.unjustified(t, wallMs, p); why != "" && !o.brokenAt(t.Ref()) {
@@ -103,9 +106,63 @@ func (o *watcher) retained(agent string, wallMs int64, p reader.Retain, trims []
 	}
 }
 
+// due is what the policy lets go of at least: the oldest commit of each
+// partition. By age only once it has been there for longer than that, as an
+// owner need not look for commits newer than its last look at the log.
+func (o *watcher) due(cg string, wallMs int64, p reader.Retain) []format.Trim {
+	g := o.l.groups[cg]
+	if g == nil || g.broken {
+		return nil
+	}
+	type live struct {
+		oldest    format.Trim
+		old, more bool
+		size      int64
+	}
+	var refs []format.PartitionRef
+	logs := map[format.PartitionRef]*live{}
+	age := time.Duration(p.Ms) * time.Millisecond
+	for i, c := range g.recs {
+		for _, e := range c.Entries {
+			ref := e.Ref()
+			if e.Offsets.Last < o.l.starts[ref] {
+				continue
+			}
+			l := logs[ref]
+			if l == nil {
+				l = &live{oldest: format.Trim{Topic: ref.Topic, Partition: ref.Partition, LogStart: e.Offsets.Last + 1}}
+				l.old = p.Ms > 0 && c.CreatedMs < wallMs-p.Ms && o.at[cg][i]+age*5/4+time.Second < o.w.s.Now() && !o.w.cfg.Clocks.On()
+				logs[ref], refs = l, append(refs, ref)
+			} else {
+				l.more = true
+			}
+			for _, b := range e.Blocks {
+				l.size += int64(b.Range.Length)
+			}
+		}
+	}
+	var out []format.Trim
+	for _, ref := range refs {
+		if l := logs[ref]; l.old || p.Bytes > 0 && l.more && l.size > p.Bytes {
+			out = append(out, l.oldest)
+		}
+	}
+	return out
+}
+
+// kept is INV-02 the other way round: what is due goes.
+func (o *watcher) kept(agent string, p reader.Retain, due, trims []format.Trim) {
+	for _, d := range due {
+		goes := slices.ContainsFunc(trims, func(t format.Trim) bool { return t.Ref() == d.Ref() && t.LogStart >= d.LogStart })
+		if !goes && o.l.starts[d.Ref()] < d.LogStart && !o.brokenAt(d.Ref()) {
+			o.w.violate("INV-02", fmt.Sprintf("%s keeps %s below %d in spite of a retention of %d ms and %d bytes", agent, partName(d.Ref()), d.LogStart, p.Ms, p.Bytes))
+		}
+	}
+}
+
 func (o *watcher) unjustified(t format.Trim, wallMs int64, p reader.Retain) string {
-	whole, old, last := false, p.Ms > 0, true
-	var size, kept int64
+	whole, called, newest := false, true, true
+	var size int64
 	g := o.l.groups[o.w.groupOf(t.Ref())]
 	if g == nil {
 		return "it has no log"
@@ -118,23 +175,22 @@ func (o *watcher) unjustified(t format.Trim, wallMs int64, p reader.Retain) stri
 			for _, b := range e.Blocks {
 				size += int64(b.Range.Length)
 			}
-			if e.Offsets.Last >= t.LogStart {
-				last = false
-				continue
+			if e.Offsets.Last < t.LogStart {
+				whole = whole || e.Offsets.Last+1 == t.LogStart
+				old := p.Ms > 0 && g.recs[i].CreatedMs < wallMs-p.Ms
+				gone := e.Offsets.Last < o.l.starts[t.Ref()]
+				called = called && (gone || old || p.Bytes > 0 && !newest && size > p.Bytes)
 			}
-			if !whole {
-				whole, kept = e.Offsets.Last+1 == t.LogStart, size
-			}
-			old = old && g.recs[i].CreatedMs < wallMs-p.Ms
+			newest = false
 		}
 	}
 	switch {
 	case !whole:
 		return "that is within a commit"
-	case old, p.Bytes > 0 && !last && kept > p.Bytes:
-		return ""
+	case !called:
+		return "neither calls for it"
 	}
-	return "neither calls for it"
+	return ""
 }
 
 func (o *watcher) allow(ref format.PartitionRef, before uint64) {

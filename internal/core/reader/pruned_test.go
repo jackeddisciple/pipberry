@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -8,7 +9,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/chain"
 	"github.com/jackeddisciple/pipberry/internal/core/coretest"
+	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
@@ -128,5 +131,125 @@ func TestMilestoneReadsRetryAndRefuse(t *testing.T) {
 	s.Inject(memory.Rule{Op: store.OpGet, Key: key, Fault: memory.Fault{Reject: store.Fatal}})
 	if res := w.fetch(r, Fetch{Offset: 3, Mode: Fresh}); res.Code != core.Unavailable {
 		t.Fatalf("got %+v", res)
+	}
+}
+
+// While the reader starts over it knows nothing, so what it has to answer
+// waits: a poll whose time is up, and a block that arrives.
+func TestNothingIsAnsweredWhileTheLogIsReadAgain(t *testing.T) {
+	for name, tc := range map[string]struct {
+		offset  uint64
+		bytes   int
+		records int
+	}{"a poll": {20, 1, 1}, "a block": {3, 1, 1}, "many blocks": {3, 1 << 20, 77}} {
+		t.Run(name, func(t *testing.T) {
+			offset := tc.offset
+			w, s := memWorld(t, memory.Config{})
+			w.addCheckpointingWriter(10)
+			for range 20 {
+				w.produce(1)
+			}
+			cfg := prunable()
+			cfg.CacheBytes = 1
+			r := w.addReaderWith(cfg)
+			w.fetch(r, Fetch{Offset: 19, Mode: Fresh})
+			now := w.clock.Now()
+			s.Inject(memory.Rule{Op: store.OpGet, Prefix: "seg/", Until: now + time.Second, Fault: memory.Fault{Reject: store.Throttled}})
+			ref := w.d.Call(r, Fetch{Topic: p0.Topic, Offset: offset, Mode: Fresh, MaxBytes: tc.bytes, MaxWait: time.Second})
+			w.d.Advance(50 * time.Millisecond)
+			b := s.Snapshot()
+			full, fs := memWorld(t, memory.Config{})
+			full.addCheckpointingWriter(10)
+			for range 80 {
+				full.produce(1)
+			}
+			coretest.Prune(t, fs, cg, stride, 60)
+			w.sent = full.sent
+			for key := range b {
+				if strings.HasPrefix(key, "cg/") {
+					s.Delete(t.Context(), key)
+				}
+			}
+			for key, raw := range fs.Snapshot() {
+				s.Put(t.Context(), store.PutRequest{Key: key, Body: raw, Cond: store.Unconditional()})
+			}
+			s.Inject(memory.Rule{Op: store.OpList, Prefix: "cg/" + cg + "/ckpt/", Until: now + 10*time.Second, Fault: memory.Fault{Reject: store.Throttled}})
+			res := w.await(ref).(Result)
+			if res.Code != core.OK || res.HighWatermark != 80 || res.Epoch != 1 || len(res.Records) != tc.records {
+				t.Fatalf("got %+v", res)
+			}
+			w.check(res, offset)
+		})
+	}
+}
+
+// Two records landed between the read of one and that of its milestone, so
+// nothing was pruned and there is no need to start over.
+func TestAMilestoneThatCameInBetweenChangesNothing(t *testing.T) {
+	w, s := memWorld(t, memory.Config{})
+	w.addCheckpointingWriter(1 << 20)
+	for range 7 {
+		w.produce(1)
+	}
+	b := s.Snapshot()
+	for gen := uint64(7); gen <= 8; gen++ {
+		s.Delete(t.Context(), format.LogKey(cg, gen))
+	}
+	lists := 0
+	w.d.Intercept = func(_ string, eff core.Effect) (store.Result, bool) {
+		switch e := eff.(type) {
+		case core.StoreList:
+			if strings.HasSuffix(e.Prefix, "/ckpt/") {
+				lists++
+			}
+		case core.StoreGet:
+			if e.Key == format.LogKey(cg, 8) {
+				for gen := uint64(7); gen <= 8; gen++ {
+					s.Put(t.Context(), store.PutRequest{Key: format.LogKey(cg, gen), Body: b[format.LogKey(cg, gen)]})
+				}
+			}
+		}
+		return store.Result{}, false
+	}
+	r := w.addReaderWith(prunable())
+	if got := w.readAll(r, 0); len(got) != 7 || lists != 1 {
+		t.Fatalf("read %d records with %d looks for checkpoints", len(got), lists)
+	}
+}
+
+// A takeover that arrived late sits in the pruned slot this reader wants next.
+func TestAReaderDoesNotFollowALateTakeover(t *testing.T) {
+	for behind := uint64(1); behind <= 20; behind++ {
+		w, s := memWorld(t, memory.Config{})
+		w.addCheckpointingWriter(10)
+		st := chain.New(producer.Config{})
+		for gen := uint64(1); gen <= behind; gen++ {
+			if gen > 1 {
+				w.produce(1)
+			}
+		}
+		r := w.addReaderWith(prunable())
+		w.fetch(r, Fetch{Offset: 0, Mode: Fresh})
+		w.produce(60)
+		for range 60 {
+			w.produce(1)
+		}
+		for gen := uint64(1); gen <= behind; gen++ {
+			if _, err := st.ApplyBytes(get(t, s, format.LogKey(cg, gen))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !slices.Contains(coretest.Prune(t, s, cg, stride, 40), behind+1) {
+			continue
+		}
+		coretest.Zombie(t, s, st, "agent-z")
+		res := w.fetch(r, Fetch{Offset: behind - 1, Mode: Fresh, MaxBytes: 1 << 20})
+		w.check(res, behind-1)
+		if res.HighWatermark != behind+119 {
+			t.Fatalf("behind %d: %+v", behind, res)
+		}
+		if a := w.d.Alerts(); len(a) != 0 {
+			t.Fatalf("alerts %v", a)
+		}
 	}
 }

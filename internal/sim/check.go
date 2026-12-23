@@ -80,13 +80,10 @@ func (w *World) groups() []string {
 // landed, no others, and every segment they reference that the collector
 // was not free to take.
 func (c *checker) intact(g *groupLedger) bool {
-	if g == nil || len(c.logs[g.cg]) != len(g.raws) {
+	if g == nil || !c.records(g) {
 		return false
 	}
-	for i, raw := range g.raws {
-		if !bytes.Equal(c.b[c.logs[g.cg][i]], raw) {
-			return false
-		}
+	for i := range g.raws {
 		if g.recs[i] == nil {
 			continue
 		}
@@ -147,10 +144,10 @@ func (c *checker) group(cg string) {
 		if wr == nil {
 			continue
 		}
-		if ph, _ := wr.Phase(); ph == "halted" || wr.State().Head() == 0 {
+		st := wr.State()
+		if ph, _ := wr.Phase(); ph == "halted" || st.Head() == 0 || ph == "fenced" && c.w.watch.pruned[cg].misled(st) {
 			continue
 		}
-		st := wr.State()
 		if why := l.agrees(cg, st.Head(), a.Name()+"'s writer", coretest.ModelState(st)); why != "" {
 			c.fail("INV-11", "%s", why)
 		}
@@ -167,6 +164,9 @@ func (c *checker) group(cg string) {
 		if why := checkpointProblem(l, key, cg, gen, c.b[key]); why != "" {
 			c.fail("INV-12", "%s", why)
 		}
+	}
+	if p := c.w.watch.pruned[cg]; p != nil && len(p.gone) > 0 && l == c.w.watch.l {
+		c.survives(l, g)
 	}
 }
 

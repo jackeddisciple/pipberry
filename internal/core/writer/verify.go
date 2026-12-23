@@ -74,8 +74,7 @@ func (w *Writer) verified(gen uint64, r core.StoreResult) {
 func (w *Writer) resume() {
 	if f := w.inflight; f != nil && f.parked && w.linkable() {
 		f.parked = false
-		w.startDeadline(f)
-		w.issue(opCommitPut, f)
+		w.send(f)
 	}
 	w.tryCommit()
 }

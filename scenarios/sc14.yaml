@@ -8,6 +8,7 @@ cluster:
   topics:
     - {name: orders, partitions: [1, 4], cg_size: [1, 2]}
   retention: {every: [500ms, 3s], age: [1s, 20s], age_on: 50, bytes: [500, 20000], bytes_on: 50, on: 40}
+  prune: {stride: [2, 16], on: 40}
 
 workload:
   producers: [2, 10]

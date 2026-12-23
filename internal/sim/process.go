@@ -264,6 +264,8 @@ type Hosted struct {
 	refs  core.ClientRef
 	calls map[core.ClientRef]func(any)
 	gone  bool
+	// after runs each time the machine has handled an event.
+	after func()
 }
 
 // Host starts m under name, replacing any machine of that name, with its
@@ -323,6 +325,9 @@ func (h *Hosted) handle(ev core.Event) {
 		return
 	}
 	effects := h.m.Handle(ev, h.env)
+	if h.after != nil {
+		h.after()
+	}
 	l := h.p.line("handle").S("machine", h.name)
 	switch e := ev.(type) {
 	case core.Start:

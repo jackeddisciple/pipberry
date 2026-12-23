@@ -48,6 +48,34 @@ func TestEveryScenarioIsSampled(t *testing.T) {
 	}
 }
 
+// The verifier warns of a create that came after its slot was pruned. The
+// simulator knows which did, and only those are expected.
+func TestLateCreatesAreNoDamage(t *testing.T) {
+	sc, _ := sim.Lookup("SC-15")
+	var mu sync.Mutex
+	late, seeds := 0, 24
+	for _, extra := range []uint64{0, 1} {
+		p := Plan{Scenarios: []sim.Scenario{sc}, Seeds: seeds, Shards: 1, Parallel: 4, Verify: 1, Audit: func(_ context.Context, w *sim.World) (out []audit.Finding, _ error) {
+			mu.Lock()
+			defer mu.Unlock()
+			for gen := range uint64(500) {
+				if w.CameLate("orders.g0", gen) {
+					late++
+					out = append(out, audit.Finding{Code: "V-18", Severity: "warning", CG: "orders.g0", Gen: gen + extra*1000})
+				}
+			}
+			return out, nil
+		}}
+		rep, err := Execute(context.Background(), p, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if late == 0 || rep.Verified != seeds || (rep.Failed != 0) != (extra != 0) {
+			t.Fatalf("%d late creates, %+v", late, rep)
+		}
+	}
+}
+
 func TestWhatOnlyTheVerifierSeesFailsTheCampaign(t *testing.T) {
 	sc, _ := sim.Lookup("SC-03")
 	dir := t.TempDir()

@@ -323,10 +323,13 @@ func (r *Run) alert(gen uint64, raw []byte, why string) {
 func (r *Run) walk() {
 	for !r.anchor && r.result == nil {
 		if r.at == len(r.listed) {
-			if !r.listMore {
-				r.finish(chain.New(r.cfg.Producers))
-			} else if !r.listing {
+			switch {
+			case r.listMore && !r.listing:
 				r.list()
+			case r.listMore:
+			case r.broken(r.at):
+			default:
+				r.finish(chain.New(r.cfg.Producers))
 			}
 			return
 		}
@@ -334,19 +337,41 @@ func (r *Run) walk() {
 		if rd == nil || rd.ck == nil && rd.why == "" {
 			break
 		}
-		delete(r.reads, r.at)
+		at := r.at
+		delete(r.reads, at)
 		r.at++
-		if rd.why != "" {
+		switch gen := r.listed[at]; {
+		case r.base != nil && gen > r.from:
+			// It lies within a manifest already read.
+		case r.base != nil && (gen < r.from || rd.why != "" || r.prev != nil && r.prev.SHA256 != rd.sum) && r.broken(at):
+			return
+		case rd.why != "":
 			r.drop()
-			continue
+		default:
+			r.step(rd)
 		}
-		r.step(rd)
 	}
 	for !r.anchor && r.result == nil && r.asked < min(len(r.listed), r.at+r.cfg.ReadAhead) {
 		r.reads[r.asked] = &read{}
 		r.issue(op{kind: opCheckpoint, at: r.asked})
 		r.asked++
 	}
+}
+
+// broken goes back, now that the walk cannot go on at checkpoint at, to the
+// first one that its last manifest had it pass over. It returns false if
+// there is none. The walk always gets further down the listing that way.
+func (r *Run) broken(at int) bool {
+	if r.base == nil {
+		return false
+	}
+	last := slices.Index(r.listed, r.chain[len(r.chain)-1].Gen)
+	if last+1 >= at {
+		return false
+	}
+	r.rewind(last + 1)
+	r.walk()
+	return true
 }
 
 func (r *Run) drop() {
@@ -357,12 +382,7 @@ func (r *Run) drop() {
 // there if the newer ones do not reach back to it.
 func (r *Run) step(rd *read) {
 	ck := rd.ck
-	switch {
-	case r.base == nil:
-	case ck.Gen > r.from:
-		// It lies within a manifest already read.
-		return
-	case ck.Gen < r.from, r.prev != nil && r.prev.SHA256 != rd.sum:
+	if r.base != nil && (ck.Gen < r.from || r.prev != nil && r.prev.SHA256 != rd.sum) {
 		r.drop()
 	}
 	if r.base == nil {

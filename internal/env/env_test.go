@@ -123,7 +123,7 @@ func TestSystemNeverBuggifiesAndSeedsIndependently(t *testing.T) {
 
 func TestSitesAreSortedUniqueAndNeverFireInProduction(t *testing.T) {
 	sites := Sites()
-	if len(sites) != 7 {
+	if len(sites) != 8 {
 		t.Fatalf("%d sites", len(sites))
 	}
 	for i, s := range sites {

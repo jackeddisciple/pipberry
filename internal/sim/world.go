@@ -2,6 +2,7 @@ package sim
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"slices"
 	"time"
@@ -62,7 +63,9 @@ type Config struct {
 	MemberCrash Prob
 	Admin       AdminConfig
 	Retention   RetentionConfig
-	Operator    OperatorConfig
+	// Stride lets the GC prune the cluster's chains. Zero keeps them whole.
+	Stride   format.Stride
+	Operator OperatorConfig
 	// Plant turns on one of Plants, a bug the run should catch.
 	Plant string
 	// CallTimeout bounds one client call; RetryTimeout bounds how long a
@@ -142,6 +145,7 @@ func (c Config) withDefaults() Config {
 		def(&c.Admin.Batches, 3, 10)
 		c.Admin.Topics = cmp.Or(c.Admin.Topics, 2)
 	}
+	c.Writer.Stride, c.Reader.Stride = c.Stride, c.Stride
 	if c.CallTimeout <= 0 {
 		c.CallTimeout = 5 * time.Second
 	}
@@ -243,6 +247,9 @@ func NewWorld(cfg Config) *World {
 	tr := NewTrace(s, cfg.Keep)
 	w := &World{cfg: cfg, e: e, s: s, tr: tr, byName: map[string]*Agent{}, fired: map[string]int{}, replies: map[uint64]func(uint64, string, any){}, pauses: map[string]pauseTrigger{}, handed: map[string]string{}}
 	w.st = NewStore(s, e, tr, cfg.Store)
+	if cfg.Stride != 0 {
+		w.allowPruning()
+	}
 	w.watch = newWatcher(w)
 	w.st.OnLand, w.st.OnDelete, w.st.OnSend = w.watch.landed, w.watch.deleting, w.sent
 	w.net = NewNetwork(s, e, tr, cfg.Links)
@@ -281,6 +288,15 @@ func NewWorld(cfg Config) *World {
 	}
 	w.operator = &Operator{w: w, name: "operator"}
 	return w
+}
+
+// allowPruning has the cluster be one that an earlier agent created for it.
+func (w *World) allowPruning() {
+	raw, err := format.EncodeClusterInfo(format.NewClusterInfo(w.cfg.Cluster, w.s.Wall().UnixMilli(), w.cfg.Stride))
+	if err != nil {
+		panic(fmt.Sprintf("sim: %v", err))
+	}
+	w.st.Memory().Put(context.Background(), store.PutRequest{Key: format.ClusterKey(), Body: raw, Cond: store.Unconditional()})
 }
 
 func (w *World) partitions() []format.PartitionRef {

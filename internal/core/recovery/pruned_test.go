@@ -293,3 +293,93 @@ func (m *resumed) Handle(ev core.Event, e env.Env) []core.Effect {
 	}
 	return out
 }
+
+// Two records landed between the read of one and that of its milestone, so
+// nothing was pruned and the run goes on where it was.
+func TestAMilestoneThatCameInBetweenChangesNothing(t *testing.T) {
+	w := newWorld(t, memory.Config{})
+	w.seed(7)
+	b := w.s.Snapshot()
+	for gen := uint64(7); gen <= 8; gen++ {
+		w.s.Delete(t.Context(), format.LogKey(cg, gen))
+	}
+	w.d.Intercept = func(_ string, eff core.Effect) (store.Result, bool) {
+		if e, ok := eff.(core.StoreGet); ok && e.Key == format.LogKey(cg, 8) {
+			for gen := uint64(7); gen <= 8; gen++ {
+				w.s.Put(t.Context(), store.PutRequest{Key: format.LogKey(cg, gen), Body: b[format.LogKey(cg, gen)]})
+			}
+		}
+		return store.Result{}, false
+	}
+	r := w.recover(prunable())
+	ok(t, r)
+	if r.State.Head() != 8 || r.Report.Restarts != 0 {
+		t.Fatalf("recovered to %d with %d restarts", r.State.Head(), r.Report.Restarts)
+	}
+}
+
+// A takeover that arrived late sits in a pruned slot and links to the record
+// before it. The next kept record tells that it is not part of the chain.
+func TestALateTakeoverInAPrunedSlotIsNotFollowed(t *testing.T) {
+	w := newWorld(t, memory.Config{})
+	w.owners(3, 24)
+	writeCheckpoints(t, w.s, 18, 41, 57, 70)
+	b, model := w.s.Snapshot(), w.model()
+	st := chain.New(producer.Config{})
+	states := []*chain.State{st.Clone()}
+	for gen := uint64(1); gen <= 41; gen++ {
+		if _, err := st.ApplyBytes(b[format.LogKey(cg, gen)]); err != nil {
+			t.Fatal(err)
+		}
+		states = append(states, st.Clone())
+	}
+	gone := coretest.Prune(t, w.s, cg, stride, 41)
+	for _, gen := range gone {
+		late := coretest.Zombie(t, w.s, states[gen-1], "agent-z")
+		two := false
+		if slices.Contains(gone, gen+1) {
+			coretest.Zombie(t, w.s, late, "agent-y")
+			two = true
+		}
+		for name, from := range map[string]*chain.State{"before it": states[gen-1], "from it": late} {
+			r := w.warm(prunable(), from)
+			ok(t, r)
+			sameState(t, model, r.State)
+			if r.Checkpoint == nil || r.Checkpoint.Gen != 70 || r.Report.Restarts != 1 {
+				t.Fatalf("slot %d, %s: checkpoint %+v, report %+v", gen, name, r.Checkpoint, r.Report)
+			}
+		}
+		w.s.Delete(t.Context(), format.LogKey(cg, gen))
+		if two {
+			w.s.Delete(t.Context(), format.LogKey(cg, gen+1))
+		}
+	}
+	if a := w.d.Alerts(); len(a) != 0 {
+		t.Fatalf("alerts %v", a)
+	}
+}
+
+// Above what was pruned there is nothing to excuse a record that does not fit.
+func TestABrokenLinkInAPrunableChainIsStillReported(t *testing.T) {
+	w := newWorld(t, memory.Config{})
+	w.owners(1, 30)
+	writeCheckpoints(t, w.s, 20)
+	key := format.LogKey(cg, 25)
+	c, err := format.DecodeCommit(w.s.Snapshot()[key])
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Prev.SHA256[0]++
+	raw, err := format.EncodeCommit(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.put(key, raw)
+	r := w.recover(prunable())
+	if r.Code == core.OK || !strings.Contains(r.Reason, "record 25 breaks the chain") {
+		t.Fatalf("got %+v", r)
+	}
+	if a := w.d.Alerts(); len(a) != 1 || a[0].Code != core.AlertCorruptChain {
+		t.Fatalf("alerts %v", a)
+	}
+}

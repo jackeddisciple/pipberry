@@ -58,14 +58,18 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache-dependency-path: "**/go.mod"
-      - name: tests under the race detector
-        run: make test
+      - name: tests under the race detector, shard ${{ matrix.shard }} of 3
+        run: make test SHARD=${{ matrix.shard }}/3
 
   fuzz-smoke:
     runs-on: ubuntu-latest

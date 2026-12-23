@@ -14,9 +14,9 @@ pipberry sim run --scenario SC-04 --seed 7 --trace --dump ./snap
 pipberry sim run --file my-scenario.yaml --seed 3                  # your own scenario
 pipberry sim campaign --scenario all --seeds 2000 --bundles ./b    # bundles every failure
 pipberry sim campaign --scenario all --seeds 2000 --verify 2       # audits every other bucket
-pipberry sim replay --bundle ./b/sc11-0x35-b5cfd4126e66            # by seed or decisions
-pipberry sim minimize ./b/sc11-0x35-b5cfd4126e66                   # shrink it
-pipberry sim inspect ./b/sc11-0x35-4ebb148a13ec                    # read it as a timeline
+pipberry sim replay --bundle ./b/sc11-0x35-340af9861e16            # by seed or decisions
+pipberry sim minimize ./b/sc11-0x35-340af9861e16                   # shrink it
+pipberry sim inspect ./b/sc11-0x35-dcd4312858ca                    # read it as a timeline
 make sim-smoke | sim-campaign SHARD=1/4 | sim-nightly | sim-double | sim-bench | corpus
 ```
 
@@ -60,7 +60,7 @@ chaos:
   pause: {every: [3s, 10s], for: [5s, 60s], takeover: 70}
 ```
 
-Sections: `cluster` (agents, topics, `retention`), `workload` (producers with rate changes, consumers, consumer `groups`,
+Sections: `cluster` (agents, topics, `retention`, `prune` with its `stride`), `workload` (producers with rate changes, consumers, consumer `groups`,
 an `admin`), `store` (`profile`, `allow_unsafe`, `faults` rules, `windows` at random or `at` a
 fixed time, `throttle`, `budget`, `measured`), `network`, `buggify`, `chaos` (`disrupt`, `split_brain`, `pause`, `clocks`, `slow`, `deaths`), `operator`
 (`rolling` restarts, `joins`, `leaves`, `gc`, `trim`), `writer` overrides, `liveness` and `plant`. Anything with
@@ -98,9 +98,10 @@ them ([results](evidence/sim-real.md)).
   trimmed record goes on at the log start.
 - **Retention**: owners check their groups as the server does, by the scenario's age and size or
   by the newest revision of a topic the admin made. A trim that no policy and no operator asked
-  for breaks INV-02.
-- **The GC** hosts the real [collector](protocols/retention.md), a new one for each pass. Passes
-  overlap, and one in ten dies partway. INV-10 is checked the moment each delete lands.
+  for breaks INV-02, and so does an owner that keeps what its policy lets go of.
+- **The GC** hosts the real [collector](protocols/retention.md), a new one for each pass, and in a
+  cluster with `prune` the real pruner beside it, as two overlapping runs would. Passes
+  overlap, and one in ten dies partway. INV-08 and INV-10 are checked the moment each delete lands.
 
 ## Faults and chaos
 
@@ -123,6 +124,7 @@ every client is done and every write has landed.
 |---|---|
 | `writer.tiny_batches` | seal a batch after one request |
 | `writer.delay_commit` | wait 1 to 200 ms between a segment upload and its commit create |
+| `writer.slow_takeover` | hold an epoch change back 1 to 5,000 ms, so that its slot may be filled and pruned by then |
 | `hint.fail` | drop a hint update without sending it |
 | `ckpt.now` | write a checkpoint at once, even mid-takeover |
 | `owner.idle_probe` | probe the slot past the head now, at most once per instant |
@@ -147,6 +149,7 @@ every client is done and every write has landed.
 | SC-12 | checkpoint-churn | checkpoints every few commits, some read back corrupt | INV-11, INV-12 |
 | SC-13 | consumer-offsets | group members racing offset commits, crashing and resuming | INV-14 |
 | SC-14 | swarm | a random subset of every fault, chaos and buggify site | all |
+| SC-15 | pruned-chains | logs [pruned](protocols/retention.md#pruning) close behind their checkpoints while owners freeze, creates land late in pruned slots and checkpoints read back corrupt | INV-01, INV-08, INV-10 to INV-13 |
 
 Each scenario is checked to do what its file says: over a few seeds its faults, chaos and
 workloads show up in the traces.
@@ -166,11 +169,11 @@ against it that a test requires it to catch.
 | INV-05 | A read is contiguous, in order, from where it asked | a fetch is answered | `partial-fetch` |
 | INV-06 | No producer sequence is committed twice | a record lands | `skips-dedup`, `recommits-on-timeout` |
 | INV-07 | Epochs never go back, appends carry the one in effect | a record lands | `ignores-fence`, `writes-before-epoch` |
-| INV-08 | Generations are contiguous and every link matches | a record lands | `link-at-seal` |
+| INV-08 | Generations are contiguous, every link matches and pruning keeps what it must | a record lands, a record or checkpoint is deleted, the run ends | `link-at-seal`, `prunes-takeovers` |
 | INV-09 | A referenced block exists and matches its hash and count | a record lands | `commit-before-upload` |
 | INV-10 | No segment is deleted while a record may name it | a delete lands | `gc-skips-slot-check` |
-| INV-11 | A recovered writer equals the reference model | recovery ends | `recovery-skips-producers` |
-| INV-12 | A checkpoint equals replay up to it | a checkpoint lands | `checkpoint-skips-producers` |
+| INV-11 | A recovered writer equals the reference model and is no older than when it began | recovery ends | `recovery-skips-producers`, `trusts-missing` |
+| INV-12 | A checkpoint equals replay up to it | a checkpoint lands | `checkpoint-skips-producers`, `trusts-slot` |
 | INV-13 | No two agents commit at one epoch | a record lands | `serves-unclaimed`, `epoch-from-memory` |
 | INV-14 | Offset chains are contiguous, never go back or past the log, and members are told the truth about them | an offset commit lands, a member gets an answer | `offsets-past-log` |
 | INV-15 | Once faults stop, every group finds an owner unasked, takes a write and every request is answered | the quiet period | `forgets-retry`, `skips-failover` |
@@ -260,7 +263,7 @@ pipberry sim inspect --html sim-out/bundles/<small> > bug.html
 pipberry sim diff sim-out/bundles/<small>              # after a fix: what it changed
 ```
 
-The GC bug planted in the corpus goes from 4,860 events, 13 faults and 12 nodes to 60, 1 and 2.
+The GC bug planted in the corpus goes from 4,894 events, 13 faults and 12 nodes to 59, 1 and 2.
 A segment is deleted while the delayed commit that names it is still on its way:
 
 ```

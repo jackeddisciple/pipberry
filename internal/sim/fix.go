@@ -85,6 +85,11 @@ func (sp *Spec) Fix(seed uint64) *Spec {
 		r.AgeOn, r.BytesOn = nil, nil
 	}
 
+	s = e.Stream("scenario/prune")
+	if out.Cluster.Prune = drawn(s, out.Cluster.Prune, func(p *PruneSpec) **Pct { return &p.On }); out.Cluster.Prune != nil {
+		out.Cluster.Prune.Stride = out.Cluster.Prune.Stride.fix(s)
+	}
+
 	s = e.Stream("scenario/chaos")
 	ch := &out.Chaos
 	ch.Disrupt = drawn(s, ch.Disrupt, func(c *DisruptSpec) **Pct { return &c.On })

@@ -189,11 +189,15 @@ type Reader struct {
 	genesis     bool
 	// outruns counts cold starts in a row that found the log pruned past them.
 	outruns int
+	// passed is a milestone that is known to exist, and so does any before it.
+	passed uint64
 	// clock orders fetch arrivals against probes: a fetch is fresh once a
 	// probe issued after it has found the end of the chain.
 	clock        uint64
 	confirmedSeq uint64
 	confirmedAt  time.Duration
+	// confirmedMs is the wall clock's reading of confirmedAt.
+	confirmedMs int64
 
 	lastFetch  time.Duration
 	refreshing bool
@@ -478,6 +482,10 @@ func (r *Reader) expire(f *fetch) {
 	r.polls = slices.DeleteFunc(r.polls, func(g *fetch) bool { return g == f })
 	if r.halted != "" {
 		r.fail(f, r.halted)
+		return
+	}
+	if !r.synced {
+		r.wait(f)
 		return
 	}
 	r.atEnd(f)

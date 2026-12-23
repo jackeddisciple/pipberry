@@ -94,6 +94,17 @@ func (w *Writer) control(c *format.Commit) {
 		f.parked = true
 		return
 	}
+	w.send(f)
+}
+
+// send sends a control record whose link is known to be good.
+func (w *Writer) send(f *flush) {
+	if f.kind == format.KindEpochChange && w.env.Buggify(env.SiteSlowTakeover) {
+		id := w.ids.Next()
+		w.ops[id] = op{kind: opStall, f: f}
+		w.emit(core.SetTimer{ID: id, After: time.Duration(1+w.env.Rand().Int64N(5000)) * time.Millisecond})
+		return
+	}
 	w.startDeadline(f)
 	w.issue(opCommitPut, f)
 }

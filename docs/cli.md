@@ -215,15 +215,15 @@ the reruns (default 2,000), and the result does not depend on `--parallel`. `--n
 in its manifest. Exit status is 1 when this build no longer shows the violation.
 
 ```
-$ pipberry sim minimize testdata/corpus/sc11-0x35-b5cfd4126e66
+$ pipberry sim minimize testdata/corpus/sc11-0x35-340af9861e16
                 before      after
-events            4860         60
+events            4894         59
 faults              13          1
 nodes               12          2
 virtual        18.426s      587ms
-reruns      492 of 2000 in 203ms
-violation   INV-10 at event 60: seg/2026/01/01/00/agent-a-1-01KDVDNA3Y0BP4CDH6T0EV7C8K.seg deleted while its intent (orders.g0, 2) was open
-bundle      sim-out/bundles/sc11-0x35-4ebb148a13ec
+reruns      427 of 2000 in 125ms
+violation   INV-10 at event 59: seg/2026/01/01/00/agent-a-1-01KDVDNA3Y0BP4CDH6T0EV7C8K.seg deleted while its intent (orders.g0, 2) was open
+bundle      sim-out/bundles/sc11-0x35-dcd4312858ca
 ```
 
 `sim zoo` turns on each of the twelve bugs of the [zoo](evidence/bug-zoo.md) in the scenario meant

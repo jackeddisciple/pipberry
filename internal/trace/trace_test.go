@@ -59,6 +59,8 @@ func TestTracesFollowTheSchema(t *testing.T) {
 			})
 		}
 	})
+	pruned, _ := sim.Lookup("SC-15")
+	check(t, run(pruned.Build(14)))
 	sc, _ := sim.Lookup("SC-01")
 	odd := sc.Build(1)
 	odd.Strict = false

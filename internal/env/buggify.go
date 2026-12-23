@@ -9,6 +9,9 @@ const (
 	// SiteDelayCommit waits between a segment upload and its commit create,
 	// widening the ambiguity window.
 	SiteDelayCommit = "writer.delay_commit"
+	// SiteSlowTakeover waits between the read that decided a takeover and its
+	// create, while the group goes on without this agent.
+	SiteSlowTakeover = "writer.slow_takeover"
 	// SiteHintFail fails a hint update without sending it.
 	SiteHintFail = "hint.fail"
 	// SiteCkptNow writes a checkpoint at once, even mid-takeover.
@@ -17,8 +20,7 @@ const (
 	SiteIdleProbe = "owner.idle_probe"
 	// SiteSmallMailbox shrinks a group's request buffer to force backpressure.
 	SiteSmallMailbox = "runtime.small_mailbox"
-	// SiteGCEager runs GC at once with the least grace simulation allows. It
-	// is reserved: nothing asks for it until the GC executor exists.
+	// SiteGCEager runs GC at once with the least grace simulation allows.
 	SiteGCEager = "gc.eager"
 )
 
@@ -27,5 +29,5 @@ const SmallMailbox = 4 << 10
 
 // Sites lists every buggify site, sorted.
 func Sites() []string {
-	return []string{SiteCkptNow, SiteGCEager, SiteHintFail, SiteIdleProbe, SiteSmallMailbox, SiteDelayCommit, SiteTinyBatches}
+	return []string{SiteCkptNow, SiteGCEager, SiteHintFail, SiteIdleProbe, SiteSmallMailbox, SiteDelayCommit, SiteSlowTakeover, SiteTinyBatches}
 }

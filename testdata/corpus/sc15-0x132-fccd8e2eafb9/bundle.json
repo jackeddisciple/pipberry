@@ -1,0 +1,53 @@
+{
+  "bundle": 1,
+  "id": "fccd8e2eafb9",
+  "build": {
+    "commit": "5a0e4d89befaa88cc835b56d167377ab79ca1c35",
+    "go": "go1.27.5",
+    "sim": "0.1.5",
+    "dirty": true
+  },
+  "scenario": {
+    "id": "SC-15",
+    "name": "pruned-chains",
+    "file": "scenario.yaml",
+    "sha256": "00810dc4af230d996b601ab24fc07886649b0ca36b92c157695134096a91e3f5",
+    "params": {
+      "active_ms": 13369,
+      "agents": 3,
+      "consumers": 3,
+      "features": [
+        "buggify.writer.delay_commit",
+        "buggify.writer.slow_takeover",
+        "buggify.writer.tiny_batches",
+        "chaos.disrupt",
+        "chaos.pause",
+        "operator.gc",
+        "store.delayed_apply"
+      ],
+      "groups": 0,
+      "partitions": 2,
+      "producers": 5,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x132",
+  "replay": "seed",
+  "expect": "clean",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 115,
+  "violation": {
+    "invariant": "ALERT",
+    "at_event": 34473,
+    "virtual_ms": 26747,
+    "detail": "agent-a writer/orders.g1 raised corrupt_chain at 13.436155638s: recovery of orders.g1: record 6 breaks the chain: chain: prev hash does not match the head: gen 6 (append): prev 0717aa44f381d5ba97c2f5ada737dbbd899237b479a7f4e13dc977507d324d33, head 5a6c2db142b7540701f6eb6016e8b88c7aaaa287ad167c93cb7738efc3a5d9fa"
+  },
+  "events": 34473,
+  "virtual_ms": 26747,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "e0f2a518def2d726ae48541eaf9a72985a043be7d0f8918d70725be6b0f84452",
+  "minimized": null,
+  "note": "found by the scenario: a takeover sent long before landed in a slot that had been pruned, a recovery followed it and halted on corrupt_chain at the next record; fixed by starting over from the newest checkpoint"
+}

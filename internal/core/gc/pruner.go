@@ -336,10 +336,10 @@ func (p *Pruner) drop(l *log) {
 // another run may have pruned, or what was read does not fit together. It
 // returns false if that was tried enough.
 func (p *Pruner) again(l *log) bool {
-	if l.round++; l.round > maxRestarts {
+	if l.round++; l.round > maxRestarts+l.cuts {
 		return false
 	}
-	*l = log{cg: l.cg, rules: p.cfg.Producers, round: l.round, moved: true}
+	*l = log{cg: l.cg, rules: p.cfg.Producers, round: l.round, lost: l.lost, cut: l.cut, cuts: l.cuts, moved: true}
 	p.look(l)
 	return true
 }

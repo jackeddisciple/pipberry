@@ -1,0 +1,47 @@
+id: SC-15
+name: pruned-chains
+about: logs pruned close behind their checkpoints while owners freeze and lose their groups, creates land late in slots that were pruned, and checkpoints read back corrupt
+invariants: [INV-01, INV-08, INV-10, INV-11, INV-12, INV-13]
+
+cluster:
+  agents: [3, 4]
+  topics:
+    - {name: orders, partitions: [1, 2], cg_size: [1, 2]}
+  retention: {every: [500ms, 3s], age: [500ms, 10s], age_on: 50, bytes: [500, 10000], bytes_on: 50, on: 40}
+  prune: {stride: [2, 8]}
+
+workload:
+  producers: [3, 6]
+  consumers: [1, 3]
+  batches: {min: 40, max: [60, 160]}
+  records: {min: 1, max: [1, 2]}
+  value_bytes: {min: 8, max: [16, 128]}
+  think: [0s, 100ms]
+
+active: [6s, 14s]
+
+store:
+  max_apply_delay: [3s, 30s]
+  faults:
+    - {kind: delayed_apply, op: put, match: /log/, p: [0, 2]}
+    - {kind: lost_reply, op: put, match: /log/, p: [0, 2], on: 50}
+    - {kind: delayed_apply, op: put, match: /ckpt/, p: [1, 5], on: 50}
+    - {kind: corrupt, op: get, match: /ckpt/, p: [1, 10], on: 30}
+
+buggify:
+  writer.tiny_batches: {on: 70, p: [10, 60]}
+  writer.delay_commit: {on: 50, p: [5, 25]}
+  writer.slow_takeover: {on: 70, p: [20, 80]}
+  ckpt.now: {on: 50, p: [1, 10]}
+  gc.eager: {on: 70, p: [10, 50]}
+
+writer:
+  checkpoint_every: [2, 8]
+
+chaos:
+  disrupt: {every: [500ms, 3s], down: [100ms, 1s], crash: 10, takeover: 80, handoff: 10}
+  pause: {every: [2s, 6s], for: [500ms, 4s], takeover: 80, on: 60}
+
+operator:
+  gc: {every: [200ms, 1s], grace: [0s, 3s]}
+  trim: {every: [500ms, 4s], keep: [0, 60], on: 50}
