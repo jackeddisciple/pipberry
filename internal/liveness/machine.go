@@ -20,6 +20,11 @@ const (
 	// absentEvery is how many rounds pass between reads of an agent that is
 	// gone, so one that is gone for good costs little.
 	absentEvery = 4
+	// maxRefused is how many conditional heartbeats in a row a store may refuse
+	// for no reason we know of before they are written without.
+	maxRefused = 3
+	// maxUnsure is how many heartbeats without an answer are remembered.
+	maxUnsure = 8
 )
 
 type Config struct {
@@ -66,7 +71,19 @@ type Machine struct {
 	seq         uint64
 	// read: the heartbeat of the incarnation before was read, so it may be
 	// replaced. It can be the last to name a group.
-	read      bool
+	read bool
+	// etag is that of our heartbeat in the store. A write that was given up on
+	// and lands late does not match it, so it cannot undo a newer one.
+	etag string
+	// refused counts conditional writes turned down in a row. blind: the next
+	// heartbeat goes without a condition, and once refused is at its limit
+	// all of them do.
+	refused int
+	blind   bool
+	// unsure are the heartbeats since the last one that landed that may have
+	// too. Reading one back settles it.
+	unsure []op
+	// beating: a heartbeat is on its way, or was refused and is not read back.
 	beating   bool
 	beatTimer uint64
 	// news: the groups changed since the last heartbeat was sent.
@@ -106,7 +123,8 @@ type op struct {
 	round uint64
 	peer  string
 	at    time.Duration
-	// names are the groups in the heartbeat being written.
+	// seq and names are those of the heartbeat being written.
+	seq   uint64
 	names []string
 }
 
@@ -219,23 +237,46 @@ func (m *Machine) stored(o op, r core.StoreResult) {
 	switch o.kind {
 	case opBeatPut:
 		m.beating = false
-		if r.Outcome != store.OK {
-			// Not retried: the next heartbeat says the same and more.
+		switch r.Outcome {
+		case store.OK:
+			m.etag, m.unsure = r.ETag, nil
+			if m.refused < maxRefused {
+				if !m.blind {
+					m.refused = 0
+				}
+				m.blind = false
+			}
+		case store.PreconditionFailed, store.NotFound:
+			// Most likely a write of our own landed that got no answer. Or one
+			// from before a restart did, and names groups to know of.
+			m.beating = true
+			m.doubt(o)
+			m.refused++
+			m.blind = m.refused >= maxRefused
+			m.resume()
+			return
+		case store.Fatal:
+			// Perhaps it is the condition it does not take. If it refuses the
+			// next one too, it is not.
 			m.news = true
+			if m.blind {
+				m.refused = 0
+			} else {
+				m.refused++
+			}
+			m.blind = !m.blind
+			return
+		default:
+			// Not retried: the next heartbeat says the same and more. This one
+			// may have landed, and then the next is refused with good reason.
+			m.news = true
+			m.doubt(o)
+			if !m.blind {
+				m.refused = 0
+			}
 			return
 		}
-		// The time it was sent: how long the answer took must not count as a
-		// sign of life.
-		m.landed, m.up = o.at, true
-		for _, cg := range o.names {
-			m.group(cg).named = true
-		}
-		if m.news {
-			m.changed()
-		}
-		if m.leaving {
-			m.evaluate()
-		}
+		m.said(o)
 	case opResume:
 		m.resumed(r)
 	case opList:
@@ -244,6 +285,28 @@ func (m *Machine) stored(o op, r core.StoreResult) {
 		m.peerRead(o, r)
 	case opBeat, opRound:
 	}
+}
+
+// said notes that a heartbeat is in the store. What counts is the time it was
+// sent: how long the answer took must not pass for a sign of life.
+func (m *Machine) said(o op) {
+	m.landed, m.up = o.at, true
+	for _, cg := range o.names {
+		m.group(cg).named = true
+	}
+	if m.news {
+		m.changed()
+	}
+	if m.leaving {
+		m.evaluate()
+	}
+}
+
+func (m *Machine) doubt(o op) {
+	if len(m.unsure) == maxUnsure {
+		m.unsure = m.unsure[1:]
+	}
+	m.unsure = append(m.unsure, o)
 }
 
 func (m *Machine) fired(id uint64, o op) {
@@ -286,8 +349,9 @@ func (m *Machine) ulid(ms uint64) string {
 	return format.NewULID(ms, entropy)
 }
 
-// resume reads the heartbeat an earlier incarnation left, before the first
-// of this one replaces it: the groups it lists are worth opening at once.
+// resume reads the heartbeat in the store before the next one replaces it. At
+// first that is one an earlier incarnation left: the groups it lists are
+// worth opening at once.
 func (m *Machine) resume() {
 	id := m.ids.Next()
 	m.ops[id] = op{kind: opResume}
@@ -299,20 +363,44 @@ func (m *Machine) resumed(r core.StoreResult) {
 		m.after(m.jitter(m.cfg.Heartbeat/4), op{kind: opResume})
 		return
 	}
+	m.etag = r.ETag
+	var landed *op
 	if r.Outcome == store.OK {
 		h, err := format.DecodeHeartbeat(r.Body)
-		if err == nil && h.Cluster == m.cfg.Cluster && h.Agent == m.cfg.Agent && h.Incarnation != m.incarnation {
+		switch {
+		case err != nil || h.Cluster != m.cfg.Cluster || h.Agent != m.cfg.Agent:
+		case h.Incarnation != m.incarnation:
 			for _, o := range h.Owned {
 				m.group(o.CG)
-				m.order(Order{Action: Open, CG: o.CG})
+				if !m.up {
+					m.order(Order{Action: Open, CG: o.CG})
+				}
 			}
 			for _, cg := range h.Free {
 				m.group(cg)
 			}
+		default:
+			if i := slices.IndexFunc(m.unsure, func(o op) bool { return o.seq == h.Seq }); i >= 0 {
+				landed = &m.unsure[i]
+			}
 		}
 	}
-	m.read = true
-	m.beat()
+	if !m.read {
+		m.read = true
+		m.beat()
+		return
+	}
+	m.beating, m.unsure = false, nil
+	if landed == nil || landed.seq != m.seq {
+		// Not at once, even when leaving: a store that keeps refusing would
+		// be asked without a pause.
+		m.news, m.hurried = true, true
+		m.beatTimer = m.after(m.cfg.Heartbeat/8, op{kind: opBeat})
+	}
+	if landed != nil {
+		m.refused, m.blind = 0, false
+		m.said(*landed)
+	}
 }
 
 // changed sends the next heartbeat soon rather than when it is due, but
@@ -376,8 +464,19 @@ func (m *Machine) beat() {
 	}
 	m.beating = true
 	id := m.ids.Next()
-	m.ops[id] = op{kind: opBeatPut, at: m.env.Now(), names: names}
-	m.emit(core.StorePut{ID: id, Key: format.AgentKey(m.cfg.Agent), Body: raw, Cond: store.Unconditional(), SHA256: format.SumSHA256(raw)})
+	m.ops[id] = op{kind: opBeatPut, at: m.env.Now(), seq: m.seq, names: names}
+	m.emit(core.StorePut{ID: id, Key: format.AgentKey(m.cfg.Agent), Body: raw, Cond: m.cond(), SHA256: format.SumSHA256(raw)})
+}
+
+func (m *Machine) cond() store.Condition {
+	switch {
+	case m.blind:
+		return store.Unconditional()
+	case m.etag == "":
+		return store.IfAbsent()
+	default:
+		return store.IfMatch(m.etag)
+	}
 }
 
 // alive reports whether others can still see this agent's heartbeats.

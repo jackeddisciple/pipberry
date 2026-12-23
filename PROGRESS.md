@@ -3,8 +3,7 @@
 ## Current
 Version: 0.1.4
 Spend to date: $0
-Next: heartbeats that a late older one cannot replace (SC-14 seed 8000125), then retention with
-trims asked for by the agent and the production GC planner and executor.
+Next: retention with trims asked for by the agent and the production GC planner and executor.
 
 ## Since 0.1.4 (2026-12-23)
 Shipped: the lab on Cloudflare R2, two full runs and ten minutes of chaos, verdict `supported`; its
@@ -14,6 +13,11 @@ and PL-11 counted distance as slowness. Both have tests with a distant store. Th
 changed, so all MinIO evidence and the comparison with the simulator were made again.
 The Go SDK took a connection that broke under a request for a caller that gave up (connect says
 canceled for both) and did not fail over. CI found it by chance, a test now breaks every RPC.
+A late heartbeat could erase the last one and with it the only word of a group that needs an owner.
+Heartbeats now carry `If-Match`; a refused one is read back, which also proves one that landed
+without an answer (ADR-035, amended). The simulated group member changed agent twice when both its
+requests to a dead agent timed out. These two were the five failures of the nightly swarm of
+2026-12-23. INV-15 lost its excuse for late heartbeats.
 Decisions: a suite may exceed its projection only by retries it recorded, and a run as a whole not
 at all. PL-08 on R2 had to ask again for 10 and 4 of 600 reads.
 Numbers: 2,000 create races on R2 with one winner each, 2,400 reads after a create and none stale,
@@ -23,9 +27,7 @@ MinIO now within 1.2 times.
 Requests used: R2 73,175 class A and 63,530 class B, the discarded first run included.
 Open issues: one write waited 84 s during chaos on R2, 18 s on MinIO. The lab gives a request 2 s
 and R2 needs about half a second for a write, which may be why, but nobody has looked yet. AWS S3
-is not tested. The nightly swarm of 2026-12-23 failed on 5 of 100,000 seeds, all INV-15: 2026122366231
-is the lost group of 0.1.4, the other four (such as 2026122359371) are the simulated group member,
-whose fetch and commit both rotate its target when they time out (`internal/sim/groups.go`, `again`).
+is not tested. On a store without `If-Match` a late heartbeat can still erase the last one.
 
 ## 0.1.4 (2026-12-23)
 Shipped: the provider lab (`internal/providerlab`), PL-01 to PL-15 and PL-01Q on a bucket or an

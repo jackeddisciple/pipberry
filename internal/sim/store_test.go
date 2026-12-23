@@ -188,7 +188,7 @@ func TestLatencyStaysInItsBoundsAndGrowsWithSize(t *testing.T) {
 	}
 }
 
-func TestAWriteThatLandsAfterANewerOneIsLate(t *testing.T) {
+func TestADelayedWriteLandsOnTopOfANewerOne(t *testing.T) {
 	const key = "agents/a.json"
 	r := newRig(1, DefaultStoreConfig())
 	put := func(body string) {
@@ -199,17 +199,14 @@ func TestAWriteThatLandsAfterANewerOneIsLate(t *testing.T) {
 	r.s.Run(func() bool { return r.st.Faults() == 1 }, Limits{})
 	r.st.SetFaults(StoreFaults{})
 	put("new")
-	for i, want := range []struct {
-		body string
-		late bool
-	}{{"new", false}, {"old", true}, {"newest", false}} {
-		if want.body == "newest" {
-			put(want.body)
+	for i, want := range []string{"new", "old", "newest"} {
+		if want == "newest" {
+			put(want)
 		}
 		left := r.st.InFlight() - 1
 		r.s.Run(func() bool { return r.st.InFlight() == left }, Limits{})
-		if got := string(r.st.Memory().Snapshot()[key]); got != want.body || r.st.Late(key) != want.late {
-			t.Fatalf("landing %d: holds %q, late %v, want %+v", i, got, r.st.Late(key), want)
+		if got := string(r.st.Memory().Snapshot()[key]); got != want {
+			t.Fatalf("landing %d: holds %q, want %q", i, got, want)
 		}
 	}
 }

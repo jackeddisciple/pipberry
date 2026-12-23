@@ -71,9 +71,6 @@ type Store struct {
 	injected uint64
 	// created holds every key a put created; the core never deletes.
 	created map[string]bool
-	// newest is the latest request whose write landed at each overwritten key.
-	newest map[string]uint64
-	late   map[string]bool
 
 	faults   StoreFaults
 	version  uint64
@@ -92,7 +89,7 @@ func NewStore(s *Scheduler, e *Entropy, tr *Trace, cfg StoreConfig) *Store {
 		cfg.Timeout = DefaultStoreConfig().Timeout
 	}
 	mem := memory.New(memory.Config{Profile: cfg.Profile, Clock: s, Seed: e.Stream("store/semantics").Uint64(), MaxLag: cfg.MaxLag})
-	st := &Store{cfg: cfg, s: s, mem: mem, lat: e.Stream("store/latency"), fs: e.Stream("store/faults"), tr: tr, created: map[string]bool{}, newest: map[string]uint64{}, late: map[string]bool{}}
+	st := &Store{cfg: cfg, s: s, mem: mem, lat: e.Stream("store/latency"), fs: e.Stream("store/faults"), tr: tr, created: map[string]bool{}}
 	st.SetFaults(cfg.Faults)
 	return st
 }
@@ -108,9 +105,6 @@ func (st *Store) Ops() uint64 { return st.n }
 
 // Has reports whether a put created key.
 func (st *Store) Has(key string) bool { return st.created[key] }
-
-// Late reports whether what key holds was sent before something it replaced.
-func (st *Store) Late(key string) bool { return st.late[key] }
 
 // Faults counts requests a fault changed.
 func (st *Store) Faults() uint64 { return st.injected }
@@ -211,8 +205,6 @@ func (st *Store) apply(q *request, lat Latency, e effect, out store.Outcome) {
 		if r = st.mem.Put(ctx, eff.Request()); r.Outcome == store.OK {
 			st.created[q.key] = true
 			landed = eff.Body
-			st.late[q.key] = q.n < st.newest[q.key]
-			st.newest[q.key] = max(q.n, st.newest[q.key])
 		}
 	case core.StoreGet:
 		r = st.mem.Get(ctx, eff.Request())

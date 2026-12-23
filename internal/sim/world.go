@@ -530,16 +530,15 @@ func (w *World) orphan() string {
 	return ""
 }
 
-// givenUp reports whether cg ends in a seal that liveness asked for and that
-// its writer's last heartbeat can tell of. One that an older write replaced
-// later on cannot.
+// givenUp reports whether cg ends in a seal that liveness asked for: its
+// writer's last heartbeat has to tell of it.
 func (w *World) givenUp(cg string) bool {
 	g := w.watch.l.groups[cg]
 	if g == nil || len(g.recs) == 0 {
 		return false
 	}
 	last := g.recs[len(g.recs)-1]
-	return last.Kind == format.KindSeal && w.handed[cg] == last.Writer.Agent && !w.st.Late(format.AgentKey(last.Writer.Agent))
+	return last.Kind == format.KindSeal && w.handed[cg] == last.Writer.Agent
 }
 
 // probe writes one batch to every group as the quiet begins. Whatever the

@@ -24,6 +24,13 @@ nothing. The lab sent 73,175 class A and 63,530 class B requests, inside the mon
 - Go SDK: a connection that broke while a request was being written looked like a canceled call,
   and fetches, offset commits and admin calls gave up instead of asking the next agent. Producers
   were not affected.
+- A group could be left without an owner until its first request: an old heartbeat that landed late
+  erased the last one, which named the group its agent gave up. Heartbeats are now written with
+  `If-Match`, and an agent that is refused reads back what is there. Stores without `If-Match`
+  still get them unconditionally. SC-14 seed 8000125 is in the corpus.
+- Simulator: a group member with two requests in flight to a dead agent changed agent twice and
+  could end up where it was, which failed four nightly seeds. INV-15 no longer excuses a group
+  whose last heartbeat was replaced.
 
 ### Changed
 - A suite may send more than projected only by the retries it recorded, and all suites of a run
@@ -35,9 +42,6 @@ nothing. The lab sent 73,175 class A and 63,530 class B requests, inside the mon
 - R2 did not throttle. It answered 200 PUT/s on one prefix and no more than 235 when asked for 400,
   from one laptop far away, so this is not its limit.
 - AWS S3 is still "not tested".
-- The nightly swarm fails on about 1 seed in 20,000. Besides the heartbeat gap known from 0.1.4, a
-  simulated group member with two requests in flight to a dead agent changes agent twice and can
-  end up where it was. The SDK does not do that.
 
 ## [0.1.4] - 2026-12-23
 

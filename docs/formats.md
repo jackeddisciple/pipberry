@@ -109,7 +109,7 @@ costs extra requests, never correctness.
 ## Heartbeat
 
 `agents/<agent>.json` says an agent is alive, where to reach it and which groups it serves. The
-agent overwrites it unconditionally every heartbeat interval. It is advisory, like the hint: it
+agent overwrites it every heartbeat interval, with `If-Match` where the store has it. It is advisory, like the hint: it
 decides who should take a group over, never who may write to it
 ([ADR-035](adr/035-heartbeats-suggest-the-chain-decides.md)).
 

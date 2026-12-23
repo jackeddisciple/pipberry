@@ -24,7 +24,7 @@ Requirement keywords MUST, SHOULD and MAY follow RFC 2119.
 | C2 | Strong read-after-write: after a create succeeds, every later GET returns it | Ambiguity resolution, head probing, recovery | Yes |
 | C3 | Authoritative keys are never overwritten or deleted except by GC and pruning | Chain immutability | Yes |
 | C4 | Strong list-after-write | Fast cold-start head discovery | Optional (fallback: GET probes) |
-| C5 | Conditional overwrite with If-Match | Hint object | Optional (fallback: best effort) |
+| C5 | Conditional overwrite with If-Match | Hint object, heartbeats | Optional (fallback: best effort) |
 | C6 | Checksummed uploads verified by the store | End-to-end integrity | Recommended |
 | C7 | Ranged GET | Reading one block of a segment | Required for reads |
 

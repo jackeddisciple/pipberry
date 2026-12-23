@@ -1,0 +1,69 @@
+{
+  "bundle": 1,
+  "id": "93c6ad983613",
+  "build": {
+    "commit": "585e9c461b903476397e9bebfe0f741d4296c2c9",
+    "go": "go1.27.5",
+    "sim": "0.1.4",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-14",
+    "name": "swarm",
+    "file": "scenario.yaml",
+    "sha256": "3bdbc0ae6512b27fbb8488ee758d41186bbbcdef633f2787c06c611398569b9f",
+    "params": {
+      "active_ms": 14660,
+      "agents": 2,
+      "consumers": 2,
+      "features": [
+        "buggify.ckpt.now",
+        "buggify.hint.fail",
+        "buggify.owner.idle_probe",
+        "buggify.runtime.small_mailbox",
+        "buggify.writer.delay_commit",
+        "chaos.split_brain",
+        "liveness",
+        "net.drop",
+        "net.dup",
+        "net.reorder",
+        "operator.gc",
+        "operator.join",
+        "operator.rolling",
+        "store.burst",
+        "store.corrupt",
+        "store.delayed_apply",
+        "store.error_after",
+        "store.error_before",
+        "store.outage_fail",
+        "store.outage_hang",
+        "workload.admin",
+        "workload.groups",
+        "workload.rate_change"
+      ],
+      "groups": 1,
+      "partitions": 1,
+      "producers": 2,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x7a127d",
+  "replay": "seed",
+  "expect": "clean",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 98,
+  "violation": {
+    "invariant": "INV-15",
+    "at_event": 5330,
+    "virtual_ms": 41060,
+    "detail": "nobody took events-0.g0 over within 26.34671978s of the faults stopping"
+  },
+  "events": 5489,
+  "virtual_ms": 41329,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "098072bd72d6d3d292a6c9dd3d5851269dfc48830f3dd149501764ca8c352d60",
+  "minimized": null,
+  "note": "found by the swarm: an old heartbeat landed after the last one, which was all that named the group its agent had given up, and nobody took the group over; fixed by writing heartbeats with If-Match"
+}

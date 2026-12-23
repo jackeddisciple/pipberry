@@ -11,7 +11,9 @@ stall, never data ([ADR-035](../adr/035-heartbeats-suggest-the-chain-decides.md)
 
 Every agent overwrites [`agents/<id>.json`](../formats.md#heartbeat) every 2 s. A change of its
 groups is announced sooner, after an eighth of that. A failed write is not retried: the next
-heartbeat says the same and more. At start an agent first reads the heartbeat it left behind and
+heartbeat says the same and more. Each is written with `If-Match` on the one before, so one that
+lands late replaces nothing. An agent whose heartbeat is refused reads what is there and writes
+again on top of it. At start an agent first reads the heartbeat it left behind and
 opens the groups in it, so a quick restart takes back what it had before anybody else moves. It
 keeps trying to read it before it writes one, since that may be all that names those groups.
 

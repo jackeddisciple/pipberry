@@ -1,7 +1,7 @@
 # ADR-035: Heartbeats say who should own a group, the chain says who does
 
 - Status: Accepted
-- Date: 2026-12-22
+- Date: 2026-12-22, amended 2026-12-23: heartbeats are written with `If-Match`
 
 ## Context
 
@@ -12,7 +12,13 @@ are up, without a coordinator and without adding a second source of truth about 
 ## Decision
 
 - Every agent overwrites `agents/<id>.json` with its incarnation, a growing `seq`, its endpoint
-  and the groups it serves with their epochs. The write is unconditional and best effort.
+  and the groups it serves with their epochs. The write carries `If-Match` with the ETag of the
+  one before, so a heartbeat that was given up on and lands late cannot replace a newer one.
+- A refused heartbeat is most often one whose predecessor landed without an answer. The agent
+  reads back what is there, which counts as the answer it missed, and goes on from it. If that
+  is from before its restart, it takes note of the groups in it.
+- A store that refuses three in a row with no lost answer to explain it, while it takes
+  heartbeats without a condition, gets them that way and keeps the gap this closes.
 - Others go by change, not by time stamps. An agent is presumed dead once its heartbeat stayed
   the same for the lease timeout of the observer's own monotonic time. Only time between two
   successful reads counts, and at most one and a half listing intervals per read, so an observer
@@ -44,15 +50,17 @@ are up, without a coordinator and without adding a second source of truth about 
 - Each agent costs one PUT per heartbeat interval, and one LIST plus one GET per other agent per
   listing interval. Agents gone for long are read every fourth round.
 - Known groups come from heartbeats, also those of dead agents, and from groups opened here. No
-  agent lists `cg/` or `topics/` to find work. Two rare cases slip through: an owner that died
-  before a heartbeat named the group, and one whose last heartbeat was replaced after its death
-  by an older write that the store applied late. The first request for the group finds it an
-  owner then, through any agent.
+  agent lists `cg/` or `topics/` to find work. One rare case slips through: an owner that died
+  before a heartbeat named the group. The first request for the group finds it an owner then,
+  through any agent.
+- A lost answer costs one more GET and PUT at the next heartbeat.
 
 ## Alternatives considered
 
 - Leases with timestamps in the heartbeat: needs synchronized clocks.
-- Conditional heartbeats: a lost response would make an agent fight its own previous write.
+- Unconditional heartbeats, as decided at first for fear that a lost response makes an agent
+  fight its own previous write. Reading it back settles that. Without a condition a late write
+  could erase the only object that named a group, which the simulator found.
 - One elected coordinator that assigns groups: another role to fail over, for an answer every
   agent can compute.
 - Modulo hashing: one agent joining would move nearly every group.
