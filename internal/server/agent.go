@@ -169,6 +169,9 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 	if err == nil {
 		// The cluster decides, not this agent's config.
 		a.cfg.Writer.Stride, a.cfg.Reader.Stride = res.Stride, res.Stride
+		if a.cfg.Catalog.PruneStride != 0 && res.Stride == 0 {
+			a.log.Warn("records stay for good: the cluster was created without gc.prune_chain")
+		}
 		err = a.startLiveness()
 	}
 	if err != nil {

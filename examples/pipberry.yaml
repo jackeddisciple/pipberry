@@ -47,7 +47,7 @@ retention:
   check_interval: 5m               # how often owners trim by their topics' retention
 gc:
   grace: 24h
-  prune_chain: false
+  prune_chain: false               # delete old commit records too; counts only when the cluster is created
 simulation:
   seed: 0                          # 0 = random, printed at start
   profile: s3-strong

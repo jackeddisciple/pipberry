@@ -40,6 +40,8 @@ type Config struct {
 	Stall time.Duration
 	// Producers are the producer rules of topics without a record of theirs.
 	Producers producer.Config
+	// Stride is the cluster's: which records may have been pruned.
+	Stride format.Stride
 }
 
 func (c Config) withDefaults() Config {
@@ -88,6 +90,17 @@ type Requests struct {
 	Delete uint64 `json:"delete"`
 }
 
+func (r *Requests) count(eff core.Effect) {
+	switch eff.(type) {
+	case core.StoreList:
+		r.List++
+	case core.StoreGet:
+		r.Get++
+	case core.StoreDelete:
+		r.Delete++
+	}
+}
+
 // Report is what a run found among the segments older than its grace.
 type Report struct {
 	Code   core.Code `json:"-"`
@@ -113,7 +126,8 @@ type Reason string
 const (
 	// Orphan: no record names it and none ever can.
 	Orphan Reason = "orphan"
-	// Trimmed: all it holds lies below the log start.
+	// Trimmed: all it holds lies below the log start. That is also said of
+	// one whose record may have been pruned, as orphans are far fewer.
 	Trimmed    Reason = "trimmed"
 	Open       Reason = "open_slot"
 	Unreadable Reason = "unreadable"
@@ -249,14 +263,7 @@ func (c *Collector) end(code core.Code, why string) {
 
 func (c *Collector) emit(effects ...core.Effect) {
 	for _, eff := range effects {
-		switch eff.(type) {
-		case core.StoreList:
-			c.run.rep.Requests.List++
-		case core.StoreGet:
-			c.run.rep.Requests.Get++
-		case core.StoreDelete:
-			c.run.rep.Requests.Delete++
-		}
+		c.run.rep.Requests.count(eff)
 	}
 	c.out = append(c.out, effects...)
 }
@@ -311,15 +318,12 @@ func (c *Collector) issue(o op) {
 }
 
 func (c *Collector) backoff(o op) {
-	d := c.cfg.RetryBase << min(o.tries, 20)
-	if d <= 0 || d > c.cfg.RetryMax {
-		d = c.cfg.RetryMax
-	}
+	after := c.cfg.backoff(o.tries, c.env)
 	o.tries++
 	o.retry = true
 	id := c.ids.Next()
 	c.ops[id] = o
-	c.emit(core.SetTimer{ID: id, After: d/2 + time.Duration(c.env.Rand().Int64N(int64(d/2)+1))})
+	c.emit(core.SetTimer{ID: id, After: after})
 }
 
 func (c *Collector) timer(ev core.TimerFired) {
@@ -511,6 +515,17 @@ func (c *Collector) slotResult(s *candidate, res core.StoreResult) {
 	switch res.Outcome {
 	case store.OK:
 	case store.NotFound:
+		if m := c.cfg.Stride.Milestone(in.Gen); m > g.st.Head() {
+			c.undecided(s, fmt.Sprintf("%s record %d was pruned during the run", in.CG, in.Gen))
+			return
+		} else if m != 0 {
+			// It was pruned, so it held a record. Had it named a live batch, a
+			// manifest would have said so.
+			s.trimmed, s.filled[in] = true, true
+			s.slot++
+			c.advance(s)
+			return
+		}
 		why := fmt.Sprintf("%s record %d is missing below the head at %d", in.CG, in.Gen, g.st.Head())
 		c.emit(core.Alert{Code: core.AlertCorruptChain, Reason: "gc: " + why})
 		c.undecided(s, why)

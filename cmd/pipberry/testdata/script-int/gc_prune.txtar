@@ -1,0 +1,80 @@
+# In a cluster created for it the collector prunes the log as well, with the
+# keys it has anyway. Agents, readers and the audit go on as before.
+runid RUN
+freeport PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+env PIPBERRY_STORAGE_ENDPOINT=$PIPBERRY_S3_ENDPOINT
+env PIPBERRY_STORAGE_PREFIX=prune/$RUN
+minio-role agent agent-$RUN prune/$RUN
+minio-role collector collector-$RUN prune/$RUN
+env PIPBERRY_S3_ACCESS_KEY=agent-$RUN
+env PIPBERRY_S3_SECRET_KEY=agent-$RUN
+env PIPBERRY_GC_ACCESS_KEY=collector-$RUN
+env PIPBERRY_GC_SECRET_KEY=collector-$RUN
+
+! exec pipberry gc run --config pipberry.yaml
+stderr 'there is no cluster.json'
+! exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT &agent&
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry topic create orders --partitions 1
+commits orders 335
+
+exec pipberry gc run --config pipberry.yaml --dry-run
+stdout '^would prune 254 records and 0 checkpoints of orders\.g0 before record 256$'
+stdout '^groups +1$'
+exec pipberry gc run --config pipberry.yaml --json
+stdout '"log":"orders.g0","records":254,"below":256\}'
+stdout '"logs":\{.*"records":254,"checkpoints":0,"deleted":254,"failed":0'
+exec pipberry gc run --config pipberry.yaml
+! stdout 'orders\.g0'
+stdout '^pruned +0 records, 0 checkpoints$'
+
+exec pipberry consume orders --partition 0
+stdout -count=335 '^\d+\t'
+exec pipberry debug recover orders.g0 --config pipberry.yaml
+stdout '^partition +orders/0 next 335, log start 0$'
+exec pipberry verify --config pipberry.yaml --deep --strict
+stdout '^result    ok$'
+
+# Another agent takes the log over and goes on.
+freeport PORT2
+env PIPBERRY_SERVER_AGENT_ID=prune-2
+! exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT2 &other&
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT2
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry partition takeover orders 0
+stdout '^prune-2 owns orders/0 '
+commits orders 3
+exec pipberry consume orders --partition 0
+stdout -count=338 '^\d+\t'
+
+# Checkpoints stay while they lead to records that can be read.
+exec pipberry topic alter orders --retention-bytes 1
+eventually '^log start: +337$' pipberry partition describe orders 0
+commits orders 255
+exec pipberry gc run --config pipberry.yaml --grace 0s
+stdout '^pruned 25\d records and [12]\d checkpoints of orders\.g0 before record 512$'
+stdout '^deleted +0 \(0\) orphans, [45]\d\d \(.*\) trimmed$'
+exec pipberry verify --config pipberry.yaml --deep --strict
+stdout '^result    ok$'
+
+# The config of a run has to be about the cluster in the bucket.
+env PIPBERRY_CLUSTER=other
+! exec pipberry gc run --config pipberry.yaml
+stderr 'the bucket holds cluster prune and the config is for other'
+
+-- pipberry.yaml --
+cluster: prune
+storage:
+  bucket: pipberry-test
+  profile: minio
+write:
+  max_batch_delay: 1ms
+checkpoint:
+  every_generations: 25
+retention:
+  check_interval: 200ms
+gc:
+  prune_chain: true
+server:
+  agent_id: prune-1

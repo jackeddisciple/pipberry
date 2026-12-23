@@ -36,7 +36,7 @@ segment is collected under it.
 | `open_slot` | A commit at one of its slots may still land | no |
 | `unreadable` | Its header, a slot or a group could not be read or trusted | no |
 | `orphan` | No record names it and none ever can | yes |
-| `trimmed` | All it holds lies below the log start | yes |
+| `trimmed` | All it holds lies below the log start, or the record that could tell was pruned | yes |
 
 A failed request is sent up to 8 times and then left to the next run. A group the store says
 nothing about for 30 s counts as unreadable. A run that hits its request budget stops.
@@ -68,6 +68,17 @@ checkpoint. So whoever finds a record missing reads that milestone next:
 | 404 | exists | the log went on and was pruned: start over from the newest checkpoint |
 
 A new owner does the same after its epoch change has landed, and serves only if the milestone is missing.
+
+The collector prunes after it has collected the segments. For each log with something to prune it:
+
+1. **Reads** the three newest checkpoints and, manifest by manifest, whatever they lead back to.
+2. **Replays** every record from the oldest usable checkpoint through the newest one, and compares
+   the state with each checkpoint on the way.
+3. **Deletes** the records, oldest first, then the checkpoints nothing leads back to any more.
+
+If anything does not fit, the log stays whole and the run says why. A log with no new records to
+prune costs a few requests. What a stopped run or a late create left behind goes with the next one,
+except for epoch changes: those stay, whoever wrote them.
 
 ## Running it
 

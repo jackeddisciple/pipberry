@@ -39,7 +39,7 @@ Operate:
   bench       Run benchmarks
   budget      Show and manage the request budget
   debug       Inspect chains, segments and checkpoints
-  gc          Delete what trims let go of and what no commit ever named
+  gc          Delete what nobody can read or need any more
   provider    Run the provider lab
   sim         Run deterministic simulations
   storage     Check that a bucket gives Pipberry the guarantees it needs

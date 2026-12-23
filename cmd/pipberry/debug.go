@@ -60,26 +60,34 @@ func (c *cli) openBucket(cmd *cobra.Command, b bucketFlags) (store.Store, string
 
 // clusterOf reads the cluster ID from the bucket's cluster record.
 func clusterOf(cmd *cobra.Command, s store.Store) (string, error) {
-	r := s.Get(cmd.Context(), store.GetRequest{Key: format.ClusterKey()})
-	if r.Outcome != store.OK {
-		return "", fmt.Errorf("reading %s: %s", format.ClusterKey(), r.Outcome)
+	info, err := clusterInfo(cmd.Context(), s)
+	if err == nil && info == nil {
+		err = fmt.Errorf("there is no %s", format.ClusterKey())
 	}
-	info, err := format.DecodeClusterInfo(r.Body)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", format.ClusterKey(), err)
+		return "", err
 	}
 	return info.Cluster, nil
 }
 
 // strideOf reads which of the cluster's records may have been pruned. A
-// bucket without a cluster record has none. It retries a failing store until
-// ctx is done.
+// bucket without a cluster record has none.
 func strideOf(ctx context.Context, s store.Store) (format.Stride, error) {
+	info, err := clusterInfo(ctx, s)
+	if err != nil || info == nil {
+		return 0, err
+	}
+	return info.PruneStride, nil
+}
+
+// clusterInfo reads the bucket's cluster record, or nil if there is none. It
+// retries a failing store until ctx is done.
+func clusterInfo(ctx context.Context, s store.Store) (*format.ClusterInfo, error) {
 	r := s.Get(ctx, store.GetRequest{Key: format.ClusterKey()})
 	for r.Outcome.Retryable() {
 		select {
 		case <-ctx.Done():
-			return 0, ctx.Err()
+			return nil, ctx.Err()
 		case <-time.After(recovery.DefaultRetryMax / 10):
 		}
 		r = s.Get(ctx, store.GetRequest{Key: format.ClusterKey()})
@@ -87,15 +95,15 @@ func strideOf(ctx context.Context, s store.Store) (format.Stride, error) {
 	switch r.Outcome {
 	case store.OK:
 	case store.NotFound:
-		return 0, nil
+		return nil, nil
 	default:
-		return 0, fmt.Errorf("reading %s: %s", format.ClusterKey(), r.Outcome)
+		return nil, fmt.Errorf("reading %s: %v", format.ClusterKey(), r)
 	}
 	info, err := format.DecodeClusterInfo(r.Body)
 	if err != nil {
-		return 0, fmt.Errorf("%s: %w", format.ClusterKey(), err)
+		return nil, fmt.Errorf("%s: %w", format.ClusterKey(), err)
 	}
-	return info.PruneStride, nil
+	return info, nil
 }
 
 func (c *cli) debugCmd() *cobra.Command {

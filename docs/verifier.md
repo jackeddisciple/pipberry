@@ -73,7 +73,7 @@ what has to stay:
 - the three newest checkpoints lead back, manifest by manifest, to every live offset, and agree
   with the records that are left;
 - everything else in there is a late create or what a stopped collector left. Nobody reads it, so
-  it is only a warning, V-18.
+  it is only a warning, V-18. The next `pipberry gc run` removes it, except for epoch changes.
 
 In any other cluster a missing record is V-03.
 

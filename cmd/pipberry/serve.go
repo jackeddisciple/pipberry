@@ -255,6 +255,10 @@ func advertised(configured string, addr net.Addr) string {
 
 func agentConfig(o serveOptions, addr net.Addr, log *slog.Logger) server.AgentConfig {
 	cfg := o.cfg
+	var stride format.Stride
+	if cfg.GC.PruneChain {
+		stride = format.DefaultPruneStride
+	}
 	return server.AgentConfig{
 		Cluster: cfg.Cluster, Agent: o.agent, Store: o.store, Version: version, Logger: log,
 		Writer: writer.Config{
@@ -268,7 +272,7 @@ func agentConfig(o serveOptions, addr net.Addr, log *slog.Logger) server.AgentCo
 			Endpoint: advertised(cfg.Server.AdvertiseURL, addr), Heartbeat: cfg.Liveness.HeartbeatInterval.D(), Listing: cfg.Liveness.ListingInterval.D(),
 			Lease: cfg.Liveness.LeaseTimeout.D(), MinDwell: cfg.Liveness.MinDwell.D(),
 		},
-		Catalog:       topics.Config{Deadline: cfg.Storage.CommitDeadline.D()},
+		Catalog:       topics.Config{Deadline: cfg.Storage.CommitDeadline.D(), PruneStride: stride},
 		MaxGroupBytes: int64(cfg.Write.GroupBuffer), MaxAgentBytes: int64(cfg.Write.AgentBuffer),
 		RetentionInterval: cfg.Retention.CheckInterval.D(),
 	}

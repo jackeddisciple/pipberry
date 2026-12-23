@@ -8,37 +8,55 @@ import (
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/gc"
+	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/runtime"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
 
 type Options struct {
 	Cluster string
+	// Stride is the cluster's, from its record.
+	Stride format.Stride
 	// Grace spares segments made less than this ago.
 	Grace  time.Duration
 	DryRun bool
 	// Parallel is how many requests may be out at once.
 	Parallel int
-	// Budget caps the run's requests, if set.
-	Budget *store.Budget
-	// OnVerdict hears of every segment that is not live and OnAlert what an
-	// operator must look at. They are never called at the same time.
+	// OnVerdict hears of every segment that is not live, OnPruned of every
+	// log with something to prune and OnAlert what an operator must look at.
+	// They are never called at the same time.
 	OnVerdict func(gc.Verdict)
+	OnPruned  func(gc.Pruned)
 	OnAlert   func(core.Alert)
+}
+
+func (o Options) config() gc.Config {
+	return gc.Config{Cluster: o.Cluster, Parallel: o.Parallel, Stride: o.Stride}
 }
 
 // Segments runs one collection over s. It needs to read, list and delete;
 // writing is refused before it reaches the store.
 func Segments(ctx context.Context, s store.Store, o Options) (gc.Report, error) {
-	if o.Parallel <= 0 {
-		o.Parallel = gc.DefaultParallel
-	}
-	m, err := gc.New(gc.Config{Cluster: o.Cluster, Parallel: o.Parallel})
+	m, err := gc.New(o.config())
 	if err != nil {
 		return gc.Report{}, err
 	}
-	if o.Budget != nil {
-		s = store.Limit(s, *o.Budget)
+	return run[gc.Report](ctx, s, o, m, gc.Collect{DryRun: o.DryRun, Grace: o.Grace})
+}
+
+// Logs prunes the logs of a cluster that allows it, with the same rights.
+func Logs(ctx context.Context, s store.Store, o Options) (gc.PruneReport, error) {
+	m, err := gc.NewPruner(o.config())
+	if err != nil {
+		return gc.PruneReport{}, err
+	}
+	return run[gc.PruneReport](ctx, s, o, m, gc.Prune{DryRun: o.DryRun})
+}
+
+func run[T any](ctx context.Context, s store.Store, o Options, m core.Machine, req any) (T, error) {
+	var none T
+	if o.Parallel <= 0 {
+		o.Parallel = gc.DefaultParallel
 	}
 	var mu sync.Mutex
 	rt := runtime.New(runtime.Config{
@@ -46,10 +64,17 @@ func Segments(ctx context.Context, s store.Store, o Options) (gc.Report, error) 
 		// One actor gets three quarters of a pool.
 		Workers: runtime.Workers{Gets: o.Parallel * 4 / 3, Puts: o.Parallel * 4 / 3},
 		OnTell: func(_ string, body any) {
-			if v, ok := body.(gc.Verdict); ok && o.OnVerdict != nil {
-				mu.Lock()
-				defer mu.Unlock()
-				o.OnVerdict(v)
+			mu.Lock()
+			defer mu.Unlock()
+			switch v := body.(type) {
+			case gc.Verdict:
+				if o.OnVerdict != nil {
+					o.OnVerdict(v)
+				}
+			case gc.Pruned:
+				if o.OnPruned != nil {
+					o.OnPruned(v)
+				}
 			}
 		},
 		OnAlert: func(_ string, a core.Alert) {
@@ -63,11 +88,11 @@ func Segments(ctx context.Context, s store.Store, o Options) (gc.Report, error) 
 	defer rt.Close()
 	actor, err := rt.Spawn("gc", m)
 	if err != nil {
-		return gc.Report{}, err
+		return none, err
 	}
-	body, err := actor.Call(ctx, gc.Collect{DryRun: o.DryRun, Grace: o.Grace})
+	body, err := actor.Call(ctx, req)
 	if err != nil {
-		return gc.Report{}, fmt.Errorf("collection stopped: %w", err)
+		return none, fmt.Errorf("collection stopped: %w", err)
 	}
-	return body.(gc.Report), nil
+	return body.(T), nil
 }

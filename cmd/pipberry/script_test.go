@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"os"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/jackeddisciple/pipberry/internal/audit/audittest"
 	"github.com/jackeddisciple/pipberry/internal/faultproxy"
+	pipberry "github.com/jackeddisciple/pipberry/sdk/go"
 )
 
 func TestMain(m *testing.M) {
@@ -58,6 +60,7 @@ func scripts(t *testing.T, dir string) {
 			"freeport":   freeport,
 			"waitfor":    waitfor,
 			"runid":      runid,
+			"commits":    commits,
 			"minio-role": func(ts *testscript.TestScript, neg bool, args []string) { minioRole(ts, root, neg, args) },
 		},
 	})
@@ -108,6 +111,25 @@ func minioRole(ts *testscript.TestScript, root string, neg bool, args []string) 
 	if err != nil {
 		ts.Fatalf("minio-role: %v\n%s", err, out)
 	}
+}
+
+// commits TOPIC N makes N commits, one record in each.
+func commits(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) != 2 {
+		ts.Fatalf("usage: commits TOPIC N")
+	}
+	n, err := strconv.Atoi(args[1])
+	ts.Check(err)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	c, err := pipberry.Dial(ctx, ts.Getenv("PIPBERRY_SERVER"))
+	ts.Check(err)
+	p := c.Producer(args[0], pipberry.ProducerOptions{MaxBatchDelay: time.Millisecond})
+	for range n {
+		_, err := p.Send(ctx, pipberry.Record{Value: []byte("x")}).Wait(ctx)
+		ts.Check(err)
+	}
+	ts.Check(p.Close(ctx))
 }
 
 // waitfor URL waits until GET URL answers 200; ! waitfor URL waits until

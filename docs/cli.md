@@ -132,11 +132,14 @@ applied     6 records
 ## gc run
 
 Runs one [garbage collection](protocols/retention.md) and prints a line for every segment that
-goes or that stays without being live, and why, then a summary. `--dry-run` deletes nothing and
-also works on a snapshot with `--dir`. `--grace` replaces `gc.grace` (24 h) for one run,
+goes or that stays without being live, and why, then a summary. In a cluster created with
+`gc.prune_chain` it then [prunes](protocols/retention.md#pruning) old commit records and
+checkpoints, with a line for every log that loses some or that has to stay whole. `--dry-run`
+deletes nothing and also works on a snapshot with `--dir`. `--grace` replaces `gc.grace` (24 h) for one run,
 `--parallel` caps requests at once (default 32) and the run keeps to the `budget` of the config.
 `--json` prints one object per line, the report last. Exit status is 1 when the run ended early
-or a delete failed; running it again is always safe.
+or a delete failed; running it again is always safe. A bucket that holds another cluster than the
+config names is refused.
 
 Its keys come from `PIPBERRY_GC_ACCESS_KEY` and `PIPBERRY_GC_SECRET_KEY`, or else from the
 agents' variables.

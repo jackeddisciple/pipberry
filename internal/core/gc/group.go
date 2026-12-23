@@ -30,6 +30,9 @@ type group struct {
 	// why is set if the group could not be loaded.
 	why     string
 	waiting []*candidate
+	// loads counts how often it was loaded, because the records after its
+	// checkpoint were pruned meanwhile.
+	loads int
 }
 
 // needs reports whether e holds a record at or above the log start.
@@ -83,6 +86,7 @@ func (c *Collector) load(g *group) {
 	var effects []core.Effect
 	g.base, effects = manifest.Start(manifest.Config{
 		Cluster: c.cfg.Cluster, CG: g.cg, ListPage: c.cfg.ListPage, RetryBase: c.cfg.RetryBase, RetryMax: c.cfg.RetryMax, Producers: g.rules,
+		Stride: c.cfg.Stride,
 	}, &c.ids, c.env)
 	c.emit(effects...)
 }
@@ -127,13 +131,18 @@ func (c *Collector) groupEvent(id uint64, ev core.Event) {
 		var effects []core.Effect
 		g.tail, effects = recovery.Start(recovery.Config{
 			Cluster: c.cfg.Cluster, CG: g.cg, ListPage: c.cfg.ListPage, RetryBase: c.cfg.RetryBase, RetryMax: c.cfg.RetryMax, Producers: g.rules,
-			NoCheckpoints: true, DeltaLimit: allCommits,
+			NoCheckpoints: true, DeltaLimit: allCommits, Stride: c.cfg.Stride,
 		}, from, &c.ids, c.env)
 		c.emit(effects...)
 	} else {
 		c.emit(g.tail.Handle(ev, c.env)...)
 	}
 	if res, ok := g.tail.Done(); ok {
+		if g.loads++; res.Pruned && g.loads <= maxRestarts {
+			g.tail = nil
+			c.load(g)
+			return
+		}
 		if res.Code != core.OK {
 			c.settle(g, res.Reason)
 			return
