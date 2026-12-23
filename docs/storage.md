@@ -36,9 +36,10 @@ is the only place HTTP turns into outcomes.
 **Request classes.** PUT and LIST are class A, GET and HEAD class B, DELETE is free. Every store
 counts each request it sends, retries included, in a `Counter`.
 
-**Guard.** `Protect(store, role)` refuses, without sending, any overwrite or delete of an
-authoritative key. Only `agents/` and `cg/<cg>/hint.json` are mutable, and only the collector role
-may delete.
+**Guard.** `Protect(store, role)` refuses, without sending, whatever a role may not do. An agent
+overwrites and deletes only `agents/` and `cg/<cg>/hint.json`. The collector writes nothing and
+deletes only segments, commit records and checkpoints. `server start` and `gc run` always go
+through it.
 
 **Budget.** `Limit(store, Budget{ClassA, ClassB, Reserve})` refuses requests past a per-run cap
 with `budget_exhausted`. `Reserve` is held back from class B for reads marked `Reserved`: the

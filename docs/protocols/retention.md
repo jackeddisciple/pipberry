@@ -47,3 +47,19 @@ MinIO lists no uploads by prefix and expires them itself.
 
 Trims only ever free more, and later records can only fill slots above the head a run saw. So
 a run may act on what it loaded at the start, and any number of runs may overlap or die partway.
+
+## Running it
+
+[`pipberry gc run`](../cli.md#gc-run) from cron or any scheduler, about once a day:
+
+```sh
+export PIPBERRY_GC_ACCESS_KEY=... PIPBERRY_GC_SECRET_KEY=...
+pipberry gc run --config pipberry.yaml --dry-run   # what would go, and why
+pipberry gc run --config pipberry.yaml
+```
+
+Only the collector needs to delete, so give it and the agents keys of their own. The policies in
+[`deploy/policies`](../../deploy/policies) are tested on MinIO, where the server itself refuses an
+agent's deletes and a collector's writes. They are written for S3 IAM too, but not tested there.
+A lifecycle rule that aborts incomplete multipart uploads after a day does no harm beside it. One
+that expires objects would delete live segments.

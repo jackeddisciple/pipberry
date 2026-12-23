@@ -1,0 +1,45 @@
+# A dry run over a snapshot says what a collection would do and does nothing.
+exec pipberry gc run --dry-run --dir $REPO/testdata/formats/snapshot
+cmp stdout plan.golden
+
+exec pipberry gc run --dry-run --dir $REPO/testdata/formats/snapshot --json
+stdout '"dry_run":true,"groups":1,"live":\{"segments":1,'
+
+# Segments younger than the grace are not even looked at.
+exec pipberry gc run --dry-run --dir $REPO/testdata/formats/snapshot --grace 1000000h
+stdout '^requests +1 lists, 0 gets, 0 deletes$'
+
+! exec pipberry gc run --dir $REPO/testdata/formats/snapshot
+stderr 'a snapshot directory is read only: pass --dry-run'
+! exec pipberry gc run --dry-run --dir snap --config pipberry.yaml
+stderr '--dir and --config are exclusive'
+! exec pipberry gc run --grace -1h
+stderr 'must not be negative'
+! exec pipberry gc
+stderr 'Usage: pipberry gc run'
+
+# The collector's credentials come in pairs, and it spends nothing unasked.
+env PIPBERRY_GC_ACCESS_KEY=only
+! exec pipberry gc run --config pipberry.yaml
+stderr 'set both PIPBERRY_GC_ACCESS_KEY and PIPBERRY_GC_SECRET_KEY'
+env PIPBERRY_GC_SECRET_KEY=both
+! exec pipberry gc run --config paid.yaml
+stderr 'pass --allow-spend'
+
+-- plan.golden --
+groups        1
+kept          1 (214B) live, 0 (0) open slot, 0 (0) unreadable
+would delete  0 (0) orphans, 0 (0) trimmed
+requests      2 lists, 7 gets, 0 deletes
+-- pipberry.yaml --
+cluster: c
+storage:
+  bucket: b
+  profile: minio
+  endpoint: http://127.0.0.1:1
+-- paid.yaml --
+cluster: c
+storage:
+  bucket: b
+  endpoint: https://bucket.example.invalid
+  profile: aws-s3

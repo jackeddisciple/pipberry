@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -57,6 +58,7 @@ func scripts(t *testing.T, dir string) {
 			"freeport":   freeport,
 			"waitfor":    waitfor,
 			"runid":      runid,
+			"minio-role": func(ts *testscript.TestScript, neg bool, args []string) { minioRole(ts, root, neg, args) },
 		},
 	})
 }
@@ -93,6 +95,19 @@ func runid(ts *testscript.TestScript, neg bool, args []string) {
 		ts.Fatalf("usage: runid VAR")
 	}
 	ts.Setenv(args[0], time.Now().UTC().Format("20060102T150405.000000000"))
+}
+
+// minio-role agent|collector USER PREFIX makes a user on the local MinIO
+// that may do in pipberry-test what the role's policy says, below PREFIX.
+// The user's secret is its name.
+func minioRole(ts *testscript.TestScript, root string, neg bool, args []string) {
+	if neg || len(args) != 3 {
+		ts.Fatalf("usage: minio-role agent|collector USER PREFIX")
+	}
+	out, err := exec.Command("bash", filepath.Join(root, "scripts", "minio-role.sh"), args[0], args[1], args[1], "pipberry-test", args[2]).CombinedOutput()
+	if err != nil {
+		ts.Fatalf("minio-role: %v\n%s", err, out)
+	}
 }
 
 // waitfor URL waits until GET URL answers 200; ! waitfor URL waits until

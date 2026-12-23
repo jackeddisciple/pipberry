@@ -30,6 +30,7 @@ pipberry sim minimize <bundle> [--out d] [--runs n]
 pipberry sim zoo [--bugs zoo|all|id,...] [--trials n] [--out d] [--doc f]
 pipberry sim inspect <bundle> [--html] [--all] [--lane a,b]
 pipberry sim diff <bundle> [<bundle or trace>]
+pipberry gc run [--dry-run] [--grace d] [--parallel n] [--config f | --dir d]
 pipberry verify <target> | --config f [--quick|--deep|--deep-sample 1%] [--json]
 pipberry version
 ```
@@ -126,6 +127,29 @@ hint        used, head at least 6
 checkpoint  none
 requests    1 lists, 7 gets, 1 probes
 applied     6 records
+```
+
+## gc run
+
+Runs one [garbage collection](protocols/retention.md) and prints a line for every segment that
+goes or that stays without being live, and why, then a summary. `--dry-run` deletes nothing and
+also works on a snapshot with `--dir`. `--grace` replaces `gc.grace` (24 h) for one run,
+`--parallel` caps requests at once (default 32) and the run keeps to the `budget` of the config.
+`--json` prints one object per line, the report last. Exit status is 1 when the run ended early
+or a delete failed; running it again is always safe.
+
+Its keys come from `PIPBERRY_GC_ACCESS_KEY` and `PIPBERRY_GC_SECRET_KEY`, or else from the
+agents' variables.
+
+```
+$ pipberry gc run --config pipberry.yaml
+deleted seg/2026/12/23/16/gc-1-1-01MAHTMRKA2SA1JM6KHZXJCAWZ.seg (909B), trimmed
+deleted seg/2026/12/23/16/gc-1-1-01MAHTMRGA9KE3Z1MQ3M5F1PTR.seg (909B), trimmed
+groups    1
+kept      1 (909B) live, 0 (0) open slot, 0 (0) unreadable
+deleted   0 (0) orphans, 2 (1818B) trimmed
+uploads   0 abandoned, 0 younger than a day
+requests  3 lists, 14 gets, 2 deletes
 ```
 
 ## sim

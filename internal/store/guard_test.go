@@ -69,6 +69,8 @@ func TestGuardRefusesOverwritesAndDeletesOfImmutableKeys(t *testing.T) {
 		{"create log", RoleAgent, func(s Store) Result { return s.Put(ctx, PutRequest{Key: log}) }, true},
 		{"overwrite log", RoleAgent, func(s Store) Result { return s.Put(ctx, PutRequest{Key: log, Cond: Unconditional()}) }, false},
 		{"cas log", RoleAgent, func(s Store) Result { return s.Put(ctx, PutRequest{Key: log, Cond: IfMatch(`"e"`)}) }, false},
+		{"collector create log", RoleCollector, func(s Store) Result { return s.Put(ctx, PutRequest{Key: log}) }, false},
+		{"collector writes hint", RoleCollector, func(s Store) Result { return s.Put(ctx, PutRequest{Key: hint, Cond: Unconditional()}) }, false},
 		{"collector overwrite log", RoleCollector, func(s Store) Result { return s.Put(ctx, PutRequest{Key: log, Cond: Unconditional()}) }, false},
 		{"overwrite segment", RoleAgent, func(s Store) Result { return s.Put(ctx, PutRequest{Key: seg, Cond: Unconditional()}) }, false},
 		{"cas hint", RoleAgent, func(s Store) Result { return s.Put(ctx, PutRequest{Key: hint, Cond: IfMatch(`"e"`)}) }, true},
@@ -78,6 +80,11 @@ func TestGuardRefusesOverwritesAndDeletesOfImmutableKeys(t *testing.T) {
 		{"agent deletes heartbeat", RoleAgent, func(s Store) Result { return s.Delete(ctx, "agents/a.json") }, true},
 		{"collector deletes segment", RoleCollector, func(s Store) Result { return s.Delete(ctx, seg) }, true},
 		{"collector prunes log", RoleCollector, func(s Store) Result { return s.Delete(ctx, log) }, true},
+		{"collector prunes checkpoint", RoleCollector, func(s Store) Result { return s.Delete(ctx, "cg/orders.g0/ckpt/99999999999999999992.json") }, true},
+		{"collector deletes topic", RoleCollector, func(s Store) Result { return s.Delete(ctx, "topics/orders/rev-0000000001.json") }, false},
+		{"collector deletes offsets", RoleCollector, func(s Store) Result { return s.Delete(ctx, "groups/g/orders/0/00000000000000000001.json") }, false},
+		{"collector deletes cluster", RoleCollector, func(s Store) Result { return s.Delete(ctx, "cluster.json") }, false},
+		{"collector deletes hint", RoleCollector, func(s Store) Result { return s.Delete(ctx, hint) }, false},
 		{"reads pass", RoleAgent, func(s Store) Result {
 			s.Get(ctx, GetRequest{Key: log})
 			s.Head(ctx, log)

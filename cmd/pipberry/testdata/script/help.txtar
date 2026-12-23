@@ -10,8 +10,8 @@ stderr 'pipberry \[command\]'
 stderr 'unknown command "frobnicate"'
 
 # Commands still to come say so, with exit status 2.
-! exec pipberry gc plan
-stderr 'pipberry gc: not yet implemented'
+! exec pipberry budget
+stderr 'pipberry budget: not yet implemented'
 ! exec pipberry bench
 stderr 'pipberry bench: not yet implemented'
 
@@ -39,7 +39,7 @@ Operate:
   bench       Run benchmarks
   budget      Show and manage the request budget
   debug       Inspect chains, segments and checkpoints
-  gc          Plan and run garbage collection
+  gc          Delete what trims let go of and what no commit ever named
   provider    Run the provider lab
   sim         Run deterministic simulations
   storage     Check that a bucket gives Pipberry the guarantees it needs

@@ -1,0 +1,57 @@
+# The owner trims by retention and a collector with keys of its own deletes
+# what that lets go of. MinIO itself refuses the agent's keys every delete.
+runid RUN
+freeport PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+env PIPBERRY_STORAGE_ENDPOINT=$PIPBERRY_S3_ENDPOINT
+env PIPBERRY_STORAGE_PREFIX=gc/$RUN
+minio-role agent agent-$RUN gc/$RUN
+minio-role collector collector-$RUN gc/$RUN
+env PIPBERRY_S3_ACCESS_KEY=agent-$RUN
+env PIPBERRY_S3_SECRET_KEY=agent-$RUN
+
+! exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT &agent&
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry topic create orders --partitions 1 --retention-bytes 1
+exec pipberry produce orders --file examples/orders.jsonl
+exec pipberry produce orders --file examples/orders.jsonl
+exec pipberry produce orders --file examples/orders.jsonl
+eventually '^log start: +24$' pipberry partition describe orders 0
+
+exec pipberry gc run --config pipberry.yaml --grace 0s --dry-run
+stdout -count=2 '^would delete seg/.*, trimmed$'
+stdout '^would delete +0 \(0\) orphans, 2 \('
+
+# The agent's keys can plan a collection and not carry it out.
+! exec pipberry gc run --config pipberry.yaml --grace 0s
+stdout -count=2 '^failed to delete seg/.*, trimmed: fatal$'
+stderr 'not everything could be deleted'
+
+env PIPBERRY_GC_ACCESS_KEY=collector-$RUN
+env PIPBERRY_GC_SECRET_KEY=collector-$RUN
+exec pipberry gc run --config pipberry.yaml --grace 0s
+stdout -count=2 '^deleted seg/.*, trimmed$'
+stdout '^kept +1 '
+stdout '^uploads +0 abandoned, 0 younger than a day$'
+exec pipberry gc run --config pipberry.yaml --grace 0s --json
+stdout -count=1 '^\{'
+stdout '"deleted":0,"failed":0'
+
+# Nothing a reader may still ask for is gone.
+exec pipberry consume orders --partition 0
+stdout -count=12 '^\d+\t'
+! exec pipberry consume orders --partition 0 --from 2
+stderr 'log holds 24\.\.36'
+exec pipberry produce orders --file examples/orders.jsonl
+exec pipberry verify --config pipberry.yaml --deep --strict
+stdout '^result    ok$'
+
+-- pipberry.yaml --
+cluster: gc
+storage:
+  bucket: pipberry-test
+  profile: minio
+retention:
+  check_interval: 100ms
+server:
+  agent_id: gc-1

@@ -151,7 +151,7 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 	a := &Agent{cfg: cfg, log: log, topics: map[string]*format.TopicRevision{}, groups: map[string]*group{}, readers: map[string]*runtime.Actor{}, moving: make(chan struct{}, DefaultOpenParallel)}
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.rt = runtime.New(runtime.Config{
-		Store: cfg.Store, NewEnv: cfg.NewEnv, Workers: cfg.Workers, MaxGroupBytes: cfg.MaxGroupBytes, MaxAgentBytes: cfg.MaxAgentBytes,
+		Store: store.Protect(cfg.Store, store.RoleAgent), NewEnv: cfg.NewEnv, Workers: cfg.Workers, MaxGroupBytes: cfg.MaxGroupBytes, MaxAgentBytes: cfg.MaxAgentBytes,
 		OnAlert: func(actor string, al core.Alert) { logAlert(log, actor, al) }, OnTell: a.told,
 	})
 	if a.catalog, err = a.rt.Spawn("catalog", cat); err != nil {
