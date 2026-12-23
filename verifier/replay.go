@@ -47,7 +47,9 @@ type ref struct {
 
 type appended struct {
 	gen uint64
-	sum wire.Hash
+	// createdMs is 0 if an older verifier saved the append without it.
+	createdMs int64
+	sum       wire.Hash
 }
 
 // replay rebuilds a group's state from its records and reports every rule
@@ -211,7 +213,7 @@ func (r *replay) at(id wire.Partition) *partition {
 }
 
 func (r *replay) append(gen uint64, c *wire.Commit) {
-	r.appends = append(r.appends, appended{gen, wire.Sum(c.EntriesRaw)})
+	r.appends = append(r.appends, appended{gen, c.CreatedMs, wire.Sum(c.EntriesRaw)})
 	for i, e := range c.Entries {
 		p := r.at(e.Partition)
 		var records uint64
@@ -394,6 +396,9 @@ func (r *replay) manifestDiffers(ck *wire.Checkpoint) string {
 	for i, m := range got {
 		if m.Gen != want[i].gen || wire.Sum(m.EntriesRaw) != want[i].sum {
 			return fmt.Sprintf("the manifest differs from the append at generation %d", want[i].gen)
+		}
+		if ck.Timed && want[i].createdMs != 0 && m.CreatedMs != want[i].createdMs {
+			return fmt.Sprintf("the manifest says generation %d was created at %d, the record says %d", m.Gen, m.CreatedMs, want[i].createdMs)
 		}
 	}
 	return ""

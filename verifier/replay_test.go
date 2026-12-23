@@ -208,10 +208,10 @@ func TestProducersExpireByCommitTime(t *testing.T) {
 
 func checkpointOf(r *run, from uint64) *wire.Checkpoint {
 	ck := r.snapshot()
-	ck.DigestOK, ck.From = true, from
+	ck.DigestOK, ck.Timed, ck.From = true, true, from
 	for _, a := range r.appends {
 		if a.gen > from {
-			ck.Commits = append(ck.Commits, wire.ManifestCommit{Gen: a.gen, EntriesRaw: fmt.Appendf(nil, "entries of %d", a.gen)})
+			ck.Commits = append(ck.Commits, wire.ManifestCommit{Gen: a.gen, CreatedMs: a.createdMs, EntriesRaw: fmt.Appendf(nil, "entries of %d", a.gen)})
 		}
 	}
 	return ck
@@ -239,6 +239,7 @@ func TestCheckpointsAreComparedToReplay(t *testing.T) {
 		{"producer sequence", func(ck *wire.Checkpoint) { ck.Partitions[0].Producers[0].LastSeq++ }, []seen{{CheckpointState, 9}}},
 		{"producer window", func(ck *wire.Checkpoint) { ck.Partitions[0].Producers[0].Recent[0].First++ }, []seen{{CheckpointState, 9}}},
 		{"manifest entry", func(ck *wire.Checkpoint) { ck.Commits[1].EntriesRaw = []byte("x") }, []seen{{CheckpointState, 9}}},
+		{"manifest time", func(ck *wire.Checkpoint) { ck.Commits[1].CreatedMs++ }, []seen{{CheckpointState, 9}}},
 		{"manifest short", func(ck *wire.Checkpoint) { ck.Commits = ck.Commits[1:] }, []seen{{CheckpointState, 9}}},
 		{"manifest from the future", func(ck *wire.Checkpoint) { ck.From, ck.Commits = 9, nil }, []seen{{CheckpointState, 9}}},
 		{"link past from", func(ck *wire.Checkpoint) { ck.Prev = &wire.Link{Gen: 5} }, []seen{{CheckpointState, 9}}},

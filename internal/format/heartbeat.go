@@ -51,7 +51,7 @@ func EncodeHeartbeat(h *Heartbeat) ([]byte, error) {
 
 func DecodeHeartbeat(b []byte) (*Heartbeat, error) {
 	var h Heartbeat
-	if err := decodeVersioned(b, "heartbeat", &h); err != nil {
+	if err := decodeVersioned(b, "heartbeat", HeartbeatFormat, &h); err != nil {
 		return nil, err
 	}
 	if err := h.Validate(); err != nil {

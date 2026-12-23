@@ -142,14 +142,14 @@ previous one write identical bytes ([ADR-012](adr/012-checkpoints-are-derived.md
 
 | Field | Type | Notes |
 |---|---|---|
-| `format` | int | `1` |
+| `format` | int | `2`; `1` is still read and lacks `created_ms` in `commits` |
 | `cluster`, `cg` | id | |
 | `gen`, `sha256` | uint64, hash | the record this state follows, and the SHA-256 of its stored bytes |
 | `created_ms` | int64 | record `gen`'s `created_ms` |
 | `epoch`, `owner`, `sealed`, `successor?` | | ownership in effect after `gen`; `successor` only when sealed |
 | `partitions` | `[{topic, partition, next, log_start, producers?}]` | strictly ordered by topic, then partition |
 | `producers` | `[{id, last_seq, last_write_ms, recent: [{seq, first, last}]}]` | ordered by id; `recent` is the dedup window, oldest first, ending at `last_seq` |
-| `manifest` | `{from, commits?: [{gen, entries}]}` | every append in `(from, gen]` with its entries as in the commit record |
+| `manifest` | `{from, commits?: [{gen, created_ms, entries}]}` | every append in `(from, gen]` with its time and entries as in the commit record |
 | `prev` | `{gen, sha256}` | the previous checkpoint and the hash of its stored bytes; present only when `from` is its `gen` |
 | `digest` | hash | SHA-256 of the canonical bytes with `digest` set to 64 zeros |
 
@@ -161,7 +161,7 @@ The golden checkpoint at gen 6, which links to the one at gen 2:
 
 <!-- golden:checkpoint -->
 ```json
-{"cg":"orders.g0","cluster":"c-golden","created_ms":1765411206000,"digest":"7c51719581d377eb048fa0bbc37bf50397a4cb08db07736ef2fee36413658a29","epoch":3,"format":1,"gen":6,"manifest":{"from":2},"owner":"agent-c","partitions":[{"log_start":1,"next":2,"partition":0,"producers":[{"id":"0192f3a1-7c2e-7b44-9a1d-5f0c2b8e6d31","last_seq":0,"last_write_ms":1765411202000,"recent":[{"first":0,"last":1,"seq":0}]}],"topic":"orders"}],"prev":{"gen":2,"sha256":"cddd43b4431415e2f618ff5df1bc5514ea99cd2d5057038e35e337dc003c923b"},"sealed":false,"sha256":"991da32543a6df97b6b83c8467f61e039fde261614a10d0e1597bca9b43c0a63"}
+{"cg":"orders.g0","cluster":"c-golden","created_ms":1765411206000,"digest":"b52ea4745a31645bb88b5576b4db486a312b8e4e84714f910208476eee51e19f","epoch":3,"format":2,"gen":6,"manifest":{"from":2},"owner":"agent-c","partitions":[{"log_start":1,"next":2,"partition":0,"producers":[{"id":"0192f3a1-7c2e-7b44-9a1d-5f0c2b8e6d31","last_seq":0,"last_write_ms":1765411202000,"recent":[{"first":0,"last":1,"seq":0}]}],"topic":"orders"}],"prev":{"gen":2,"sha256":"bf70b7989d81173d426706188cd374a002e087189a931d0c9eebf35d220b953a"},"sealed":false,"sha256":"991da32543a6df97b6b83c8467f61e039fde261614a10d0e1597bca9b43c0a63"}
 ```
 
 ## Consumer offsets

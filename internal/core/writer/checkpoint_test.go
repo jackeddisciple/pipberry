@@ -69,7 +69,7 @@ func checkCheckpoints(t testing.TB, b bucket) []uint64 {
 		var want []format.ManifestCommit
 		for _, r := range recs {
 			if r.Kind == format.KindAppend && r.Gen > ck.Manifest.From {
-				want = append(want, format.ManifestCommit{Gen: r.Gen, Entries: r.Entries})
+				want = append(want, format.ManifestCommit{Gen: r.Gen, CreatedMs: r.CreatedMs, Entries: r.Entries})
 			}
 		}
 		if diff := cmp.Diff(want, ck.Manifest.Commits); diff != "" {

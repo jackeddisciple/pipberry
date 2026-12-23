@@ -50,18 +50,28 @@ func (d *doc) open(v value, path string, s schema) fields {
 
 // openStored parses a stored object of format 1.
 func openStored(b []byte, what string, s schema) (*doc, fields, error) {
+	d, f, _, err := openVersions(b, what, s, 1)
+	return d, f, err
+}
+
+// openVersions opens a record of any format up to newest, and says which.
+func openVersions(b []byte, what string, s schema, newest uint64) (*doc, fields, uint64, error) {
 	v, err := parse(b)
 	if err != nil {
-		return nil, fields{}, err
+		return nil, fields{}, 0, err
 	}
 	if v.kind != object {
-		return nil, fields{}, fmt.Errorf("%s is %v, not an object", what, v.kind)
+		return nil, fields{}, 0, fmt.Errorf("%s is %v, not an object", what, v.kind)
 	}
-	if n, ok := (fields{v: v}).get("format"); ok && string(n.raw) != "1" {
-		return nil, fields{}, fmt.Errorf("%w: %s format %s", ErrVersion, what, n.raw)
+	version := uint64(1)
+	if n, ok := (fields{v: v}).get("format"); ok {
+		if n.kind != integer || n.neg || n.num == 0 || n.num > newest {
+			return nil, fields{}, 0, fmt.Errorf("%w: %s format %s", ErrVersion, what, n.raw)
+		}
+		version = n.num
 	}
 	d := &doc{}
-	return d, d.open(v, "", s), nil
+	return d, d.open(v, "", s), version, nil
 }
 
 func (f fields) at(name string) string {

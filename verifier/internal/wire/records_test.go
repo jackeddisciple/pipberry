@@ -90,6 +90,25 @@ func TestOtherRecordsDecode(t *testing.T) {
 	}
 }
 
+func TestCheckpointsOfBothFormatsDecode(t *testing.T) {
+	old, err := os.ReadFile("../../../testdata/formats/old/checkpoint-1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := DecodeCheckpoint(old)
+	if err != nil || !c.DigestOK || c.Timed || c.Commits[0].CreatedMs != 0 {
+		t.Errorf("format 1: %+v %v", c, err)
+	}
+	c, err = DecodeCheckpoint(stored(t, Key{Kind: CheckpointKey, CG: group, Gen: 2}.String()))
+	if err != nil || !c.DigestOK || !c.Timed || c.Commits[0].CreatedMs != c.CreatedMs {
+		t.Errorf("format 2: %+v %v", c, err)
+	}
+	mixed := strings.Replace(string(old), `"format":1`, `"format":2`, 1)
+	if _, err := DecodeCheckpoint([]byte(mixed)); err == nil {
+		t.Error("a format 2 manifest without times decodes")
+	}
+}
+
 // The spec's own examples are the other source these decoders are held to.
 func TestTheVectorsInTheDocDecode(t *testing.T) {
 	doc, err := os.ReadFile("../../../docs/formats.md")

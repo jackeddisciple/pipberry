@@ -7,7 +7,9 @@ import (
 	"fmt"
 )
 
-const CheckpointFormat = 1
+// CheckpointFormat 2 added created_ms to the commits of a manifest. Format 1
+// is still read.
+const CheckpointFormat = 2
 
 var ErrInvalidCheckpoint = errors.New("format: invalid checkpoint")
 
@@ -74,9 +76,14 @@ type Manifest struct {
 }
 
 type ManifestCommit struct {
-	Gen     uint64  `json:"gen"`
-	Entries []Entry `json:"entries"`
+	Gen uint64 `json:"gen"`
+	// CreatedMs is the record's. It is missing in format 1.
+	CreatedMs int64   `json:"created_ms,omitempty"`
+	Entries   []Entry `json:"entries"`
 }
+
+// Timed reports whether the manifest says when its commits were made.
+func (c *Checkpoint) Timed() bool { return c.Format > 1 }
 
 // EncodeCheckpoint validates c, fills in its digest and returns its
 // canonical bytes.
@@ -96,7 +103,7 @@ func EncodeCheckpoint(c *Checkpoint) ([]byte, error) {
 // matches their bytes.
 func DecodeCheckpoint(b []byte) (*Checkpoint, error) {
 	var c Checkpoint
-	if err := decodeVersioned(b, "checkpoint", &c); err != nil {
+	if err := decodeVersioned(b, "checkpoint", CheckpointFormat, &c); err != nil {
 		return nil, err
 	}
 	if err := c.Validate(); err != nil {
@@ -126,7 +133,7 @@ func (c *Checkpoint) Validate() error {
 	bad := func(format string, args ...any) error {
 		return fmt.Errorf("%w: gen %d: %s", ErrInvalidCheckpoint, c.Gen, fmt.Sprintf(format, args...))
 	}
-	if c.Format != CheckpointFormat {
+	if c.Format < 1 || c.Format > CheckpointFormat {
 		return fmt.Errorf("%w: checkpoint format %d", ErrUnsupportedFormat, c.Format)
 	}
 	for _, f := range []struct{ name, v string }{{"cluster", c.Cluster}, {"cg", c.CG}, {"owner", c.Owner}} {
@@ -219,6 +226,9 @@ func (c *Checkpoint) validateManifest() error {
 		}
 		if i > 0 && mc.Gen <= m.Commits[i-1].Gen {
 			return fmt.Errorf("manifest.commits[%d]: gens must increase", i)
+		}
+		if c.Timed() != (mc.CreatedMs > 0) {
+			return fmt.Errorf("manifest.commits[%d]: created_ms is %d in format %d", i, mc.CreatedMs, c.Format)
 		}
 		if err := validateEntries(mc.Entries); err != nil {
 			return fmt.Errorf("manifest.commits[%d]: %w", i, err)

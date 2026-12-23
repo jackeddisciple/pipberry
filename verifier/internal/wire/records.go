@@ -210,7 +210,10 @@ type Checkpoint struct {
 	// From and Commits are the manifest: every append in (From, Gen].
 	From    uint64
 	Commits []ManifestCommit
-	Prev    *Link
+	// Timed is whether the manifest says when its commits were made, as it
+	// does from format 2.
+	Timed bool
+	Prev  *Link
 	// DigestOK is whether the checkpoint matches its own digest.
 	DigestOK bool
 }
@@ -233,6 +236,7 @@ type Batch struct{ Seq, First, Last uint64 }
 
 type ManifestCommit struct {
 	Gen        uint64
+	CreatedMs  int64
 	EntriesRaw []byte
 }
 
@@ -242,15 +246,17 @@ var (
 	stateProdSchema  = schema{required: []string{"id", "last_seq", "last_write_ms", "recent"}}
 	batchSchema      = schema{required: []string{"first", "last", "seq"}}
 	manifestSchema   = schema{required: []string{"from"}, optional: []string{"commits"}}
-	manifestCommit   = schema{required: []string{"entries", "gen"}}
+	manifestCommit1  = schema{required: []string{"entries", "gen"}}
+	manifestCommit2  = schema{required: []string{"created_ms", "entries", "gen"}}
 )
 
 func DecodeCheckpoint(b []byte) (*Checkpoint, error) {
-	d, f, err := openStored(b, "checkpoint", checkpointSchema)
+	d, f, version, err := openVersions(b, "checkpoint", checkpointSchema, 2)
 	if err != nil {
 		return nil, err
 	}
 	c := &Checkpoint{
+		Timed:   version > 1,
 		Cluster: f.id("cluster"), CG: f.id("cg"), Gen: f.gen("gen"), SHA256: f.hash("sha256"), CreatedMs: f.millis("created_ms"),
 		Epoch: f.gen("epoch"), Owner: f.id("owner"), Sealed: f.flag("sealed"), Successor: f.optionalID("successor"), Prev: f.link(linkSchema),
 	}
@@ -273,9 +279,17 @@ func DecodeCheckpoint(b []byte) (*Checkpoint, error) {
 	m := f.object("manifest", manifestSchema)
 	c.From = m.offset("from")
 	if m.has("commits") {
-		m.each("commits", manifestCommit, func(f fields) {
+		s := manifestCommit1
+		if c.Timed {
+			s = manifestCommit2
+		}
+		m.each("commits", s, func(f fields) {
 			_, raw := f.entries()
-			c.Commits = append(c.Commits, ManifestCommit{Gen: f.gen("gen"), EntriesRaw: raw})
+			mc := ManifestCommit{Gen: f.gen("gen"), EntriesRaw: raw}
+			if c.Timed {
+				mc.CreatedMs = f.millis("created_ms")
+			}
+			c.Commits = append(c.Commits, mc)
 		})
 	}
 	digest := f.hash("digest")

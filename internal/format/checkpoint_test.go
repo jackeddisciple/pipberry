@@ -3,6 +3,7 @@ package format
 import (
 	"bytes"
 	"errors"
+	"os"
 	"testing"
 )
 
@@ -15,7 +16,7 @@ func sampleCheckpoint() *Checkpoint {
 			ID: testProducer, LastSeq: 42, LastWriteMs: 1762245304512,
 			Recent: []ProducerBatch{{Seq: 41, First: 99000, Last: 99210}, {Seq: 42, First: 99211, Last: 99410}},
 		}}}},
-		Manifest: Manifest{From: 1000, Commits: []ManifestCommit{{Gen: 1999, Entries: []Entry{{
+		Manifest: Manifest{From: 1000, Commits: []ManifestCommit{{Gen: 1999, CreatedMs: 1762245304400, Entries: []Entry{{
 			Topic: "orders", Partition: 3, Offsets: OffsetRange{First: 99211, Last: 99410},
 			Blocks: []BlockRef{{Segment: seg, Range: ByteRange{Offset: 4096, Length: 73744}, SHA256: SumSHA256([]byte("block")), Records: 200, Producer: ProducerSeq{ID: testProducer, Seq: 42}}},
 		}}}}},
@@ -45,9 +46,29 @@ func TestCheckpointRoundTrips(t *testing.T) {
 	}
 }
 
+// Checkpoints written before commits in manifests had times stay readable,
+// and what they are is unchanged by reading them.
+func TestCheckpointOfFormat1StillDecodes(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/formats/old/checkpoint-1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := DecodeCheckpoint(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Format != 1 || len(c.Manifest.Commits) != 1 || c.Manifest.Commits[0].CreatedMs != 0 {
+		t.Fatalf("decoded %+v", c)
+	}
+	if again, err := EncodeCheckpoint(c); err != nil || !bytes.Equal(again, raw) {
+		t.Fatalf("re-encoded %s, %v", again, err)
+	}
+}
+
 func TestCheckpointValidation(t *testing.T) {
 	cases := map[string]func(c *Checkpoint){
-		"format":             func(c *Checkpoint) { c.Format = 2 },
+		"format":             func(c *Checkpoint) { c.Format = 3 },
+		"times in format 1":  func(c *Checkpoint) { c.Format = 1 },
 		"bad cluster":        func(c *Checkpoint) { c.Cluster = "a b" },
 		"bad owner":          func(c *Checkpoint) { c.Owner = "" },
 		"gen zero":           func(c *Checkpoint) { c.Gen = 0 },
@@ -79,6 +100,7 @@ func TestCheckpointValidation(t *testing.T) {
 		"manifest unsorted": func(c *Checkpoint) {
 			c.Manifest.Commits = append(c.Manifest.Commits, c.Manifest.Commits[0])
 		},
+		"manifest no time":   func(c *Checkpoint) { c.Manifest.Commits[0].CreatedMs = 0 },
 		"manifest bad entry": func(c *Checkpoint) { c.Manifest.Commits[0].Entries[0].Blocks = nil },
 		"prev not at from":   func(c *Checkpoint) { c.Prev.Gen = 999 },
 		"prev without hash":  func(c *Checkpoint) { c.Prev.SHA256 = Hash{} },
@@ -132,7 +154,7 @@ func TestCheckpointDecodeIsStrict(t *testing.T) {
 			t.Errorf("%s: decoded %s", name, in)
 		}
 	}
-	if _, err := DecodeCheckpoint(bytes.Replace(good, []byte(`"format":1`), []byte(`"format":2`), 1)); !errors.Is(err, ErrUnsupportedFormat) {
+	if _, err := DecodeCheckpoint(bytes.Replace(good, []byte(`"format":2`), []byte(`"format":3`), 1)); !errors.Is(err, ErrUnsupportedFormat) {
 		t.Fatalf("future format: %v", err)
 	}
 	if _, err := DecodeCheckpoint(bytes.Replace(good, []byte(`"next":99411`), []byte(`"next":99412`), 1)); !errors.Is(err, ErrInvalidCheckpoint) {

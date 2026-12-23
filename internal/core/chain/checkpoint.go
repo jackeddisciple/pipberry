@@ -100,7 +100,7 @@ func (d *Delta) Add(c *format.Commit) {
 	}
 	d.Through = c.Gen
 	if c.Kind == format.KindAppend {
-		d.Commits = append(d.Commits, format.ManifestCommit{Gen: c.Gen, Entries: c.Entries})
+		d.Commits = append(d.Commits, format.ManifestCommit{Gen: c.Gen, CreatedMs: c.CreatedMs, Entries: c.Entries})
 		d.trim()
 	}
 }

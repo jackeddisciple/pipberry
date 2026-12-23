@@ -33,7 +33,7 @@ func EncodeHint(h *Hint) ([]byte, error) {
 
 func DecodeHint(b []byte) (*Hint, error) {
 	var h Hint
-	if err := decodeVersioned(b, "hint", &h); err != nil {
+	if err := decodeVersioned(b, "hint", HintFormat, &h); err != nil {
 		return nil, err
 	}
 	if err := h.Validate(); err != nil {

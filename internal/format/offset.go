@@ -75,7 +75,7 @@ func EncodeOffsetCommit(c *OffsetCommit) ([]byte, error) {
 
 func DecodeOffsetCommit(b []byte) (*OffsetCommit, error) {
 	var c OffsetCommit
-	if err := decodeVersioned(b, "offset", &c); err != nil {
+	if err := decodeVersioned(b, "offset", OffsetFormat, &c); err != nil {
 		return nil, err
 	}
 	if err := c.Validate(); err != nil {

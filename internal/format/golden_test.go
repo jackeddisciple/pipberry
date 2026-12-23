@@ -159,7 +159,7 @@ func goldenCheckpoints(t testing.TB, files map[string][]byte, chain []*Commit) {
 		}
 	}
 	first := at(2, 1, "agent-a", 0)
-	first.Manifest = Manifest{Commits: []ManifestCommit{{Gen: 2, Entries: chain[1].Entries}}}
+	first.Manifest = Manifest{Commits: []ManifestCommit{{Gen: 2, CreatedMs: chain[1].CreatedMs, Entries: chain[1].Entries}}}
 	b, err := EncodeCheckpoint(first)
 	if err != nil {
 		t.Fatal(err)

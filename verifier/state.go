@@ -72,8 +72,9 @@ type savedProducer struct {
 }
 
 type savedAppend struct {
-	Gen uint64    `json:"gen"`
-	Sum wire.Hash `json:"sum"`
+	Gen       uint64    `json:"gen"`
+	CreatedMs int64     `json:"created_ms,omitempty"`
+	Sum       wire.Hash `json:"sum"`
 }
 
 // OpenState reads a state file, or starts one that is not there yet.
@@ -256,7 +257,7 @@ func (r *replay) save() savedChain {
 		if a.gen <= c.Floor {
 			break
 		}
-		c.Appends = append(c.Appends, savedAppend{a.gen, a.sum})
+		c.Appends = append(c.Appends, savedAppend{a.gen, a.createdMs, a.sum})
 	}
 	slices.Reverse(c.Appends)
 	return c
@@ -274,7 +275,7 @@ func (r *replay) restore(c savedChain) {
 	r.load(ck)
 	r.floor = c.Floor
 	for _, a := range c.Appends {
-		r.appends = append(r.appends, appended{a.Gen, a.Sum})
+		r.appends = append(r.appends, appended{a.Gen, a.CreatedMs, a.Sum})
 	}
 	maps.Copy(r.checkpoints, c.Checkpoints)
 }

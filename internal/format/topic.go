@@ -73,7 +73,7 @@ func EncodeTopicRevision(r *TopicRevision) ([]byte, error) {
 
 func DecodeTopicRevision(b []byte) (*TopicRevision, error) {
 	var r TopicRevision
-	if err := decodeVersioned(b, "topic", &r); err != nil {
+	if err := decodeVersioned(b, "topic", TopicFormat, &r); err != nil {
 		return nil, err
 	}
 	if err := r.Validate(); err != nil {
@@ -137,7 +137,7 @@ func EncodeClusterInfo(c *ClusterInfo) ([]byte, error) {
 
 func DecodeClusterInfo(b []byte) (*ClusterInfo, error) {
 	var c ClusterInfo
-	if err := decodeVersioned(b, "cluster", &c); err != nil {
+	if err := decodeVersioned(b, "cluster", ClusterFormat, &c); err != nil {
 		return nil, err
 	}
 	if err := c.Validate(); err != nil {
@@ -159,9 +159,9 @@ func (c *ClusterInfo) Validate() error {
 	return nil
 }
 
-// decodeVersioned accepts only canonical bytes of format 1 that decode
+// decodeVersioned accepts only canonical bytes of format 1 to newest that decode
 // strictly into v.
-func decodeVersioned(b []byte, what string, v any) error {
+func decodeVersioned(b []byte, what string, newest int, v any) error {
 	if err := CheckCanonical(b); err != nil {
 		return err
 	}
@@ -171,7 +171,7 @@ func decodeVersioned(b []byte, what string, v any) error {
 	if err := json.Unmarshal(b, &head); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidJSON, err)
 	}
-	if head.Format != "1" {
+	if n, err := strconv.Atoi(string(head.Format)); err != nil || n < 1 || n > newest {
 		return fmt.Errorf("%w: %s format %q", ErrUnsupportedFormat, what, head.Format)
 	}
 	return UnmarshalCanonical(b, v)
