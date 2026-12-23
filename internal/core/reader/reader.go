@@ -146,6 +146,8 @@ type Result struct {
 	// Epoch is the chain's epoch as this reader last validated it: a writer
 	// that sees a higher one has been fenced.
 	Epoch uint64
+	// Trims answer a Retain.
+	Trims []format.Trim
 }
 
 // Reach asks whether the partition's log is at least Offset records long,
@@ -213,6 +215,8 @@ type fetch struct {
 	done     bool
 	// reach marks a Reach: it wants to know where the log ends, not a record.
 	reach bool
+	// retain asks what a policy lets go of instead.
+	retain *Retain
 	// peeked, for a planted bug: it has been through seg/.
 	peeked bool
 	// lost is a segment it needed that was not there.
@@ -271,11 +275,13 @@ func (r *Reader) Handle(ev core.Event, e env.Env) []core.Effect {
 			r.fetch(ev.From, b)
 		case Reach:
 			r.reach(ev.From, b)
+		case Retain:
+			r.retain(ev.From, b)
 		case Acked:
 			r.acked[b.Ref] = max(r.acked[b.Ref], b.Next)
 			r.emit(core.Reply{To: ev.From, Body: AckedResult{}})
 		default:
-			r.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("reader takes Fetch, Reach or Acked, not %T", ev.Body)})
+			r.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("reader takes Fetch, Reach, Retain or Acked, not %T", ev.Body)})
 		}
 	case core.StoreResult:
 		if o, ok := r.ops[ev.ID]; ok && !o.timer {
@@ -379,6 +385,10 @@ func (r *Reader) evaluate(f *fetch) {
 		return
 	case !r.synced:
 		r.wait(f)
+		return
+	}
+	if f.retain != nil {
+		r.evaluateRetain(f)
 		return
 	}
 	p, ok := r.st.Partition(f.req.Ref())

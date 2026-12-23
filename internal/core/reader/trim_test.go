@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
+	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
 
@@ -99,5 +100,119 @@ func TestABlockCollectedUnderAReadIsOutOfRange(t *testing.T) {
 		if res := w.await(ref).(Result); res.Code != core.Unavailable || !strings.Contains(res.Reason, "missing") {
 			t.Fatalf("got %+v", res)
 		}
+	}
+}
+
+func (w *world) retain(node string, p Retain) Result {
+	w.t.Helper()
+	return w.await(w.d.Call(node, p)).(Result)
+}
+
+func TestRetentionByAgeStopsAtTheFirstCommitYoungEnough(t *testing.T) {
+	w, s := memWorld(t, memory.Config{})
+	w.addWriter()
+	r := w.addReader("c1")
+	for range 5 {
+		w.produce(2)
+		w.d.Advance(time.Second)
+	}
+	// The commits are 5, 4, 3, 2 and 1 seconds old, and a little.
+	for _, c := range []struct {
+		ms   int64
+		want uint64
+	}{{10_000, 0}, {3_500, 4}, {1_500, 8}, {1, 10}} {
+		res := w.retain(r, Retain{Ms: c.ms})
+		if c.want == 0 {
+			if res.Code != core.OK || res.Trims != nil {
+				t.Fatalf("nothing is older than %d ms: %+v", c.ms, res)
+			}
+			continue
+		}
+		if res.Code != core.OK || len(res.Trims) != 1 || res.Trims[0] != (format.Trim{Topic: "orders", LogStart: c.want}) {
+			t.Fatalf("older than %d ms: %+v, want a trim to %d", c.ms, res, c.want)
+		}
+	}
+	// What was trimmed already is not trimmed again.
+	w.trim(4)
+	if res := w.retain(r, Retain{Ms: 3_500}); res.Code != core.OK || res.Trims != nil {
+		t.Fatalf("trimmed to there already: %+v", res)
+	}
+	before := s.Usage()
+	if res := w.retain(r, Retain{Ms: 60_000}); res.Trims != nil {
+		t.Fatalf("got %+v", res)
+	}
+	if used := s.Usage().Sub(before); used.Get+used.List != 0 {
+		t.Fatalf("finding nothing old enough cost %v", used)
+	}
+}
+
+// Clocks jump. A commit stamped before its elders does not take them along.
+func TestRetentionByAgeKeepsWhatFollowsAYoungCommit(t *testing.T) {
+	w, _ := memWorld(t, memory.Config{})
+	w.addWriter()
+	r := w.addReader("c1")
+	w.produce(1)
+	w.d.Advance(10 * time.Second)
+	w.clock.Jump(time.Hour)
+	w.produce(1)
+	w.clock.Jump(-time.Hour)
+	w.produce(1)
+	w.d.Advance(10 * time.Second)
+	if res := w.retain(r, Retain{Ms: 5_000}); len(res.Trims) != 1 || res.Trims[0].LogStart != 1 {
+		t.Fatalf("got %+v", res)
+	}
+}
+
+func TestRetentionBySizeKeepsTheNewestThatFit(t *testing.T) {
+	w, s := memWorld(t, memory.Config{})
+	w.addWriter()
+	r := w.addReader("c1")
+	var sizes []int64
+	for i := range 6 {
+		w.produce(2)
+		sizes = append(sizes, int64(segmentOf(t, s, uint64(i+2)).Range.Length))
+	}
+	sum := func(from int) (n int64) {
+		for _, b := range sizes[from:] {
+			n += b
+		}
+		return n
+	}
+	for from := range sizes {
+		for _, c := range []struct {
+			bytes int64
+			want  int
+		}{{sum(from), from}, {sum(from) - 1, min(from+1, 5)}} {
+			res := w.retain(r, Retain{Bytes: c.bytes})
+			var got uint64
+			if len(res.Trims) == 1 {
+				got = res.Trims[0].LogStart
+			}
+			if res.Code != core.OK || got != uint64(2*c.want) {
+				t.Fatalf("%d bytes of %v: %+v, want a trim to %d", c.bytes, sizes, res, 2*c.want)
+			}
+		}
+	}
+	// The stricter of two rules wins, and no rule keeps everything.
+	w.d.Advance(time.Minute)
+	if res := w.retain(r, Retain{Bytes: sum(2), Ms: 1000}); len(res.Trims) != 1 || res.Trims[0].LogStart != 12 {
+		t.Fatalf("both rules: %+v", res)
+	}
+	if res := w.retain(r, Retain{}); res.Code != core.OK || res.Trims != nil {
+		t.Fatalf("no rule: %+v", res)
+	}
+}
+
+func TestRetentionSeesCommitsThisReaderHasNot(t *testing.T) {
+	w, _ := memWorld(t, memory.Config{})
+	w.addWriter()
+	r := w.addReader("c1")
+	w.produce(1)
+	w.fetch(r, Fetch{})
+	w.d.RunUntilIdle(time.Minute)
+	w.produce(3)
+	w.d.Advance(time.Minute)
+	if res := w.retain(r, Retain{Ms: 1000}); len(res.Trims) != 1 || res.Trims[0].LogStart != 4 {
+		t.Fatalf("got %+v", res)
 	}
 }
