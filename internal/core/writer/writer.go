@@ -328,7 +328,8 @@ type flush struct {
 	segIndex []format.BlockIndexEntry
 	segDone  bool
 	segTries int
-	// segGone is set once the segment vanished after our own 412.
+	// segGone is set once the segment vanished after our own 412, until
+	// another attempt may have landed.
 	segGone bool
 
 	commit      *format.Commit
@@ -917,6 +918,7 @@ func (w *Writer) segmentPut(f *flush, r core.StoreResult) {
 	case r.Outcome == store.PreconditionFailed:
 		w.issue(opSegmentRead, f)
 	case r.Outcome.Retryable():
+		f.segGone = false
 		w.backoff(opSegmentPut, f, &f.segTries)
 	default:
 		w.stop(core.RefusedBy(r.Outcome), fmt.Sprintf("segment upload failed: %v", r.Outcome))
@@ -927,7 +929,8 @@ func (w *Writer) segmentPut(f *flush, r core.StoreResult) {
 // landed, or (never in practice) the random key collided. A 404 means it
 // landed and was collected, which GC does once every slot the segment names
 // is filled: another writer took ours. The same bytes go up once more and
-// the commit finds out; a second 404 is the store breaking read after write.
+// the commit finds out; a second 404 is the store breaking read after write,
+// unless an upload in between got no clear answer and landed too.
 func (w *Writer) segmentRead(f *flush, r core.StoreResult) {
 	switch {
 	case r.Outcome == store.OK && bytes.Equal(r.Body, f.segBody):

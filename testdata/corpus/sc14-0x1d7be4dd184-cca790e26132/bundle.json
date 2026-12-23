@@ -1,0 +1,68 @@
+{
+  "bundle": 1,
+  "id": "cca790e26132",
+  "build": {
+    "commit": "023de2a975c291e2db90e2f4e64a25393e3b35f3",
+    "go": "go1.27.4",
+    "sim": "023de2a",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-14",
+    "name": "swarm",
+    "file": "scenario.yaml",
+    "sha256": "3bdbc0ae6512b27fbb8488ee758d41186bbbcdef633f2787c06c611398569b9f",
+    "params": {
+      "active_ms": 24817,
+      "agents": 3,
+      "consumers": 3,
+      "features": [
+        "buggify.ckpt.now",
+        "buggify.owner.idle_probe",
+        "buggify.writer.tiny_batches",
+        "chaos.deaths",
+        "chaos.split_brain",
+        "liveness",
+        "net.drop",
+        "net.dup",
+        "net.reorder",
+        "operator.gc",
+        "operator.join",
+        "operator.leave",
+        "operator.rolling",
+        "store.conflict_after",
+        "store.conflict_before",
+        "store.delayed_apply",
+        "store.error_after",
+        "store.error_before",
+        "store.hang",
+        "workload.admin",
+        "workload.groups",
+        "workload.rate_change"
+      ],
+      "groups": 1,
+      "partitions": 4,
+      "producers": 2,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x1d7be4dd184",
+  "replay": "seed",
+  "expect": "clean",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 134,
+  "violation": {
+    "invariant": "ALERT",
+    "at_event": 5662,
+    "virtual_ms": 34818,
+    "detail": "agent-b writer/orders.g1 raised store_refused at 13.691793399s: orders.g1: segment read back after 412: not_found"
+  },
+  "events": 5662,
+  "virtual_ms": 34818,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "b1ee8d91e142c8005f11fc26a0220547d7c5bdb76541426b44a47f7d13eee648",
+  "minimized": null,
+  "note": "found by the swarm: a writer whose slot was taken lost the answers to its uploads, the gc collected its segment twice, and it halted as if the store had broken read after write; fixed by uploading again when an upload in between may have landed"
+}

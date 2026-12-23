@@ -17,7 +17,8 @@ A late heartbeat could erase the last one and with it the only word of a group t
 Heartbeats now carry `If-Match`; a refused one is read back, which also proves one that landed
 without an answer (ADR-035, amended). The simulated group member changed agent twice when both its
 requests to a dead agent timed out. These two were the five failures of the nightly swarm of
-2026-12-23. INV-15 lost its excuse for late heartbeats.
+2026-12-23. INV-15 lost its excuse for late heartbeats. The rerun then found a writer that halted
+because its segment was collected twice behind lost answers (seed 2026122367364); it uploads again.
 Decisions: a suite may exceed its projection only by retries it recorded, and a run as a whole not
 at all. PL-08 on R2 had to ask again for 10 and 4 of 600 reads.
 Numbers: 2,000 create races on R2 with one winner each, 2,400 reads after a create and none stale,

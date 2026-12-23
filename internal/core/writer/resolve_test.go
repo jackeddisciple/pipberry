@@ -282,6 +282,29 @@ func TestASegmentCollectedAfterOur412IsUploadedOnceMore(t *testing.T) {
 	wantPhase(t, s.w, "halted")
 }
 
+// An upload that got no clear answer may have landed, and then the GC may
+// have collected that one as well. It says nothing about the store.
+func TestASegmentCollectedAgainAfterALostAnswerIsUploadedAgain(t *testing.T) {
+	for _, lost := range []store.Outcome{store.Conflict, store.Throttled, store.Transient, store.Ambiguous} {
+		s := newStepper(t, testConfig())
+		s.started()
+		seg := one[core.StorePut](t, s.retryAfter(s.send(core.Request{From: 1, Body: produce(prodA, 0, 1)})))
+		put := seg
+		for range 3 {
+			get := one[core.StoreGet](t, s.result(put.ID, store.PreconditionFailed, nil))
+			put = one[core.StorePut](t, s.result(get.ID, store.NotFound, nil))
+			put = one[core.StorePut](t, s.retryAfter(s.result(put.ID, lost, nil)))
+			if put.Key != seg.Key || !bytes.Equal(put.Body, seg.Body) {
+				t.Fatalf("%v: the collected segment must go up again as the same bytes", lost)
+			}
+		}
+		commit := one[core.StorePut](t, s.result(put.ID, store.OK, nil))
+		if commit.Key != format.LogKey("orders.g0", 2) {
+			t.Fatalf("%v: got %s", lost, commit.Key)
+		}
+	}
+}
+
 func TestARefusedSegmentFailsItsBatchWhileTheCommitInFlightResolves(t *testing.T) {
 	s := newStepper(t, testConfig())
 	put := s.toCommit(produce(prodA, 0, 1))
