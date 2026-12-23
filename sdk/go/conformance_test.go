@@ -1,6 +1,7 @@
 package pipberry
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -25,8 +26,36 @@ func category(err error) string {
 		return conformance.ErrClosed
 	case errors.Is(err, ErrNotSent):
 		return conformance.ErrNotSent
+	case errors.Is(err, ErrOffsetOutOfRange):
+		return conformance.ErrOffsetOutOfRange
 	}
 	return "unmapped: " + err.Error()
+}
+
+func readOptions(r *conformance.Read) []ConsumerOption {
+	opts := []ConsumerOption{StopAtEnd()}
+	if r.From != nil {
+		opts = append(opts, FromOffset(*r.From))
+	}
+	switch r.OnTrimmed {
+	case "skip":
+		opts = append(opts, OnTrimmed(SkipTrimmed))
+	case "fail":
+		opts = append(opts, OnTrimmed(FailTrimmed))
+	}
+	return opts
+}
+
+func readStep(ctx context.Context, c *Consumer, records int) conformance.ReadOutcome {
+	var out conformance.ReadOutcome
+	for (records == 0 || len(out.Offsets) < records) && c.Next(ctx) {
+		out.Offsets = append(out.Offsets, c.Record().Offset)
+	}
+	out.Skipped = c.Skipped()
+	if err := c.Err(); err != nil {
+		out.Error = category(err)
+	}
+	return out
 }
 
 func TestConformanceVectors(t *testing.T) {
@@ -48,7 +77,20 @@ func TestConformanceVectors(t *testing.T) {
 			p := c.Producer(v.Topic.Name, opts)
 			ctx := testCtx(t)
 			var outcomes []conformance.Outcome
+			var reads []conformance.ReadOutcome
+			consumers := map[string]*Consumer{}
 			for _, step := range v.Steps {
+				if step.Trim != nil {
+					cl.Trim(*step.Trim)
+					continue
+				}
+				if r := step.Read; r != nil {
+					if consumers[r.Consumer] == nil {
+						consumers[r.Consumer] = c.Consumer(v.Topic.Name, r.Partition, readOptions(r)...)
+					}
+					reads = append(reads, readStep(ctx, consumers[r.Consumer], r.Records))
+					continue
+				}
 				var rs []*Result
 				for _, r := range step.Send.Records {
 					rec := Record{Value: r.Bytes()}
@@ -70,7 +112,7 @@ func TestConformanceVectors(t *testing.T) {
 					}
 				}
 			}
-			if diffs := cl.Check(outcomes); len(diffs) > 0 {
+			if diffs := cl.Check(outcomes, reads...); len(diffs) > 0 {
 				t.Errorf("%s\n  %s", v.Description, strings.Join(diffs, "\n  "))
 			}
 		})

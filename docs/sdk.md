@@ -69,6 +69,11 @@ One partition in offset order: `FromBeginning` (follows the log start), `FromOff
 `FromEnd`, `Fresh` for fresh mode, `MaxWait` for the long poll (5 s) and `StopAtEnd`.
 Transport errors and `UNAVAILABLE` are retried across endpoints.
 
+Retention may trim records before a consumer gets to them. One that started at the beginning goes
+on at the log start; any other ends with `ErrOffsetOutOfRange`. `OnTrimmed(SkipTrimmed)` and
+`OnTrimmed(FailTrimmed)` choose either for any consumer, group members included, and `Skipped`
+counts the records missed.
+
 ## Consumer groups
 
 `Group(name, member)` starts the consumer at the group's [offset](protocols/offsets.md), if it
@@ -90,7 +95,7 @@ consumers that keep their own position.
 
 ## Conformance
 
-[`sdk/conformance`](../sdk/conformance) holds shared vectors (lost replies, owner hints,
+[`sdk/conformance`](../sdk/conformance) holds shared vectors (lost replies, trimmed logs, owner hints,
 unknown results, refused sequences, retry timeouts, oversized records) and a simulated agent
 that decides sequences with the engine's own producer table and measures records as the
 engine does. Every SDK must pass all of them.

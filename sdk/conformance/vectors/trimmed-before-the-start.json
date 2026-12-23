@@ -1,0 +1,108 @@
+{
+  "name": "trimmed-before-the-start",
+  "description": "A consumer that starts at the beginning starts at the log start, wherever retention has put it, and has missed nothing.",
+  "topic": {
+    "name": "orders",
+    "partitions": 1
+  },
+  "agents": [
+    {
+      "id": "agent-a"
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          },
+          {
+            "value": "b"
+          },
+          {
+            "value": "c"
+          },
+          {
+            "value": "d"
+          },
+          {
+            "value": "e"
+          }
+        ]
+      }
+    },
+    {
+      "trim": {
+        "partition": 0,
+        "before": 2
+      }
+    },
+    {
+      "read": {
+        "consumer": "c",
+        "partition": 0
+      }
+    },
+    {
+      "read": {
+        "consumer": "strict",
+        "partition": 0,
+        "on_trimmed": "fail"
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "offset": 0
+      },
+      {
+        "offset": 1
+      },
+      {
+        "offset": 2
+      },
+      {
+        "offset": 3
+      },
+      {
+        "offset": 4
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 5
+      }
+    ],
+    "log": {
+      "0": [
+        "a",
+        "b",
+        "c",
+        "d",
+        "e"
+      ]
+    },
+    "reads": [
+      {
+        "offsets": [
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "offsets": [
+          2,
+          3,
+          4
+        ]
+      }
+    ]
+  }
+}

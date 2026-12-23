@@ -194,7 +194,7 @@ func (c *Consumer) join(ctx context.Context) error {
 	}
 	g.loaded, g.at = true, at
 	if ok && !c.started {
-		c.offset, c.opts.end = at.Offset, false
+		c.offset, c.opts.end, c.resumed = at.Offset, false, true
 	}
 	return nil
 }

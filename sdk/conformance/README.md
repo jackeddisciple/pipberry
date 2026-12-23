@@ -14,8 +14,12 @@ own producer table. The Go runner is `sdk/go/conformance_test.go`:
     go test ./sdk/go -run Conformance
 
 Records of one `send` step go out as one batch: queue them, then flush.
+A `trim` step drops records as retention does, and a `read` step has a named
+consumer return up to `records` records: `expect.reads` holds the offsets, how
+many records the consumer has skipped so far and the error that ended it.
+Agents answer one record per fetch, so a trim can come between any two.
 Error categories: `unknown_result`, `not_sent`, `out_of_order_sequence`,
-`unknown_producer`, `invalid`, `topic_not_found`, `closed`. Only `unknown_result` means the record may have been
+`unknown_producer`, `invalid`, `topic_not_found`, `closed`, `offset_out_of_range`. Only `unknown_result` means the record may have been
 written; `not_sent` is a record that never left the client because its partition
 broke first. Records are measured as the engine measures them: 16 bytes plus key
 and value, plus 4 bytes, key and value per header.

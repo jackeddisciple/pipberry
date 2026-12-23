@@ -1,0 +1,130 @@
+{
+  "name": "trimmed-while-reading",
+  "description": "Retention passes a consumer. One that started at the beginning goes on at the log start and says how many records it never saw; one told to fail returns offset_out_of_range.",
+  "topic": {
+    "name": "orders",
+    "partitions": 1
+  },
+  "agents": [
+    {
+      "id": "agent-a"
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          },
+          {
+            "value": "b"
+          },
+          {
+            "value": "c"
+          },
+          {
+            "value": "d"
+          },
+          {
+            "value": "e"
+          }
+        ]
+      }
+    },
+    {
+      "read": {
+        "consumer": "c",
+        "partition": 0,
+        "records": 1
+      }
+    },
+    {
+      "read": {
+        "consumer": "strict",
+        "partition": 0,
+        "records": 2,
+        "on_trimmed": "fail"
+      }
+    },
+    {
+      "trim": {
+        "partition": 0,
+        "before": 3
+      }
+    },
+    {
+      "read": {
+        "consumer": "c",
+        "partition": 0
+      }
+    },
+    {
+      "read": {
+        "consumer": "strict",
+        "partition": 0
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "offset": 0
+      },
+      {
+        "offset": 1
+      },
+      {
+        "offset": 2
+      },
+      {
+        "offset": 3
+      },
+      {
+        "offset": 4
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 5
+      }
+    ],
+    "log": {
+      "0": [
+        "a",
+        "b",
+        "c",
+        "d",
+        "e"
+      ]
+    },
+    "reads": [
+      {
+        "offsets": [
+          0
+        ]
+      },
+      {
+        "offsets": [
+          0,
+          1
+        ]
+      },
+      {
+        "offsets": [
+          3,
+          4
+        ],
+        "skipped": 2
+      },
+      {
+        "offsets": [],
+        "error": "offset_out_of_range"
+      }
+    ]
+  }
+}

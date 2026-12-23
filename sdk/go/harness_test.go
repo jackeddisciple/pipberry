@@ -50,7 +50,7 @@ func startAgent(t testing.TB, s store.Store, id string, tokens ...string) *agent
 	a, err := server.StartAgent(ctx, server.AgentConfig{
 		Cluster: "c1", Agent: id, Store: s, Version: "test",
 		Writer: writer.Config{MaxBatchDelay: 2 * time.Millisecond},
-		Reader: reader.Config{RefreshInterval: 20 * time.Millisecond},
+		Reader: reader.Config{RefreshInterval: 20 * time.Millisecond}, RetentionInterval: 20 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)

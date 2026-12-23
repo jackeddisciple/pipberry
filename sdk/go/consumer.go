@@ -21,9 +21,26 @@ type consumerOptions struct {
 	stopAtEnd bool
 	group     string
 	member    string
+	trimmed   Trimmed
 }
 
 type ConsumerOption func(*consumerOptions)
+
+// Trimmed is what a consumer does when retention has trimmed the records
+// it was to read next.
+type Trimmed uint8
+
+const (
+	// FailTrimmed ends the consumer with ErrOffsetOutOfRange.
+	FailTrimmed Trimmed = iota + 1
+	// SkipTrimmed goes on at the log start. Skipped counts what was missed.
+	SkipTrimmed
+)
+
+// OnTrimmed overrides the default, which is to skip for a consumer that
+// starts at the beginning and to fail for one that starts anywhere else.
+// Starting at a log start that retention has moved skips nothing.
+func OnTrimmed(t Trimmed) ConsumerOption { return func(o *consumerOptions) { o.trimmed = t } }
 
 // FromBeginning starts at the log start, following it if retention moves it.
 func FromBeginning() ConsumerOption {
@@ -66,6 +83,9 @@ type Consumer struct {
 	cur       Record
 	err       error
 	exhausted bool
+	// resumed: the group's offset says where to start, not the options.
+	resumed bool
+	skipped uint64
 	// group is nil for a consumer outside any group.
 	group *membership
 }
@@ -120,6 +140,25 @@ func (c *Consumer) HighWatermark() uint64 { return c.hwm }
 
 func (c *Consumer) LogStart() uint64 { return c.logStart }
 
+// Skipped is how many records retention trimmed before the consumer got to
+// them.
+func (c *Consumer) Skipped() uint64 { return c.skipped }
+
+// passTrimmed moves the consumer up to the log start if it may go on there.
+func (c *Consumer) passTrimmed(logStart uint64) bool {
+	if c.offset >= logStart {
+		return false
+	}
+	if c.started || c.resumed || !c.opts.beginning {
+		if c.opts.trimmed == FailTrimmed || c.opts.trimmed == 0 && !c.opts.beginning {
+			return false
+		}
+		c.skipped += logStart - c.offset
+	}
+	c.offset = logStart
+	return true
+}
+
 func (c *Consumer) fetch(ctx context.Context) error {
 	if err := c.join(ctx); err != nil {
 		return err
@@ -164,8 +203,8 @@ func (c *Consumer) fetch(ctx context.Context) error {
 			}
 			return nil
 		case pipberryv1.Result_RESULT_OFFSET_OUT_OF_RANGE:
-			if c.opts.beginning && c.offset < m.LogStart {
-				c.offset, req.Offset = m.LogStart, m.LogStart
+			if c.passTrimmed(m.LogStart) {
+				req.Offset = c.offset
 				continue
 			}
 			return fmt.Errorf("%w: offset %d, log holds %d..%d", ErrOffsetOutOfRange, c.offset, m.LogStart, m.HighWatermark)

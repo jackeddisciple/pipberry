@@ -1,0 +1,119 @@
+{
+  "name": "trimmed-offset-asked-for",
+  "description": "A consumer that asked for an offset that is trimmed gets offset_out_of_range, unless it was told to skip.",
+  "topic": {
+    "name": "orders",
+    "partitions": 1
+  },
+  "agents": [
+    {
+      "id": "agent-a"
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          },
+          {
+            "value": "b"
+          },
+          {
+            "value": "c"
+          },
+          {
+            "value": "d"
+          },
+          {
+            "value": "e"
+          }
+        ]
+      }
+    },
+    {
+      "trim": {
+        "partition": 0,
+        "before": 3
+      }
+    },
+    {
+      "read": {
+        "consumer": "c",
+        "partition": 0,
+        "from": 1
+      }
+    },
+    {
+      "read": {
+        "consumer": "lenient",
+        "partition": 0,
+        "from": 1,
+        "on_trimmed": "skip"
+      }
+    },
+    {
+      "read": {
+        "consumer": "later",
+        "partition": 0,
+        "from": 4
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "offset": 0
+      },
+      {
+        "offset": 1
+      },
+      {
+        "offset": 2
+      },
+      {
+        "offset": 3
+      },
+      {
+        "offset": 4
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 5
+      }
+    ],
+    "log": {
+      "0": [
+        "a",
+        "b",
+        "c",
+        "d",
+        "e"
+      ]
+    },
+    "reads": [
+      {
+        "offsets": [],
+        "error": "offset_out_of_range"
+      },
+      {
+        "offsets": [
+          3,
+          4
+        ],
+        "skipped": 2
+      },
+      {
+        "offsets": [
+          4
+        ]
+      }
+    ]
+  }
+}

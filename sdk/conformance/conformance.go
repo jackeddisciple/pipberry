@@ -39,9 +39,10 @@ const (
 	ErrTopicNotFound      = "topic_not_found"
 	ErrClosed             = "closed"
 	ErrNotSent            = "not_sent"
+	ErrOffsetOutOfRange   = "offset_out_of_range"
 )
 
-var categories = []string{ErrUnknownResult, ErrOutOfOrderSequence, ErrUnknownProducer, ErrInvalid, ErrTopicNotFound, ErrClosed, ErrNotSent}
+var categories = []string{ErrUnknownResult, ErrOutOfOrderSequence, ErrUnknownProducer, ErrInvalid, ErrTopicNotFound, ErrClosed, ErrNotSent, ErrOffsetOutOfRange}
 
 type Vector struct {
 	Name        string   `json:"name"`
@@ -93,9 +94,41 @@ type Producer struct {
 	RetryTimeoutMs int64 `json:"retry_timeout_ms,omitempty"`
 }
 
-// Step is one client action. Records of one send are flushed as one batch.
+// Step is one client action, or a trim by the agents. Records of one send
+// are flushed as one batch.
 type Step struct {
 	Send *Send `json:"send,omitempty"`
+	Trim *Trim `json:"trim,omitempty"`
+	Read *Read `json:"read,omitempty"`
+}
+
+// Trim drops a partition's records below Before, as retention does.
+type Trim struct {
+	Partition uint32 `json:"partition"`
+	Before    uint64 `json:"before"`
+}
+
+// Read has the named consumer return up to Records records, or all there
+// are if that is 0. The first step to name a consumer starts it: at From,
+// or at the beginning, and with OnTrimmed, "skip", "fail" or the default.
+type Read struct {
+	Consumer  string  `json:"consumer"`
+	Partition uint32  `json:"partition"`
+	From      *uint64 `json:"from,omitempty"`
+	OnTrimmed string  `json:"on_trimmed,omitempty"`
+	Records   int     `json:"records,omitempty"`
+}
+
+// ReadOutcome is what one read step returned: the records' offsets, how
+// many the consumer has passed over so far, and the error that ended it.
+type ReadOutcome struct {
+	Offsets []uint64 `json:"offsets"`
+	Skipped uint64   `json:"skipped,omitempty"`
+	Error   string   `json:"error,omitempty"`
+}
+
+func (o ReadOutcome) String() string {
+	return fmt.Sprintf("offsets %v, %d skipped, error %q", o.Offsets, o.Skipped, o.Error)
 }
 
 type Send struct {
@@ -123,6 +156,7 @@ type Expect struct {
 	Results  []Outcome           `json:"results"`
 	Requests []Request           `json:"requests"`
 	Log      map[string][]string `json:"log"`
+	Reads    []ReadOutcome       `json:"reads,omitempty"`
 }
 
 // Outcome is one sent record's result: an offset, or an error category.
@@ -193,12 +227,17 @@ func Load(dir string) ([]Vector, error) {
 }
 
 func (v *Vector) validate() error {
-	sent := 0
-	for _, s := range v.Steps {
-		if s.Send == nil || len(s.Send.Records) == 0 {
-			return errors.New("every step sends at least one record")
+	sent, reads := 0, 0
+	for i, s := range v.Steps {
+		switch {
+		case s.Send != nil && s.Trim == nil && s.Read == nil && len(s.Send.Records) > 0:
+			sent += len(s.Send.Records)
+		case s.Trim != nil && s.Send == nil && s.Read == nil:
+		case s.Read != nil && s.Send == nil && s.Trim == nil && s.Read.Consumer != "" && slices.Contains([]string{"", "skip", "fail"}, s.Read.OnTrimmed):
+			reads++
+		default:
+			return fmt.Errorf("step %d must send records, trim or read", i)
 		}
-		sent += len(s.Send.Records)
 	}
 	switch {
 	case v.Name == "" || v.Description == "":
@@ -211,6 +250,8 @@ func (v *Vector) validate() error {
 		return errors.New("the client needs the first agent to start from")
 	case len(v.Expect.Results) != sent:
 		return fmt.Errorf("%d results expected for %d records", len(v.Expect.Results), sent)
+	case len(v.Expect.Reads) != reads:
+		return fmt.Errorf("%d reads expected of %d", len(v.Expect.Reads), reads)
 	}
 	for i, r := range v.Expect.Results {
 		if (r.Offset == nil) == (r.Error == "") || r.Error != "" && !slices.Contains(categories, r.Error) {
@@ -232,6 +273,7 @@ type Cluster struct {
 
 	mu       sync.Mutex
 	log      map[uint32][][]byte
+	starts   map[uint32]uint64
 	table    map[producer.Key]*producer.Entry
 	seen     []seen
 	arrivals map[string]int
@@ -243,7 +285,7 @@ type seen struct {
 }
 
 func Start(v Vector) *Cluster {
-	c := &Cluster{v: v, log: map[uint32][][]byte{}, table: map[producer.Key]*producer.Entry{}, arrivals: map[string]int{}}
+	c := &Cluster{v: v, log: map[uint32][][]byte{}, starts: map[uint32]uint64{}, table: map[producer.Key]*producer.Entry{}, arrivals: map[string]int{}}
 	for _, a := range v.Agents {
 		path, h := pipberryv1connect.NewLogServiceHandler(&agent{c: c, a: a}, connect.WithInterceptors(stamp(a.ID)))
 		mux := http.NewServeMux()
@@ -285,9 +327,16 @@ func (c *Cluster) Close() {
 	}
 }
 
+// Trim moves a partition's log start, as an owner enforcing retention does.
+func (c *Cluster) Trim(t Trim) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.starts[t.Partition] = max(c.starts[t.Partition], min(t.Before, uint64(len(c.log[t.Partition]))))
+}
+
 // Check compares what happened with the vector's expectations and returns
 // every difference.
-func (c *Cluster) Check(results []Outcome) []string {
+func (c *Cluster) Check(results []Outcome, reads ...ReadOutcome) []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var diffs []string
@@ -302,6 +351,18 @@ func (c *Cluster) Check(results []Outcome) []string {
 		}
 		if got.String() != exp.String() {
 			diffs = append(diffs, fmt.Sprintf("record %d: got %s, want %s", i, got, exp))
+		}
+	}
+	for i := range max(len(reads), len(want.Reads)) {
+		var got, exp ReadOutcome
+		if i < len(reads) {
+			got = reads[i]
+		}
+		if i < len(want.Reads) {
+			exp = want.Reads[i]
+		}
+		if got.String() != exp.String() {
+			diffs = append(diffs, fmt.Sprintf("read %d: got %s, want %s", i, got, exp))
 		}
 	}
 	diffs = append(diffs, c.matchRequests(want.Requests)...)
@@ -405,6 +466,26 @@ func (g *agent) DescribeTopic(_ context.Context, req *connect.Request[pipberryv1
 // errLost is fresh per call: interceptors stamp metadata on errors.
 func errLost() error {
 	return connect.NewError(connect.CodeUnavailable, errors.New("simulated: connection reset"))
+}
+
+// Fetch answers one record at a time, so that a trim can come between any
+// two of them.
+func (g *agent) Fetch(_ context.Context, req *connect.Request[pipberryv1.FetchRequest]) (*connect.Response[pipberryv1.FetchResponse], error) {
+	c, m := g.c, req.Msg
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if m.Topic != c.v.Topic.Name || m.Partition >= c.v.Topic.Partitions {
+		return connect.NewResponse(&pipberryv1.FetchResponse{Result: pipberryv1.Result_RESULT_TOPIC_NOT_FOUND}), nil
+	}
+	log := c.log[m.Partition]
+	res := &pipberryv1.FetchResponse{Result: pipberryv1.Result_RESULT_OK, HighWatermark: uint64(len(log)), LogStart: c.starts[m.Partition]}
+	switch {
+	case m.Offset < res.LogStart:
+		res.Result = pipberryv1.Result_RESULT_OFFSET_OUT_OF_RANGE
+	case m.Offset < res.HighWatermark:
+		res.Records = []*pipberryv1.FetchedRecord{{Offset: m.Offset, Value: log[m.Offset]}}
+	}
+	return connect.NewResponse(res), nil
 }
 
 func (g *agent) Produce(_ context.Context, req *connect.Request[pipberryv1.ProduceRequest]) (*connect.Response[pipberryv1.ProduceResponse], error) {

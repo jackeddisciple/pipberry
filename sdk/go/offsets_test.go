@@ -270,3 +270,43 @@ func TestAnUnavailableStoreDoesNotLoseACommit(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A group that was away for longer than retention keeps records.
+func TestAGroupThatFellBehindRetention(t *testing.T) {
+	c := dial(t, newAgent(t).url)
+	createTopic(t, c, "orders", TopicSpec{Partitions: 1})
+	ctx := testCtx(t)
+	fill(t, c, 5)
+	if _, err := c.CommitOffset(ctx, OffsetCommit{Group: "billing", Topic: "orders", Offset: 2, Member: "m1"}); err != nil {
+		t.Fatal(err)
+	}
+	reading := c.Consumer("orders", 0, FromOffset(4), Fresh())
+	read(t, reading, 1)
+	fill(t, c, 1)
+	newest := int64(1)
+	if _, _, err := c.AlterTopic(ctx, "orders", TopicChange{RetentionBytes: &newest}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		info, err := c.DescribePartition(ctx, "orders", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.LogStart == 5 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	strict := c.Consumer("orders", 0, Group("billing", "m1"), Fresh(), OnTrimmed(FailTrimmed))
+	if strict.Next(ctx) || !errors.Is(strict.Err(), ErrOffsetOutOfRange) {
+		t.Fatalf("got %v, %v", strict.Record(), strict.Err())
+	}
+	late := c.Consumer("orders", 0, Group("billing", "m1"), Fresh())
+	read(t, late, 1)
+	if late.Record().Offset != 5 || late.Skipped() != 3 {
+		t.Fatalf("resumed at %d having skipped %d", late.Record().Offset, late.Skipped())
+	}
+	if read(t, reading, 1); reading.Record().Offset != 5 || reading.Skipped() != 0 {
+		t.Fatalf("a reader that kept up is at %d having skipped %d", reading.Record().Offset, reading.Skipped())
+	}
+}
