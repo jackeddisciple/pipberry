@@ -81,6 +81,26 @@ func (r *Record) Outcome() Status {
 	return out
 }
 
+// Overspent lists the suites that sent more than was projected and than they
+// counted as sent again. Retries are no excuse for the suites as a whole.
+func (r *Record) Overspent() []string {
+	over := func(used, projected store.Usage, again uint64) bool {
+		return used.ByClass(store.ClassA) > projected.ByClass(store.ClassA)+again || used.ByClass(store.ClassB) > projected.ByClass(store.ClassB)+again
+	}
+	var out []string
+	var used, projected store.Usage
+	for _, s := range r.Results {
+		used, projected = used.Add(s.Used), projected.Add(s.Projected)
+		if over(s.Used, s.Projected, s.Counts["ambiguous"]+s.Counts["transient"]+s.Counts["throttled"]+s.Counts["conflict"]) {
+			out = append(out, s.Suite)
+		}
+	}
+	if over(used, projected, 0) {
+		out = append(out, "all suites")
+	}
+	return out
+}
+
 func (r *Record) Result(suite string) (Result, bool) {
 	i := slices.IndexFunc(r.Results, func(s Result) bool { return s.Suite == suite })
 	if i < 0 {

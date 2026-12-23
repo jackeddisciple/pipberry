@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/jackeddisciple/pipberry/internal/providerlab"
-	"github.com/jackeddisciple/pipberry/internal/store"
 )
 
 // The published matrix, the profiles and the measured latency say what the
@@ -30,12 +29,8 @@ func TestPublishedRunsStayedWithinTheirProjection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, res := range r.Results {
-			for _, c := range []store.Class{store.ClassA, store.ClassB} {
-				if used, most := res.Used.ByClass(c), res.Projected.ByClass(c); used > most {
-					t.Errorf("%s: %s sent %d requests of class %v, projected at most %d", filepath.Base(f), res.Suite, used, c, most)
-				}
-			}
+		if over := r.Overspent(); len(over) > 0 {
+			t.Errorf("%s sent more than projected: %v", filepath.Base(f), over)
 		}
 	}
 }

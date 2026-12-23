@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -104,16 +105,18 @@ func TestOnlyResultsOfTheSameSuitesAreCompared(t *testing.T) {
 }
 
 func TestSendingMoreThanProjectedIsReported(t *testing.T) {
-	more := func(ambiguous uint64) func(map[string]*Result) {
+	sent := func(gets, again, elsewhere uint64) func(map[string]*Result) {
 		return func(by map[string]*Result) {
-			by["PL-04"].Projected, by["PL-04"].Used, by["PL-04"].Counts["ambiguous"] = store.Usage{Get: 10}, store.Usage{Get: 11}, ambiguous
+			by["PL-04"].Projected, by["PL-04"].Used, by["PL-04"].Counts["ambiguous"] = store.Usage{Get: 10}, store.Usage{Get: gets}, again
+			by["PL-05"].Projected, by["PL-05"].Used = store.Usage{Get: 10}, store.Usage{Get: elsewhere}
 		}
 	}
-	runs := collected(t, ran(1, "", more(0)), ran(2, "", more(1)))
-	if got := runs[0].Overspent(); len(got) != 1 || got[0] != "run-1 PL-04" {
+	runs := collected(t, ran(1, "", sent(11, 0, 5)), ran(2, "", sent(11, 1, 5)), ran(3, "", sent(13, 2, 5)), ran(4, "", sent(12, 2, 9)))
+	want := []string{"run-1 PL-04", "run-3 PL-04", "run-4 all suites"}
+	if got := runs[0].Overspent(); !slices.Equal(got, want) {
 		t.Fatalf("%q", got)
 	}
-	if page := Doc(runs, nil, "docs/evidence/providers"); !strings.Contains(page, "More was sent than projected: run-1 PL-04.") {
+	if page := Doc(runs, nil, "docs/evidence/providers"); !strings.Contains(page, "More was sent than projected: run-1 PL-04, run-3 PL-04, run-4 all suites.") {
 		t.Error("and the page is silent about it")
 	}
 }

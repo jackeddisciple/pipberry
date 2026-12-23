@@ -133,16 +133,12 @@ func (r Runs) Disagreements() []string {
 	return out
 }
 
-// Overspent lists the suites that sent more than was projected although
-// nothing had to be sent again.
+// Overspent lists what sent more than was projected, by run.
 func (r Runs) Overspent() []string {
 	var out []string
 	for _, src := range r.Sources {
-		for _, res := range src.Results {
-			again := res.Counts["ambiguous"] + res.Counts["transient"] + res.Counts["throttled"] + res.Counts["conflict"]
-			if again == 0 && (res.Used.ByClass(store.ClassA) > res.Projected.ByClass(store.ClassA) || res.Used.ByClass(store.ClassB) > res.Projected.ByClass(store.ClassB)) {
-				out = append(out, src.Run+" "+res.Suite)
-			}
+		for _, what := range src.Overspent() {
+			out = append(out, src.Run+" "+what)
 		}
 	}
 	return out
