@@ -6,8 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-23
+
 Cloudflare R2 is `supported`. Two full runs of the lab agree, and ten minutes of chaos lost
 nothing. The lab sent 73,175 class A and 63,530 class B requests, inside the monthly free tier.
+Three rare bugs are fixed, in the Go SDK, the heartbeats and the writer, and the 100,000 nightly
+seeds that had five failures pass.
 
 ### Added
 - Raw results of three R2 runs: 2,000 create races with one winner each, 400 creates over an
@@ -41,6 +45,7 @@ nothing. The lab sent 73,175 class A and 63,530 class B requests, inside the mon
   excess once there was one. PL-08 needed 10 and 4 more reads on R2, out of 600.
 
 ### Known limits
+- R2 was run before the heartbeat and writer fixes went in, and not again since. MinIO was.
 - Recovery is slow on R2. In ten minutes of chaos one write waited 84 s, against 18 s on MinIO.
 - R2 did not throttle. It answered 200 PUT/s on one prefix and no more than 235 when asked for 400,
   from one laptop far away, so this is not its limit.
@@ -1270,7 +1275,8 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
-[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/jackeddisciple/pipberry/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/jackeddisciple/pipberry/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/jackeddisciple/pipberry/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/jackeddisciple/pipberry/compare/v0.1.0...v0.1.2

@@ -21,7 +21,7 @@ import (
 	"github.com/jackeddisciple/pipberry/verifier/s3"
 )
 
-var version = "0.1.4"
+var version = "0.1.5"
 
 const usage = `usage: pipberry-verify <target> [flags]
        pipberry-verify checks | version

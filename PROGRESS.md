@@ -1,11 +1,11 @@
 # Progress
 
 ## Current
-Version: 0.1.4
+Version: 0.1.5
 Spend to date: $0
 Next: retention with trims asked for by the agent and the production GC planner and executor.
 
-## Since 0.1.4 (2026-12-23)
+## 0.1.5 (2026-12-23)
 Shipped: the lab on Cloudflare R2, two full runs and ten minutes of chaos, verdict `supported`; its
 latency for the simulator (`--latency cloudflare-r2`).
 Fixed: the first R2 run was inconclusive because of the lab. PL-08 held requests for a fixed 2 s
