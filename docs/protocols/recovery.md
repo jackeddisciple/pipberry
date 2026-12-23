@@ -23,7 +23,9 @@ and a standalone machine that answers `Recover` requests.
    generation order as they arrive.
 5. **Probes.** Once the plan is exhausted, GET `log/<head+1>` until a 404. A 404 inside the
    plan ends it early and hands over to probing. LIST and the hint only choose what to read;
-   probes decide where the chain ends.
+   probes decide where the chain ends. If the cluster's chains may be [pruned](retention.md#pruning),
+   the milestone after the missing record is read next. If it exists, the run started too far
+   back and starts over from the newest checkpoint, at most 3 times.
 6. **Validated replay.** Every record goes through the same chain rules as the writer and
    reader: hash links, generations, epochs, ownership, offsets and producer sequences, and
    record 1 must name this cluster and group.
@@ -46,6 +48,8 @@ A checkpoint is an optimisation, so a bad one never stops recovery. Each of thes
 | More than 3 checkpoints rejected | Replay from genesis |
 | No checkpoint, or the LIST is refused | Replay from genesis, no alert |
 | A checkpoint deleted between the LIST and its GET | Older checkpoint, no alert |
+| In a prunable cluster: a record after `G` does not continue the state | Older checkpoint, then genesis |
+| In a prunable cluster: record `G` is missing | The newest checkpoint again, once, no alert |
 
 The last kind of finding cannot tell a wrong checkpoint from a wrong record, so the run forgets
 everything it read and replays from genesis, where the chain's own links decide. A record
@@ -62,7 +66,7 @@ offending bytes when:
 | Finding | Alert |
 |---|---|
 | A record is unparsable, fails a chain rule, or record 1 names another group | `corrupt_chain` |
-| Record `k` answers 404 while a later record exists | `corrupt_chain` (a hole) |
+| Record `k` answers 404 while a later record exists, and it was not pruned | `corrupt_chain` (a hole) |
 | A GET or probe is refused (403, 400, missing bucket) | `store_refused` |
 
 A hole is told apart from a lagging LIST by reading: when probing stops at `k` but a LIST

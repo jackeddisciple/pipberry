@@ -27,9 +27,11 @@ func newWorld(t *testing.T) *world {
 	return &world{t: t, d: coretest.New(s, clock, 7), s: s}
 }
 
-func (w *world) add(node, cluster string) {
+func (w *world) add(node, cluster string) { w.addStrided(node, cluster, 0) }
+
+func (w *world) addStrided(node, cluster string, stride format.Stride) {
 	w.t.Helper()
-	c, err := New(Config{Cluster: cluster, Agent: "agent-" + node, ListPage: 2})
+	c, err := New(Config{Cluster: cluster, Agent: "agent-" + node, ListPage: 2, PruneStride: stride})
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -102,6 +104,24 @@ func TestStartTiesThePrefixToTheCluster(t *testing.T) {
 		t.Fatalf("reason %q", r.Reason)
 	}
 	w.want("c", Describe{Name: "orders"}, Unavailable)
+}
+
+// Whoever creates the cluster decides for good whether its chains may be
+// pruned, whatever later agents are configured with.
+func TestEveryAgentHearsTheClustersStride(t *testing.T) {
+	for _, first := range []format.Stride{0, 64} {
+		w := newWorld(t)
+		w.s.Inject(memory.Rule{Key: format.ClusterKey(), Times: 1, Fault: memory.Fault{Mask: store.Ambiguous}})
+		w.addStrided("a", "c1", first)
+		w.addStrided("b", "c1", 64-first)
+		for range 2 {
+			for _, node := range []string{"a", "b"} {
+				if r := w.want(node, Ready{}, OK); r.Stride != first {
+					t.Fatalf("%s heard stride %d, want %d", node, r.Stride, first)
+				}
+			}
+		}
+	}
 }
 
 func TestRequestsWaitForTheClusterRecord(t *testing.T) {

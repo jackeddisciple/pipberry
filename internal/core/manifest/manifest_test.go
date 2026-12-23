@@ -430,3 +430,36 @@ func TestBadIDsFailTheLoad(t *testing.T) {
 		t.Fatalf("got %+v", res)
 	}
 }
+
+// The record a checkpoint describes may be pruned between the two reads,
+// but by then there are newer checkpoints.
+func TestAPrunedRecordStartsTheLoadOver(t *testing.T) {
+	for _, stride := range []format.Stride{0, 7} {
+		w := newWorld(t)
+		w.append(p0, 40)
+		gone := false
+		w.d.Intercept = func(node string, eff core.Effect) (store.Result, bool) {
+			if g, ok := eff.(core.StoreGet); ok && node != "w" && strings.Contains(g.Key, "/log/") && !gone {
+				gone = true
+				return store.Result{Outcome: store.NotFound}, true
+			}
+			return store.Result{}, false
+		}
+		res, used := w.load(func(c *manifest.Config) { c.Stride = stride })
+		w.verify(res)
+		if again := used.List == 2; again != (stride != 0) || (len(w.d.Alerts()) == 0) != again {
+			t.Fatalf("stride %d: used %v, alerts %v", stride, used, w.d.Alerts())
+		}
+	}
+}
+
+func TestALoadBelowACheckpointLeavesItOut(t *testing.T) {
+	w := newWorld(t)
+	w.append(p0, 40)
+	all, _ := w.load(nil)
+	res, _ := w.load(func(c *manifest.Config) { c.Below = all.State.Head() })
+	w.verify(res)
+	if res.State.Head() >= all.State.Head() || res.State.Head() != all.Chain[1].Gen {
+		t.Fatalf("loaded %d, the newest is %d", res.State.Head(), all.State.Head())
+	}
+}

@@ -9,8 +9,10 @@ import (
 )
 
 const (
-	TopicFormat   = 1
-	ClusterFormat = 1
+	TopicFormat = 1
+	// ClusterFormat 2 adds the prune stride. A cluster without one is still
+	// written as format 1.
+	ClusterFormat = 2
 	// MaxPartitions keeps every group ID within MaxIDLen for the longest topic.
 	MaxPartitions = 1 << 16
 	// MaxTopicLen leaves room for ".g" and five digits of group index.
@@ -62,6 +64,17 @@ type ClusterInfo struct {
 	Format    int    `json:"format"`
 	Cluster   string `json:"cluster"`
 	CreatedMs int64  `json:"created_ms"`
+	// PruneStride is set, for good, if chains of the cluster may be pruned.
+	PruneStride Stride `json:"prune_stride,omitempty"`
+}
+
+// NewClusterInfo returns the record in the oldest format that can hold it.
+func NewClusterInfo(cluster string, createdMs int64, stride Stride) *ClusterInfo {
+	c := &ClusterInfo{Format: 1, Cluster: cluster, CreatedMs: createdMs, PruneStride: stride}
+	if stride != 0 {
+		c.Format = 2
+	}
+	return c
 }
 
 func EncodeTopicRevision(r *TopicRevision) ([]byte, error) {
@@ -147,8 +160,14 @@ func DecodeClusterInfo(b []byte) (*ClusterInfo, error) {
 }
 
 func (c *ClusterInfo) Validate() error {
-	if c.Format != ClusterFormat {
+	if c.Format < 1 || c.Format > ClusterFormat {
 		return fmt.Errorf("%w: cluster format %d", ErrUnsupportedFormat, c.Format)
+	}
+	if (c.Format > 1) != (c.PruneStride != 0) {
+		return fmt.Errorf("%w: prune_stride is %d in format %d", ErrInvalidCluster, c.PruneStride, c.Format)
+	}
+	if err := c.PruneStride.Validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidCluster, err)
 	}
 	if err := ValidateID(c.Cluster); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidCluster, err)

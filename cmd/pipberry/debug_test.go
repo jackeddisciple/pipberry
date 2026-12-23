@@ -9,6 +9,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackeddisciple/pipberry/internal/audit"
+	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/coretest"
+	"github.com/jackeddisciple/pipberry/internal/core/topics"
+	"github.com/jackeddisciple/pipberry/internal/core/writer"
+	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/server"
+	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
 
 // TestDebugRecoverGivesUpOnAStoreThatKeepsFailing: recovery retries a
@@ -65,5 +74,52 @@ func TestDebugChainReadsASnapshotWithoutAClusterRecord(t *testing.T) {
 	}
 	if code := run([]string{"debug", "recover", "orders.g0", "--dir", dir}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "cluster.json") {
 		t.Fatalf("recover without a cluster record: exit %d, stderr %q", code, stderr.String())
+	}
+}
+
+// On a pruned log both commands go on from a checkpoint, and say so.
+func TestDebugReadsAPrunedLog(t *testing.T) {
+	s := memory.New(memory.Config{})
+	a, err := server.StartAgent(t.Context(), server.AgentConfig{Cluster: "c1", Agent: "agent-a", Store: s,
+		Catalog: topics.Config{PruneStride: 8}, Writer: writer.Config{MaxBatchDelay: time.Millisecond, CheckpointEvery: 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := a.CreateTopic(t.Context(), topics.Create{Name: "orders", Partitions: 1}); err != nil || r.Outcome != topics.OK {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	for i := range uint64(65) {
+		r, err := a.Produce(t.Context(), writer.Produce{Topic: "orders", Producer: format.UUID{1, 6: 0x70, 8: 0x80}, Seq: i, Records: []format.Record{{Value: []byte("v")}}})
+		if err != nil || r.Code != core.Committed {
+			t.Fatalf("%+v, %v", r, err)
+		}
+	}
+	a.Close()
+	coretest.Prune(t, s, "orders.g0", 8, 30)
+	dir := t.TempDir()
+	if err := audit.WriteDir(dir, s.Snapshot()); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"debug", "chain", "orders.g0", "--dir", dir}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s", code, &stderr)
+	}
+	if !strings.Contains(stdout.String(), "head 66, epoch 1, owner agent-a") || !strings.Contains(stderr.String(), "record 2 was pruned, going on after checkpoint 30") {
+		t.Fatalf("printed %s\n%s", &stdout, &stderr)
+	}
+	stdout.Reset()
+	if code := run([]string{"debug", "recover", "orders.g0", "--dir", dir}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "next 65, log start 0") {
+		t.Fatalf("exit %d: %s%s", code, &stdout, &stderr)
+	}
+	stderr.Reset()
+	if code := run([]string{"debug", "recover", "orders.g0", "--dir", dir, "--from-genesis"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "record 2 was pruned") {
+		t.Fatalf("exit %d: %s", code, &stderr)
+	}
+	if err := os.Remove(filepath.Join(dir, "cg", "orders.g0", "log", "00000000000000000050.json")); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	if code := run([]string{"debug", "chain", "orders.g0", "--dir", dir}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "record 50 of orders.g0 is missing although record 56 exists") {
+		t.Fatalf("a hole went unseen: %s%s", &stdout, &stderr)
 	}
 }

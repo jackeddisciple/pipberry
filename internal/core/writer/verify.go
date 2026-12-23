@@ -49,7 +49,7 @@ func (w *Writer) verified(gen uint64, r core.StoreResult) {
 			w.stop(core.AlertCorruptChain, fmt.Sprintf("record %d reads differently every time", gen), core.Object{Key: key, Body: r.Body})
 			return
 		}
-		w.reread()
+		w.startOver("the head read differently twice")
 	case r.Outcome.Retryable():
 		d := w.cfg.RetryBase << min(w.verifyTries, 20)
 		if d <= 0 || d > w.cfg.RetryMax {
@@ -60,6 +60,9 @@ func (w *Writer) verified(gen uint64, r core.StoreResult) {
 		id := w.ids.Next()
 		w.ops[id] = op{kind: opVerify, gen: gen}
 		w.emit(core.SetTimer{ID: id, After: d/2 + time.Duration(w.env.Rand().Int64N(int64(d/2)+1))})
+	case r.Outcome == store.NotFound && w.cfg.Stride.Milestone(gen) != 0 && w.rereads < MaxRereads:
+		w.rereads++
+		w.outrun(fmt.Sprintf("record %d was pruned", gen))
 	case r.Outcome == store.NotFound:
 		w.stop(core.AlertReadAfterWrite, fmt.Sprintf("record %d was read, then answered 404 (C2)", gen))
 	default:
@@ -77,16 +80,24 @@ func (w *Writer) resume() {
 	w.tryCommit()
 }
 
-// reread recovers the chain from the start: one of the two reads of the
-// head was damaged and only the chain can say which.
-func (w *Writer) reread() {
+// startOver recovers the chain from its newest checkpoint, or its start:
+// what this writer holds is damaged or too old to go on from.
+func (w *Writer) startOver(why string) {
 	if f := w.inflight; f != nil && f.parked {
 		w.inflight = nil
-		w.answerTrims(f.trims, core.Unavailable, "the head read differently twice")
+		w.answerTrims(f.trims, core.Unavailable, why)
 	}
-	w.answerHandoffs(OwnershipResult{Code: core.Unavailable, Owner: w.cfg.Agent, Epoch: w.st.Epoch(), Reason: "the head read differently twice"})
-	w.phase, w.why, w.opening = recovering, "the head read differently twice", true
+	w.answerHandoffs(OwnershipResult{Code: core.Unavailable, Owner: w.cfg.Agent, Epoch: w.st.Epoch(), Reason: why})
+	w.phase, w.why, w.opening = recovering, why, true
 	w.recover(nil)
+}
+
+// outrun starts over on a chain that went on so far without this writer that
+// it was pruned meanwhile. What is queued was meant for a slot long taken.
+func (w *Writer) outrun(why string) {
+	w.why = why
+	w.failQueued(core.Unavailable)
+	w.startOver(why)
 }
 
 // checkDoubts confirms the refusals the producer table gives. They rest on

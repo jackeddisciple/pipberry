@@ -81,7 +81,7 @@ func goldenSnapshot(t testing.TB) map[string][]byte {
 			return c
 		}(),
 	}
-	cluster, err := EncodeClusterInfo(&ClusterInfo{Format: ClusterFormat, Cluster: "c-golden", CreatedMs: goldenMs - 2000})
+	cluster, err := EncodeClusterInfo(NewClusterInfo("c-golden", goldenMs-2000, 0))
 	if err != nil {
 		t.Fatal(err)
 	}

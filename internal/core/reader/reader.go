@@ -54,6 +54,8 @@ type Config struct {
 	Producers producer.Config
 	// NoCheckpoints replays the log from genesis on a cold start.
 	NoCheckpoints bool
+	// Stride is the cluster's: which records may be pruned.
+	Stride format.Stride
 }
 
 func (c Config) withDefaults() Config {
@@ -179,10 +181,14 @@ type Reader struct {
 	sync   *syncRun
 	runs   uint64
 	synced bool
-	// load runs while a cold start reads checkpoints; based is set once the
-	// state came from one, and genesis if the log proved one wrong.
-	load           *manifest.Run
-	based, genesis bool
+	// load runs while a cold start reads checkpoints. base is the one the
+	// state came from. If the log proves it wrong, genesis has the whole log
+	// read instead, or below an older checkpoint if the log may be pruned.
+	load        *manifest.Run
+	base, below uint64
+	genesis     bool
+	// outruns counts cold starts in a row that found the log pruned past them.
+	outruns int
 	// clock orders fetch arrivals against probes: a fetch is fresh once a
 	// probe issued after it has found the end of the chain.
 	clock        uint64
@@ -238,6 +244,7 @@ const (
 	opDeadline
 	opPeekList
 	opPeekGet
+	opMilestone
 )
 
 type op struct {
@@ -559,6 +566,10 @@ func (r *Reader) timerFired(o op) {
 		if r.live(o) {
 			r.probe()
 		}
+	case opMilestone:
+		if r.live(o) {
+			r.milestone()
+		}
 	case opBlock:
 		if r.reads[o.block] != nil {
 			r.getBlock(o.block)
@@ -580,6 +591,10 @@ func (r *Reader) storeResult(o op, res core.StoreResult) {
 	case opProbe:
 		if r.live(o) {
 			r.probeResult(res)
+		}
+	case opMilestone:
+		if r.live(o) {
+			r.milestoneResult(res)
 		}
 	case opBlock:
 		r.blockResult(o.block, res)

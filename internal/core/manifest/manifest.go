@@ -37,6 +37,10 @@ type Config struct {
 	Timed bool
 	// ListAll lists every checkpoint, not only as many as the load needs.
 	ListAll bool
+	// Below, when set, leaves out checkpoints of this generation and newer.
+	Below uint64
+	// Stride is the cluster's: which records may be pruned.
+	Stride format.Stride
 }
 
 func (c Config) withDefaults() Config {
@@ -254,7 +258,7 @@ func (r *Run) list() {
 func (r *Run) listResult(res core.StoreResult) {
 	r.listing = false
 	for _, key := range res.Keys {
-		if cg, gen, err := format.ParseCheckpointKey(key); err == nil && cg == r.cfg.CG {
+		if cg, gen, err := format.ParseCheckpointKey(key); err == nil && cg == r.cfg.CG && (r.cfg.Below == 0 || gen < r.cfg.Below) {
 			r.listed = append(r.listed, gen)
 		}
 	}
@@ -273,9 +277,7 @@ func (r *Run) checkpointResult(o op, res core.StoreResult) {
 	rd := r.reads[o.at]
 	gen := r.listed[o.at]
 	if res.Outcome == store.NotFound {
-		if r.restarts++; r.restarts <= MaxRestarts {
-			// Pruned since the listing: the newer ones go further back now.
-			r.begin()
+		if r.again() {
 			return
 		}
 		rd.why = "it is gone"
@@ -298,6 +300,16 @@ func (r *Run) checkpointResult(o op, res core.StoreResult) {
 		r.alert(gen, res.Body, rd.why)
 	}
 	r.walk()
+}
+
+// again starts over after something listed was pruned: the newer checkpoints
+// go further back now. It gives up after MaxRestarts.
+func (r *Run) again() bool {
+	if r.restarts++; r.restarts > MaxRestarts {
+		return false
+	}
+	r.begin()
+	return true
 }
 
 func (r *Run) alert(gen uint64, raw []byte, why string) {
@@ -399,6 +411,9 @@ func (r *Run) recordResult(res core.StoreResult) {
 	ck := r.base.ck
 	why := fmt.Sprintf("record %d does not exist", ck.Gen)
 	var st *chain.State
+	if res.Outcome == store.NotFound && r.cfg.Stride.Milestone(ck.Gen) != 0 && r.again() {
+		return
+	}
 	if res.Outcome == store.OK {
 		err := recovery.Matches(ck, res.Body)
 		if err == nil {

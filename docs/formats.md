@@ -76,9 +76,10 @@ agent reads it back at start and refuses a prefix that names another cluster.
 
 | Field | Type | Notes |
 |---|---|---|
-| `format` | int | `1` |
+| `format` | int | `1`, or `2` with `prune_stride` |
 | `cluster` | id | the `cluster` of every record under the prefix |
 | `created_ms` | int64 | informational |
+| `prune_stride` | int | format 2 only, 2 to 1048576: chains may be [pruned](protocols/retention.md#pruning), except every record whose generation it divides |
 
 <!-- golden:cluster -->
 ```json

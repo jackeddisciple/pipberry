@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,6 +71,33 @@ func clusterOf(cmd *cobra.Command, s store.Store) (string, error) {
 	return info.Cluster, nil
 }
 
+// strideOf reads which of the cluster's records may have been pruned. A
+// bucket without a cluster record has none. It retries a failing store until
+// ctx is done.
+func strideOf(ctx context.Context, s store.Store) (format.Stride, error) {
+	r := s.Get(ctx, store.GetRequest{Key: format.ClusterKey()})
+	for r.Outcome.Retryable() {
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(recovery.DefaultRetryMax / 10):
+		}
+		r = s.Get(ctx, store.GetRequest{Key: format.ClusterKey()})
+	}
+	switch r.Outcome {
+	case store.OK:
+	case store.NotFound:
+		return 0, nil
+	default:
+		return 0, fmt.Errorf("reading %s: %s", format.ClusterKey(), r.Outcome)
+	}
+	info, err := format.DecodeClusterInfo(r.Body)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", format.ClusterKey(), err)
+	}
+	return info.PruneStride, nil
+}
+
 func (c *cli) debugCmd() *cobra.Command {
 	debug := &cobra.Command{
 		Use:   "debug",
@@ -86,8 +114,9 @@ func (c *cli) debugCmd() *cobra.Command {
 		Short: "Print a group's commit records, checking every link",
 		Long: `Print a commit group's records read straight from the bucket. The chain is
 replayed from generation 1 with the same checks readers apply, so a broken
-link or an impossible record is reported where it is. The bucket comes from
---config (or PIPBERRY_* overrides), or --dir reads a snapshot directory.`,
+link or an impossible record is reported where it is. Where records were
+pruned it goes on from the oldest checkpoint after them. The bucket comes
+from --config (or PIPBERRY_* overrides), or --dir reads a snapshot directory.`,
 		Args: args(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, a []string) error {
 			cg := a[0]
@@ -181,6 +210,14 @@ func (c *cli) recoverGroup(cmd *cobra.Command, s store.Store, cfg recovery.Confi
 		return err
 	}
 	cfg.Producers = rules
+	ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
+	defer cancel()
+	late := fmt.Errorf("recovery of %s did not finish within %v: the store kept failing or the chain is long; retry with a longer --timeout", cg, timeout)
+	if cfg.Stride, err = strideOf(ctx, s); errors.Is(err, context.DeadlineExceeded) {
+		return late
+	} else if err != nil {
+		return err
+	}
 	m, err := recovery.New(cfg)
 	if err != nil {
 		return usageError{err}
@@ -191,11 +228,9 @@ func (c *cli) recoverGroup(cmd *cobra.Command, s store.Store, cfg recovery.Confi
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
-	defer cancel()
 	out, err := a.Call(ctx, recovery.Recover{})
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("recovery of %s did not finish within %v: the store kept failing or the chain is long; retry with a longer --timeout", cg, timeout)
+		return late
 	}
 	if err != nil {
 		return err
@@ -300,6 +335,16 @@ func (c *cli) printChain(cmd *cobra.Command, s store.Store, cg string, from uint
 			if gen == 1 {
 				return fmt.Errorf("no commit records for %s", cg)
 			}
+			next, err := c.pastPruned(cmd, s, cg, gen, rules)
+			if err != nil {
+				_ = tw.Flush()
+				return err
+			}
+			if next != nil {
+				fmt.Fprintf(c.stderr, "pipberry: record %d was pruned, going on after checkpoint %d\n", gen, next.Head())
+				st, gen = next, next.Head()
+				continue
+			}
 			if err := tw.Flush(); err != nil {
 				return err
 			}
@@ -356,4 +401,49 @@ func detail(c *format.Commit) string {
 		return strings.Join(parts, ", ")
 	}
 	return ""
+}
+
+// pastPruned returns the state at the oldest checkpoint past gen if the
+// record there, which is missing, was pruned, and nil if the chain ends.
+func (c *cli) pastPruned(cmd *cobra.Command, s store.Store, cg string, gen uint64, rules producer.Config) (*chain.State, error) {
+	ctx := cmd.Context()
+	stride, err := strideOf(ctx, s)
+	m := stride.Milestone(gen)
+	if err != nil || m == 0 {
+		return nil, err
+	}
+	if r := s.Get(ctx, store.GetRequest{Key: format.LogKey(cg, m)}); r.Outcome == store.NotFound {
+		return nil, nil
+	} else if r.Outcome != store.OK {
+		return nil, fmt.Errorf("reading %s: %s: %w", format.LogKey(cg, m), r.Outcome, r.Err)
+	}
+	var gens []uint64 // newest first
+	for _, key := range store.ListAll(ctx, s, store.ListRequest{Prefix: "cg/" + cg + "/ckpt/"}).Keys() {
+		if _, at, err := format.ParseCheckpointKey(key); err == nil {
+			gens = append(gens, at)
+		}
+	}
+	missing := fmt.Errorf("record %d of %s is missing although record %d exists", gen, cg, m)
+	if len(gens) < format.PruneKeep || m > gens[format.PruneKeep-1] {
+		return nil, missing
+	}
+	for _, at := range slices.Backward(gens) {
+		if at < gen {
+			continue
+		}
+		key := format.CheckpointKey(cg, at)
+		raw := s.Get(ctx, store.GetRequest{Key: key})
+		ck, err := format.DecodeCheckpoint(raw.Body)
+		if raw.Outcome != store.OK || err != nil {
+			continue
+		}
+		rec := s.Get(ctx, store.GetRequest{Key: format.LogKey(cg, ck.Gen)})
+		if rec.Outcome != store.OK || recovery.Matches(ck, rec.Body) != nil {
+			continue
+		}
+		if st, err := chain.FromCheckpoint(ck, rules); err == nil {
+			return st, nil
+		}
+	}
+	return nil, fmt.Errorf("%w, and no checkpoint goes on from there", missing)
 }

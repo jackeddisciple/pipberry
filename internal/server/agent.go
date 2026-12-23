@@ -167,6 +167,8 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 		err = fmt.Errorf("agent: %s", res.Reason)
 	}
 	if err == nil {
+		// The cluster decides, not this agent's config.
+		a.cfg.Writer.Stride, a.cfg.Reader.Stride = res.Stride, res.Stride
 		err = a.startLiveness()
 	}
 	if err != nil {

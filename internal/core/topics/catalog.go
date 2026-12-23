@@ -38,6 +38,8 @@ type Config struct {
 	// Parallel bounds topics loaded at once by List.
 	Parallel int
 	ListPage int
+	// PruneStride goes into cluster.json if this catalog creates it.
+	PruneStride format.Stride
 }
 
 func (c Config) withDefaults() Config {
@@ -119,7 +121,9 @@ type Result struct {
 	Skipped []string
 	// Changed is set when this request wrote a revision.
 	Changed bool
-	Reason  string
+	// Stride answers Ready: what cluster.json says, whoever created it.
+	Stride format.Stride
+	Reason string
 }
 
 type phase uint8
@@ -138,6 +142,8 @@ type Catalog struct {
 	ids   core.IDs
 	phase phase
 	why   string
+	// stride is the cluster's, once ready.
+	stride format.Stride
 
 	boot    *put
 	waiters []core.ClientRef
@@ -268,7 +274,7 @@ func (c *Catalog) wallMs() int64 { return max(c.env.Wall().UnixMilli(), 0) }
 // ---- cluster.json ----------------------------------------------------------
 
 func (c *Catalog) start() {
-	body, err := format.EncodeClusterInfo(&format.ClusterInfo{Format: format.ClusterFormat, Cluster: c.cfg.Cluster, CreatedMs: c.wallMs()})
+	body, err := format.EncodeClusterInfo(format.NewClusterInfo(c.cfg.Cluster, c.wallMs(), c.cfg.PruneStride))
 	if err != nil {
 		c.halt("cluster.json: " + err.Error())
 		return
@@ -280,7 +286,7 @@ func (c *Catalog) start() {
 func (c *Catalog) bootResult(o op, r core.StoreResult) {
 	switch {
 	case o.kind == opBootPut && r.Outcome == store.OK:
-		c.becomeReady()
+		c.becomeReady(c.cfg.PruneStride)
 	case o.kind == opBootPut && (r.Outcome == store.PreconditionFailed || r.Outcome == store.Conflict):
 		c.issue(nil, op{kind: opBootRead})
 	case o.kind == opBootRead && r.Outcome == store.OK:
@@ -291,7 +297,7 @@ func (c *Catalog) bootResult(o op, r core.StoreResult) {
 		case info.Cluster != c.cfg.Cluster:
 			c.halt(fmt.Sprintf("this prefix belongs to cluster %s, not %s", info.Cluster, c.cfg.Cluster))
 		default:
-			c.becomeReady()
+			c.becomeReady(info.PruneStride)
 		}
 	case o.kind == opBootRead && r.Outcome == store.NotFound:
 		c.backoff(op{kind: opBootPut}, &c.boot.tries)
@@ -302,10 +308,10 @@ func (c *Catalog) bootResult(o op, r core.StoreResult) {
 	}
 }
 
-func (c *Catalog) becomeReady() {
-	c.phase, c.boot = ready, nil
+func (c *Catalog) becomeReady(stride format.Stride) {
+	c.phase, c.boot, c.stride = ready, nil, stride
 	for _, w := range c.waiters {
-		c.reply(w, Result{Outcome: OK})
+		c.reply(w, Result{Outcome: OK, Stride: stride})
 	}
 	c.waiters = nil
 	early := c.early
@@ -336,7 +342,7 @@ func (c *Catalog) request(r core.Request) {
 		case starting:
 			c.waiters = append(c.waiters, r.From)
 		case ready:
-			c.reply(r.From, Result{Outcome: OK})
+			c.reply(r.From, Result{Outcome: OK, Stride: c.stride})
 		case halted:
 			c.reply(r.From, Result{Outcome: Unavailable, Reason: c.why})
 		}

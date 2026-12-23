@@ -102,20 +102,29 @@ func TestTopicRevisionValidation(t *testing.T) {
 }
 
 func TestClusterInfoRoundTrips(t *testing.T) {
-	in := &ClusterInfo{Format: ClusterFormat, Cluster: "cluster-a", CreatedMs: 1762245304512}
-	b, err := EncodeClusterInfo(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(b) != `{"cluster":"cluster-a","created_ms":1762245304512,"format":1}` {
-		t.Fatalf("encoded %s", b)
-	}
-	got, err := DecodeClusterInfo(b)
-	if err != nil || *got != *in {
-		t.Fatalf("decoded %+v, %v", got, err)
+	for stride, want := range map[Stride]string{
+		0:  `{"cluster":"cluster-a","created_ms":1762245304512,"format":1}`,
+		64: `{"cluster":"cluster-a","created_ms":1762245304512,"format":2,"prune_stride":64}`,
+	} {
+		in := NewClusterInfo("cluster-a", 1762245304512, stride)
+		b, err := EncodeClusterInfo(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != want {
+			t.Fatalf("encoded %s", b)
+		}
+		got, err := DecodeClusterInfo(b)
+		if err != nil || *got != *in {
+			t.Fatalf("decoded %+v, %v", got, err)
+		}
 	}
 	for _, bad := range []string{
 		`{"cluster":"cluster-a","created_ms":1,"format":2}`,
+		`{"cluster":"cluster-a","created_ms":1,"format":1,"prune_stride":64}`,
+		`{"cluster":"cluster-a","created_ms":1,"format":2,"prune_stride":1}`,
+		`{"cluster":"cluster-a","created_ms":1,"format":2,"prune_stride":1048577}`,
+		`{"cluster":"cluster-a","created_ms":1,"format":3,"prune_stride":64}`,
 		`{"cluster":"a b","created_ms":1,"format":1}`,
 		`{"cluster":"cluster-a","created_ms":-1,"format":1}`,
 		`{"cluster":"cluster-a","created_ms":1,"format":1,"x":1}`,

@@ -10,6 +10,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/chain"
 	"github.com/jackeddisciple/pipberry/internal/core/manifest"
+	"github.com/jackeddisciple/pipberry/internal/core/recovery"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
@@ -47,7 +48,7 @@ func (r *Reader) startSync() {
 		r.probe()
 	case r.st.Head() == 0 && !r.genesis && !r.cfg.NoCheckpoints:
 		run, effects := manifest.Start(manifest.Config{
-			Cluster: r.cfg.Cluster, CG: r.cfg.CG, ListPage: r.cfg.ListPage, RetryBase: r.cfg.RetryBase, RetryMax: r.cfg.RetryMax, Producers: r.cfg.Producers, Timed: true,
+			Cluster: r.cfg.Cluster, CG: r.cfg.CG, ListPage: r.cfg.ListPage, RetryBase: r.cfg.RetryBase, RetryMax: r.cfg.RetryMax, Producers: r.cfg.Producers, Timed: true, Below: r.below, Stride: r.cfg.Stride,
 		}, &r.ids, r.env)
 		r.load = run
 		r.out = append(r.out, effects...)
@@ -74,7 +75,7 @@ func (r *Reader) loaded() {
 		r.syncFailed(res.Reason)
 		return
 	}
-	r.st, r.based = res.State, res.State.Head() > 0
+	r.st, r.base = res.State, res.State.Head()
 	for i := range res.Commits {
 		c := &res.Commits[i]
 		for j := range c.Entries {
@@ -99,18 +100,34 @@ func (r *Reader) follow() {
 	r.list()
 }
 
-// distrust gives up a checkpoint the log does not continue and replays the
-// log instead.
+// distrust gives up a checkpoint the log does not continue and reads the log
+// from further back.
 func (r *Reader) distrust(gen uint64, raw []byte, err error) {
 	r.emit(core.Alert{Code: core.AlertCorruptCheckpoint, Reason: fmt.Sprintf("reading %s: record %d does not continue the checkpoints: %v", r.cfg.CG, gen, err),
 		Objects: []core.Object{{Key: format.LogKey(r.cfg.CG, gen), Body: raw}}})
-	r.genesis = true
+	if r.cfg.Stride != 0 {
+		r.below = r.base
+	} else {
+		r.genesis = true
+	}
+	r.reset()
+}
+
+// outrun starts over from the newest checkpoint after the log was pruned past
+// the record this reader wants next.
+func (r *Reader) outrun() {
+	gen := r.st.Head() + 1
+	if r.outruns++; r.outruns > recovery.MaxRestarts {
+		r.halt(fmt.Sprintf("record %d is missing although later ones exist", gen))
+		return
+	}
+	r.below = 0
 	r.reset()
 }
 
 // reset forgets the chain and reads it again.
 func (r *Reader) reset() {
-	r.st, r.index, r.based = chain.New(r.cfg.Producers), map[format.PartitionRef]*partIndex{}, false
+	r.st, r.index, r.base = chain.New(r.cfg.Producers), map[format.PartitionRef]*partIndex{}, 0
 	r.sync, r.synced = nil, false
 	r.startSync()
 }
@@ -252,9 +269,11 @@ func (r *Reader) probeResult(res core.StoreResult) {
 			r.probe()
 		}
 	case res.Outcome == store.NotFound:
-		r.sync, r.synced = nil, true
-		r.confirmedSeq, r.confirmedAt = s.probeSeq, s.probeAt
-		r.refreshed()
+		if r.cfg.Stride.Milestone(r.st.Head()+1) != 0 {
+			r.milestone()
+			return
+		}
+		r.confirmed()
 	case res.Outcome.Retryable():
 		r.backoff(op{kind: opProbe, run: s.n}, &s.probeTries)
 	default:
@@ -263,13 +282,44 @@ func (r *Reader) probeResult(res core.StoreResult) {
 	}
 }
 
+// milestone asks for the record that must exist before the one just found
+// missing could have been pruned.
+func (r *Reader) milestone() {
+	id := r.ids.Next()
+	r.ops[id] = op{kind: opMilestone, run: r.sync.n}
+	r.emit(core.StoreGet{ID: id, Key: format.LogKey(r.cfg.CG, r.cfg.Stride.Milestone(r.st.Head()+1))})
+}
+
+func (r *Reader) milestoneResult(res core.StoreResult) {
+	s := r.sync
+	switch {
+	case res.Outcome == store.NotFound:
+		r.confirmed()
+	case res.Outcome == store.OK:
+		r.outrun()
+	case res.Outcome.Retryable():
+		r.backoff(op{kind: opMilestone, run: s.n}, &s.probeTries)
+	default:
+		r.sync = nil
+		r.syncFailed(fmt.Sprintf("reading the milestone after record %d: %v", r.st.Head(), res.Outcome))
+	}
+}
+
+// confirmed notes that the state is the whole chain as of the last probe.
+func (r *Reader) confirmed() {
+	s := r.sync
+	r.sync, r.synced, r.outruns = nil, true, 0
+	r.confirmedSeq, r.confirmedAt = s.probeSeq, s.probeAt
+	r.refreshed()
+}
+
 // apply validates the next record against the chain and indexes it. A
 // record that is not a valid next link halts the reader: it never serves
 // past a broken chain.
 func (r *Reader) apply(raw []byte) bool {
 	gen := r.st.Head() + 1
 	c, err := r.st.ApplyBytes(raw)
-	if err != nil && r.based {
+	if err != nil && r.base > 0 {
 		r.distrust(gen, raw, err)
 		return false
 	}

@@ -48,6 +48,27 @@ MinIO lists no uploads by prefix and expires them itself.
 Trims only ever free more, and later records can only fill slots above the head a run saw. So
 a run may act on what it loaded at the start, and any number of runs may overlap or die partway.
 
+## Pruning
+
+Commit records are small, but there is one per commit and they stay for good unless the cluster was
+created with `gc.prune_chain: true`. Then `cluster.json` carries a `prune_stride`, and records far
+enough below the newest checkpoints may be deleted
+([ADR-039](../adr/039-pruned-chains-keep-milestones.md)). What always stays:
+
+- genesis, record 1;
+- every epoch change, so that a takeover still fences whoever slept through it;
+- every record whose generation the stride divides, the milestones.
+
+Any other record may go only after the milestone that follows it is at or below the third newest
+checkpoint. So whoever finds a record missing reads that milestone next:
+
+| Record `g` | Then its milestone | Means |
+|---|---|---|
+| 404 | 404 | `g` was never written: the end of the chain, or a hole if a later record exists |
+| 404 | exists | the log went on and was pruned: start over from the newest checkpoint |
+
+A new owner does the same after its epoch change has landed, and serves only if the milestone is missing.
+
 ## Running it
 
 [`pipberry gc run`](../cli.md#gc-run) from cron or any scheduler, about once a day:

@@ -66,6 +66,8 @@ type Config struct {
 	HintEvery    uint64
 	HintInterval time.Duration
 	Producers    producer.Config
+	// Stride is the cluster's: which records may be pruned.
+	Stride format.Stride
 }
 
 func (c Config) withDefaults() Config {
@@ -348,6 +350,10 @@ type flush struct {
 	parked bool
 	// stalled: its segment is stored but buggify holds the commit back.
 	stalled bool
+	// placed: the milestone after its slot was missing once the slot held
+	// this record, so the slot had never been pruned. gone: the slot refused
+	// the record and then read as empty.
+	placed, gone bool
 	// early is the head as it was at sealing, for planted bugs only.
 	early *chain.State
 }
@@ -377,6 +383,7 @@ const (
 	opDoubt
 	opStall
 	opTrimCheck
+	opMilestone
 )
 
 type op struct {
@@ -838,6 +845,8 @@ func (w *Writer) issue(kind opKind, f *flush) {
 		w.emit(core.StorePut{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw, Cond: store.IfAbsent(), SHA256: f.sum})
 	case opCommitRead, opConflictRead, opBudgetRead:
 		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Reserved: true})
+	case opMilestone:
+		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, w.cfg.Stride.Milestone(f.gen)), Reserved: true})
 	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick, opDoubt, opStall, opTrimCheck:
 	}
 }
@@ -907,6 +916,8 @@ func (w *Writer) storeResult(o op, r core.StoreResult) {
 		w.commitRead(f, r, o.kind == opConflictRead)
 	case opBudgetRead:
 		w.budgetRead(f, r)
+	case opMilestone:
+		w.milestoneRead(f, r)
 	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opHintPut, opHintRead, opHintTick, opDoubt, opStall, opTrimCheck:
 	}
 }
@@ -1098,8 +1109,11 @@ func (w *Writer) commitRead(f *flush, r core.StoreResult, afterConflict bool) {
 		w.foreign(f, r.Body)
 	case r.Outcome == store.NotFound && afterConflict:
 		w.backoff(opCommitPut, f, &f.tries)
+	case r.Outcome == store.NotFound && w.cfg.Stride.Milestone(f.gen) != 0 && !f.gone:
+		f.gone = true
+		w.issue(opMilestone, f)
 	case r.Outcome == store.NotFound:
-		w.failInflight(core.UnknownResult, core.AlertReadAfterWrite, fmt.Sprintf("slot %d: 412 then 404, the store broke read-after-write (C2)", f.gen), attempt(f))
+		w.lostWrite(f)
 	case r.Outcome.Retryable():
 		kind := opCommitRead
 		if afterConflict {
@@ -1108,6 +1122,35 @@ func (w *Writer) commitRead(f *flush, r core.StoreResult, afterConflict bool) {
 		w.backoff(kind, f, &f.tries)
 	default:
 		w.failInflight(core.UnknownResult, core.RefusedBy(r.Outcome), fmt.Sprintf("slot %d read back: %v", f.gen, r.Outcome), attempt(f))
+	}
+}
+
+func (w *Writer) lostWrite(f *flush) {
+	w.failInflight(core.UnknownResult, core.AlertReadAfterWrite, fmt.Sprintf("slot %d: 412 then 404, the store broke read-after-write (C2)", f.gen), attempt(f))
+}
+
+// milestoneRead settles what a slot that may have been pruned says about f.
+// While the milestone after it is missing, asked for last, no record before
+// it was ever deleted. Once it exists the chain is far past f, and only the
+// newest checkpoint tells how it went on.
+func (w *Writer) milestoneRead(f *flush, r core.StoreResult) {
+	switch {
+	case r.Outcome == store.NotFound && f.gone:
+		w.lostWrite(f)
+	case r.Outcome == store.NotFound:
+		f.placed = true
+		w.resolved(f)
+	case r.Outcome == store.OK:
+		why := fmt.Sprintf("the log went on far past slot %d", f.gen)
+		w.unknown(f, why)
+		w.inflight = nil
+		if w.phase != halted {
+			w.outrun(why)
+		}
+	case r.Outcome.Retryable():
+		w.backoff(opMilestone, f, &f.tries)
+	default:
+		w.failInflight(core.UnknownResult, core.RefusedBy(r.Outcome), fmt.Sprintf("reading the milestone after slot %d: %v", f.gen, r.Outcome), attempt(f))
 	}
 }
 
@@ -1207,8 +1250,15 @@ func (w *Writer) stepDown(gen uint64, other *format.Commit, next *chain.State, r
 	w.adopt(next, false)
 }
 
-// resolved applies a record the chain now holds and acknowledges it.
+// resolved applies a record the chain now holds and acknowledges it. An
+// epoch change goes by what this writer read, which may be long past: its
+// create would succeed in a pruned slot too. An owner's own records cannot,
+// as only an epoch change can come between them and those are never pruned.
 func (w *Writer) resolved(f *flush) {
+	if f.kind == format.KindEpochChange && !f.placed && w.cfg.Stride.Milestone(f.gen) != 0 {
+		w.issue(opMilestone, f)
+		return
+	}
 	if err := w.st.Apply(f.commit, f.raw); err != nil {
 		w.failInflight(core.UnknownResult, core.AlertImpossible, "bug: own committed record rejected: "+err.Error(), attempt(f))
 		return
@@ -1395,7 +1445,7 @@ func (w *Writer) recheckSlot(*flush) {
 }
 
 func (w *Writer) recover(from *chain.State) {
-	cfg := recovery.Config{Cluster: w.cfg.Cluster, CG: w.cfg.CG, RetryBase: w.cfg.RetryBase, RetryMax: w.cfg.RetryMax, Producers: w.cfg.Producers}
+	cfg := recovery.Config{Cluster: w.cfg.Cluster, CG: w.cfg.CG, RetryBase: w.cfg.RetryBase, RetryMax: w.cfg.RetryMax, Producers: w.cfg.Producers, Stride: w.cfg.Stride}
 	if w.inflight != nil {
 		cfg.Watch, cfg.Reserved = w.inflight.gen, true
 	}
@@ -1428,7 +1478,7 @@ func (w *Writer) recovered() {
 	f := w.inflight
 	// A run from w.st reads nothing at or below its head.
 	same := res.State.Head() == w.st.Head() && w.headOK
-	w.ckptRecovered(res, w.opening)
+	w.ckptRecovered(res, w.opening || res.Report.Restarts > 0)
 	switch {
 	case w.opening:
 		w.opening = false

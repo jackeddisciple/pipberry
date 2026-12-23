@@ -20,6 +20,9 @@ const (
 	// MaxFallbacks is how many checkpoints a run rejects before it replays
 	// from genesis.
 	MaxFallbacks = 3
+	// MaxRestarts is how often a run starts over from the newest checkpoint
+	// because records it wanted had been pruned.
+	MaxRestarts = 3
 )
 
 type Config struct {
@@ -42,6 +45,9 @@ type Config struct {
 	Reserved bool
 	// DeltaLimit is how many appends Result.Delta may hold.
 	DeltaLimit int
+	// Stride is the cluster's. Without it a missing record ends the chain;
+	// with it, only if the milestone that lets it be pruned is missing too.
+	Stride format.Stride
 }
 
 func (c Config) withDefaults() Config {
@@ -103,6 +109,8 @@ type Report struct {
 	Checkpoint string
 	// Rejected counts checkpoints that failed validation.
 	Rejected int
+	// Restarts counts how often records the run wanted had been pruned.
+	Restarts int
 	Lists    int
 	Gets     int
 	Probes   int
@@ -115,6 +123,9 @@ type Result struct {
 	Code   core.Code
 	State  *chain.State
 	Reason string
+	// Pruned is set if the run failed because the log no longer goes back to
+	// where it was told to start.
+	Pruned bool
 	Report Report
 	// Watched holds the bytes of Config.Watch when replay applied it.
 	Watched []byte
@@ -146,6 +157,7 @@ const (
 	opRecord
 	opProbe
 	opHoleCheck
+	opMilestone
 )
 
 type op struct {
@@ -194,6 +206,9 @@ type Run struct {
 	ckptTries int
 	ckptRef   *CheckpointRef
 	delta     chain.Delta
+	// goneAt is the checkpoint whose record was missing when the run last
+	// started over.
+	goneAt string
 }
 
 // Start begins a run. With from nil it reads the hint, looks for a
@@ -289,7 +304,7 @@ func (r *Run) issue(o op) {
 	case opRecord:
 		r.report.Gets++
 		r.emit(core.StoreGet{ID: id, Key: format.LogKey(r.cfg.CG, o.gen), Reserved: r.cfg.Reserved})
-	case opProbe, opHoleCheck:
+	case opProbe, opHoleCheck, opMilestone:
 		r.report.Probes++
 		r.emit(core.StoreGet{ID: id, Key: format.LogKey(r.cfg.CG, o.gen), Reserved: r.cfg.Reserved})
 	}
@@ -327,6 +342,8 @@ func (r *Run) storeResult(o op, res core.StoreResult) {
 		r.probeResult(o.gen, res)
 	case opHoleCheck:
 		r.holeResult(o.gen, res)
+	case opMilestone:
+		r.milestoneResult(o.gen, res)
 	}
 }
 
@@ -434,6 +451,11 @@ func (r *Run) checkpointChecked(o op, res core.StoreResult) {
 		r.ckptRef = &CheckpointRef{Key: o.key, Gen: ck.Gen, SHA256: format.SumSHA256(r.ckptRaw)}
 		r.report.Checkpoint = o.key
 		r.startAt(st)
+	case res.Outcome == store.NotFound && r.cfg.Stride.Milestone(ck.Gen) != 0 && r.goneAt != o.key:
+		// Both may have been pruned since the listing. If it is still the
+		// newest one, only its record is missing.
+		r.goneAt = o.key
+		r.restart(ck.Gen)
 	case res.Outcome == store.NotFound:
 		r.reject(o.key, r.ckptRaw, fmt.Sprintf("record %d does not exist", ck.Gen))
 	case res.Outcome.Retryable():
@@ -480,21 +502,51 @@ func (r *Run) older(key string) {
 }
 
 // distrust drops a checkpoint the records after it do not continue: the
-// checkpoint or the chain is wrong, and only a replay from genesis can
-// tell. Every request in flight is forgotten and the run starts over.
+// checkpoint or the chain is wrong, and only a replay from further back can
+// tell. That is genesis, or an older checkpoint if the log may be pruned.
 func (r *Run) distrust(gen uint64, raw []byte, err error) {
 	ref := r.ckptRef
 	r.report.Rejected++
 	r.emit(core.Alert{Code: core.AlertCorruptCheckpoint,
 		Reason:  fmt.Sprintf("recovery of %s: record %d does not continue checkpoint %s: %v", r.cfg.CG, gen, ref.Key, err),
 		Objects: []core.Object{{Key: format.LogKey(r.cfg.CG, gen), Body: raw}}})
+	r.forget()
+	if r.cfg.Stride != 0 && r.report.Rejected <= MaxFallbacks {
+		r.ckptOpen = true
+		r.older(ref.Key)
+		return
+	}
+	r.plan()
+}
+
+// forget drops the state and every request in flight.
+func (r *Run) forget() {
 	r.ops, r.fetched, r.tries = map[uint64]op{}, map[uint64][]byte{}, map[uint64]int{}
 	r.inflight, r.probing, r.beyond, r.listAfter, r.listTries = 0, false, 0, "", 0
 	r.planning, r.planEnd, r.next = true, 0, 1
 	r.st, r.ckptRef, r.watched = chain.New(r.cfg.Producers), nil, nil
 	r.delta = r.newDelta()
 	r.report.Checkpoint = ""
-	r.plan()
+}
+
+// restart starts over from the newest checkpoint: record gen was pruned, so
+// the run began too far back.
+func (r *Run) restart(gen uint64) {
+	if r.cfg.NoCheckpoints {
+		r.result = &Result{Code: core.Unavailable, State: r.st, Report: r.report, Pruned: true,
+			Reason: fmt.Sprintf("record %d was pruned: the log goes back only to a checkpoint", gen)}
+		return
+	}
+	if r.report.Restarts++; r.report.Restarts > MaxRestarts {
+		r.fail(core.AlertCorruptChain, fmt.Sprintf("record %d is missing although later ones exist, whichever checkpoint the log is read from", gen), nil)
+		return
+	}
+	r.forget()
+	r.ckptOpen, r.ckptAfter, r.ckptTries = true, "", 0
+	if !r.hintDone {
+		r.issue(op{kind: opHint})
+	}
+	r.issue(op{kind: opCheckpoint})
 }
 
 // startAt fixes where replay begins: after a checkpoint's state, or at
@@ -614,21 +666,11 @@ func (r *Run) probeResult(gen uint64, res core.StoreResult) {
 			r.probe()
 		}
 	case res.Outcome == store.NotFound:
-		r.probing = false
-		if hole := r.lowestFetched(); hole != 0 {
-			key := format.LogKey(r.cfg.CG, hole)
-			r.fail(core.AlertCorruptChain, fmt.Sprintf("record %d is missing but record %d exists: the chain has a hole", gen, hole),
-				[]core.Object{{Key: key, Body: r.fetched[hole]}})
+		if m := r.cfg.Stride.Milestone(gen); m != 0 {
+			r.issue(op{kind: opMilestone, gen: m})
 			return
 		}
-		if r.beyond > gen {
-			// The listing named a record past the end: a lagging LIST, or a
-			// hole only a GET of that record can tell apart.
-			r.probing = true
-			r.issue(op{kind: opHoleCheck, gen: r.beyond})
-			return
-		}
-		r.maybeFinish()
+		r.ended(gen)
 	case res.Outcome.Retryable():
 		n := r.tries[gen]
 		r.backoff(op{kind: opProbe, gen: gen}, &n)
@@ -636,6 +678,45 @@ func (r *Run) probeResult(gen uint64, res core.StoreResult) {
 	default:
 		r.fail(core.RefusedBy(res.Outcome), fmt.Sprintf("probing for record %d: %v", gen, res.Outcome), nil)
 	}
+}
+
+// milestoneResult settles what the 404 before it meant. A record is pruned
+// only once the milestone after it exists, so if that is missing, asked for
+// after the record was, the record was never written.
+func (r *Run) milestoneResult(m uint64, res core.StoreResult) {
+	gen := r.st.Head() + 1
+	switch {
+	case res.Outcome == store.OK:
+		r.restart(gen)
+	case res.Outcome == store.NotFound:
+		r.ended(gen)
+	case res.Outcome.Retryable():
+		n := r.tries[m]
+		r.backoff(op{kind: opMilestone, gen: m}, &n)
+		r.tries[m] = n
+	default:
+		r.fail(core.RefusedBy(res.Outcome), fmt.Sprintf("reading record %d: %v", m, res.Outcome), nil)
+	}
+}
+
+// ended finishes the run if gen, which was never written, is where the
+// chain ends rather than a hole in it.
+func (r *Run) ended(gen uint64) {
+	r.probing = false
+	if hole := r.lowestFetched(); hole != 0 {
+		key := format.LogKey(r.cfg.CG, hole)
+		r.fail(core.AlertCorruptChain, fmt.Sprintf("record %d is missing but record %d exists: the chain has a hole", gen, hole),
+			[]core.Object{{Key: key, Body: r.fetched[hole]}})
+		return
+	}
+	if r.beyond > gen {
+		// The listing named a record past the end: a lagging LIST, or a
+		// hole only a GET of that record can tell apart.
+		r.probing = true
+		r.issue(op{kind: opHoleCheck, gen: r.beyond})
+		return
+	}
+	r.maybeFinish()
 }
 
 func (r *Run) holeResult(gen uint64, res core.StoreResult) {

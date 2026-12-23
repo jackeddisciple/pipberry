@@ -78,7 +78,7 @@ Segment uploads for later batches may overlap it.
 | 412, read-back returns our exact bytes | An earlier attempt of ours landed | Apply, acknowledge | `COMMITTED` |
 | 412, record has a higher epoch | A takeover fenced us | Step down, drop buffers | `NOT_OWNER` |
 | 412, record at our epoch from another writer | Impossible under the protocol | Halt the group, alert, dump state | `UNKNOWN_RESULT` |
-| 412, then the read-back is 404 | Provider violates C2 | Halt, mark the profile violated | `UNKNOWN_RESULT` |
+| 412, then the read-back is 404 | Provider violates C2, unless the slot was [pruned](retention.md#pruning) | Halt, mark the profile violated; if pruned, recover | `UNKNOWN_RESULT` |
 | 409 | Unexpected for log keys | Treat as ambiguous, read back | pending |
 | Timeout, reset, 5xx, 503 | Ambiguous | Retry identical bytes with jittered backoff; on 412, read back | pending |
 | 403 / 400 / missing bucket | Configuration error | Halt, alert | `UNAVAILABLE` |
@@ -98,7 +98,9 @@ later `seal` released it. A takeover is an ordinary create of the next slot:
 
 1. Recover the chain to its head `h` and read the epoch in effect `e`.
 2. Create `log/<h+1>` = `epoch_change{from: e, owner: me}` at epoch `e + 1`.
-3. On 200, serve at epoch `e + 1` from slot `h + 1`.
+3. On 200, serve at epoch `e + 1` from slot `h + 1`. If the cluster's chains may be
+   [pruned](retention.md#pruning), read the milestone after that slot first: if it exists, the
+   slot was old and empty, and the chain is recovered again.
 4. On 412, read slot `h + 1`. Another epoch change means someone else won: abort. An append by
    the old owner means it is alive: back off and let liveness reconsider.
 

@@ -207,7 +207,7 @@ func Bucket(w *sim.World) (map[string][]byte, error) {
 func Complete(objects map[string][]byte, cluster string, rules producer.Config, list ...sim.Topic) error {
 	created := env.Epoch.UnixMilli()
 	if _, ok := objects[format.ClusterKey()]; !ok {
-		raw, err := format.EncodeClusterInfo(&format.ClusterInfo{Format: format.ClusterFormat, Cluster: cluster, CreatedMs: created})
+		raw, err := format.EncodeClusterInfo(format.NewClusterInfo(cluster, created, 0))
 		if err != nil {
 			return err
 		}
