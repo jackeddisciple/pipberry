@@ -12,6 +12,8 @@ latency for the simulator (`--latency cloudflare-r2`).
 Fixed: the first R2 run was inconclusive because of the lab. PL-08 held requests for a fixed 2 s
 and PL-11 counted distance as slowness. Both have tests with a distant store. The suite revision
 changed, so all MinIO evidence and the comparison with the simulator were made again.
+The Go SDK took a connection that broke under a request for a caller that gave up (connect says
+canceled for both) and did not fail over. CI found it by chance, a test now breaks every RPC.
 Decisions: a suite may exceed its projection only by retries it recorded, and a run as a whole not
 at all. PL-08 on R2 had to ask again for 10 and 4 of 600 reads.
 Numbers: 2,000 create races on R2 with one winner each, 2,400 reads after a create and none stale,
@@ -21,7 +23,9 @@ MinIO now within 1.2 times.
 Requests used: R2 73,175 class A and 63,530 class B, the discarded first run included.
 Open issues: one write waited 84 s during chaos on R2, 18 s on MinIO. The lab gives a request 2 s
 and R2 needs about half a second for a write, which may be why, but nobody has looked yet. AWS S3
-is not tested.
+is not tested. The nightly swarm of 2026-12-23 failed on 5 of 100,000 seeds, all INV-15: 2026122366231
+is the lost group of 0.1.4, the other four (such as 2026122359371) are the simulated group member,
+whose fetch and commit both rotate its target when they time out (`internal/sim/groups.go`, `again`).
 
 ## 0.1.4 (2026-12-23)
 Shipped: the provider lab (`internal/providerlab`), PL-01 to PL-15 and PL-01Q on a bucket or an

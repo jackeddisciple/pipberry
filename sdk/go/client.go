@@ -397,10 +397,12 @@ func sleep(ctx context.Context, d time.Duration) bool {
 }
 
 // retryable is any error after which the request may or may not have been
-// applied, or was refused before reaching a group.
+// applied, or was refused before reaching a group. Connect also says canceled
+// when the connection broke, so whether the caller gave up is for its context
+// to tell.
 func retryable(err error) bool {
 	switch connect.CodeOf(err) {
-	case connect.CodeUnavailable, connect.CodeUnknown, connect.CodeDeadlineExceeded, connect.CodeResourceExhausted, connect.CodeAborted, connect.CodeInternal:
+	case connect.CodeCanceled, connect.CodeUnavailable, connect.CodeUnknown, connect.CodeDeadlineExceeded, connect.CodeResourceExhausted, connect.CodeAborted, connect.CodeInternal:
 		return true
 	default:
 		return false
