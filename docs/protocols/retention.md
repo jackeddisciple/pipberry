@@ -41,5 +41,9 @@ segment is collected under it.
 A failed request is sent up to 8 times and then left to the next run. A group the store says
 nothing about for 30 s counts as unreadable. A run that hits its request budget stops.
 
+Multipart uploads older than a day are aborted after the segments. Pipberry never uploads in
+parts, but tools that copy a bucket do, and no listing of objects shows what they leave behind.
+MinIO lists no uploads by prefix and expires them itself.
+
 Trims only ever free more, and later records can only fill slots above the head a run saw. So
 a run may act on what it loaded at the start, and any number of runs may overlap or die partway.

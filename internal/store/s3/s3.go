@@ -378,7 +378,7 @@ func (c countingClient) Do(req *http.Request) (*http.Response, error) {
 func opOf(r *http.Request) store.Op {
 	switch r.Method {
 	case http.MethodGet:
-		if q := r.URL.Query(); q.Has("list-type") || q.Has("versions") {
+		if q := r.URL.Query(); q.Has("list-type") || q.Has("versions") || q.Has("uploads") {
 			return store.OpList
 		}
 		return store.OpGet

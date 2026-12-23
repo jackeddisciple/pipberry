@@ -347,3 +347,45 @@ func TestEnsureBucket(t *testing.T) {
 		}
 	}
 }
+
+func TestUploadsArePagedAndAborted(t *testing.T) {
+	page := func(truncated bool, uploads ...string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			body := `<?xml version="1.0" encoding="UTF-8"?><ListMultipartUploadsResult><Bucket>b</Bucket>`
+			for _, u := range uploads {
+				body += `<Upload><Key>pfx/` + u + `</Key><UploadId>id-` + u + `</UploadId><Initiated>2026-01-08T10:00:00.000Z</Initiated></Upload>`
+			}
+			if truncated {
+				last := uploads[len(uploads)-1]
+				body += `<IsTruncated>true</IsTruncated><NextKeyMarker>pfx/` + last + `</NextKeyMarker><NextUploadIdMarker>id-` + last + `</NextUploadIdMarker>`
+			}
+			w.Header().Set("Content-Type", "application/xml")
+			_, _ = w.Write([]byte(body + `</ListMultipartUploadsResult>`))
+		}
+	}
+	f := newFake(t, page(true, "seg/a", "seg/b"), page(false, "seg/c"), func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }, s3Error(404, "NoSuchUpload"), s3Error(500, "InternalError"))
+	s := f.store(t)
+	first, next, r := s.ListUploads(ctx, store.UploadMark{})
+	if r.Outcome != store.OK || len(first) != 2 || next == nil || *next != (store.UploadMark{Key: "seg/b", ID: "id-seg/b"}) {
+		t.Fatalf("first page %v, next %v: %v", first, next, r)
+	}
+	if first[0] != (store.Upload{Key: "seg/a", ID: "id-seg/a", Started: time.Date(2026, 1, 8, 10, 0, 0, 0, time.UTC)}) {
+		t.Fatalf("got %+v", first[0])
+	}
+	second, next, r := s.ListUploads(ctx, *next)
+	if r.Outcome != store.OK || len(second) != 1 || next != nil {
+		t.Fatalf("second page %v, next %v: %v", second, next, r)
+	}
+	for i, want := range []store.Outcome{store.OK, store.OK, store.Transient} {
+		if got := s.AbortUpload(ctx, "seg/a", "id-seg/a"); got.Outcome != want {
+			t.Fatalf("abort %d: %v", i, got)
+		}
+	}
+	q := f.requests()[1].URL.Query()
+	if !q.Has("uploads") || q.Get("prefix") != "pfx/" || q.Get("key-marker") != "pfx/seg/b" || q.Get("upload-id-marker") != "id-seg/b" {
+		t.Fatalf("query %v", q)
+	}
+	if u := s.Usage(); u.List != 2 || u.Delete != 3 {
+		t.Fatalf("usage %v", u)
+	}
+}

@@ -17,6 +17,18 @@ const (
 
 func ClusterKey() string { return "cluster.json" }
 
+// OwnKey reports whether key lies where the log keeps its objects. A bucket
+// may hold others.
+func OwnKey(key string) bool {
+	dir, _, nested := strings.Cut(key, "/")
+	switch dir {
+	case "agents", "cg", "groups", "seg", "topics":
+		return nested
+	default:
+		return key == ClusterKey()
+	}
+}
+
 func HintKey(cg string) string { return "cg/" + cg + "/hint.json" }
 
 func AgentKey(agent string) string { return "agents/" + agent + ".json" }

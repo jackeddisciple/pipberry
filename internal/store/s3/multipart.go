@@ -3,6 +3,8 @@ package s3
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -12,7 +14,38 @@ import (
 )
 
 // The log never uploads in parts. These calls let the provider lab record
-// how conditions, ETags and versions behave on a provider.
+// how conditions, ETags and versions behave on a provider, and the collector
+// drop what others left unfinished.
+
+var _ store.Uploads = (*Store)(nil)
+
+// ListUploads implements store.Uploads. MinIO lists the uploads of a key
+// only when asked for that very key, and expires stale ones itself.
+func (s *Store) ListUploads(ctx context.Context, after store.UploadMark) ([]store.Upload, *store.UploadMark, store.Result) {
+	in := &s3.ListMultipartUploadsInput{Bucket: aws.String(s.bucket), Prefix: aws.String(s.prefix)}
+	if after != (store.UploadMark{}) {
+		in.KeyMarker, in.UploadIdMarker = aws.String(s.prefix+after.Key), aws.String(after.ID)
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	out, err := s.client.ListMultipartUploads(ctx, in)
+	if err != nil {
+		return nil, nil, classify(err)
+	}
+	var all []store.Upload
+	for _, u := range out.Uploads {
+		key, ok := strings.CutPrefix(aws.ToString(u.Key), s.prefix)
+		if !ok {
+			return nil, nil, store.Result{Outcome: store.Fatal, Code: "ListOutsidePrefix", Err: fmt.Errorf("s3: listed an upload of %q outside prefix %q", aws.ToString(u.Key), s.prefix)}
+		}
+		all = append(all, store.Upload{Key: key, ID: aws.ToString(u.UploadId), Started: aws.ToTime(u.Initiated)})
+	}
+	var next *store.UploadMark
+	if aws.ToBool(out.IsTruncated) {
+		next = &store.UploadMark{Key: strings.TrimPrefix(aws.ToString(out.NextKeyMarker), s.prefix), ID: aws.ToString(out.NextUploadIdMarker)}
+	}
+	return all, next, store.Result{Outcome: store.OK, Status: 200}
+}
 
 // CreateUpload starts a multipart upload of key and returns its ID.
 func (s *Store) CreateUpload(ctx context.Context, key string) (string, store.Result) {

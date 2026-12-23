@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -183,5 +184,31 @@ func TestIntegrationChainOverLostResponses(t *testing.T) {
 			t.Fatalf("seed %d: %v with %d log records, want exactly 21", seed, r, len(r.Objects))
 		}
 		t.Logf("seed %d: %d lost after apply, %d unsent, %d retries, %d read-backs", seed, l.lostN.Load(), l.unsentN.Load(), stats.Retries, stats.ReadBacks)
+	}
+}
+
+func TestIntegrationAnUploadIsListedUntilAborted(t *testing.T) {
+	// MinIO lists only the uploads of the key it is asked for, so the prefix
+	// is that key.
+	s := minio(t, nil)
+	s.prefix = strings.TrimSuffix(s.prefix, "/")
+	id, r := s.CreateUpload(t.Context(), "")
+	if r.Outcome != store.OK {
+		t.Fatal(r)
+	}
+	if r := s.UploadPart(t.Context(), "", id, 1, []byte("half")); r.Outcome != store.OK {
+		t.Fatal(r)
+	}
+	for _, want := range []int{1, 0} {
+		all, next, r := s.ListUploads(t.Context(), store.UploadMark{})
+		if r.Outcome != store.OK || next != nil || len(all) != want {
+			t.Fatalf("%d uploads, want %d: %v", len(all), want, r)
+		}
+		if want == 1 && (all[0].ID != id || time.Since(all[0].Started).Abs() > time.Hour) {
+			t.Fatalf("got %+v", all[0])
+		}
+		if r := s.AbortUpload(t.Context(), "", id); r.Outcome != store.OK {
+			t.Fatal(r)
+		}
 	}
 }

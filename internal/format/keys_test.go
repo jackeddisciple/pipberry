@@ -149,3 +149,16 @@ func TestNoKeyIsAnotherKeysDirectory(t *testing.T) {
 		}
 	})
 }
+
+func TestOwnKeysAreTheLogsAlone(t *testing.T) {
+	for _, k := range []string{ClusterKey(), HintKey("orders.g0"), AgentKey("agent-a"), TopicRevisionKey("orders", 1), LogKey("orders.g0", 1), CheckpointKey("orders.g0", 1), SegmentKey(0, "agent-a", 1, NewULID(0, [10]byte{}))} {
+		if !OwnKey(k) {
+			t.Errorf("%s is the log's", k)
+		}
+	}
+	for _, k := range []string{"", "seg", "segments/a", "backup/seg/a", "cluster.json/x", "cluster"} {
+		if OwnKey(k) {
+			t.Errorf("%q is not the log's", k)
+		}
+	}
+}
