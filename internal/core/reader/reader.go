@@ -215,6 +215,8 @@ type fetch struct {
 	reach bool
 	// peeked, for a planted bug: it has been through seg/.
 	peeked bool
+	// lost is a segment it needed that was not there.
+	lost string
 
 	plan  []planned
 	parts [][]format.Record
@@ -386,6 +388,14 @@ func (r *Reader) evaluate(f *fetch) {
 	}
 	if ok && f.req.Offset < p.LogStart {
 		r.finish(f, Result{Code: core.OffsetOutOfRange, HighWatermark: p.Next, LogStart: p.LogStart, Reason: "below the log start"})
+		return
+	}
+	if f.lost != "" {
+		if r.confirmedSeq > f.arrived {
+			r.fail(f, "committed segment "+f.lost+" is missing")
+		} else {
+			r.wait(f)
+		}
 		return
 	}
 	if ok && f.req.Offset < p.Next {

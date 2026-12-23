@@ -1,6 +1,8 @@
 package reader
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,5 +65,39 @@ func TestAReaderWaitsAtTheEndOfATrimmedLog(t *testing.T) {
 	w.check(res, 4)
 	if len(res.Records) != 2 {
 		t.Fatalf("%+v", res)
+	}
+}
+
+// Garbage collection may take a segment while a reader that has not heard of
+// the trim reads it. The records were trimmed, not lost.
+func TestABlockCollectedUnderAReadIsOutOfRange(t *testing.T) {
+	w, s := memWorld(t, memory.Config{})
+	w.addWriter()
+	for range 3 {
+		w.produce(4)
+	}
+	r := w.addReaderWith(Config{Cluster: "c1", RefreshInterval: time.Hour})
+	if res := w.fetch(r, Fetch{Offset: 1 << 40}); res.HighWatermark != 12 {
+		t.Fatalf("warm up: %+v", res)
+	}
+	w.trim(8)
+	for _, gen := range []uint64{2, 3} {
+		s.Delete(context.Background(), segmentOf(t, s, gen).Segment)
+	}
+	for _, off := range []uint64{0, 6} {
+		if res := w.fetch(r, Fetch{Offset: off}); res.Code != core.OffsetOutOfRange || res.LogStart != 8 {
+			t.Fatalf("offset %d: %+v", off, res)
+		}
+	}
+	w.check(w.fetch(r, Fetch{Offset: 8}), 8)
+	// One that was not trimmed is still a loss, whoever else reads it.
+	s.Delete(context.Background(), segmentOf(t, s, 4).Segment)
+	r = w.addReader("c1")
+	a := w.d.Call(r, Fetch{Topic: p0.Topic, Partition: p0.Partition, Offset: 8})
+	b := w.d.Call(r, Fetch{Topic: p0.Topic, Partition: p0.Partition, Offset: 9})
+	for _, ref := range []core.ClientRef{a, b} {
+		if res := w.await(ref).(Result); res.Code != core.Unavailable || !strings.Contains(res.Reason, "missing") {
+			t.Fatalf("got %+v", res)
+		}
 	}
 }

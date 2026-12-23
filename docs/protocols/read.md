@@ -57,8 +57,10 @@ committed records starting exactly at `offset`.
 3. Check the SHA-256 before decoding anything. Then check that the block's topic, partition,
    producer, sequence and record count match its commit entry.
 4. A block that fails its hash is read twice more, to absorb a bit flip in transit, then the
-   fetch fails with `UNAVAILABLE` (`corrupt block`). A committed segment that is missing fails
-   with `UNAVAILABLE`. No fetch ever returns a prefix that silently ends early.
+   fetch fails with `UNAVAILABLE` (`corrupt block`). When a committed segment
+   is missing the head is read again: if a trim has passed the offset, garbage collection was
+   right to take it and the answer is `OFFSET_OUT_OF_RANGE`, otherwise it is `UNAVAILABLE`. No
+   fetch ever returns a prefix that silently ends early.
 5. Records before `offset` in the first block are skipped. Timestamps are the commit's
    `created_ms` plus each record's delta.
 

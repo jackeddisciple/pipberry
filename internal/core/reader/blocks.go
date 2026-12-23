@@ -90,7 +90,7 @@ func (r *Reader) blockResult(k blockKey, res core.StoreResult) {
 		r.cache.put(r.cacheKey(k), recs)
 		r.delivered(k, recs)
 	case res.Outcome == store.NotFound:
-		r.dropRead(k, "committed segment "+k.segment+" is missing")
+		r.missing(k)
 	case res.Outcome.Retryable():
 		r.backoff(op{kind: opBlock, block: k}, &br.tries)
 	default:
@@ -115,6 +115,22 @@ func decode(loc planned, body []byte) ([]format.Record, error) {
 	return blk.Records, nil
 }
 
+// missing settles a block that is not there. It is lost, unless a trim this
+// reader has not seen let garbage collection take it, so the head is read
+// again before anyone hears of it.
+func (r *Reader) missing(k blockKey) {
+	br := r.reads[k]
+	delete(r.reads, k)
+	for _, f := range br.waiters {
+		if f.done || f.lost != "" {
+			continue
+		}
+		r.clock++
+		f.lost, f.arrived, f.plan, f.parts, f.ready = k.segment, r.clock, nil, nil, 0
+		r.wait(f)
+	}
+}
+
 func (r *Reader) dropRead(k blockKey, why string) {
 	br := r.reads[k]
 	delete(r.reads, k)
@@ -127,7 +143,7 @@ func (r *Reader) delivered(k blockKey, recs []format.Record) {
 	br := r.reads[k]
 	delete(r.reads, k)
 	for _, f := range br.waiters {
-		if f.done {
+		if f.done || f.lost != "" {
 			continue
 		}
 		for i, b := range f.plan {
