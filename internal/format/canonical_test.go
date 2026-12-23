@@ -173,7 +173,7 @@ func TestCompareUTF16(t *testing.T) {
 func FuzzCanonicalize(f *testing.F) {
 	for _, s := range []string{
 		`{"b":[1,2,{"c":null}],"a":"\u00e9"}`, `-0`, `"\ud83d\ude00"`, `{"a":1,"a":2}`,
-		`[true,false,null]`, `18446744073709551615`, `"\u0000"`, `1.0`,
+		`[true,false,null]`, `18446744073709551615`, `"\u0000"`, `1.0`, `{"":[-0]}`,
 	} {
 		f.Add([]byte(s))
 	}
@@ -203,8 +203,24 @@ func decodeAny(t *testing.T, b []byte) any {
 	if err := dec.Decode(&v); err != nil {
 		t.Fatalf("encoding/json rejects %q: %v", b, err)
 	}
-	if n, ok := v.(json.Number); ok && n == "-0" {
-		return json.Number("0")
+	return positiveZeros(v)
+}
+
+// positiveZeros writes -0 as 0, as RFC 8785 does.
+func positiveZeros(v any) any {
+	switch v := v.(type) {
+	case json.Number:
+		if v == "-0" {
+			return json.Number("0")
+		}
+	case []any:
+		for i := range v {
+			v[i] = positiveZeros(v[i])
+		}
+	case map[string]any:
+		for k := range v {
+			v[k] = positiveZeros(v[k])
+		}
 	}
 	return v
 }

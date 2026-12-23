@@ -6,6 +6,61 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-24
+
+Old data goes away now. Owners trim what a topic's retention lets go of, `pipberry gc run` deletes
+the segments nobody can read or ever name again, and a cluster can opt into pruning old commit
+records too. A reader no longer replays a log from its first record. Simulation and a server test
+under load found nine bugs in the new code, all fixed before this release. Total spend: $0. Only the
+in-memory store and MinIO were touched.
+
+### Added
+
+**Retention**
+- The owner of a group trims its partitions by `retention_ms` and `retention_bytes` every
+  `retention.check_interval` (5 minutes), whole commits only, by the topic's newest revision
+  ([ADR-038](docs/adr/038-owners-enforce-retention.md)).
+- Go SDK: a consumer chooses to skip or to fail when retention gets ahead of it, and `Skipped`
+  counts what it missed. Three new conformance vectors.
+
+**Garbage collection**
+- `pipberry gc run` collects orphans and trimmed segments. A segment goes only when it is a day old,
+  holds nothing live and every slot its header names is taken
+  ([ADR-010](docs/adr/010-slot-filled-garbage-collection.md)). `--dry-run` says what would go and
+  why, on a snapshot too. Runs may overlap and may die at any point.
+- Keys of its own, `PIPBERRY_GC_ACCESS_KEY` and `PIPBERRY_GC_SECRET_KEY`: the collector cannot write
+  and agents cannot delete. Policies for both, tested on MinIO, are in `deploy/policies`.
+- Multipart uploads nobody finished are aborted after a day.
+- `make gc-bench` measures it on MinIO ([results](docs/evidence/b16-gc.md)).
+
+**Pruned chains** ([ADR-039](docs/adr/039-pruned-chains-keep-milestones.md)), off by default
+- With `gc.prune_chain: true` when the cluster is created, the collector also deletes commit records
+  and checkpoints far enough below the newest ones. Genesis, every change of owner and every 256th
+  record stay, so an agent that slept through it finds out, without any clock.
+- It replays the log and compares it with every checkpoint on the way before it deletes a thing.
+- `pipberry-verify` knows what a pruned chain has to keep, and names ten new kinds of damage, 65
+  in all.
+
+**Simulator**
+- SC-15 prunes logs close behind their checkpoints while owners freeze and takeovers land late.
+  Three planted bugs go with it, 26 in all, each caught within a median of 14 seeds.
+- Simulations run the collector and the pruner that ship. INV-02 holds trims against the policy,
+  what stays as well as what goes, INV-08 pruned records against the rules, and INV-11 every
+  recovery against the log as it was when it began.
+
+### Changed
+- **Check `retention_ms` and `retention_bytes` of your topics before you upgrade.** Until now they were
+  stored and nothing acted on them. Now records past them are trimmed within minutes and cannot be
+  read any more. A topic without limits keeps everything.
+- Readers start from checkpoints. A new one costs a LIST, a GET per checkpoint back to the log start
+  and a few records, not a GET per commit ever made
+  ([ADR-037](docs/adr/037-manifests-stand-in-for-the-log.md)).
+- Checkpoint manifests say when each commit was made, which makes them format 2. Agents read both
+  formats. An older agent skips a newer checkpoint and falls back to an older one or to genesis.
+- A read whose segment is collected under it answers `OFFSET_OUT_OF_RANGE` if the offset was trimmed,
+  instead of raising an alert about a store that lost data.
+- CI runs the race tests in three shards.
+
 ## [0.1.5] - 2026-12-23
 
 Cloudflare R2 is `supported`. Two full runs of the lab agree, and ten minutes of chaos lost
@@ -1275,7 +1330,8 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
-[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.1.6...HEAD
+[0.1.6]: https://github.com/jackeddisciple/pipberry/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/jackeddisciple/pipberry/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/jackeddisciple/pipberry/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/jackeddisciple/pipberry/compare/v0.1.2...v0.1.3

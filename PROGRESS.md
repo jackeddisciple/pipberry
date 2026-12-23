@@ -1,9 +1,40 @@
 # Progress
 
 ## Current
-Version: 0.1.5
+Version: 0.1.6
 Spend to date: $0
-Next: retention with trims asked for by the agent and the production GC planner and executor.
+Next: a benchmark harness with a cost model, a request budget guard, and commit groups above one partition.
+
+## 0.1.6 (2026-12-24)
+Shipped: retention by age and size, enforced by each group's owner (`internal/server/retention.go`);
+readers that start from checkpoints (`internal/core/manifest`, checkpoint format 2); SDK consumers
+that skip or fail when retention gets ahead of them; the collector as a machine of its own
+(`internal/core/gc`, `internal/collect`) behind `pipberry gc run`, with keys that cannot write, a dry
+run, policies tested on MinIO and aborted multipart uploads; opt-in pruning of commit records and
+checkpoints (`cluster.json` format 2), known to recovery, readers, writers, the verifier and `debug
+chain`; SC-15, three planted bugs and ten more kinds of damage; `make gc-bench`; race tests in three
+CI shards.
+Fixed before release, all but the last found by the simulator: a checkpoint could link to one that was
+pruned, in three ways; a checkpoint could not be loaded past a manifest that skipped older ones;
+recovery, readers and writers followed a takeover that landed late in a pruned slot; the pruner took
+another run at work for damage, and stopped for good behind a late takeover; a fetch stayed
+unanswered or came back empty when its log was read again; a limit by age never trimmed a log its
+owner had seen empty and nobody read. That one was a server test that timed out on a busy machine.
+The simulator now also judges what stays, and finds it in 2% of the seeds with retention.
+Decisions: ADR-010 accepted, nobody elects a collector, and B-16 has the price of that; ADR-037
+(manifests stand in for the log); ADR-038 (owners enforce retention by their own clock, and the
+skew that allows); ADR-039 (pruned chains keep milestones, so no clock decides what is missing).
+Numbers: 50,000 seeds of SC-11 clean, 500 audited; 26 of 26 planted bugs caught within a median of
+14 seeds; 65 kinds of damage named, 3,772 damaged buckets; a segment that goes costs two GETs, $0.80
+per million at S3 list prices, and four collections at once 3.9 times one (docs/evidence/b16-gc.md);
+one more seed in the corpus; make check, the MinIO suite, the kill -9 acceptance run, 10 corpus
+bundles and every fuzz target green.
+Requests used: in-memory store and MinIO only.
+Open issues: consumer offset chains are neither checkpointed away nor pruned; an agent never
+collects by itself, cron does; the policies are written for S3 IAM too but tested on MinIO only;
+R2 was not run again; an epoch change that lands late in a pruned slot stays for good; SC-15 does
+241 seeds a minute on one core, a quarter of the target (docs/evidence/b12-simulator.md); a
+group whose owner dies before a heartbeat named it still waits for its first request.
 
 ## 0.1.5 (2026-12-23)
 Shipped: the lab on Cloudflare R2, two full runs and ten minutes of chaos, verdict `supported`; its

@@ -24,7 +24,7 @@ trusting them.
   `replace` line, which breaks `go install` and everyone who imports the SDK.
 - Every rule has a code, V-01 to V-22, that does not change its meaning. One broken object is
   reported once, where it is, and replay goes on from the best state known.
-- What it catches is measured. A corpus damages simulated buckets in 55 ways, and CI fails unless
+- What it catches is measured. A corpus damages simulated buckets in 65 ways, and CI fails unless
   each is reported with exactly the expected codes and undamaged buckets with none.
 
 ## Consequences
