@@ -9,13 +9,15 @@ import (
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/chain"
+	"github.com/jackeddisciple/pipberry/internal/core/manifest"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
 
-// syncRun is one refresh of the head. A cold run lists the chain to find
-// records to fetch in parallel; every run ends by probing head+1 until the
-// store says 404, because LIST is only a hint.
+// syncRun is one refresh of the head. A cold run loads what checkpoints
+// know, then lists the chain to find the records after them to fetch in
+// parallel; every run ends by probing head+1 until the store says 404,
+// because LIST is only a hint.
 type syncRun struct {
 	n          uint64
 	listing    bool
@@ -40,15 +42,77 @@ func (r *Reader) startSync() {
 	}
 	r.runs++
 	r.sync = &syncRun{n: r.runs, fetched: map[uint64][]byte{}, tries: map[uint64]int{}}
-	if !r.synced {
-		r.sync.listing = true
-		if r.st.Head() > 0 {
-			r.sync.listAfter = format.LogKey(r.cfg.CG, r.st.Head())
-		}
-		r.list()
+	switch {
+	case r.synced:
+		r.probe()
+	case r.st.Head() == 0 && !r.genesis && !r.cfg.NoCheckpoints:
+		run, effects := manifest.Start(manifest.Config{
+			Cluster: r.cfg.Cluster, CG: r.cfg.CG, ListPage: r.cfg.ListPage, RetryBase: r.cfg.RetryBase, RetryMax: r.cfg.RetryMax, Producers: r.cfg.Producers, Timed: true,
+		}, &r.ids, r.env)
+		r.load = run
+		r.out = append(r.out, effects...)
+		r.loaded()
+	default:
+		r.follow()
+	}
+}
+
+func (r *Reader) loading(ev core.Event) {
+	r.out = append(r.out, r.load.Handle(ev, r.env)...)
+	r.loaded()
+}
+
+// loaded takes over what the checkpoints know once they have been read.
+func (r *Reader) loaded() {
+	res, done := r.load.Done()
+	if !done {
 		return
 	}
-	r.probe()
+	r.load = nil
+	if res.Code != core.OK {
+		r.sync = nil
+		r.syncFailed(res.Reason)
+		return
+	}
+	r.st, r.based = res.State, res.State.Head() > 0
+	for i := range res.Commits {
+		c := &res.Commits[i]
+		for j := range c.Entries {
+			r.indexEntry(c.CreatedMs, &c.Entries[j])
+		}
+	}
+	for _, ref := range r.st.Partitions() {
+		if pi := r.index[ref]; pi != nil {
+			p, _ := r.st.Partition(ref)
+			pi.trim(p.LogStart)
+		}
+	}
+	r.follow()
+}
+
+// follow lists the records after the head.
+func (r *Reader) follow() {
+	r.sync.listing = true
+	if r.st.Head() > 0 {
+		r.sync.listAfter = format.LogKey(r.cfg.CG, r.st.Head())
+	}
+	r.list()
+}
+
+// distrust gives up a checkpoint the log does not continue and replays the
+// log instead.
+func (r *Reader) distrust(gen uint64, raw []byte, err error) {
+	r.emit(core.Alert{Code: core.AlertCorruptCheckpoint, Reason: fmt.Sprintf("reading %s: record %d does not continue the checkpoints: %v", r.cfg.CG, gen, err),
+		Objects: []core.Object{{Key: format.LogKey(r.cfg.CG, gen), Body: raw}}})
+	r.genesis = true
+	r.reset()
+}
+
+// reset forgets the chain and reads it again.
+func (r *Reader) reset() {
+	r.st, r.index, r.based = chain.New(r.cfg.Producers), map[format.PartitionRef]*partIndex{}, false
+	r.sync, r.synced = nil, false
+	r.startSync()
 }
 
 func (r *Reader) list() {
@@ -205,6 +269,10 @@ func (r *Reader) probeResult(res core.StoreResult) {
 func (r *Reader) apply(raw []byte) bool {
 	gen := r.st.Head() + 1
 	c, err := r.st.ApplyBytes(raw)
+	if err != nil && r.based {
+		r.distrust(gen, raw, err)
+		return false
+	}
 	if err != nil {
 		why := fmt.Sprintf("record %d breaks the chain: %v", gen, err)
 		if errors.Is(err, chain.ErrUnknownProducer) || errors.Is(err, chain.ErrDuplicateSequence) || errors.Is(err, chain.ErrSequenceGap) {
@@ -218,7 +286,7 @@ func (r *Reader) apply(raw []byte) bool {
 		return false
 	}
 	for i := range c.Entries {
-		r.indexEntry(c, &c.Entries[i])
+		r.indexEntry(c.CreatedMs, &c.Entries[i])
 	}
 	for i := range c.Trims {
 		if pi := r.index[c.Trims[i].Ref()]; pi != nil {
@@ -247,17 +315,17 @@ type planned struct {
 	part        format.PartitionRef
 }
 
-func (r *Reader) indexEntry(c *format.Commit, e *format.Entry) {
+func (r *Reader) indexEntry(createdMs int64, e *format.Entry) {
 	pi := r.index[e.Ref()]
 	if pi == nil {
 		pi = &partIndex{}
 		r.index[e.Ref()] = pi
 	}
-	ext := extent{first: e.Offsets.First, last: e.Offsets.Last, createdMs: c.CreatedMs}
+	ext := extent{first: e.Offsets.First, last: e.Offsets.Last, createdMs: createdMs}
 	first := e.Offsets.First
 	for _, b := range e.Blocks {
 		last := first + uint64(b.Records) - 1
-		ext.blocks = append(ext.blocks, planned{first: first, last: last, createdMs: c.CreatedMs, ref: b, part: e.Ref()})
+		ext.blocks = append(ext.blocks, planned{first: first, last: last, createdMs: createdMs, ref: b, part: e.Ref()})
 		first = last + 1
 	}
 	pi.extents = append(pi.extents, ext)

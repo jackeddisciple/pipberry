@@ -414,7 +414,7 @@ func (r *Run) checkpointChecked(o op, res core.StoreResult) {
 	ck := r.ckpt
 	switch {
 	case res.Outcome == store.OK:
-		err := r.matches(ck, res.Body)
+		err := Matches(ck, res.Body)
 		var st *chain.State
 		if err == nil {
 			if env.Planted(r.env, env.PlantRecoverySkipsProducers) {
@@ -440,7 +440,9 @@ func (r *Run) checkpointChecked(o op, res core.StoreResult) {
 	}
 }
 
-func (r *Run) matches(ck *format.Checkpoint, raw []byte) error {
+// Matches checks a checkpoint against the stored bytes of the record it
+// describes, which is what ties it to its chain.
+func Matches(ck *format.Checkpoint, raw []byte) error {
 	if format.SumSHA256(raw) != ck.SHA256 {
 		return fmt.Errorf("record %d does not hash to %s", ck.Gen, ck.SHA256)
 	}

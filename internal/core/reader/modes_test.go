@@ -231,7 +231,7 @@ func TestResultsOfAnAbandonedRefreshAreIgnored(t *testing.T) {
 	w.addWriter()
 	w.produce(1)
 	w.produce(1)
-	rd, err := New(Config{Cluster: "c1", CG: cg})
+	rd, err := New(Config{Cluster: "c1", CG: cg, NoCheckpoints: true})
 	if err != nil {
 		t.Fatal(err)
 	}

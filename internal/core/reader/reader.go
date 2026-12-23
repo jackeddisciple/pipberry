@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/chain"
+	"github.com/jackeddisciple/pipberry/internal/core/manifest"
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/env"
 	"github.com/jackeddisciple/pipberry/internal/format"
@@ -51,6 +52,8 @@ type Config struct {
 	// Producers must match the writers' settings: the reader validates
 	// every record with the same rules.
 	Producers producer.Config
+	// NoCheckpoints replays the log from genesis on a cold start.
+	NoCheckpoints bool
 }
 
 func (c Config) withDefaults() Config {
@@ -174,6 +177,10 @@ type Reader struct {
 	sync   *syncRun
 	runs   uint64
 	synced bool
+	// load runs while a cold start reads checkpoints; based is set once the
+	// state came from one, and genesis if the log proved one wrong.
+	load           *manifest.Run
+	based, genesis bool
 	// clock orders fetch arrivals against probes: a fetch is fresh once a
 	// probe issued after it has found the end of the chain.
 	clock        uint64
@@ -272,11 +279,15 @@ func (r *Reader) Handle(ev core.Event, e env.Env) []core.Effect {
 		if o, ok := r.ops[ev.ID]; ok && !o.timer {
 			delete(r.ops, ev.ID)
 			r.storeResult(o, ev)
+		} else if r.load != nil && r.load.Owns(ev.ID) {
+			r.loading(ev)
 		}
 	case core.TimerFired:
 		if o, ok := r.ops[ev.ID]; ok && o.timer {
 			delete(r.ops, ev.ID)
 			r.timerFired(o)
+		} else if r.load != nil && r.load.Owns(ev.ID) {
+			r.loading(ev)
 		}
 	case core.Start:
 	}

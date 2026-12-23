@@ -23,7 +23,7 @@ func TestNewRejectsBadIDs(t *testing.T) {
 	}
 }
 
-func TestColdStartListsOnceThenProbesAndServesEverything(t *testing.T) {
+func TestColdStartListsThenProbesAndServesEverything(t *testing.T) {
 	w, s := memWorld(t, memory.Config{})
 	w.addWriter()
 	for range 6 {
@@ -37,8 +37,9 @@ func TestColdStartListsOnceThenProbesAndServesEverything(t *testing.T) {
 		t.Fatalf("got %d records, hw %d, epoch %d", len(res.Records), res.HighWatermark, res.Epoch)
 	}
 	used := s.Usage().Sub(before)
-	// One LIST, 7 records, one probe that finds nothing, 6 blocks.
-	if used.List != 1 || used.Get != 7+1+6 || used.Put != 0 {
+	// One LIST that finds no checkpoint and one of the log, 7 records, one
+	// probe that finds nothing, 6 blocks.
+	if used.List != 2 || used.Get != 7+1+6 || used.Put != 0 {
 		t.Fatalf("cold start used %v", used)
 	}
 }
@@ -140,7 +141,7 @@ func TestListLagIsCoveredByProbing(t *testing.T) {
 	if len(res.Records) != 4 {
 		t.Fatalf("got %d records", len(res.Records))
 	}
-	if used := s.Usage().Sub(before); used.List != 1 {
+	if used := s.Usage().Sub(before); used.List != 2 {
 		t.Fatalf("used %v", used)
 	}
 }
@@ -269,7 +270,7 @@ func TestReadersNeverListSegments(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	for _, prefix := range lists {
-		if !strings.HasPrefix(prefix, "cg/"+cg+"/log/") {
+		if !strings.HasPrefix(prefix, "cg/"+cg+"/") {
 			t.Fatalf("reader listed %q", prefix)
 		}
 	}
@@ -284,8 +285,8 @@ func TestColdStartPagesTheList(t *testing.T) {
 	before := s.Usage()
 	r := w.addReaderWith(Config{Cluster: "c1", ListPage: 3, Parallel: 2})
 	w.check(w.fetch(r, Fetch{}), 0)
-	if used := s.Usage().Sub(before); used.List != 4 {
-		t.Fatalf("10 records at 3 a page take 4 LISTs, used %v", used)
+	if used := s.Usage().Sub(before); used.List != 1+4 {
+		t.Fatalf("checkpoints take a LIST and 10 records at 3 a page take 4, used %v", used)
 	}
 }
 
@@ -295,7 +296,7 @@ func TestColdStartBoundsParallelGetsAndAppliesInOrder(t *testing.T) {
 	for range 5 {
 		w.produce(1)
 	}
-	rd, err := New(Config{Cluster: "c1", CG: cg, Parallel: 2})
+	rd, err := New(Config{Cluster: "c1", CG: cg, Parallel: 2, NoCheckpoints: true})
 	if err != nil {
 		t.Fatal(err)
 	}

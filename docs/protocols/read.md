@@ -14,10 +14,14 @@ data only through the block references in commit records.
 
 ## Finding the head
 
-1. **Cold start.** LIST `log/` once, following pages, and keep only the contiguous run of
-   generations after the head. A gap ends the run: anything past it was not created by the
-   protocol, or will be found by probing. Listed records are fetched with up to 32 GETs in
-   flight and applied strictly in generation order.
+1. **Cold start.** Read the checkpoints from the newest back until their manifests name every
+   live offset, and check the newest against the record it describes
+   ([ADR-037](../adr/037-manifests-stand-in-for-the-log.md)). Without usable ones, start at
+   genesis. Then LIST `log/` after that point once, following pages, and keep only the contiguous
+   run of generations. A gap ends the run: anything past it was not created by the protocol, or
+   will be found by probing. Listed records are fetched with up to 32 GETs in flight and applied
+   strictly in generation order. A record that does not continue the checkpoint raises
+   `corrupt_checkpoint` and the reader replays the log from genesis instead.
 2. **Probe.** GET `log/<head+1>` until it returns 404. Only that 404 proves the end of the
    chain. A listed key that a GET cannot see stops trusting the listing: later pages are
    ignored and probing takes over. Records already fetched are applied without a second read,
