@@ -87,6 +87,7 @@ func (t *trial) step(s Client, rate int) step {
 	var st step
 	var throttled atomic.Int64
 	var mu sync.Mutex
+	var answered []time.Duration
 	free := make(chan struct{}, rampers)
 	var wg sync.WaitGroup
 	// An interrupt unwinds from the sleep below, and not past the senders.
@@ -99,7 +100,11 @@ func (t *trial) step(s Client, rate int) step {
 			defer func() { <-free }()
 			t.guard(func() {
 				req := store.PutRequest{Key: fmt.Sprintf("ramp/%05d/%05d.json", rate, i), Body: body("PL-11", rate, i)}
-				switch r := s.Put(t.ctx, req); r.Outcome {
+				r := s.Put(t.ctx, req)
+				mu.Lock()
+				answered = append(answered, time.Since(start))
+				mu.Unlock()
+				switch r.Outcome {
 				case store.OK:
 				case store.Throttled:
 					throttled.Add(1)
@@ -122,8 +127,22 @@ func (t *trial) step(s Client, rate int) step {
 		panic(abort{err})
 	}
 	st.throttled = int(throttled.Load())
-	st.reached = int(float64(rate) / max(time.Since(start), stepFor).Seconds())
+	st.reached = pace(answered)
 	return st
+}
+
+// pace is the rate at which answers came in, from the middle four fifths of
+// them: how far away the store is and a few stragglers do not slow it down.
+func pace(answered []time.Duration) int {
+	slices.Sort(answered)
+	n := len(answered)
+	from, to := n/10, n-1-n/10
+	if from >= to {
+		return n
+	}
+	share := float64(to-from) / float64(n)
+	spread := (answered[to] - answered[from]).Seconds()
+	return int(float64(to-from) / max(spread, share*stepFor.Seconds()))
 }
 
 func (t *trial) retryThrottled(s Client, req store.PutRequest) {

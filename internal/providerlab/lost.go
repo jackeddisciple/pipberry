@@ -58,11 +58,19 @@ var lostResponse = Suite{
 	},
 }
 
-// How long a request is held on the wire, and how long its client waits.
+// How long a request is held on the wire at least and at most, and how long
+// its client waits.
 const (
-	heldFor = 2 * time.Second
-	heldOut = 700 * time.Millisecond
+	heldFor  = 2 * time.Second
+	heldMost = 20 * time.Second
+	heldOut  = 700 * time.Millisecond
 )
+
+// holdFor leaves time to decide the keys while the requests are held. That
+// takes fewer requests than warming up did, but PUTs where those were GETs.
+func holdFor(warmed time.Duration) time.Duration {
+	return min(max(heldFor, 6*warmed), heldMost)
+}
 
 // Each held create meets one of three fates once its client has given up:
 // nothing else happens, the client retries, or a rival takes the key. Every
@@ -104,9 +112,10 @@ func (t *trial) holdBatch(from, size int) {
 	defer t.heal()
 	direct := t.client(ClientConfig{})
 	writes := make([]*heldWrite, size)
+	warming := time.Now()
 	t.each(size, 16, func(i int) {
 		h := &heldWrite{n: from + i, key: fmt.Sprintf("held/%06d.json", from+i)}
-		wait := heldFor + 5*time.Second
+		wait := heldMost + 5*time.Second
 		if h.hangsUp() {
 			wait = heldOut
 		}
@@ -114,7 +123,8 @@ func (t *trial) holdBatch(from, size int) {
 		t.warm(h.client)
 		writes[i] = h
 	})
-	t.fault(faultproxy.Fault{Hold: heldFor})
+	hold := holdFor(time.Since(warming))
+	t.fault(faultproxy.Fault{Hold: hold})
 	var landed sync.WaitGroup
 	defer landed.Wait()
 	sent := time.Now()
@@ -133,11 +143,11 @@ func (t *trial) holdBatch(from, size int) {
 		}
 		h.decided, _ = t.settle("put "+h.key, func() store.Result { return direct.Put(t.ctx, req) })
 	})
-	if took := time.Since(sent); took > heldFor {
-		t.stop("deciding the keys took %v, longer than the %v requests are held", took, heldFor)
+	if took := time.Since(sent); took > hold {
+		t.stop("deciding the keys took %v, longer than the %v requests are held", took, hold)
 	}
 	landed.Wait()
-	t.sleep(time.Until(sent.Add(heldFor + time.Second)))
+	t.sleep(time.Until(sent.Add(hold + time.Second)))
 	t.fault(faultproxy.Fault{})
 	t.each(size, 16, func(i int) { t.judgeHeld(writes[i], t.get(direct, writes[i].key)) })
 }

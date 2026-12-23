@@ -63,6 +63,67 @@ func TestARampWithoutAThresholdSaysHowFarItWent(t *testing.T) {
 	}
 }
 
+// distant is a store at the far end of a slow link. With busy set it also
+// takes that long over each PUT, one after another.
+type distant struct {
+	Client
+	get, put time.Duration
+	busy     *sync.Mutex
+	each     time.Duration
+}
+
+func (d *distant) Get(ctx context.Context, req store.GetRequest) store.Result {
+	time.Sleep(d.get)
+	return d.Client.Get(ctx, req)
+}
+
+func (d *distant) Put(ctx context.Context, req store.PutRequest) store.Result {
+	if d.busy != nil {
+		d.busy.Lock()
+		time.Sleep(d.each)
+		d.busy.Unlock()
+	}
+	time.Sleep(d.put)
+	return d.Client.Put(ctx, req)
+}
+
+func farAway(d distant) Target {
+	tgt := Simulated(memory.S3Strong, 1)
+	inner := tgt.Open
+	tgt.Open = func(ctx context.Context, c ClientConfig) (Client, error) {
+		s, err := inner(ctx, c)
+		far := d
+		far.Client = s
+		return &far, err
+	}
+	return tgt
+}
+
+func TestDistanceIsNotTakenForAStoreThatFallsBehind(t *testing.T) {
+	t.Parallel()
+	r := runOn(t, farAway(distant{put: 600 * time.Millisecond}), Params{Trials: 1, Writers: 2, Ramp: 120}, "PL-11")["PL-11"]
+	if r.Status != Pass || r.Trials != 3 || r.Facts["threshold"] != "none seen up to 120 PUT/s on one prefix" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestAStoreThatFallsBehindEndsTheRamp(t *testing.T) {
+	t.Parallel()
+	far := distant{put: 200 * time.Millisecond, busy: &sync.Mutex{}, each: 8 * time.Millisecond}
+	r := runOn(t, farAway(far), Params{Trials: 1, Writers: 2, Ramp: 400}, "PL-11")["PL-11"]
+	if r.Status != Pass || r.Trials != 3 || r.Counts["clean_per_s"] != 100 || !strings.HasPrefix(r.Facts["threshold"], "none seen: 200 PUT/s asked for") {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestLateWritesAreHeldLongEnoughForADistantStore(t *testing.T) {
+	t.Parallel()
+	r := runOn(t, farAway(distant{get: 300 * time.Millisecond, put: 800 * time.Millisecond}), Params{Trials: 100, Writers: 2}, "PL-08")["PL-08"]
+	if r.Status != Pass || r.Trials != 30 || r.Used != r.Projected {
+		t.Fatalf("%+v", r)
+	}
+}
+
 func TestLatencyIsKeptAsQuantiles(t *testing.T) {
 	t.Parallel()
 	r := runOn(t, Simulated(memory.S3Strong, 1), Params{Trials: 50, Writers: 2}, "PL-14")["PL-14"]
