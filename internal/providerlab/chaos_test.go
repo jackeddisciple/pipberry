@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackeddisciple/pipberry/internal/audit"
 	"github.com/jackeddisciple/pipberry/internal/audit/audittest"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
@@ -81,22 +82,47 @@ func TestALongChaosRunProjectsItsReplays(t *testing.T) {
 type forgetful struct {
 	Client
 	n *atomic.Int64
+	// chain is one with a third commit.
+	chain *atomic.Pointer[string]
 }
 
 func (f *forgetful) Put(ctx context.Context, req store.PutRequest) store.Result {
 	if strings.Contains(req.Key, "/log/") && f.n.Add(1)%20 == 0 {
 		return store.Result{Outcome: store.OK, Status: 200, ETag: `"gone"`}
 	}
-	return f.Client.Put(ctx, req)
+	r := f.Client.Put(ctx, req)
+	if chain, third := strings.CutSuffix(req.Key, "/log/00000000000000000003.json"); third && r.Outcome == store.OK {
+		f.chain.CompareAndSwap(nil, &chain)
+	}
+	return r
 }
 
 func TestAStoreThatForgetsCommitsFailsTheChaosRun(t *testing.T) {
 	t.Parallel()
 	tgt := Simulated(memory.S3Strong, 1)
-	inner, n := tgt.Open, &atomic.Int64{}
+	open, verify, n, chain := tgt.Open, tgt.Audit, &atomic.Int64{}, &atomic.Pointer[string]{}
 	tgt.Open = func(ctx context.Context, c ClientConfig) (Client, error) {
-		s, err := inner(ctx, c)
-		return &forgetful{Client: s, n: n}, err
+		s, err := open(ctx, c)
+		return &forgetful{Client: s, n: n, chain: chain}, err
+	}
+	// Clients notice whichever commit is gone. A verifier cannot if it was the
+	// last of its chain or lies below a checkpoint, as if it had been pruned. So
+	// one more goes that others follow, and the checkpoints of its chain with it.
+	tgt.Audit = func(ctx context.Context, program, prefix string) (*audit.Report, error) {
+		s, err := open(ctx, ClientConfig{Prefix: prefix})
+		if err != nil {
+			return nil, err
+		}
+		gone := []string{*chain.Load() + "/log/00000000000000000002.json"}
+		for _, o := range s.List(ctx, store.ListRequest{Prefix: *chain.Load() + "/ckpt/", Max: 1000}).Objects {
+			gone = append(gone, o.Key)
+		}
+		for _, key := range gone {
+			if r := s.Delete(ctx, key); r.Outcome != store.OK {
+				t.Errorf("delete %s: %v", key, r)
+			}
+		}
+		return verify(ctx, program, prefix)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
@@ -107,7 +133,7 @@ func TestAStoreThatForgetsCommitsFailsTheChaosRun(t *testing.T) {
 	}
 	r := Run(ctx, tgt, Params{Trials: 1, Writers: 6, EndToEnd: 6 * time.Second, Seed: 1}, suites[0], "lab")
 	t.Logf("%s %q %v", r.Status, r.Messages, r.Counts)
-	if r.Status != Fail || r.Counts["verifier_errors"] == 0 {
+	if seen := r.Counts["verifier_errors"]; r.Status != Fail || seen == 0 || r.Violations <= seen {
 		t.Fatalf("a store that forgets commits: %+v", r)
 	}
 }
