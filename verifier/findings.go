@@ -3,6 +3,7 @@ package verifier
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -59,7 +60,7 @@ type Check struct {
 var checks = []Check{
 	{ClusterRecord, Error, "cluster.json is there, well formed and of a known format", false, "Nothing ties this prefix to a cluster"},
 	{TopicRevisions, Error, "topic revisions are contiguous and partitions never decrease", false, "The topic's configuration cannot be trusted"},
-	{ChainGap, Error, "each group's chain is contiguous from genesis or its pruning anchor", false, "Group %s is untrusted from generation %d onward"},
+	{ChainGap, Error, "each group's chain is contiguous from genesis, but for what pruning may take", false, "Group %s is untrusted from generation %d onward"},
 	{GenesisRecord, Error, "genesis is generation 1 at epoch 1", false, "Group %s has no trusted start"},
 	{HashLink, Error, "every record links to the bytes of the one before", false, "Group %s is untrusted from generation %d onward"},
 	{EpochRule, Error, "epochs only move by epoch changes and only owners write", false, "Two agents may have written to group %s around generation %d"},
@@ -74,7 +75,7 @@ var checks = []Check{
 	{ConsumerOffsets, Error, "consumer offset chains are contiguous and within the log", false, "The consumer group may skip or repeat records"},
 	{HintAhead, Warning, "a hint is never ahead of the head", false, "Recovery ignores it and costs more requests"},
 	{OrphanSegment, Info, "segments nothing references, by whether they can be collected", true, "Takes up space until it is collected"},
-	{ZombieCommit, Warning, "records below the pruning anchor", false, "Harmless, no reader looks there"},
+	{ZombieCommit, Warning, "records in slots that pruning had emptied", false, "Harmless, no reader looks there"},
 	{UnknownKey, Warning, "keys Pipberry does not write", false, "Pipberry ignores it"},
 	{SegmentMissing, Error, "segments the live log references are there", false, "Committed records are lost"},
 	{ClockBackwards, Info, "commit times do not run backwards by more than the skew bound", false, "Retention by time may be early or late"},
@@ -125,6 +126,7 @@ type findings struct {
 	mu     sync.Mutex
 	list   []Finding
 	counts map[Severity]uint64
+	groups map[string]map[Severity]uint64 // counts again, by group
 	seen   map[scope]uint64
 	dirty  map[string]bool // groups with an error or a warning
 	// broke is told about each of those groups.
@@ -132,7 +134,7 @@ type findings struct {
 }
 
 func newFindings(broke func(cg string)) *findings {
-	return &findings{broke: broke, counts: map[Severity]uint64{}, seen: map[scope]uint64{}, dirty: map[string]bool{}}
+	return &findings{broke: broke, counts: map[Severity]uint64{}, groups: map[string]map[Severity]uint64{}, seen: map[scope]uint64{}, dirty: map[string]bool{}}
 }
 
 func (f *findings) add(v Finding) {
@@ -145,6 +147,10 @@ func (f *findings) add(v Finding) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.counts[v.Severity]++
+	if f.groups[v.CG] == nil {
+		f.groups[v.CG] = map[Severity]uint64{}
+	}
+	f.groups[v.CG][v.Severity]++
 	if v.Severity != Info {
 		f.dirty[v.CG] = true
 		f.broke(v.CG)
@@ -154,6 +160,20 @@ func (f *findings) add(v Finding) {
 	if f.seen[s] <= perScope {
 		f.list = append(f.list, v)
 	}
+}
+
+// drop forgets everything found in a group, which is about to be audited
+// again.
+func (f *findings) drop(cg string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for severity, n := range f.groups[cg] {
+		f.counts[severity] -= n
+	}
+	delete(f.groups, cg)
+	delete(f.dirty, cg)
+	maps.DeleteFunc(f.seen, func(s scope, _ uint64) bool { return s.cg == cg })
+	f.list = slices.DeleteFunc(f.list, func(v Finding) bool { return v.CG == cg })
 }
 
 func (f *findings) clean(cg string) bool {

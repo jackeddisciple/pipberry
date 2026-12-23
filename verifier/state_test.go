@@ -106,7 +106,7 @@ func TestWhatChangedBehindTheSavedState(t *testing.T) {
 				}
 			}
 		}, []Code{ChainGap}},
-		"pruned": {func(f Files) { delete(f, commit(1)); delete(f, commit(2)) }, nil},
+		"no start": {func(f Files) { delete(f, commit(1)); delete(f, commit(2)) }, []Code{ChainGap}},
 	} {
 		path := filepath.Join(t.TempDir(), "state.json")
 		Run(t.Context(), golden(t), Options{State: stateAt(t, path)})

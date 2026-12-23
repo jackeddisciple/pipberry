@@ -27,7 +27,11 @@ type chain struct {
 
 // grown is whether the chain got longer after it was listed.
 func (a *audit) grown(ctx context.Context, c *chain) (bool, error) {
-	c.once.Do(func() { c.newer, c.err = a.exists(ctx, wire.CommitName(c.cg, c.head+1)) })
+	c.once.Do(func() {
+		if c.newer, c.err = a.exists(ctx, wire.CommitName(c.cg, c.head+1)); c.err == nil && !c.newer {
+			c.newer, c.err = a.passed(ctx, c.cg, c.head+1)
+		}
+	})
 	return c.newer, c.err
 }
 
@@ -69,7 +73,7 @@ func steps(runs []span, checkpoints []uint64) iter.Seq[step] {
 				}
 				checkpoints = checkpoints[1:]
 			}
-			if i > 0 && !yield(step{gen: r.first - 1, gap: runs[i-1].last + 1}) {
+			if i > 0 && runs[i-1].last+1 < r.first && !yield(step{gen: r.first - 1, gap: runs[i-1].last + 1}) {
 				return
 			}
 			for gen := range generations(runs[i : i+1]) {
@@ -146,6 +150,33 @@ func (a *audit) rulesOf(ctx context.Context, failed *error) func(string) rules {
 func (a *audit) chain(ctx context.Context, cg string) error {
 	keys := a.inv.chains[cg]
 	slices.Sort(keys.checkpoints)
+	var err error
+	if n := len(keys.records); a.stride != 0 && n > 0 && (n > 1 || keys.records[0].first != 1) {
+		if keys, err = a.relist(ctx, cg, keys, false); err != nil {
+			return err
+		}
+	}
+	refilled := false
+	for relists := 0; ; {
+		err = a.check(ctx, cg, keys, relists < maxRelists, refilled)
+		switch {
+		case errors.Is(err, errRefilled):
+			refilled = true
+		case errors.Is(err, errShrunk):
+			relists++
+			if keys, err = a.relist(ctx, cg, keys, true); err != nil {
+				return err
+			}
+		default:
+			return err
+		}
+		a.found.drop(cg)
+	}
+}
+
+// check audits one chain as it was listed. If shrink is set it returns
+// errShrunk once something listed turns out to be gone.
+func (a *audit) check(ctx context.Context, cg string, keys *chainKeys, shrink, refilled bool) error {
 	report := a.report(cg)
 	var failed error
 	r := newReplay(cg, a.rulesOf(ctx, &failed), a.opts.MaxSkew.Milliseconds(), report)
@@ -154,24 +185,52 @@ func (a *audit) chain(ctx context.Context, cg string) error {
 	if n := len(keys.records); n > 0 {
 		c.head = keys.records[n-1].last
 	}
-	runs, checkpoints, resumed, err := a.resume(ctx, cg, c, keys, r)
-	if err != nil {
-		return err
+	floor := a.floorOf(keys.checkpoints)
+	var runs []span
+	var checkpoints []uint64
+	resumed := false
+	if !refilled {
+		var err error
+		if runs, checkpoints, resumed, err = a.resume(ctx, cg, c, keys, r); err != nil {
+			return err
+		}
 	}
+	var cut *pruned
 	if !resumed {
-		runs, checkpoints = a.anchor(cg, keys, r)
+		if cut = a.split(cg, keys, refilled); cut != nil {
+			r.lose(cut.base-1, nil)
+			from, _ := slices.BinarySearch(keys.checkpoints, cut.base)
+			runs, checkpoints = after(keys.records, cut.base-1), keys.checkpoints[from:]
+		} else {
+			runs, checkpoints = a.anchor(cg, keys, r)
+		}
 	}
 	c.records = runs
 	if err := inOrder(ctx, a.opts.Parallel, steps(runs, checkpoints), func(ctx context.Context, s step) (step, error) {
 		return a.load(ctx, cg, s)
 	}, func(s step) error {
+		if s.missing && a.stride != 0 && shrink {
+			return errShrunk
+		}
+		if cut == nil && !refilled && s.gen <= floor && r.breaks(s) {
+			return errRefilled
+		}
 		a.replay(r, s)
-		if s.gen%saveEachRecords == 0 {
+		if cut != nil {
+			a.saw(cut, s)
+		} else if s.gen%saveEachRecords == 0 {
 			a.keep(r)
 		}
 		return failed
 	}); err != nil {
 		return err
+	}
+	if cut != nil {
+		refs, err := a.below(ctx, cut, shrink)
+		if err != nil {
+			return err
+		}
+		r.refs = append(refs, r.refs...)
 	}
 	a.keep(r)
 	c.parts, c.refs = r.parts, r.refs
@@ -221,8 +280,18 @@ func (a *audit) resume(ctx context.Context, cg string, c *chain, keys *chainKeys
 		report(ChainGap, c.head+1, "the chain ends at generation %d and the last audit saw %d", c.head, saved.Gen)
 		return nil, nil, false, nil
 	}
-	if first := keys.records[0]; saved.Gen < first.first || saved.Gen > first.last {
-		return nil, nil, false, nil
+	if saved.Gen < a.floorOf(keys.checkpoints) && a.milestone(saved.Gen) != 0 {
+		return nil, nil, false, nil // It may be pruned by now, and even refilled.
+	}
+	if first := keys.records[0]; first.first != 1 || saved.Gen > first.last {
+		cut := a.split(cg, keys, false)
+		whole := cut != nil && saved.Gen >= cut.base && slices.ContainsFunc(keys.records, func(s span) bool { return s.first <= saved.Gen && saved.Gen <= s.last })
+		if !whole {
+			return nil, nil, false, nil
+		}
+		if a.gaps(cut, func(Code, uint64, string, ...any) { whole = false }); !whole {
+			return nil, nil, false, nil
+		}
 	}
 	raw, err := a.get(ctx, wire.CommitName(cg, saved.Gen), 0, 0)
 	if err != nil {
@@ -241,27 +310,17 @@ func (a *audit) resume(ctx context.Context, cg string, c *chain, keys *chainKeys
 	return after(keys.records, saved.Gen), keys.checkpoints[i:], true, nil
 }
 
-// anchor decides where a chain starts. One without its genesis was pruned
-// up to a checkpoint, and what is left below that is out of reach.
+// anchor is where a chain starts that has everything it should from genesis
+// on. If genesis is missing, a checkpoint may still tell what followed.
 func (a *audit) anchor(cg string, keys *chainKeys, r *replay) ([]span, []uint64) {
 	runs := keys.records
 	if len(runs) == 0 || runs[0].first == 1 {
 		return runs, keys.checkpoints
 	}
-	i := slices.IndexFunc(runs, func(s span) bool {
-		return slices.ContainsFunc(keys.checkpoints, func(gen uint64) bool { return s.first-1 <= gen && gen <= s.last })
-	})
-	if i < 0 {
-		a.report(cg)(ChainGap, runs[0].first, "the chain starts at generation %d and no checkpoint anchors it", runs[0].first)
-		i = 0
-	}
-	for _, z := range runs[:i] {
-		a.found.add(Finding{Code: ZombieCommit, CG: cg, Gen: z.first, Keys: []string{wire.CommitName(cg, z.first)},
-			Message: fmt.Sprintf("%d records from generation %d, below the start of the chain at %d", z.last-z.first+1, z.first, runs[i].first)})
-	}
-	runs = runs[i:]
-	r.lose(runs[0].first-1, nil)
-	from, _ := slices.BinarySearch(keys.checkpoints, runs[0].first-1)
+	first := runs[0].first
+	a.report(cg)(ChainGap, 1, "the chain starts at generation %d", first)
+	r.lose(first-1, nil)
+	from, _ := slices.BinarySearch(keys.checkpoints, first-1)
 	return runs, keys.checkpoints[from:]
 }
 

@@ -36,7 +36,16 @@ func histories(t testing.TB) map[string]verifier.Files {
 }
 
 func TestTheHistoriesAreClean(t *testing.T) {
+	all := histories(t)
 	for name, files := range histories(t) {
+		if less, ok := Prune(files); ok {
+			all[name+" pruned"] = less
+		}
+	}
+	if len(all) < 7 {
+		t.Errorf("only %d histories, pruned ones included", len(all))
+	}
+	for name, files := range all {
 		for _, mode := range []verifier.Mode{verifier.Quick, verifier.Standard, verifier.Deep} {
 			if r := verifier.Run(t.Context(), files, verifier.Options{Mode: mode}); len(Found(r)) > 0 || !r.Complete {
 				t.Errorf("%s, %s: %+v", name, mode, r.Findings)

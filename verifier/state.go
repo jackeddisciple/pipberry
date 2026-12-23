@@ -280,11 +280,15 @@ func (r *replay) restore(c savedChain) {
 	maps.Copy(r.checkpoints, c.Checkpoints)
 }
 
-// after drops the generations up to gen from a list of runs.
+// after drops the generations up to gen from a list of runs. What it returns
+// starts with an empty run, so that a gap right after gen shows.
 func after(runs []span, gen uint64) []span {
-	var out []span
+	if gen == math.MaxUint64 {
+		return nil
+	}
+	out := []span{{gen + 1, gen}}
 	for _, r := range runs {
-		if r.last > gen && gen < math.MaxUint64 {
+		if r.last > gen {
 			out = append(out, span{max(r.first, gen+1), r.last})
 		}
 	}

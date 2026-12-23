@@ -176,6 +176,11 @@ func (r *replay) link(gen uint64, prev *wire.Link) {
 	}
 }
 
+// breaks is whether a record does not link to the one replayed before it.
+func (r *replay) breaks(s step) bool {
+	return s.commit != nil && s.commit.Prev != nil && r.hashed && s.gen == r.gen+1 && s.commit.Prev.SHA256 != r.sum
+}
+
 func (r *replay) ownership(gen uint64, c *wire.Commit) {
 	if c.Kind == wire.EpochChange {
 		switch {
@@ -330,11 +335,10 @@ func (r *replay) snapshot() *wire.Checkpoint {
 // checkpoint judges the checkpoint stored for gen, which was just replayed.
 func (r *replay) checkpoint(gen uint64, sum wire.Hash, ck *wire.Checkpoint) {
 	r.checkpoints[gen] = sum
+	says := flaw(gen, ck)
 	switch {
-	case !ck.DigestOK:
-		r.report(CheckpointState, gen, "the checkpoint does not match its own digest")
-	case ck.Gen != gen:
-		r.report(CheckpointState, gen, "the checkpoint says it is of generation %d", ck.Gen)
+	case says != "":
+		r.report(CheckpointState, gen, "%s", says)
 	case r.hashed && ck.SHA256 != r.sum:
 		r.report(CheckpointState, gen, "sha256 does not match the record at generation %d", gen)
 	case !r.exact:
@@ -344,6 +348,17 @@ func (r *replay) checkpoint(gen uint64, sum wire.Hash, ck *wire.Checkpoint) {
 			r.report(CheckpointState, gen, "%s", diff)
 		}
 	}
+}
+
+// flaw is what is wrong with a checkpoint whatever the chain holds.
+func flaw(gen uint64, ck *wire.Checkpoint) string {
+	switch {
+	case !ck.DigestOK:
+		return "the checkpoint does not match its own digest"
+	case ck.Gen != gen:
+		return fmt.Sprintf("the checkpoint says it is of generation %d", ck.Gen)
+	}
+	return ""
 }
 
 func (r *replay) differs(ck *wire.Checkpoint) string {

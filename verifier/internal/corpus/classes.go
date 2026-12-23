@@ -38,7 +38,7 @@ type codes = []verifier.Code
 
 // Classes lists every class, by what it damages.
 func Classes() []Class {
-	return slices.Concat(segmentClasses, chainClasses, checkpointClasses, otherClasses)
+	return slices.Concat(segmentClasses, chainClasses, checkpointClasses, prunedClasses, otherClasses)
 }
 
 func isLive(x batch) bool { return x.live }
@@ -328,7 +328,7 @@ var chainClasses = []Class{
 		}
 		return ok
 	}},
-	{"wrong-partition", "an append goes to a partition its group does not have", codes{"V-08"}, codes{"V-11", "V-13"}, rewrite("append", func(_ *bucket, c object) {
+	{"wrong-partition", "an append goes to a partition its group does not have", codes{"V-08"}, codes{"V-11", "V-13", "V-15"}, rewrite("append", func(_ *bucket, c object) {
 		objects(c["entries"])[0]["partition"] = uint64(60_000)
 	})},
 	{"trim-past-end", "a trim drops offsets that were never committed", codes{"V-09"}, nil, atTip(func(b *bucket, t *tip, p wire.Partition) bool {
@@ -362,25 +362,6 @@ var chainClasses = []Class{
 			b.edit(x, func(_, ref object) { p := ref["producer"].(object); p["seq"] = num(p["seq"]) + 1 })
 		}
 		return ok
-	}},
-	{"zombie-record", "a late create lands below the anchor of a pruned chain", codes{"V-18"}, nil, func(b *bucket) bool {
-		key, ok := pick(b, b.keys(wire.CheckpointKey), func(key string) bool { return wire.ParseKey(key).Gen >= 4 })
-		if !ok {
-			return false
-		}
-		k := wire.ParseKey(key)
-		for _, other := range b.keys(wire.CheckpointKey) {
-			if o := wire.ParseKey(other); o.CG == k.CG && o.Gen < k.Gen {
-				delete(b.Files, other)
-			}
-		}
-		keep := 2 + b.Uint64N(k.Gen-3)
-		for gen := uint64(1); gen < k.Gen; gen++ {
-			if gen != keep {
-				delete(b.Files, record(k.CG, gen))
-			}
-		}
-		return true
 	}},
 	{"unknown-format", "a record is of a format from the future", codes{"V-22"}, nil, rewrite("", func(_ *bucket, c object) {
 		c["format"] = uint64(2)

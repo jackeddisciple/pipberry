@@ -64,6 +64,10 @@ func TestOtherRecordsDecode(t *testing.T) {
 	if err != nil || cl.Cluster != "c-golden" {
 		t.Errorf("cluster: %+v %v", cl, err)
 	}
+	cl, err = DecodeCluster([]byte(`{"cluster":"c","created_ms":1,"format":2,"prune_stride":256}`))
+	if err != nil || cl.PruneStride != 256 {
+		t.Errorf("prunable cluster: %+v %v", cl, err)
+	}
 	h, err := DecodeHint(stored(t, "cg/orders.g0/hint.json"))
 	if err != nil || h.Head != 6 || h.CG != group || h.Cluster != "c-golden" {
 		t.Errorf("hint: %+v %v", h, err)

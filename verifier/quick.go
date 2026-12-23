@@ -82,6 +82,10 @@ func (a *audit) ends(ctx context.Context, cg string) error {
 		return nil
 	}
 	c.head = keys.records[len(keys.records)-1].last
+	if a.stride != 0 && len(keys.checkpoints) > 0 && keys.checkpoints[0] > c.head {
+		// The whole log was listed, and older records may have been pruned.
+		keys.records = keys.records[len(keys.records)-1:]
+	}
 	for i, r := range keys.records[1:] {
 		report(ChainGap, keys.records[i].last+1, "generations %d to %d are missing", keys.records[i].last+1, r.first-1)
 	}

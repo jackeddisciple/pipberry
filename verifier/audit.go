@@ -26,6 +26,7 @@ type audit struct {
 	slots chan struct{}
 
 	cluster  string
+	stride   uint64 // 0 unless records may have been pruned
 	inv      inventory
 	mu       sync.Mutex
 	topics   map[string]*topic
@@ -230,7 +231,7 @@ func (a *audit) clusterRecord(ctx context.Context) error {
 		a.found.add(Finding{Code: ClusterRecord, Keys: []string{key}, Message: err.Error()})
 		return nil
 	}
-	a.cluster = c.Cluster
+	a.cluster, a.stride = c.Cluster, c.PruneStride
 	return nil
 }
 

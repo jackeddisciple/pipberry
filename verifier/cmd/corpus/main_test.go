@@ -9,7 +9,7 @@ import (
 
 func TestTheMatrix(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "matrix.md")
-	histories := []string{"../../testdata/histories/sc-11-3.tar.gz", "../../testdata/histories/sc-13-3.tar.gz"}
+	histories := []string{"../../testdata/histories/sc-11-3.tar.gz", "../../testdata/histories/sc-12-12.tar.gz", "../../testdata/histories/sc-13-3.tar.gz"}
 	var out strings.Builder
 	for _, flag := range []string{"-write", "-check"} {
 		if err := run(t.Context(), append([]string{"-seeds", "1", flag, path}, histories...), &out); err != nil {

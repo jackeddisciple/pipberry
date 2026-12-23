@@ -7,19 +7,29 @@ import (
 	"strings"
 )
 
+const maxPruneStride = 1 << 20
+
 type Cluster struct {
 	Cluster string
+	// PruneStride is 0 unless records of its chains may be deleted, except
+	// every one whose generation it divides.
+	PruneStride uint64
 }
 
-var clusterSchema = schema{required: []string{"cluster", "created_ms", "format"}}
+var clusterSchema = schema{required: []string{"cluster", "created_ms", "format"}, optional: []string{"prune_stride"}}
 
 func DecodeCluster(b []byte) (*Cluster, error) {
-	d, f, err := openStored(b, "cluster", clusterSchema)
+	d, f, version, err := openVersions(b, "cluster", clusterSchema, 2)
 	if err != nil {
 		return nil, err
 	}
 	c := &Cluster{Cluster: f.id("cluster")}
 	f.millis("created_ms")
+	if _, ok := f.get("prune_stride"); ok != (version > 1) {
+		d.fail("format %d with prune_stride: %v", version, ok)
+	} else if ok {
+		c.PruneStride = f.uint("prune_stride", 2, maxPruneStride)
+	}
 	return done(d, c)
 }
 
@@ -178,6 +188,19 @@ func (f fields) entries() ([]Entry, []byte) {
 	})
 	raw, _ := f.get("entries")
 	return out, raw.raw
+}
+
+// DecodeEntries parses the entries of a commit as a manifest repeats them.
+func DecodeEntries(raw []byte) ([]Entry, error) {
+	d, f, _, err := openVersions(slices.Concat([]byte(`{"entries":`), raw, []byte("}")), "manifest entries", schema{required: []string{"entries"}}, 1)
+	if err != nil {
+		return nil, err
+	}
+	entries, _ := f.entries()
+	if d.err != nil {
+		return nil, d.err
+	}
+	return entries, nil
 }
 
 func (f fields) block() BlockRef {

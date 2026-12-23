@@ -26,7 +26,7 @@ that file and passes everything else on.
 | `--deep-sample 1%` | like deep, for a share of the segments | most damage, for less |
 
 A sample is chosen by hashing keys: the same `--sample-seed` picks the same segments again.
-What each mode notices of 55 kinds of damage is in the
+What each mode notices of 65 kinds of damage is in the
 [detection matrix](evidence/detection-matrix.md).
 
 ## Codes
@@ -35,7 +35,7 @@ What each mode notices of 55 kinds of damage is in the
 |---|---|---|
 | V-01 | error | `cluster.json` is there, well formed and of a known format |
 | V-02 | error | topic revisions are contiguous and partitions never decrease |
-| V-03 | error | each group's chain is contiguous from genesis or its pruning anchor |
+| V-03 | error | each group's chain is contiguous from genesis, but for what pruning may take |
 | V-04 | error | genesis is generation 1 at epoch 1 |
 | V-05 | error | every record links to the bytes of the one before |
 | V-06 | error | epochs only move by epoch changes and only owners write |
@@ -50,7 +50,7 @@ What each mode notices of 55 kinds of damage is in the
 | V-15 | error | consumer offset chains are contiguous and within the log |
 | V-16 | warning | a hint is never ahead of the head |
 | V-17 | info, deep | segments nothing references, by whether they can be collected |
-| V-18 | warning | records below the pruning anchor |
+| V-18 | warning | records in slots that pruning had emptied |
 | V-19 | warning | keys Pipberry does not write |
 | V-20 | error | segments the live log references are there |
 | V-21 | info | commit times do not run backwards by more than the skew bound |
@@ -62,6 +62,20 @@ V-22. A record that says the right thing in other bytes, with a space or reorder
 Exit status is 0 without errors, 1 with errors, 2 with warnings under `--strict`, and 3 when the
 audit could not run or finish. A format newer than the verifier also gives 3, because it judged
 less than everything.
+
+## Pruned chains
+
+A cluster created with [pruning](protocols/retention.md#pruning) may lose old records. The audit
+then replays from the first checkpoint after which nothing may be missing, and holds the rest to
+what has to stay:
+
+- genesis, every epoch change and every milestone are there, and their epochs follow each other;
+- the three newest checkpoints lead back, manifest by manifest, to every live offset, and agree
+  with the records that are left;
+- everything else in there is a late create or what a stopped collector left. Nobody reads it, so
+  it is only a warning, V-18.
+
+In any other cluster a missing record is V-03.
 
 ## A bucket in use
 

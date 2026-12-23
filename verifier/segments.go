@@ -62,7 +62,20 @@ func (a *audit) trimmedSince(ctx context.Context, r ref) (bool, error) {
 	for gen := c.head + 1; ; gen++ {
 		raw, err := a.get(ctx, wire.CommitName(r.cg, gen), 0, 0)
 		if errors.Is(err, ErrNotFound) {
-			return false, nil
+			if pruned, err := a.passed(ctx, r.cg, gen); err != nil || !pruned {
+				return false, err
+			}
+			ck, err := a.newest(ctx, r.cg)
+			if err != nil || ck == nil || ck.Gen < gen {
+				return false, err
+			}
+			for _, p := range ck.Partitions {
+				if p.Partition == r.Partition && p.LogStart > r.last {
+					return true, nil
+				}
+			}
+			gen = ck.Gen
+			continue
 		}
 		if err != nil {
 			return false, err
@@ -77,4 +90,27 @@ func (a *audit) trimmedSince(ctx context.Context, r ref) (bool, error) {
 			}
 		}
 	}
+}
+
+// newest reads a group's newest checkpoint, or nil if there is no sound one.
+func (a *audit) newest(ctx context.Context, cg string) (*wire.Checkpoint, error) {
+	var key string
+	if err := a.src.List(ctx, "cg/"+cg+"/ckpt/", "", func(o Object) bool {
+		key = o.Key
+		return false
+	}); err != nil || key == "" {
+		return nil, err
+	}
+	raw, err := a.get(ctx, key, 0, 0)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	ck, err := wire.DecodeCheckpoint(raw)
+	if err != nil || flaw(wire.ParseKey(key).Gen, ck) != "" {
+		return nil, nil
+	}
+	return ck, nil
 }

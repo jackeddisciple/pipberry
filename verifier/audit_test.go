@@ -96,12 +96,17 @@ func TestWhatIsWrongWithAGoldenBucket(t *testing.T) {
 	}{
 		{"no cluster", remove("cluster.json"), []Code{ClusterRecord}, []Code{ClusterRecord}, ExitErrors},
 		{"cluster is junk", func(f Files) { f["cluster.json"] = []byte("x") }, []Code{ClusterRecord}, []Code{ClusterRecord}, ExitErrors},
-		{"cluster from the future", edit("cluster.json", `"format":1`, `"format":2`), []Code{ClusterRecord}, []Code{ClusterRecord}, ExitIncomplete},
+		{"cluster from the future", edit("cluster.json", `"format":1`, `"format":3`), []Code{ClusterRecord}, []Code{ClusterRecord}, ExitIncomplete},
+		{"cluster without the stride it needs", edit("cluster.json", `"format":1`, `"format":2`), []Code{ClusterRecord}, []Code{ClusterRecord}, ExitErrors},
 		{"another cluster", edit("cluster.json", "c-golden", "c-other"), []Code{ObjectFormat}, []Code{ObjectFormat}, ExitErrors},
 		{"no first revision", remove(rev1), []Code{TopicRevisions}, []Code{TopicRevisions}, ExitErrors},
 		{"no topic", func(f Files) { delete(f, rev1); delete(f, rev2) }, []Code{TopicRevisions, ConsumerOffsets}, nil, ExitErrors},
 		{"changed revision", edit(rev1, `"retention_ms":0`, `"retention_ms":1`), []Code{TopicRevisions}, []Code{TopicRevisions}, ExitErrors},
-		{"no genesis", remove(commit(1)), nil, nil, ExitOK}, // pruned up to the checkpoint at 2
+		{"no genesis", remove(commit(1)), []Code{ChainGap}, []Code{}, ExitErrors},
+		{"too few checkpoints to prune", func(f Files) {
+			f["cluster.json"] = bytes.Replace(f["cluster.json"], []byte(`"format":1`), []byte(`"format":2,"prune_stride":2`), 1)
+			delete(f, commit(3))
+		}, []Code{ChainGap}, []Code{}, ExitErrors},
 		{"record missing", remove(commit(3)), []Code{ChainGap}, []Code{}, ExitErrors},
 		{"record missing at a checkpoint", remove(commit(2)), []Code{ChainGap}, []Code{}, ExitErrors},
 		{"head missing", remove(commit(6)), []Code{CheckpointState, HintAhead}, []Code{CheckpointState, HintAhead}, ExitErrors},
@@ -146,20 +151,6 @@ func TestStrictTurnsWarningsIntoAnExitCode(t *testing.T) {
 	r := audited(t, f, Standard)
 	if r.Exit(false) != ExitOK || r.Exit(true) != ExitWarnings {
 		t.Errorf("exits %d and %d", r.Exit(false), r.Exit(true))
-	}
-}
-
-// Records left below the anchor of a pruned chain are out of every reader's
-// reach.
-func TestZombiesBelowThePruningAnchor(t *testing.T) {
-	f := golden(t)
-	for _, gen := range []uint64{1, 2, 4, 5} {
-		delete(f, wire.CommitName("orders.g0", gen))
-	}
-	delete(f, checkpointName("orders.g0", 2))
-	r := audited(t, f, Standard)
-	if !slices.Equal(codes(r), []Code{ZombieCommit}) || r.Findings[0].Gen != 3 {
-		t.Errorf("%+v", r.Findings)
 	}
 }
 
