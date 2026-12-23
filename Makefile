@@ -251,6 +251,10 @@ histories: ## Rebuild the simulated buckets the corpus starts from
 verify-bench: minio-up bin/pipberry-verify ## B-11: objects/s, requests and cost of an audit on MinIO, by mode and reads in flight
 	@$(GO) run ./tools/verifybench -endpoint http://127.0.0.1:$(MINIO_PORT)
 
+.PHONY: gc-bench
+gc-bench: minio-up bin/pipberry-verify ## B-16: what a collection on MinIO frees and what its requests cost, alone and with others
+	@$(GO) run ./tools/gcbench -endpoint http://127.0.0.1:$(MINIO_PORT)
+
 ## ---- not built yet: these succeed so CI wiring can land first ------------------
 
 NOT_YET := bench ts-check web

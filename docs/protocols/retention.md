@@ -96,6 +96,9 @@ pipberry gc run --config pipberry.yaml --dry-run   # what would go, and why
 pipberry gc run --config pipberry.yaml
 ```
 
+What a run costs is in [B-16](../evidence/b16-gc.md): two GETs per segment that goes, next to nothing
+for one that stays.
+
 Only the collector needs to delete, so give it and the agents keys of their own. The policies in
 [`deploy/policies`](../../deploy/policies) are tested on MinIO, where the server itself refuses an
 agent's deletes and a collector's writes. They are written for S3 IAM too, but not tested there.

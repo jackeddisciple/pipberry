@@ -27,7 +27,9 @@ A segment is deleted only if all of this holds:
 - Only the collector may delete. It gets credentials of its own, with GET, LIST and DELETE and
   no PUT; agents get no DELETE. Where a provider cannot separate the two, `store.Protect` does.
 - **Collectors are not elected.** Any number may run at once. Each decision is conservative and
-  each delete idempotent, so two runs only do the same work twice.
+  each delete idempotent, so two runs only do the same work twice. Measured on MinIO, four at once
+  sent 3.9 times the requests of one, deleted the same 8,000 segments and left a clean bucket
+  ([B-16](../evidence/b16-gc.md)). At S3 list prices that is two cents more.
 
 ## Consequences
 
@@ -37,7 +39,7 @@ A segment is deleted only if all of this holds:
   header, one per intent slot and a free DELETE.
 - Several schedules may start a collection without coordination.
 - The simulator runs overlapping collections that die partway next to delayed creates, and checks
-  INV-10 as each delete lands.
+  INV-10 as each delete lands. 50,000 seeds of SC-11 broke nothing.
 
 ## Alternatives considered
 
