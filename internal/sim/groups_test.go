@@ -231,3 +231,22 @@ func TestProducersChangeRate(t *testing.T) {
 		}
 	}
 }
+
+// A member has a fetch and an offset request in flight to the same agent.
+// When it dies both are lost, and between them they move on by one agent.
+func TestAMemberLeavesADeadAgentOnce(t *testing.T) {
+	for _, n := range []int{2, 3} {
+		cfg := groupsWorld(1)
+		cfg.Agents = agentNames(n)
+		w := NewWorld(cfg)
+		m := w.consumerGroups[0].members[0]
+		m.target = cfg.Agents[0]
+		m.asking = &question{to: m.target}
+		m.polled = m.target
+		m.lost()
+		m.again(m.asking)
+		if m.target != cfg.Agents[1] {
+			t.Errorf("of %d agents the member went from %s to %s", n, cfg.Agents[0], m.target)
+		}
+	}
+}

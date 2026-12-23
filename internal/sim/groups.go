@@ -58,8 +58,10 @@ type Member struct {
 	// committed the offset it holds.
 	next, known, committed uint64
 	call                   uint64
-	op                     *history.Op
-	tries, polls, every    int
+	// polled is the agent the fetch in flight went to.
+	polled              string
+	op                  *history.Op
+	tries, polls, every int
 	// asking is the offset request in flight, one at a time; nonce numbers
 	// this member's commits.
 	asking   *question
@@ -72,6 +74,7 @@ type Member struct {
 // other, until it is answered, as the SDK does.
 type question struct {
 	body  any
+	to    string
 	call  uint64
 	tries int
 	// floor is the newest generation anyone knew of when it was first sent.
@@ -138,7 +141,8 @@ func (m *Member) ask(body any, done func(offsets.Result)) {
 
 func (m *Member) send() {
 	q := m.asking
-	q.call = m.w.call(m.name, m.target, q.body, func(call uint64, from string, body any) {
+	q.to = m.target
+	q.call = m.w.call(m.name, q.to, q.body, func(call uint64, from string, body any) {
 		if m.asking == q && call == q.call {
 			m.heard(q, from, body.(offsets.Result))
 		}
@@ -149,8 +153,16 @@ func (m *Member) send() {
 	})
 }
 
+// leave moves on from an agent, unless the member's other request already
+// did, as the SDK does.
+func (m *Member) leave(agent string) {
+	if m.target == agent {
+		m.target = m.w.nextAgent(agent)
+	}
+}
+
 func (m *Member) again(q *question) {
-	m.target = m.w.nextAgent(m.target)
+	m.leave(q.to)
 	q.tries, q.call = q.tries+1, 0
 	m.w.s.After(backoff(m.r, q.tries-1), func() {
 		if m.asking == q {
@@ -182,8 +194,8 @@ func (m *Member) poll() {
 		mode = reader.Fresh
 	}
 	f := reader.Fetch{Topic: m.g.ref.Topic, Partition: m.g.ref.Partition, Offset: m.next, MaxBytes: 16 << 10, Mode: mode, MaxWait: m.r.Between(20*time.Millisecond, 200*time.Millisecond)}
-	m.op = m.w.reads(m.name, f)
-	m.call = m.w.call(m.name, m.target, f, func(call uint64, from string, body any) {
+	m.op, m.polled = m.w.reads(m.name, f), m.target
+	m.call = m.w.call(m.name, m.polled, f, func(call uint64, from string, body any) {
 		if call == m.call && !m.done {
 			m.reply(from, mode, body.(reader.Result))
 		}
@@ -240,7 +252,7 @@ func (m *Member) reply(from string, mode reader.Mode, res reader.Result) {
 
 func (m *Member) lost() {
 	m.call = 0
-	m.target = m.w.nextAgent(m.target)
+	m.leave(m.polled)
 	m.retry()
 }
 
