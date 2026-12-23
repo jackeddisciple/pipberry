@@ -59,8 +59,8 @@ offset, err := p.Send(ctx, pipberry.Record{Key: []byte("order-42"), Value: body}
   after a kill -9, writes checkpoints and the hint in the background, and stays inside a
   per-run request budget. A group whose store calls hang does not slow the others down.
 - Provider lab: `pipberry provider test` runs sixteen suites on a bucket, from create races to the
-  whole log under chaos, with a hard cap on requests and spend. MinIO is supported on that evidence,
-  R2 and AWS S3 are not tested yet ([matrix](docs/evidence/providers.md)).
+  whole log under chaos, with a hard cap on requests and spend. MinIO and Cloudflare R2 are supported
+  on that evidence, AWS S3 is not tested yet ([matrix](docs/evidence/providers.md)).
 - Simulation: a whole cluster under virtual time with the real machines, replayed exactly from
   one seed. Fourteen YAML scenarios cover store, network, process and clock faults, split
   brain, paused owners, GC, consumer groups, topic changes and a swarm of everything.

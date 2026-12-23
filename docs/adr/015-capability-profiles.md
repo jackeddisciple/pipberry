@@ -38,7 +38,7 @@ and a provider that silently violates C1 loses acknowledged data.
 ## Consequences
 
 - MinIO, R2 and AWS S3 start at `not_tested`. Support is claimed only after lab runs exist, and
-  MinIO is the first to have them.
+  MinIO was the first to have them, Cloudflare R2 the second.
 - Results hold for the revision of the suites that made them. Runs of different revisions are not
   mixed, so changing a suite means running it again before the matrix can be published.
 - A failure the suite finds is either a profile fact or a layout constraint, never a silent

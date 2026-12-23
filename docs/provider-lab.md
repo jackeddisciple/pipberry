@@ -46,6 +46,10 @@ In PL-15 the agents share the lab's process, so that their requests are counted 
 killed agent loses its store and its clients at once and hands nothing over. Real `kill -9` is
 covered by `make acceptance`.
 
+A store may be far away. PL-08 holds its late writes for as long as the link needs, 2 to 20 s, and
+PL-11 goes by how closely answers follow each other. A full run took 2 minutes on a local MinIO and
+42 on R2, where a write took half a second.
+
 Each suite ends in `pass`, `fail`, `inconclusive` or `skipped`. A suite that was interrupted, or
 got too few answers to judge, is inconclusive and never a pass. Exit status is 0 if all passed,
 1 if one failed, 2 if the run was refused, and 3 if one was inconclusive.
@@ -59,9 +63,10 @@ the verifier.
 
 ## Money
 
-A run prints the requests it will send, by class, before it sends any. Counted requests must stay
-within that projection: the tests check it on MinIO and for every published result. Cleaning up
-adds a few LISTs and as many free deletes as there are objects.
+A run prints the requests it will send, by class, before it sends any. The tests check on MinIO and
+for every published result that no suite sent more, except for requests it recorded as sent again,
+and that all suites of a run together stayed within the projection. Cleaning up adds a few LISTs
+and as many free deletes as there are objects.
 
 - A store that is not local is refused without `--allow-spend <usd>`, the most the run may cost.
   `--allow-spend 0` is fine where the free tier covers the run, as on R2. The projection cannot
@@ -70,7 +75,8 @@ adds a few LISTs and as many free deletes as there are objects.
   every request is refused. `--max-class-a` and `--max-class-b` lower or raise them.
 - The verifier's requests in PL-15 count too. PL-15 reads more than in proportion to
   `--end-to-end`: a reader of a restarted agent goes through its group's whole chain again. Ten
-  minutes are projected at about 140,000 class B requests and took 87,000 on MinIO.
+  minutes are projected at about 140,000 class B requests, and took 89,000 on MinIO and 43,000 on
+  R2.
 - On R2 a create that loses a race is billed as class A like one that wins. Deletes are free.
 
 ## From results to a verdict

@@ -1,0 +1,12 @@
+# Latency of Cloudflare R2 as the provider lab measured it, for pipberry sim --latency.
+# Written by make provider-evidence. Values are at the quantiles 0, 10, 25, 50, 75, 90,
+# 95, 99, 99.9 and 100%.
+provider: cloudflare-r2
+suite_revision: ed484cd
+date: "2026-12-23"
+samples: 1000
+store:
+  get_us: [186847, 200705, 209481, 219817, 241714, 320534, 387039, 511971, 539001, 701568]
+  put_us: [338041, 380490, 409215, 446082, 515514, 590032, 656540, 822613, 1075080, 1523093]
+  list_us: [152343, 195564, 216972, 259202, 327327, 403224, 553611, 641140, 712327, 821305]
+  per_mib_us: 101120

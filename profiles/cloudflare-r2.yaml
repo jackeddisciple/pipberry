@@ -2,8 +2,8 @@
 provider: cloudflare-r2
 endpoint: https://<account>.r2.cloudflarestorage.com
 bucket_class: standard
-suite_revision: TBD
-measured: TBD
+suite_revision: ed484cd
+measured: "2026-12-23"
 documented:
   source: "developers.cloudflare.com/r2, reference/consistency and api/s3/api: conditional headers on PutObject and CompleteMultipartUpload are evaluated atomically, reads and lists after a write are strongly consistent, SHA-256 on a single PutObject is not mentioned. Checked 2026-12-23."
   create_if_absent: true
@@ -22,8 +22,16 @@ prices:
   class_b_per_million_usd: 0.36
   source: "developers.cloudflare.com/r2/pricing, Standard storage, a refused conditional write is billed too, checked 2026-12-23"
 observed:
-  create_if_absent: {trials: 0, writers: 0, multiple_winners: 0}
-  read_after_create: {trials: 0, stale_reads: 0}
-  ambiguous_resolution: {trials: 0, resolved_by_readback: 0}
+  create_if_absent: {trials: 2000, writers: 8, multiple_winners: 0}
+  read_after_create: {trials: 2400, stale_reads: 0}
+  ambiguous_resolution: {trials: 400, resolved_by_readback: 400}
+  latency_ms:
+    get_large: {p50: 309, p99: 1003}
+    get_missing: {p50: 170, p99: 270}
+    get_small: {p50: 220, p99: 512}
+    list: {p50: 260, p99: 642}
+    put_if_match: {p50: 462, p99: 858}
+    put_large: {p50: 560, p99: 982}
+    put_small: {p50: 447, p99: 823}
 verdict:
-  authoritative_mode: not_tested
+  authoritative_mode: supported

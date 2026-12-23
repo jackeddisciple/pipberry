@@ -1,0 +1,625 @@
+{
+  "schema": 1,
+  "run": "20261223T065626Z-ecd1f4f5",
+  "provider": "cloudflare-r2",
+  "endpoint": "https://\u003caccount\u003e.r2.cloudflarestorage.com",
+  "engine_version": "v0.1.4-1-g7329866",
+  "suite_revision": "ed484cd",
+  "started": "2026-12-23T06:56:26Z",
+  "took_ms": 2555164,
+  "params": {
+    "trials": 1000,
+    "writers": 8,
+    "ramp_per_s": 400,
+    "end_to_end_ns": 60000000000,
+    "seed": 1
+  },
+  "projected_requests": {
+    "put": 24790,
+    "get": 13091,
+    "head": 50,
+    "list": 1070,
+    "delete": 150,
+    "class_a": 25860,
+    "class_b": 13141
+  },
+  "used_requests": {
+    "put": 22600,
+    "get": 6867,
+    "head": 50,
+    "list": 904,
+    "delete": 5823,
+    "class_a": 23504,
+    "class_b": 6917
+  },
+  "results": [
+    {
+      "suite": "PL-01",
+      "name": "create-if-absent race",
+      "status": "pass",
+      "trials": 1000,
+      "violations": 0,
+      "counts": {
+        "writers": 8
+      },
+      "projected_requests": {
+        "put": 8000,
+        "get": 1000,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 8000,
+        "class_b": 1000
+      },
+      "used_requests": {
+        "put": 8000,
+        "get": 1000,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 8000,
+        "class_b": 1000
+      },
+      "took_ms": 197214
+    },
+    {
+      "suite": "PL-01Q",
+      "name": "create-if-absent under quorum loss",
+      "status": "skipped",
+      "trials": 0,
+      "violations": 0,
+      "messages": [
+        "replicas cannot be taken away from this store"
+      ],
+      "projected_requests": {
+        "put": 0,
+        "get": 0,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 0,
+        "class_b": 0
+      },
+      "used_requests": {
+        "put": 0,
+        "get": 0,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 0,
+        "class_b": 0
+      },
+      "took_ms": 0
+    },
+    {
+      "suite": "PL-02",
+      "name": "create over an existing key",
+      "status": "pass",
+      "trials": 200,
+      "violations": 0,
+      "projected_requests": {
+        "put": 400,
+        "get": 200,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 400,
+        "class_b": 200
+      },
+      "used_requests": {
+        "put": 400,
+        "get": 200,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 400,
+        "class_b": 200
+      },
+      "took_ms": 45285
+    },
+    {
+      "suite": "PL-03",
+      "name": "If-Match race",
+      "status": "pass",
+      "trials": 1000,
+      "violations": 0,
+      "counts": {
+        "writers": 8
+      },
+      "projected_requests": {
+        "put": 9000,
+        "get": 1000,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 9000,
+        "class_b": 1000
+      },
+      "used_requests": {
+        "put": 9000,
+        "get": 1000,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 9000,
+        "class_b": 1000
+      },
+      "took_ms": 315482
+    },
+    {
+      "suite": "PL-04",
+      "name": "read after create",
+      "status": "pass",
+      "trials": 1000,
+      "violations": 0,
+      "projected_requests": {
+        "put": 1000,
+        "get": 1000,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 1000,
+        "class_b": 1000
+      },
+      "used_requests": {
+        "put": 1000,
+        "get": 1000,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 1000,
+        "class_b": 1000
+      },
+      "took_ms": 174585
+    },
+    {
+      "suite": "PL-05",
+      "name": "404, then create, then read",
+      "status": "pass",
+      "trials": 200,
+      "violations": 0,
+      "projected_requests": {
+        "put": 200,
+        "get": 400,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 200,
+        "class_b": 400
+      },
+      "used_requests": {
+        "put": 200,
+        "get": 400,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 200,
+        "class_b": 400
+      },
+      "took_ms": 43961
+    },
+    {
+      "suite": "PL-06",
+      "name": "list after create",
+      "status": "pass",
+      "trials": 200,
+      "violations": 0,
+      "projected_requests": {
+        "put": 200,
+        "get": 0,
+        "head": 0,
+        "list": 200,
+        "delete": 0,
+        "class_a": 400,
+        "class_b": 0
+      },
+      "used_requests": {
+        "put": 200,
+        "get": 0,
+        "head": 0,
+        "list": 200,
+        "delete": 0,
+        "class_a": 400,
+        "class_b": 0
+      },
+      "took_ms": 132296
+    },
+    {
+      "suite": "PL-07",
+      "name": "lost response",
+      "status": "pass",
+      "trials": 200,
+      "violations": 0,
+      "counts": {
+        "resolved_by_readback": 200
+      },
+      "projected_requests": {
+        "put": 400,
+        "get": 400,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 400,
+        "class_b": 400
+      },
+      "used_requests": {
+        "put": 400,
+        "get": 400,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 400,
+        "class_b": 400
+      },
+      "took_ms": 236476
+    },
+    {
+      "suite": "PL-08",
+      "name": "delayed apply",
+      "status": "pass",
+      "trials": 300,
+      "violations": 0,
+      "counts": {
+        "ambiguous": 10,
+        "hung_up_landed_late": 50,
+        "hung_up_late_ambiguous": 100,
+        "left_open_landed_late": 50,
+        "left_open_late_precondition_failed": 100
+      },
+      "projected_requests": {
+        "put": 500,
+        "get": 600,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 500,
+        "class_b": 600
+      },
+      "used_requests": {
+        "put": 500,
+        "get": 610,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 500,
+        "class_b": 610
+      },
+      "took_ms": 93710
+    },
+    {
+      "suite": "PL-09",
+      "name": "multipart completion race",
+      "status": "pass",
+      "trials": 50,
+      "violations": 0,
+      "counts": {
+        "complete_ok": 50,
+        "complete_precondition_failed": 50
+      },
+      "projected_requests": {
+        "put": 300,
+        "get": 50,
+        "head": 0,
+        "list": 0,
+        "delete": 50,
+        "class_a": 300,
+        "class_b": 50
+      },
+      "used_requests": {
+        "put": 300,
+        "get": 50,
+        "head": 0,
+        "list": 0,
+        "delete": 50,
+        "class_a": 300,
+        "class_b": 50
+      },
+      "took_ms": 32639
+    },
+    {
+      "suite": "PL-10",
+      "name": "delete versus conditional create",
+      "status": "pass",
+      "trials": 100,
+      "violations": 0,
+      "counts": {
+        "create_ok": 40,
+        "create_precondition_failed": 60,
+        "delete_ok": 100
+      },
+      "projected_requests": {
+        "put": 200,
+        "get": 100,
+        "head": 0,
+        "list": 0,
+        "delete": 100,
+        "class_a": 200,
+        "class_b": 100
+      },
+      "used_requests": {
+        "put": 200,
+        "get": 100,
+        "head": 0,
+        "list": 0,
+        "delete": 100,
+        "class_a": 200,
+        "class_b": 100
+      },
+      "took_ms": 27117
+    },
+    {
+      "suite": "PL-11",
+      "name": "throttling",
+      "status": "pass",
+      "trials": 4,
+      "violations": 0,
+      "counts": {
+        "clean_per_s": 200,
+        "sent": 750,
+        "throttled": 0
+      },
+      "facts": {
+        "threshold": "none seen: 400 PUT/s asked for, 197 reached"
+      },
+      "projected_requests": {
+        "put": 750,
+        "get": 0,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 750,
+        "class_b": 0
+      },
+      "used_requests": {
+        "put": 750,
+        "get": 0,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 750,
+        "class_b": 0
+      },
+      "took_ms": 7953
+    },
+    {
+      "suite": "PL-12",
+      "name": "checksum enforcement",
+      "status": "pass",
+      "trials": 20,
+      "violations": 0,
+      "facts": {
+        "wrong_checksum": "rejected: 400 BadDigest"
+      },
+      "projected_requests": {
+        "put": 40,
+        "get": 40,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 40,
+        "class_b": 40
+      },
+      "used_requests": {
+        "put": 40,
+        "get": 40,
+        "head": 0,
+        "list": 0,
+        "delete": 0,
+        "class_a": 40,
+        "class_b": 40
+      },
+      "took_ms": 22579
+    },
+    {
+      "suite": "PL-13",
+      "name": "ETag behavior",
+      "status": "pass",
+      "trials": 50,
+      "violations": 0,
+      "facts": {
+        "multipart": "a hash with the number of parts",
+        "same_bytes_again": "same ETag",
+        "single_part": "MD5 of the body"
+      },
+      "projected_requests": {
+        "put": 350,
+        "get": 50,
+        "head": 50,
+        "list": 50,
+        "delete": 0,
+        "class_a": 400,
+        "class_b": 100
+      },
+      "used_requests": {
+        "put": 350,
+        "get": 50,
+        "head": 50,
+        "list": 50,
+        "delete": 0,
+        "class_a": 400,
+        "class_b": 100
+      },
+      "took_ms": 174906
+    },
+    {
+      "suite": "PL-14",
+      "name": "latency distributions",
+      "status": "pass",
+      "trials": 2600,
+      "violations": 0,
+      "latency_us": {
+        "get_large": {
+          "n": 50,
+          "us": [
+            261099,
+            284597,
+            305718,
+            333408,
+            449209,
+            636866,
+            782778,
+            970035,
+            970035,
+            1451328
+          ]
+        },
+        "get_missing": {
+          "n": 500,
+          "us": [
+            142011,
+            156068,
+            161829,
+            170363,
+            181023,
+            193968,
+            202838,
+            301944,
+            415798,
+            428516
+          ]
+        },
+        "get_small": {
+          "n": 500,
+          "us": [
+            187196,
+            201953,
+            211203,
+            222516,
+            250206,
+            334069,
+            413281,
+            511814,
+            539940,
+            556234
+          ]
+        },
+        "list": {
+          "n": 500,
+          "us": [
+            152206,
+            198050,
+            217677,
+            264622,
+            330258,
+            422294,
+            576489,
+            641764,
+            674506,
+            687857
+          ]
+        },
+        "put_if_match": {
+          "n": 500,
+          "us": [
+            350501,
+            386766,
+            411488,
+            465056,
+            525240,
+            607219,
+            680390,
+            883511,
+            1109654,
+            1442450
+          ]
+        },
+        "put_large": {
+          "n": 50,
+          "us": [
+            378057,
+            419495,
+            449340,
+            534980,
+            612226,
+            716115,
+            754073,
+            988376,
+            988376,
+            1177773
+          ]
+        },
+        "put_small": {
+          "n": 500,
+          "us": [
+            344793,
+            381744,
+            409447,
+            452691,
+            519159,
+            597184,
+            688810,
+            810574,
+            899941,
+            998793
+          ]
+        }
+      },
+      "projected_requests": {
+        "put": 1050,
+        "get": 1051,
+        "head": 0,
+        "list": 500,
+        "delete": 0,
+        "class_a": 1550,
+        "class_b": 1051
+      },
+      "used_requests": {
+        "put": 1050,
+        "get": 1051,
+        "head": 0,
+        "list": 500,
+        "delete": 0,
+        "class_a": 1550,
+        "class_b": 1051
+      },
+      "took_ms": 890869
+    },
+    {
+      "suite": "PL-15",
+      "name": "end to end protocol",
+      "status": "pass",
+      "trials": 24,
+      "violations": 0,
+      "counts": {
+        "acknowledged": 270,
+        "agents_got_ambiguous": 149,
+        "agents_got_precondition_failed": 27,
+        "followed": 295,
+        "graceful_restart": 3,
+        "held_requests": 3,
+        "held_requests_and_a_kill": 2,
+        "kill": 3,
+        "kills": 11,
+        "longest_stall_ms": 45957,
+        "lost_replies": 2,
+        "lost_replies_and_a_kill": 2,
+        "silence": 3,
+        "slow_replies": 3,
+        "two_kills": 3,
+        "unknown_results": 8,
+        "verified_commits": 32,
+        "verified_segments": 23,
+        "verifier_errors": 0
+      },
+      "projected_requests": {
+        "put": 2400,
+        "get": 7200,
+        "head": 0,
+        "list": 320,
+        "delete": 0,
+        "class_a": 2720,
+        "class_b": 7200
+      },
+      "used_requests": {
+        "put": 210,
+        "get": 966,
+        "head": 0,
+        "list": 138,
+        "delete": 0,
+        "class_a": 348,
+        "class_b": 966
+      },
+      "took_ms": 70726
+    }
+  ]
+}

@@ -1,14 +1,14 @@
 {
   "schema": 1,
-  "run": "20261222T194246Z-7100852f",
+  "run": "20261223T065411Z-f73f4134",
   "provider": "minio",
   "variant": "versioned",
   "endpoint": "http://127.0.0.1:19000",
   "note": "pgsty/minio:RELEASE.2026-08-04T00-00-00Z",
-  "engine_version": "v0.1.3-11-gcb2d337",
-  "suite_revision": "ae3e39c",
-  "started": "2026-12-22T19:42:46Z",
-  "took_ms": 134556,
+  "engine_version": "v0.1.4-1-g7329866",
+  "suite_revision": "ed484cd",
+  "started": "2026-12-23T06:54:11Z",
+  "took_ms": 134941,
   "params": {
     "trials": 1000,
     "writers": 8,
@@ -26,13 +26,13 @@
     "class_b": 13141
   },
   "used_requests": {
-    "put": 25292,
-    "get": 9211,
+    "put": 25286,
+    "get": 9072,
     "head": 50,
-    "list": 935,
-    "delete": 10348,
-    "class_a": 26227,
-    "class_b": 9261
+    "list": 934,
+    "delete": 10366,
+    "class_a": 26220,
+    "class_b": 9122
   },
   "results": [
     {
@@ -62,7 +62,7 @@
         "class_a": 8000,
         "class_b": 1000
       },
-      "took_ms": 13733
+      "took_ms": 13940
     },
     {
       "suite": "PL-01Q",
@@ -117,7 +117,7 @@
         "class_a": 400,
         "class_b": 200
       },
-      "took_ms": 265
+      "took_ms": 229
     },
     {
       "suite": "PL-03",
@@ -146,7 +146,7 @@
         "class_a": 9000,
         "class_b": 1000
       },
-      "took_ms": 14219
+      "took_ms": 14218
     },
     {
       "suite": "PL-04",
@@ -172,7 +172,7 @@
         "class_a": 1000,
         "class_b": 1000
       },
-      "took_ms": 888
+      "took_ms": 975
     },
     {
       "suite": "PL-05",
@@ -198,7 +198,7 @@
         "class_a": 200,
         "class_b": 400
       },
-      "took_ms": 292
+      "took_ms": 247
     },
     {
       "suite": "PL-06",
@@ -253,7 +253,7 @@
         "class_a": 400,
         "class_b": 400
       },
-      "took_ms": 1085
+      "took_ms": 1202
     },
     {
       "suite": "PL-08",
@@ -262,9 +262,9 @@
       "trials": 300,
       "violations": 0,
       "counts": {
-        "hung_up_landed_late": 19,
+        "hung_up_landed_late": 25,
         "hung_up_late_ambiguous": 100,
-        "hung_up_never_landed": 31,
+        "hung_up_never_landed": 25,
         "left_open_landed_late": 50,
         "left_open_late_precondition_failed": 100
       },
@@ -286,7 +286,7 @@
         "class_a": 500,
         "class_b": 600
       },
-      "took_ms": 15374
+      "took_ms": 15314
     },
     {
       "suite": "PL-09",
@@ -316,7 +316,7 @@
         "class_a": 300,
         "class_b": 50
       },
-      "took_ms": 558
+      "took_ms": 504
     },
     {
       "suite": "PL-10",
@@ -325,8 +325,8 @@
       "trials": 100,
       "violations": 0,
       "counts": {
-        "create_ok": 46,
-        "create_precondition_failed": 54,
+        "create_ok": 64,
+        "create_precondition_failed": 36,
         "delete_ok": 100
       },
       "projected_requests": {
@@ -347,7 +347,7 @@
         "class_a": 200,
         "class_b": 100
       },
-      "took_ms": 816
+      "took_ms": 804
     },
     {
       "suite": "PL-11",
@@ -381,7 +381,7 @@
         "class_a": 3150,
         "class_b": 0
       },
-      "took_ms": 6062
+      "took_ms": 6164
     },
     {
       "suite": "PL-12",
@@ -410,7 +410,7 @@
         "class_a": 40,
         "class_b": 40
       },
-      "took_ms": 113
+      "took_ms": 111
     },
     {
       "suite": "PL-13",
@@ -441,7 +441,7 @@
         "class_a": 400,
         "class_b": 100
       },
-      "took_ms": 760
+      "took_ms": 754
     },
     {
       "suite": "PL-14",
@@ -453,106 +453,106 @@
         "get_large": {
           "n": 50,
           "us": [
-            4152,
-            4266,
-            4411,
-            4521,
-            4707,
-            5097,
-            5448,
-            5642,
-            5642,
-            5877
+            4104,
+            4288,
+            4429,
+            4536,
+            4723,
+            4966,
+            5140,
+            5386,
+            5386,
+            5501
           ]
         },
         "get_missing": {
           "n": 500,
           "us": [
-            848,
-            931,
-            955,
-            986,
-            1049,
-            1146,
-            1323,
-            1944,
-            2364,
-            2436
+            861,
+            941,
+            973,
+            1004,
+            1091,
+            1218,
+            1445,
+            1946,
+            2082,
+            6340
           ]
         },
         "get_small": {
           "n": 500,
           "us": [
-            969,
-            1018,
-            1044,
-            1086,
-            1175,
-            1313,
-            1535,
-            2036,
-            2638,
-            2684
+            932,
+            1017,
+            1061,
+            1101,
+            1204,
+            1388,
+            1584,
+            1912,
+            2351,
+            5684
           ]
         },
         "list": {
           "n": 500,
           "us": [
-            1057,
-            2134,
-            3087,
-            3189,
-            3405,
-            3737,
-            4014,
-            5093,
-            8963,
-            10398
+            1142,
+            2277,
+            3132,
+            3336,
+            3591,
+            3943,
+            4250,
+            4926,
+            7506,
+            9346
           ]
         },
         "put_if_match": {
           "n": 500,
           "us": [
-            1627,
-            1801,
-            1893,
-            2119,
-            2492,
-            2920,
-            3281,
-            4850,
-            7380,
-            23876
+            1728,
+            1824,
+            1912,
+            2109,
+            2477,
+            2983,
+            3395,
+            4347,
+            5071,
+            5319
           ]
         },
         "put_large": {
           "n": 50,
           "us": [
-            8468,
-            8748,
-            9096,
-            9496,
-            9899,
-            10259,
-            10402,
-            10559,
-            10559,
-            12575
+            8803,
+            9404,
+            10253,
+            11108,
+            12305,
+            13432,
+            13945,
+            17315,
+            17315,
+            19116
           ]
         },
         "put_small": {
           "n": 500,
           "us": [
-            1532,
-            1621,
-            1683,
-            1849,
-            2126,
-            2527,
-            2805,
-            3655,
-            4220,
-            4283
+            1534,
+            1650,
+            1714,
+            1883,
+            2208,
+            2798,
+            3161,
+            4099,
+            5844,
+            10676
           ]
         }
       },
@@ -574,7 +574,7 @@
         "class_a": 1550,
         "class_b": 1051
       },
-      "took_ms": 5554
+      "took_ms": 5780
     },
     {
       "suite": "PL-15",
@@ -583,23 +583,23 @@
       "trials": 28,
       "violations": 0,
       "counts": {
-        "acknowledged": 2035,
-        "agents_got_ambiguous": 224,
-        "agents_got_precondition_failed": 23,
-        "followed": 1995,
+        "acknowledged": 1960,
+        "agents_got_ambiguous": 226,
+        "agents_got_precondition_failed": 24,
+        "followed": 1920,
         "graceful_restart": 3,
         "held_requests": 3,
         "held_requests_and_a_kill": 3,
         "kill": 3,
         "kills": 13,
-        "longest_stall_ms": 13041,
+        "longest_stall_ms": 13357,
         "lost_replies": 3,
         "lost_replies_and_a_kill": 3,
         "silence": 3,
         "slow_replies": 4,
         "two_kills": 3,
-        "verified_commits": 168,
-        "verified_segments": 153,
+        "verified_commits": 164,
+        "verified_segments": 149,
         "verifier_errors": 0
       },
       "projected_requests": {
@@ -612,15 +612,15 @@
         "class_b": 7200
       },
       "used_requests": {
-        "put": 502,
-        "get": 3320,
+        "put": 496,
+        "get": 3181,
         "head": 0,
-        "list": 164,
+        "list": 163,
         "delete": 0,
-        "class_a": 666,
-        "class_b": 3320
+        "class_a": 659,
+        "class_b": 3181
       },
-      "took_ms": 61525
+      "took_ms": 61507
     }
   ]
 }

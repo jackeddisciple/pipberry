@@ -3,8 +3,25 @@
 ## Current
 Version: 0.1.4
 Spend to date: $0
-Next: the lab on Cloudflare R2 once there are credentials, then retention with trims asked for by
-the agent and the production GC planner and executor.
+Next: heartbeats that a late older one cannot replace (SC-14 seed 8000125), then retention with
+trims asked for by the agent and the production GC planner and executor.
+
+## Since 0.1.4 (2026-12-23)
+Shipped: the lab on Cloudflare R2, two full runs and ten minutes of chaos, verdict `supported`; its
+latency for the simulator (`--latency cloudflare-r2`).
+Fixed: the first R2 run was inconclusive because of the lab. PL-08 held requests for a fixed 2 s
+and PL-11 counted distance as slowness. Both have tests with a distant store. The suite revision
+changed, so all MinIO evidence and the comparison with the simulator were made again.
+Decisions: a suite may exceed its projection only by retries it recorded, and a run as a whole not
+at all. PL-08 on R2 had to ask again for 10 and 4 of 600 reads.
+Numbers: 2,000 create races on R2 with one winner each, 2,400 reads after a create and none stale,
+400 lost replies resolved, 5,780 acknowledged records through 252 faults and 116 kills with none
+lost and no verifier errors; 14,000 seeds at R2's latency clean, 1,400 audited; the simulator and
+MinIO now within 1.2 times.
+Requests used: R2 73,175 class A and 63,530 class B, the discarded first run included.
+Open issues: one write waited 84 s during chaos on R2, 18 s on MinIO. The lab gives a request 2 s
+and R2 needs about half a second for a write, which may be why, but nobody has looked yet. AWS S3
+is not tested.
 
 ## 0.1.4 (2026-12-23)
 Shipped: the provider lab (`internal/providerlab`), PL-01 to PL-15 and PL-01Q on a bucket or an

@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "run": "20261223T073902Z-fbcff905",
+  "provider": "cloudflare-r2",
+  "endpoint": "https://\u003caccount\u003e.r2.cloudflarestorage.com",
+  "engine_version": "v0.1.4-1-g7329866",
+  "suite_revision": "ed484cd",
+  "started": "2026-12-23T07:39:02Z",
+  "took_ms": 664675,
+  "params": {
+    "trials": 1000,
+    "writers": 8,
+    "ramp_per_s": 400,
+    "end_to_end_ns": 600000000000,
+    "seed": 3
+  },
+  "projected_requests": {
+    "put": 18600,
+    "get": 139500,
+    "head": 0,
+    "list": 2480,
+    "delete": 0,
+    "class_a": 21080,
+    "class_b": 139500
+  },
+  "used_requests": {
+    "put": 2538,
+    "get": 42947,
+    "head": 0,
+    "list": 1076,
+    "delete": 960,
+    "class_a": 3614,
+    "class_b": 42947
+  },
+  "results": [
+    {
+      "suite": "PL-15",
+      "name": "end to end protocol",
+      "status": "pass",
+      "trials": 203,
+      "violations": 0,
+      "counts": {
+        "acknowledged": 5075,
+        "agents_got_ambiguous": 20491,
+        "agents_got_precondition_failed": 253,
+        "followed": 5110,
+        "graceful_restart": 22,
+        "held_requests": 22,
+        "held_requests_and_a_kill": 23,
+        "kill": 22,
+        "kills": 95,
+        "longest_stall_ms": 84356,
+        "lost_replies": 23,
+        "lost_replies_and_a_kill": 22,
+        "silence": 23,
+        "slow_replies": 23,
+        "two_kills": 23,
+        "unknown_results": 14,
+        "verified_commits": 515,
+        "verified_segments": 430,
+        "verifier_errors": 0
+      },
+      "projected_requests": {
+        "put": 18600,
+        "get": 139500,
+        "head": 0,
+        "list": 2480,
+        "delete": 0,
+        "class_a": 21080,
+        "class_b": 139500
+      },
+      "used_requests": {
+        "put": 2538,
+        "get": 42947,
+        "head": 0,
+        "list": 1074,
+        "delete": 0,
+        "class_a": 3612,
+        "class_b": 42947
+      },
+      "took_ms": 650756
+    }
+  ]
+}

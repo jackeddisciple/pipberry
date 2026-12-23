@@ -3,8 +3,8 @@
 provider: minio
 endpoint: http://localhost:19000
 bucket_class: standard
-suite_revision: ae3e39c
-measured: "2026-12-22"
+suite_revision: ed484cd
+measured: "2026-12-23"
 documented:
   source: "MinIO S3 API docs: If-Match and If-None-Match on PutObject, strict read-after-write and list-after-write; precondition handling under read-quorum loss fixed upstream. Checked 2026-12-12."
   create_if_absent: true
@@ -21,9 +21,9 @@ observed:
     get_large: {p50: 6, p99: 7}
     get_missing: {p50: 2, p99: 3}
     get_small: {p50: 2, p99: 3}
-    list: {p50: 4, p99: 6}
-    put_if_match: {p50: 4, p99: 6}
-    put_large: {p50: 11, p99: 13}
+    list: {p50: 4, p99: 7}
+    put_if_match: {p50: 3, p99: 7}
+    put_large: {p50: 11, p99: 15}
     put_small: {p50: 3, p99: 5}
 verdict:
   authoritative_mode: supported

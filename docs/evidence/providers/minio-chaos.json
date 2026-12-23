@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "run": "20261222T194501Z-42f56f40",
+  "run": "20261223T065626Z-dca8298e",
   "provider": "minio",
   "endpoint": "http://127.0.0.1:19000",
   "note": "pgsty/minio:RELEASE.2026-08-04T00-00-00Z",
-  "engine_version": "v0.1.3-11-gcb2d337",
-  "suite_revision": "ae3e39c",
-  "started": "2026-12-22T19:45:01Z",
-  "took_ms": 604429,
+  "engine_version": "v0.1.4-1-g7329866",
+  "suite_revision": "ed484cd",
+  "started": "2026-12-23T06:56:26Z",
+  "took_ms": 603042,
   "params": {
     "trials": 1000,
     "writers": 8,
@@ -25,13 +25,13 @@
     "class_b": 139500
   },
   "used_requests": {
-    "put": 5400,
-    "get": 86641,
+    "put": 5429,
+    "get": 89415,
     "head": 0,
-    "list": 1193,
-    "delete": 3403,
-    "class_a": 6593,
-    "class_b": 86641
+    "list": 1218,
+    "delete": 3450,
+    "class_a": 6647,
+    "class_b": 89415
   },
   "results": [
     {
@@ -41,23 +41,23 @@
       "trials": 274,
       "violations": 0,
       "counts": {
-        "acknowledged": 20995,
-        "agents_got_ambiguous": 2784,
-        "agents_got_precondition_failed": 261,
-        "followed": 20940,
+        "acknowledged": 21035,
+        "agents_got_ambiguous": 3160,
+        "agents_got_precondition_failed": 255,
+        "followed": 20995,
         "graceful_restart": 31,
         "held_requests": 30,
         "held_requests_and_a_kill": 30,
         "kill": 30,
         "kills": 128,
-        "longest_stall_ms": 19319,
+        "longest_stall_ms": 18211,
         "lost_replies": 30,
         "lost_replies_and_a_kill": 31,
         "silence": 30,
         "slow_replies": 31,
         "two_kills": 31,
-        "verified_commits": 1769,
-        "verified_segments": 1599,
+        "verified_commits": 1796,
+        "verified_segments": 1616,
         "verifier_errors": 0
       },
       "projected_requests": {
@@ -70,15 +70,15 @@
         "class_b": 139500
       },
       "used_requests": {
-        "put": 5400,
-        "get": 86641,
+        "put": 5429,
+        "get": 89415,
         "head": 0,
-        "list": 1188,
+        "list": 1213,
         "delete": 0,
-        "class_a": 6588,
-        "class_b": 86641
+        "class_a": 6642,
+        "class_b": 89415
       },
-      "took_ms": 603348
+      "took_ms": 602298
     }
   ]
 }

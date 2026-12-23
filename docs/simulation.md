@@ -69,7 +69,7 @@ fixed time, `throttle`, `budget`, `measured`), `network`, `buggify`, `chaos` (`d
 ## Measured latency
 
 By default the store is slower and more uneven than most real ones, because that finds more bugs.
-`--latency minio` on `sim run` and `sim campaign` gives it the quantiles the
+`--latency minio` or `--latency cloudflare-r2` on `sim run` and `sim campaign` gives it the quantiles the
 [provider lab](provider-lab.md) measured, from `profiles/calibration/`, or from a file of your own.
 One draw covers a request both ways, spikes still multiply it, and a throttling rate the lab found
 applies wherever a scenario sets none of its own.

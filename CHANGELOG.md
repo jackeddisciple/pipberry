@@ -6,6 +6,33 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+Cloudflare R2 is `supported`. Two full runs of the lab agree, and ten minutes of chaos lost
+nothing. The lab sent 73,175 class A and 63,530 class B requests, inside the monthly free tier.
+
+### Added
+- Raw results of three R2 runs: 2,000 create races with one winner each, 400 creates over an
+  existing key all refused, 2,400 reads after a create and none stale, 400 lost replies resolved.
+  5,780 records were acknowledged through 252 faults and 116 kills, none lost, no verifier errors.
+- `--latency cloudflare-r2` for `sim run` and `sim campaign`, measured by the lab. 14,000 seeds are
+  clean at that speed, 1,400 of their buckets audited.
+
+### Fixed
+- PL-08 held late writes for 2 s, too short to decide their keys on a store half a second away, so
+  the first R2 run was inconclusive. It now holds them for as long as the link needs.
+- PL-11 took the way of the last answer for a store that falls behind and stopped at 50 PUT/s. It
+  now goes by the pace of the answers. The suites changed, so MinIO was run again: same verdict.
+
+### Changed
+- A suite may send more than projected only by the retries it recorded, and all suites of a run
+  together not at all. Until now published results allowed no retries, and the report excused any
+  excess once there was one. PL-08 needed 10 and 4 more reads on R2, out of 600.
+
+### Known limits
+- Recovery is slow on R2. In ten minutes of chaos one write waited 84 s, against 18 s on MinIO.
+- R2 did not throttle. It answered 200 PUT/s on one prefix and no more than 235 when asked for 400,
+  from one laptop far away, so this is not its limit.
+- AWS S3 is still "not tested".
+
 ## [0.1.4] - 2026-12-23
 
 A lab for object stores. `pipberry provider test` runs sixteen suites on a bucket, from races between

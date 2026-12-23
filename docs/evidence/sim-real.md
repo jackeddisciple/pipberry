@@ -1,10 +1,10 @@
 # Simulator against a real store
 
 The same clients and agents run twice: in the simulator, on a store as fast as the provider lab
-measured `minio` (suites ae3e39c, 2026-12-22), and as real agents in one process on the real store. The
+measured `minio` (suites ed484cd, 2026-12-23), and as real agents in one process on the real store. The
 simulator was given the latency of single requests and nothing about these runs. The median and
 p99 wait, the commits and the requests have to agree within 2 times, a limit set before the first
-comparison. Written by `make sim-real` on darwin/arm64 with 8 cores, 2026-12-22.
+comparison. Written by `make sim-real` on darwin/arm64 with 8 cores, 2026-12-23.
 
 - A scenario's latency spikes and 503 bursts are put in front of the real store at the same times.
   A spike of 40 adds 39 times what requests of the same run take in calm times, not of what the
@@ -21,13 +21,13 @@ its faults arrive.
 
 | | Simulator | Real store | Real / simulated | |
 |---|---:|---:|---:|---|
-| wait for an ack, median | 9.4 ms | 9.1 ms | 0.97 | agrees |
-| wait for an ack, p90 | 10.8 ms | 11.0 ms | 1.02 |  |
-| wait for an ack, p99 | 12.5 ms | 15.3 ms | 1.22 | agrees |
-| commits | 4695 | 4653 | 0.99 | agrees |
-| requests | 19078 | 18842 | 0.99 | agrees |
+| wait for an ack, median | 9.2 ms | 9.2 ms | 1.00 | agrees |
+| wait for an ack, p90 | 10.6 ms | 11.1 ms | 1.05 |  |
+| wait for an ack, p99 | 14.7 ms | 16.3 ms | 1.10 | agrees |
+| commits | 4683 | 4630 | 0.99 | agrees |
+| requests | 18967 | 18731 | 0.99 | agrees |
 | requests refused with 503 | 0 | 0 |  |  |
-| time to the last ack | 28.8 s | 29.4 s | 1.02 |  |
+| time to the last ack | 28.6 s | 29.5 s | 1.03 |  |
 
 ## SC-09 slow-and-throttled-store
 
@@ -36,11 +36,11 @@ its faults arrive.
 
 | | Simulator | Real store | Real / simulated | |
 |---|---:|---:|---:|---|
-| wait for an ack, median | 9.5 ms | 9.1 ms | 0.96 | agrees |
-| wait for an ack, p90 | 11.5 ms | 13.3 ms | 1.16 |  |
-| wait for an ack, p99 | 337.6 ms | 411.3 ms | 1.22 | agrees |
-| commits | 4745 | 4677 | 0.99 | agrees |
-| requests | 21337 | 22051 | 1.03 | agrees |
-| requests refused with 503 | 1280 | 2564 | 2.00 |  |
-| time to the last ack | 56.7 s | 56.6 s | 1.00 |  |
+| wait for an ack, median | 9.4 ms | 9.4 ms | 1.00 | agrees |
+| wait for an ack, p90 | 12.3 ms | 13.9 ms | 1.13 |  |
+| wait for an ack, p99 | 405.3 ms | 471.9 ms | 1.16 | agrees |
+| commits | 4703 | 4656 | 0.99 | agrees |
+| requests | 21272 | 21130 | 0.99 | agrees |
+| requests refused with 503 | 1382 | 1515 | 1.10 |  |
+| time to the last ack | 56.3 s | 57.6 s | 1.02 |  |
 

@@ -4,33 +4,38 @@ Generated from the raw results in `docs/evidence/providers/` by `make provider-e
 The number behind a result is how many trials it stands on, over all runs. "not tested" means
 that: nothing is claimed.
 
-| Capability | MinIO | MinIO, four nodes | MinIO, versioned | AWS S3 | Cloudflare R2 |
+| Capability | Cloudflare R2 | MinIO | MinIO, four nodes | MinIO, versioned | AWS S3 |
 |---|---|---|---|---|---|
-| C1 create-if-absent (PL-01, PL-02) | pass (2,400) | pass (240) | pass (1,200) | not tested | not tested |
-| C1 below quorum (PL-01Q) | not tested | pass (10) | not tested | not tested | not tested |
-| C2 read after create (PL-04, PL-05) | pass (2,400) | pass (240) | pass (1,200) | not tested | not tested |
-| C4 list after create (PL-06) | pass (400) | not tested | pass (200) | not tested | not tested |
-| C5 If-Match (PL-03) | pass (2,000) | not tested | pass (1,000) | not tested | not tested |
-| C6 checksum enforced (PL-12) | pass (40) | not tested | pass (20) | not tested | not tested |
-| Lost reply resolved (PL-07) | pass (400) | not tested | pass (200) | not tested | not tested |
-| Late write harmless (PL-08) | pass (600) | not tested | pass (300) | not tested | not tested |
-| Conditional multipart (PL-09) | pass (100) | not tested | pass (50) | not tested | not tested |
-| Delete against create (PL-10) | pass (200) | not tested | pass (100) | not tested | not tested |
-| Stable ETags (PL-13) | pass (100) | not tested | pass (50) | not tested | not tested |
-| Whole log under chaos (PL-15) | pass (331) | not tested | pass (28) | not tested | not tested |
+| C1 create-if-absent (PL-01, PL-02) | pass (2,400) | pass (2,400) | pass (240) | pass (1,200) | not tested |
+| C1 below quorum (PL-01Q) | not tested | not tested | pass (10) | not tested | not tested |
+| C2 read after create (PL-04, PL-05) | pass (2,400) | pass (2,400) | pass (240) | pass (1,200) | not tested |
+| C4 list after create (PL-06) | pass (400) | pass (400) | not tested | pass (200) | not tested |
+| C5 If-Match (PL-03) | pass (2,000) | pass (2,000) | not tested | pass (1,000) | not tested |
+| C6 checksum enforced (PL-12) | pass (40) | pass (40) | not tested | pass (20) | not tested |
+| Lost reply resolved (PL-07) | pass (400) | pass (400) | not tested | pass (200) | not tested |
+| Late write harmless (PL-08) | pass (600) | pass (600) | not tested | pass (300) | not tested |
+| Conditional multipart (PL-09) | pass (100) | pass (100) | not tested | pass (50) | not tested |
+| Delete against create (PL-10) | pass (200) | pass (200) | not tested | pass (100) | not tested |
+| Stable ETags (PL-13) | pass (100) | pass (100) | not tested | pass (50) | not tested |
+| Whole log under chaos (PL-15) | pass (252) | pass (331) | not tested | pass (28) | not tested |
 
 ## Verdicts for authoritative mode
 
 | Provider | Verdict | Why |
 |---|---|---|
 | AWS S3 | not tested | no results |
-| Cloudflare R2 | not tested | no results |
+| Cloudflare R2 | supported | 3 runs agree |
 | MinIO | supported | 3 runs agree |
 
 ## What else came out
 
 | Store | Suite | What | Seen |
 |---|---|---|---|
+| Cloudflare R2 | PL-11 | threshold | none seen: 400 PUT/s asked for, 197 reached; none seen: 400 PUT/s asked for, 235 reached |
+| Cloudflare R2 | PL-12 | wrong checksum | rejected: 400 BadDigest |
+| Cloudflare R2 | PL-13 | multipart | a hash with the number of parts |
+| Cloudflare R2 | PL-13 | same bytes again | same ETag |
+| Cloudflare R2 | PL-13 | single part | MD5 of the body |
 | MinIO | PL-11 | threshold | none seen up to 1600 PUT/s on one prefix |
 | MinIO | PL-12 | wrong checksum | rejected: 400 XAmzContentChecksumMismatch |
 | MinIO | PL-13 | multipart | a hash with the number of parts |
@@ -49,9 +54,11 @@ Creates held on the wire past their client's timeout, by what the client did as 
 
 | Store | Client | Never landed | Landed late | 412 after the key was taken | No answer seen |
 |---|---|---|---|---|---|
-| MinIO | hung up | 91 | 9 | 0 | 200 |
+| Cloudflare R2 | hung up | 0 | 100 | 0 | 200 |
+| Cloudflare R2 | left open | 0 | 100 | 200 | 0 |
+| MinIO | hung up | 65 | 35 | 0 | 200 |
 | MinIO | left open | 0 | 100 | 200 | 0 |
-| MinIO, versioned | hung up | 31 | 19 | 0 | 100 |
+| MinIO, versioned | hung up | 25 | 25 | 0 | 100 |
 | MinIO, versioned | left open | 0 | 50 | 100 | 0 |
 
 ## The log under chaos
@@ -60,10 +67,13 @@ Three agents behind a fault proxy, killed and restarted while writers and reader
 
 | Run | Minutes | Faults | Kills | Acknowledged | Lost or doubled | Longest wait for a write | Commits audited | Verifier errors |
 |---|---|---|---|---|---|---|---|---|
-| 20261222T193833Z-f760c0ec | 1 | 28 | 13 | 1,975 | 0 | 13s | 166 | 0 |
-| 20261222T194038Z-a4ebf10f | 1 | 29 | 13 | 2,130 | 0 | 11.3s | 187 | 0 |
-| 20261222T194501Z-42f56f40 | 10 | 274 | 128 | 20,995 | 0 | 19.3s | 1,769 | 0 |
-| 20261222T194246Z-7100852f | 1 | 28 | 13 | 2,035 | 0 | 13s | 168 | 0 |
+| 20261223T065626Z-ecd1f4f5 | 1 | 24 | 11 | 270 | 0 | 46s | 32 | 0 |
+| 20261223T073902Z-fbcff905 | 10 | 203 | 95 | 5,075 | 0 | 1m24.4s | 515 | 0 |
+| 20261223T075010Z-6761b347 | 1 | 25 | 10 | 435 | 0 | 35s | 53 | 0 |
+| 20261223T064957Z-5c285204 | 1 | 28 | 13 | 1,975 | 0 | 13s | 166 | 0 |
+| 20261223T065203Z-2284847e | 1 | 29 | 13 | 2,155 | 0 | 11.3s | 195 | 0 |
+| 20261223T065626Z-dca8298e | 10 | 274 | 128 | 21,035 | 0 | 18.2s | 1,796 | 0 |
+| 20261223T065411Z-f73f4134 | 1 | 28 | 13 | 1,960 | 0 | 13.4s | 164 | 0 |
 
 ## Latency
 
@@ -71,30 +81,40 @@ Milliseconds as one client sees them, from where the lab ran. Small is 1 KiB, la
 
 | Store | Request | Samples | p50 | p90 | p99 | p99.9 |
 |---|---|---|---|---|---|---|
-| MinIO | get large | 100 | 5.27 | 5.83 | 6.33 | 6.33 |
-| MinIO | get missing | 1,000 | 1.23 | 1.47 | 2.33 | 2.82 |
-| MinIO | get small | 1,000 | 1.35 | 1.67 | 2.43 | 2.77 |
-| MinIO | list | 1,000 | 3.52 | 4.31 | 5.68 | 8.99 |
-| MinIO | put if match | 1,000 | 3.03 | 4.00 | 5.76 | 9.75 |
-| MinIO | put large | 100 | 10.48 | 11.70 | 12.34 | 12.34 |
-| MinIO | put small | 1,000 | 2.29 | 3.16 | 4.40 | 6.47 |
-| MinIO, versioned | get large | 50 | 4.52 | 5.10 | 5.64 | 5.64 |
-| MinIO, versioned | get missing | 500 | 0.99 | 1.15 | 1.94 | 2.36 |
-| MinIO, versioned | get small | 500 | 1.09 | 1.31 | 2.04 | 2.64 |
-| MinIO, versioned | list | 500 | 3.19 | 3.74 | 5.09 | 8.96 |
-| MinIO, versioned | put if match | 500 | 2.12 | 2.92 | 4.85 | 7.38 |
-| MinIO, versioned | put large | 50 | 9.50 | 10.26 | 10.56 | 10.56 |
-| MinIO, versioned | put small | 500 | 1.85 | 2.53 | 3.65 | 4.22 |
+| Cloudflare R2 | get large | 100 | 308.16 | 700.97 | 1002.07 | 1002.07 |
+| Cloudflare R2 | get missing | 1,000 | 169.11 | 190.57 | 269.84 | 420.84 |
+| Cloudflare R2 | get small | 1,000 | 219.82 | 320.53 | 511.97 | 539.00 |
+| Cloudflare R2 | list | 1,000 | 259.20 | 403.22 | 641.14 | 712.33 |
+| Cloudflare R2 | put if match | 1,000 | 461.36 | 590.73 | 857.62 | 1093.30 |
+| Cloudflare R2 | put large | 100 | 559.98 | 740.51 | 981.88 | 981.88 |
+| Cloudflare R2 | put small | 1,000 | 446.08 | 590.03 | 822.61 | 1075.08 |
+| MinIO | get large | 100 | 5.30 | 5.94 | 6.49 | 6.49 |
+| MinIO | get missing | 1,000 | 1.20 | 1.49 | 2.43 | 3.13 |
+| MinIO | get small | 1,000 | 1.29 | 1.64 | 2.66 | 2.89 |
+| MinIO | list | 1,000 | 3.45 | 4.18 | 6.35 | 9.89 |
+| MinIO | put if match | 1,000 | 2.94 | 3.89 | 6.57 | 9.69 |
+| MinIO | put large | 100 | 10.91 | 12.51 | 14.63 | 14.63 |
+| MinIO | put small | 1,000 | 2.21 | 3.00 | 4.98 | 10.09 |
+| MinIO, versioned | get large | 50 | 4.54 | 4.97 | 5.39 | 5.39 |
+| MinIO, versioned | get missing | 500 | 1.00 | 1.22 | 1.95 | 2.08 |
+| MinIO, versioned | get small | 500 | 1.10 | 1.39 | 1.91 | 2.35 |
+| MinIO, versioned | list | 500 | 3.34 | 3.94 | 4.93 | 7.51 |
+| MinIO, versioned | put if match | 500 | 2.11 | 2.98 | 4.35 | 5.07 |
+| MinIO, versioned | put large | 50 | 11.11 | 13.43 | 17.32 | 17.32 |
+| MinIO, versioned | put small | 500 | 1.88 | 2.80 | 4.10 | 5.84 |
 
 ## Runs
 
 | Run | Store | Trials, writers | Projected A, B | Used A, B | Result | Note |
 |---|---|---|---|---|---|---|
-| [20261222T193833Z-f760c0ec](providers/minio-1.json) | MinIO | 1,000, 8 | 28,260, 13,141 | 26,219, 9,174 | pass | pgsty/minio:RELEASE.2026-08-04T00-00-00Z |
-| [20261222T194038Z-a4ebf10f](providers/minio-2.json) | MinIO | 1,000, 8 | 28,260, 13,141 | 26,298, 9,963 | pass | pgsty/minio:RELEASE.2026-08-04T00-00-00Z |
-| [20261222T194501Z-42f56f40](providers/minio-chaos.json) | MinIO | 1,000, 8 | 21,080, 139,500 | 6,593, 86,641 | pass | pgsty/minio:RELEASE.2026-08-04T00-00-00Z |
-| [20261222T194501Z-f72af06f](providers/minio-four-nodes.json) | MinIO, four nodes | 200, 8 | 2,021, 540 | 2,029, 540 | pass | pgsty/minio:RELEASE.2026-08-04T00-00-00Z |
-| [20261222T194246Z-7100852f](providers/minio-versioned.json) | MinIO, versioned | 1,000, 8 | 28,260, 13,141 | 26,227, 9,261 | pass | pgsty/minio:RELEASE.2026-08-04T00-00-00Z |
+| [20261223T065626Z-ecd1f4f5](providers/cloudflare-r2-1.json) | Cloudflare R2 | 1,000, 8 | 25,860, 13,141 | 23,504, 6,917 | pass |  |
+| [20261223T073902Z-fbcff905](providers/cloudflare-r2-chaos.json) | Cloudflare R2 | 1,000, 8 | 21,080, 139,500 | 3,614, 42,947 | pass |  |
+| [20261223T075010Z-6761b347](providers/cloudflare-r2-2.json) | Cloudflare R2 | 1,000, 8 | 25,860, 13,141 | 23,642, 7,309 | pass |  |
+| [20261223T064957Z-5c285204](providers/minio-1.json) | MinIO | 1,000, 8 | 28,260, 13,141 | 26,223, 9,263 | pass | pgsty/minio:RELEASE.2026-08-04T00-00-00Z |
+| [20261223T065203Z-2284847e](providers/minio-2.json) | MinIO | 1,000, 8 | 28,260, 13,141 | 26,316, 9,890 | pass | pgsty/minio:RELEASE.2026-08-04T00-00-00Z |
+| [20261223T065626Z-dca8298e](providers/minio-chaos.json) | MinIO | 1,000, 8 | 21,080, 139,500 | 6,647, 89,415 | pass | pgsty/minio:RELEASE.2026-08-04T00-00-00Z |
+| [20261223T065626Z-3ec9cd11](providers/minio-four-nodes.json) | MinIO, four nodes | 200, 8 | 2,021, 540 | 2,029, 540 | pass | pgsty/minio:RELEASE.2026-08-04T00-00-00Z |
+| [20261223T065411Z-f73f4134](providers/minio-versioned.json) | MinIO, versioned | 1,000, 8 | 28,260, 13,141 | 26,220, 9,122 | pass | pgsty/minio:RELEASE.2026-08-04T00-00-00Z |
 
-Suites ae3e39c, engine v0.1.3-11-gcb2d337. A is PUT and LIST, B is GET and HEAD. Used counts everything a run sent,
+Suites ed484cd, engine v0.1.4-1-g7329866. A is PUT and LIST, B is GET and HEAD. Used counts everything a run sent,
 cleaning up and the verifier included. The chaos run is projected at most, the others exactly.
