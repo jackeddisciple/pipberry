@@ -390,14 +390,18 @@ func (p *pruned) walk(ck *wire.Checkpoint) (refs []ref, lost bool, err error) {
 		if done() {
 			break
 		}
-		if ck.Prev == nil {
+		older := p.ckpts[ck.From]
+		switch {
+		case ck.From >= ck.Gen:
+			return nil, false, fmt.Errorf("the manifest of the checkpoint at generation %d starts after %d", ck.Gen, ck.From)
+		case ck.Prev == nil && older == nil:
 			return nil, true, nil
-		}
-		older := p.ckpts[ck.Prev.Gen]
-		if older == nil {
+		case ck.Prev == nil:
+			// Its writer did not know the one before it, which will do if the
+			// two fit together.
+		case older == nil || ck.Prev.Gen != ck.From:
 			return nil, false, fmt.Errorf("the checkpoint at generation %d is missing or damaged", ck.Prev.Gen)
-		}
-		if ck.Prev.Gen != ck.From || ck.Prev.SHA256 != p.sums[ck.Prev.Gen] {
+		case ck.Prev.SHA256 != p.sums[ck.From]:
 			return nil, false, fmt.Errorf("the checkpoint at generation %d does not link to the one at %d", ck.Gen, ck.From)
 		}
 		ck = older

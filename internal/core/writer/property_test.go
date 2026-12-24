@@ -12,17 +12,25 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/coretest"
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/format"
 )
 
-// streams is how many random request streams the property runs.
-func streams() int {
-	if n, err := strconv.Atoi(os.Getenv("PIPBERRY_STREAMS")); err == nil && n > 0 {
+// rounds is how many random runs a property test makes. The race detector
+// makes them ten times as slow and finds nothing in a machine that starts no
+// goroutines, so it gets a tenth. make test-core runs them all.
+func rounds(variable string) int {
+	if n, err := strconv.Atoi(os.Getenv(variable)); err == nil && n > 0 {
 		return n
+	}
+	if coretest.Race {
+		return 1000
 	}
 	return 10000
 }
+
+func streams() int { return rounds("PIPBERRY_STREAMS") }
 
 // TestRandomStreamsMatchTheReferenceModel sends random produce streams,
 // valid and invalid, with random batching, timing and completion order, and

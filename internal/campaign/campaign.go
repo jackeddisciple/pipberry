@@ -32,6 +32,9 @@ type Plan struct {
 	Shard, Shards int
 	Parallel      int
 	Plant         string
+	// File is where the scenario is from if not from the catalog, and Changes
+	// are the flags of sim run that change scenarios as these were.
+	File, Changes string
 	// Bundles, if set, is where failures are written, at most MaxBundles.
 	Bundles    string
 	MaxBundles int
@@ -156,6 +159,7 @@ type Report struct {
 		Shard     string   `json:"shard"`
 		Parallel  int      `json:"parallel"`
 		Plant     string   `json:"plant,omitempty"`
+		Changes   string   `json:"changes,omitempty"`
 		Verify    int      `json:"verify,omitempty"`
 	} `json:"plan"`
 	Seeds  int `json:"seeds"`
@@ -259,7 +263,7 @@ func summarize(p Plan, runs []Run, took time.Duration) *Report {
 		rep.Scenarios = append(rep.Scenarios, ScenarioSummary{ID: sc.ID, Name: sc.Name})
 	}
 	rep.Plan.Seeds, rep.Plan.From, rep.Plan.Shard, rep.Plan.Parallel, rep.Plan.Plant = p.Seeds, p.From, fmt.Sprintf("%d/%d", p.Shard+1, p.Shards), p.Parallel, p.Plant
-	rep.Plan.Verify = p.Verify
+	rep.Plan.Changes, rep.Plan.Verify = p.Changes, p.Verify
 	index := map[string]int{}
 	for i, sc := range p.Scenarios {
 		index[sc.ID] = i
@@ -336,12 +340,19 @@ func failure(p Plan, r Run) Failure {
 		f.Invariant, f.Detail = r.Violations[0].Invariant, r.Violations[0].Detail
 		return f
 	}
-	plant := ""
-	if p.Plant != "" {
-		plant = " --plant " + p.Plant
-	}
 	f.Invariant, f.Detail = r.Findings[0].Code, r.Findings[0].String()
-	f.Reproduce = fmt.Sprintf("pipberry sim run --scenario %s --seed %d%s --dump snap && pipberry verify snap --deep", r.Scenario, r.Seed, plant)
+	run := "pipberry sim run --scenario " + r.Scenario
+	if p.File != "" {
+		run = "pipberry sim run --file " + p.File
+	}
+	if p.Changes != "" {
+		run += " " + p.Changes
+	}
+	run += fmt.Sprintf(" --seed %d", r.Seed)
+	if p.Plant != "" {
+		run += " --plant " + p.Plant
+	}
+	f.Reproduce = run + " --dump snap && pipberry verify snap --deep"
 	return f
 }
 

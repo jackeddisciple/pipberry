@@ -48,6 +48,7 @@ A checkpoint is an optimisation, so a bad one never stops recovery. Each of thes
 | A record after `G` does not continue the checkpoint's state | Replay from genesis |
 | More than 3 checkpoints rejected | Replay from genesis |
 | No checkpoint, or the LIST is refused | Replay from genesis, no alert |
+| In a prunable cluster: the LIST is refused and that replay needs a record that was pruned | None: the run stops with what refused it, `budget_exhausted` or `store_refused` |
 | A checkpoint deleted between the LIST and its GET | Older checkpoint, no alert |
 | In a prunable cluster: a record after `G` does not continue the state | Older checkpoint, then genesis |
 | In a prunable cluster: record `G` is missing | The newest checkpoint again, once, no alert |

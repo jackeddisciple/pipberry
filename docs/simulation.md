@@ -60,7 +60,7 @@ chaos:
   pause: {every: [3s, 10s], for: [5s, 60s], takeover: 70}
 ```
 
-Sections: `cluster` (agents, topics, `retention`, `prune` with its `stride`), `workload` (producers with rate changes, consumers, consumer `groups`,
+Sections: `cluster` (agents, topics, `cg_size`, `retention`, `prune` with its `stride`), `workload` (producers with rate changes, consumers, consumer `groups`,
 an `admin`), `store` (`profile`, `allow_unsafe`, `faults` rules, `windows` at random or `at` a
 fixed time, `throttle`, `budget`, `measured`), `network`, `buggify`, `chaos` (`disrupt`, `split_brain`, `pause`, `clocks`, `slow`, `deaths`), `operator`
 (`rolling` restarts, `joins`, `leaves`, `gc`, `trim`), `writer` overrides, `liveness` and `plant`. Anything with
@@ -78,6 +78,14 @@ The numbers are copied into the scenario as `store.measured` and draw nothing th
 other choice a seed makes stays the same, and a bundle still replays after the provider was
 measured again. `make sim-real` runs SC-01 and SC-09 on the simulator and on MinIO and compares
 them ([results](evidence/sim-real.md)).
+
+## Group sizes
+
+`--cg-size n` on `sim run` and `sim campaign` puts n partitions in every commit group, 1 to 16. A
+topic keeps as many groups as the scenario gave it, and everything else that a seed draws stays.
+Most scenarios have one or two partitions in a group and rarely commit two at once. At 16, up to
+55% of the commits carry several, and some all of them. The size is written into the scenario as
+`cluster.cg_size`, so a bundle keeps it.
 
 ## Workloads
 
@@ -216,8 +224,10 @@ every run's trace hash: equal digests mean equal campaigns, whatever the paralle
 |---|---|---|
 | `make sim-smoke` | 2,000 across all scenarios, half of them audited | every pull request |
 | `make sim-campaign SHARD=i/4` | 1,000 per scenario, four shards, a tenth audited | every pull request |
+| `make sim-groups CG_SIZES=n` | 4,500 across all scenarios with 1, 4 and 16 partitions in every group, a fifth audited | every pull request |
 | `make corpus` | every bundle in `testdata/corpus` | every pull request |
 | `make sim-nightly` | 100,000 swarm seeds from the date, four shards, one in 20 audited, failures minimized | nightly |
+| the same with `SIM_ARGS='--cg-size n'` | 25,000 swarm seeds at 1, 4 and 16 partitions in a group | nightly |
 | `make sim-double` | 1,000 seeds twice, GOMAXPROCS 1 and more, one process and two | nightly |
 | release | 1,000,000 swarm seeds (`seeds` input of the nightly workflow) | before a release |
 

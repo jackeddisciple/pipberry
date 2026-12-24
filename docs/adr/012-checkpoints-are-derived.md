@@ -22,7 +22,8 @@ agent rebuild the wrong offsets, owner or producer table.
   clock. Two agents that checkpoint the same `G` from the same previous checkpoint write the
   same bytes, so a 412 on a checkpoint is settled by comparing bytes. Other bytes that decode
   and describe the same record are as good, and the next checkpoint links to them; anything
-  else is reported and never linked to.
+  else is read twice more, as it may be only the answer that is damaged, then reported and never
+  linked to. The next checkpoint then links to the last good one and covers everything since.
 - It carries a `digest` over its own canonical bytes, so a flipped bit fails decoding even
   when the JSON stays valid.
 - Recovery trusts a checkpoint only after reading record `G` and checking that its hash is

@@ -151,13 +151,77 @@ func TestAPrunedChainThatWasRefilled(t *testing.T) {
 	}
 }
 
+// unlink takes out what a checkpoint says of the one before it.
+func unlink(b *bucket, cg string, gen uint64) {
+	ck := b.load(checkpoint(cg, gen))
+	delete(ck, "prev")
+	b.seal(checkpoint(cg, gen), ck)
+}
+
+// The writer of a checkpoint may not know the one before it, which says no
+// less for that: readers go on there if its appends end where these begin.
+func TestAManifestNeedsNoLinkToTheOneBefore(t *testing.T) {
+	tried := 0
+	for name, files := range histories(t) {
+		b := &bucket{Files: maps.Clone(files), Rand: rand.New(rand.NewPCG(1, 1))}
+		cuts := b.prune()
+		before := deep(t, b.Files)
+		for _, c := range cuts {
+			d := &bucket{Files: maps.Clone(b.Files)}
+			for _, gen := range c.newest {
+				unlink(d, c.cg, gen)
+			}
+			tried++
+			r := deep(t, d.Files)
+			if len(Found(r)) > 0 || !slices.EqualFunc(before.Findings, r.Findings, func(a, b verifier.Finding) bool { return a.Message == b.Message }) {
+				t.Errorf("%s, %s: %+v, before %+v", name, c.cg, r.Findings, before.Findings)
+			}
+		}
+	}
+	if tried == 0 {
+		t.Error("never tried")
+	}
+}
+
+func TestAManifestThatStartsAtItsOwnEndLeadsNowhere(t *testing.T) {
+	tried := 0
+	for name, files := range histories(t) {
+		b := &bucket{Files: maps.Clone(files), Rand: rand.New(rand.NewPCG(1, 1))}
+		for _, c := range b.prune() {
+			d := &bucket{Files: maps.Clone(b.Files)}
+			gen := c.newest[2]
+			ck := d.load(checkpoint(c.cg, gen))
+			ck["manifest"] = object{"from": gen}
+			delete(ck, "prev")
+			d.seal(checkpoint(c.cg, gen), ck)
+			tried++
+			if r := deep(t, d.Files); !slices.Equal(Found(r), codes{"V-14"}) {
+				t.Errorf("%s, %s: %+v", name, c.cg, r.Findings)
+			}
+		}
+	}
+	if tried == 0 {
+		t.Error("never tried")
+	}
+}
+
 // After too many appends a manifest starts late and links to nothing. That
 // is no damage while an older checkpoint still leads readers on.
 func TestAManifestMayNotKnowWhatCameBefore(t *testing.T) {
-	unlink := func(b *bucket, cg string, gen uint64) {
+	forget := func(b *bucket, cg string, gen uint64) bool {
 		ck := b.load(checkpoint(cg, gen))
+		m := ck["manifest"].(object)
+		commits, _ := m["commits"].([]any)
+		if len(commits) == 0 || num(commits[0].(object)["gen"]) == gen {
+			return false
+		}
+		m["from"], m["commits"] = commits[0].(object)["gen"], commits[1:]
+		if len(commits) == 1 {
+			delete(m, "commits")
+		}
 		delete(ck, "prev")
 		b.seal(checkpoint(cg, gen), ck)
+		return true
 	}
 	one, all := 0, 0
 	for name, files := range histories(t) {
@@ -167,9 +231,9 @@ func TestAManifestMayNotKnowWhatCameBefore(t *testing.T) {
 		before := deep(t, b.Files)
 		for _, c := range cuts {
 			d := &bucket{Files: maps.Clone(b.Files)}
-			unlink(d, c.cg, c.newest[2])
-			unlink(d, c.cg, c.newest[1])
-			one++
+			if late := forget(d, c.cg, c.newest[2]); forget(d, c.cg, c.newest[1]) || late {
+				one++
+			}
 			r := deep(t, d.Files)
 			if len(Found(r)) > 0 || !slices.EqualFunc(before.Findings, r.Findings, func(a, b verifier.Finding) bool { return a.Message == b.Message }) {
 				t.Errorf("%s, %s: %+v, before %+v", name, c.cg, r.Findings, before.Findings)
@@ -178,7 +242,9 @@ func TestAManifestMayNotKnowWhatCameBefore(t *testing.T) {
 			if !slices.ContainsFunc(batches, func(x batch) bool { return x.cg == c.cg && x.live && x.gen <= from }) || from+1 >= c.floor {
 				continue
 			}
-			unlink(d, c.cg, c.newest[0])
+			if !forget(d, c.cg, c.newest[0]) {
+				continue
+			}
 			all++
 			if r := deep(t, d.Files); !slices.Equal(Found(r), codes{"V-14"}) {
 				t.Errorf("%s, %s with no way back: %+v", name, c.cg, r.Findings)

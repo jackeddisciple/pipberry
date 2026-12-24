@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/scenarios"
 )
@@ -40,6 +42,46 @@ func LoadScenario(file string, raw []byte) (Scenario, error) {
 		return Scenario{}, err
 	}
 	return FromSpec(sp, file, raw), nil
+}
+
+// Grouped is the scenario with n partitions in every commit group. A topic
+// has as many groups as it had, and all else that a seed draws stays.
+func (sc Scenario) Grouped(n int) (Scenario, error) {
+	if n < 1 || n > maxGroupSize {
+		return Scenario{}, fmt.Errorf("a scenario has commit groups of 1 to %d partitions, not %d", maxGroupSize, n)
+	}
+	return sc.with("cluster", "cg_size", n)
+}
+
+// with sets a key of a section in the scenario's source.
+func (sc Scenario) with(section, key string, v any) (Scenario, error) {
+	if sc.Spec == nil {
+		return Scenario{}, fmt.Errorf("%s has no source to change", sc.ID)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(sc.Source, &doc); err != nil {
+		return Scenario{}, err
+	}
+	if err := child(child(doc.Content[0], section, yaml.MappingNode), key, 0).Encode(v); err != nil {
+		return Scenario{}, err
+	}
+	raw, err := yaml.Marshal(&doc)
+	if err != nil {
+		return Scenario{}, err
+	}
+	return LoadScenario(sc.File, raw)
+}
+
+// child is what key has in m, added if it is not there.
+func child(m *yaml.Node, key string, kind yaml.Kind) *yaml.Node {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+	n := &yaml.Node{Kind: kind}
+	m.Content = append(m.Content, scalar(key), n)
+	return n
 }
 
 var catalog = mustLoadCatalog(scenarios.FS)

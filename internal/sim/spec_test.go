@@ -100,6 +100,7 @@ func TestSpecRejectsWhatARunWouldTripOver(t *testing.T) {
 		"bad invariant":     {strings.Replace(minimal, "[INV-01]", "[INV-1]", 1), `"INV-1"`},
 		"backwards range":   {strings.Replace(minimal, "agents: [1, 3]", "agents: [3, 1]", 1), "agents [3 1]"},
 		"too many agents":   {strings.Replace(minimal, "agents: [1, 3]", "agents: 9", 1), "agents [9 9]"},
+		"huge groups":       {strings.Replace(minimal, "agents: [1, 3]", "agents: [1, 3]\n  cg_size: 17", 1), "cg_size 17 must lie within"},
 		"bad topic":         {strings.Replace(minimal, "name: orders", "name: 'bad topic'", 1), "topic:"},
 		"unknown fault":     {minimal + "store:\n  faults:\n    - {kind: gremlins, p: 5}\n", `unknown kind "gremlins"`},
 		"unknown op":        {minimal + "store:\n  faults:\n    - {kind: hang, op: poke, p: 5}\n", `unknown op "poke"`},

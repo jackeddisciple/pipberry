@@ -24,10 +24,10 @@ pipberry provider report <results>... [--doc f] [--profiles d] [--check]
 pipberry debug chain <cg> [--from g] [--config f | --dir d]
 pipberry debug recover <cg> [--parallel n] [--timeout d] [--config f | --dir d]
 pipberry sim scenarios                                the simulation scenario catalog
-pipberry sim run --scenario id | --file f [--seed n] [--latency p] [--trace] [--dump d]
+pipberry sim run --scenario id | --file f [--seed n] [--latency p] [--cg-size n] [--trace] [--dump d]
 pipberry sim run --scenario id|all --seeds n [--from n] [--parallel n]
 pipberry sim campaign --scenario id|all | --file f --seeds n [--shard i/n] [--plant p]
-                      [--latency p] [--bundles d] [--report f] [--verify n]
+                      [--latency p] [--cg-size n] [--bundles d] [--report f] [--verify n]
 pipberry sim replay --bundle d [--mode seed|decisions] [--allow-build-mismatch] [--trace]
 pipberry sim replay --corpus d
 pipberry sim minimize <bundle> [--out d] [--runs n]
@@ -218,8 +218,9 @@ parallel and prints each seed that broke an invariant, which `--seed` then repla
 A failing run is written as a [bundle](formats.md#failure-bundles) under `--bundles`, which is
 `sim-out/bundles` unless you say otherwise, and an empty value writes none. `--plant` turns on a
 known bug. `--latency minio` makes the store as fast as the provider lab
-[measured it](simulation.md#measured-latency). Exit status is 1 when any run broke an invariant or its history could not be checked
-within budget.
+[measured it](simulation.md#measured-latency), and `--cg-size 16` puts 16 partitions in every
+[commit group](simulation.md#group-sizes). Exit status is 1 when any run broke an invariant or its
+history could not be checked within budget.
 
 ```
 $ pipberry sim run --scenario SC-01 --seed 7

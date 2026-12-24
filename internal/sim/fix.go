@@ -27,7 +27,13 @@ func (sp *Spec) Fix(seed uint64) *Spec {
 	for i := range out.Cluster.Topics {
 		t := &out.Cluster.Topics[i]
 		t.Partitions, t.CGSize = t.Partitions.fix(s), t.CGSize.fix(s)
+		if n := sp.Cluster.CGSize; n > 0 {
+			groups := (t.Partitions[0] + t.CGSize[0] - 1) / t.CGSize[0]
+			all := min(groups, maxPartitions/n) * n
+			t.Partitions, t.CGSize = IntRange{all, all}, IntRange{n, n}
+		}
 	}
+	out.Cluster.CGSize = 0
 	w := &out.Workload
 	w.Producers, w.Consumers = w.Producers.fix(s), w.Consumers.fix(s)
 	w.Batches, w.Records, w.ValueBytes = w.Batches.fix(s), w.Records.fix(s), w.ValueBytes.fix(s)
@@ -42,6 +48,9 @@ func (sp *Spec) Fix(seed uint64) *Spec {
 		a := *w.Admin
 		a.Topics, a.Partitions, a.Grow, a.Batches = a.Topics.fix(s), a.Partitions.fix(s), a.Grow.fix(s), a.Batches.fix(s)
 		a.CGSize = a.CGSize.fix(s)
+		if n := sp.Cluster.CGSize; n > 0 {
+			a.CGSize = IntRange{n, n}
+		}
 		w.Admin = &a
 		if a.Topics[0] == 0 {
 			w.Admin = nil

@@ -78,6 +78,9 @@ type GCSpec struct {
 type ClusterSpec struct {
 	Agents IntRange    `yaml:"agents"`
 	Topics []TopicSpec `yaml:"topics,omitempty,flow"`
+	// CGSize, if set, takes the place of what the topics and the admin say.
+	// A topic keeps its number of groups, as far as maxPartitions allows.
+	CGSize int `yaml:"cg_size,omitempty"`
 	// Retention has owners trim these topics, and the admin's by their own
 	// revisions.
 	Retention *RetentionSpec `yaml:"retention,omitempty,flow"`
@@ -456,6 +459,12 @@ func ParseSpec(raw []byte) (*Spec, error) {
 	return &sp, nil
 }
 
+// What a topic of a scenario may have.
+const (
+	maxPartitions = 64
+	maxGroupSize  = 16
+)
+
 var (
 	idRE        = regexp.MustCompile(`^SC-[0-9]{2}$`)
 	nameRE      = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
@@ -524,6 +533,9 @@ func (sp *Spec) Validate() error {
 	}
 	c := sp.Cluster
 	ints("agents", c.Agents, 1, 8)
+	if c.CGSize < 0 || c.CGSize > maxGroupSize {
+		bad("cg_size %d must lie within 0..%d", c.CGSize, maxGroupSize)
+	}
 	if len(c.Topics) == 0 {
 		bad("no topics")
 	}
@@ -536,8 +548,8 @@ func (sp *Spec) Validate() error {
 			bad("topic %s twice", t.Name)
 		}
 		seen[t.Name] = true
-		ints("partitions of "+t.Name, t.Partitions, 1, 64)
-		ints("cg_size of "+t.Name, t.CGSize, 1, 16)
+		ints("partitions of "+t.Name, t.Partitions, 1, maxPartitions)
+		ints("cg_size of "+t.Name, t.CGSize, 1, maxGroupSize)
 	}
 	if r := c.Retention; r != nil {
 		durs("retention every", r.Every, time.Minute)
@@ -568,7 +580,7 @@ func (sp *Spec) Validate() error {
 		ints("admin topics", a.Topics, 0, 16)
 		bounds("admin partitions", a.Partitions, 1, 16)
 		bounds("admin grow", a.Grow, 1, 16)
-		ints("admin cg_size", a.CGSize, 0, 16)
+		ints("admin cg_size", a.CGSize, 0, maxGroupSize)
 		bounds("admin batches", a.Batches, 1, 1000)
 		durs("admin retention", a.Retention, 7*24*time.Hour)
 	}

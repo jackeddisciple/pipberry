@@ -20,56 +20,89 @@ import (
 	"github.com/jackeddisciple/pipberry/profiles"
 )
 
-// pickScenarios resolves --scenario or --file to the scenarios to run.
-func pickScenarios(scenario, file string) ([]sim.Scenario, error) {
+// choice is the scenarios to run, and what to change about them.
+type choice struct {
+	scenario, file, latency string
+	cgSize                  int
+}
+
+func (ch *choice) flags(cmd *cobra.Command, scenario string) {
+	f := cmd.Flags()
+	f.StringVar(&ch.scenario, "scenario", "", scenario)
+	f.StringVar(&ch.file, "file", "", "a scenario YAML file instead of the catalog")
+	f.StringVar(&ch.latency, "latency", "", "make the store as fast as the provider lab measured one: "+strings.Join(profiles.Calibrations(), ", ")+", or a calibration file")
+	f.IntVar(&ch.cgSize, "cg-size", 0, "put this many partitions in every commit group, instead of as many as the scenario says")
+}
+
+// changes are the flags that change the scenarios.
+func (ch *choice) changes() string {
+	var out []string
+	if ch.latency != "" {
+		out = append(out, "--latency "+ch.latency)
+	}
+	if ch.cgSize != 0 {
+		out = append(out, fmt.Sprintf("--cg-size %d", ch.cgSize))
+	}
+	return strings.Join(out, " ")
+}
+
+func (ch *choice) pick() ([]sim.Scenario, error) {
 	switch {
-	case file != "" && scenario != "":
+	case ch.file != "" && ch.scenario != "":
 		return nil, usagef("--scenario and --file cannot be used together")
-	case file != "":
-		raw, err := os.ReadFile(file)
+	case ch.file != "":
+		raw, err := os.ReadFile(ch.file)
 		if err != nil {
 			return nil, err
 		}
-		sc, err := sim.LoadScenario(filepath.Base(file), raw)
+		sc, err := sim.LoadScenario(filepath.Base(ch.file), raw)
 		if err != nil {
-			return nil, usagef("%s: %v", file, err)
+			return nil, usagef("%s: %v", ch.file, err)
 		}
 		return []sim.Scenario{sc}, nil
-	case scenario == "":
+	case ch.scenario == "":
 		return nil, usagef("--scenario or --file is required; see pipberry sim scenarios")
-	case scenario == "all":
+	case ch.scenario == "all":
 		return sim.Scenarios(), nil
 	}
-	if sc, ok := sim.Lookup(scenario); ok {
+	if sc, ok := sim.Lookup(ch.scenario); ok {
 		return []sim.Scenario{sc}, nil
 	}
-	return nil, usagef("unknown scenario %q; see pipberry sim scenarios", scenario)
+	return nil, usagef("unknown scenario %q; see pipberry sim scenarios", ch.scenario)
 }
 
-// calibrate puts scenarios on a store as fast as a measured one.
-func calibrate(list []sim.Scenario, latency string) ([]sim.Scenario, error) {
-	if latency == "" {
-		return list, nil
-	}
-	raw, err := profiles.Calibration(latency)
+func (ch *choice) scenarios() ([]sim.Scenario, error) {
+	list, err := ch.pick()
 	if err != nil {
-		return nil, usageError{err}
+		return nil, err
 	}
-	cal, err := sim.ParseCalibration(raw)
-	if err != nil {
-		return nil, usageError{err}
+	change := func(to func(sim.Scenario) (sim.Scenario, error)) error {
+		for i, sc := range list {
+			if list[i], err = to(sc); err != nil {
+				return usageError{err}
+			}
+		}
+		return nil
 	}
-	out := make([]sim.Scenario, len(list))
-	for i, sc := range list {
-		if out[i], err = sc.Calibrated(cal); err != nil {
+	if ch.latency != "" {
+		raw, err := profiles.Calibration(ch.latency)
+		if err != nil {
+			return nil, usageError{err}
+		}
+		cal, err := sim.ParseCalibration(raw)
+		if err != nil {
+			return nil, usageError{err}
+		}
+		if err := change(func(sc sim.Scenario) (sim.Scenario, error) { return sc.Calibrated(cal) }); err != nil {
 			return nil, err
 		}
 	}
-	return out, nil
-}
-
-func latencyUsage() string {
-	return "make the store as fast as the provider lab measured one: " + strings.Join(profiles.Calibrations(), ", ") + ", or a calibration file"
+	if ch.cgSize != 0 {
+		if err := change(func(sc sim.Scenario) (sim.Scenario, error) { return sc.Grouped(ch.cgSize) }); err != nil {
+			return nil, err
+		}
+	}
+	return list, nil
 }
 
 func parseShard(s string) (int, int, error) {
@@ -93,11 +126,12 @@ func (c *cli) build() bundle.Build { return bundle.CurrentBuild(version) }
 
 func (c *cli) simCampaignCmd() *cobra.Command {
 	var (
-		scenario, file, shard, plant, bundles, report, latency string
-		seeds, parallel, maxBundles, verify                    int
-		from                                                   uint64
-		double                                                 bool
-		expectDigest                                           string
+		which                               choice
+		shard, plant, bundles, report       string
+		seeds, parallel, maxBundles, verify int
+		from                                uint64
+		double                              bool
+		expectDigest                        string
 	)
 	cmd := &cobra.Command{
 		Use:   "campaign --scenario <id|name|all> --seeds n [--shard i/n]",
@@ -112,18 +146,15 @@ seed of each scenario leaves behind. Exit status is 1 when any run breaks an
 invariant or has findings, or its history could not be checked within budget.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			list, err := pickScenarios(scenario, file)
+			list, err := which.scenarios()
 			if err != nil {
-				return err
-			}
-			if list, err = calibrate(list, latency); err != nil {
 				return err
 			}
 			si, sn, err := parseShard(shard)
 			if err != nil {
 				return err
 			}
-			p := campaign.Plan{Scenarios: list, Seeds: seeds, From: from, Shard: si, Shards: sn, Parallel: parallel, Plant: plant, Bundles: bundles, MaxBundles: maxBundles, Build: c.build()}
+			p := campaign.Plan{Scenarios: list, Seeds: seeds, From: from, Shard: si, Shards: sn, Parallel: parallel, Plant: plant, File: which.file, Changes: which.changes(), Bundles: bundles, MaxBundles: maxBundles, Build: c.build()}
 			if verify != 0 {
 				if double {
 					return usagef("--double compares traces and audits nothing, so it does not go with --verify")
@@ -173,14 +204,12 @@ invariant or has findings, or its history could not be checked within budget.`,
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&scenario, "scenario", "", "scenario ID or name, or all")
-	f.StringVar(&file, "file", "", "a scenario YAML file instead of the catalog")
+	which.flags(cmd, "scenario ID or name, or all")
 	f.IntVar(&seeds, "seeds", 0, "seeds in the whole campaign, across scenarios and shards")
 	f.Uint64Var(&from, "from", 0, "first seed")
 	f.StringVar(&shard, "shard", "1/1", "the part of the campaign to run, i/n")
 	f.IntVar(&parallel, "parallel", runtime.GOMAXPROCS(0), "simulations run at once")
 	f.StringVar(&plant, "plant", "", plantUsage())
-	f.StringVar(&latency, "latency", "", latencyUsage())
 	f.StringVar(&bundles, "bundles", defaultBundles, "write a bundle per failure under this directory, or none if empty")
 	f.IntVar(&maxBundles, "max-bundles", 20, "most bundles written, 0 for all")
 	f.StringVar(&report, "report", "", "write the report as JSON to this file")
@@ -212,6 +241,9 @@ func printCampaign(w io.Writer, r *campaign.Report) {
 		}
 	}
 	fmt.Fprintf(w, "campaign    %d seeds, shard %s, %d failed in %.1fs on %s/%s with %d workers\n", r.Seeds, r.Plan.Shard, r.Failed, r.Seconds, r.Machine.OS, r.Machine.Arch, r.Plan.Parallel)
+	if r.Plan.Changes != "" {
+		fmt.Fprintf(w, "changes     %s\n", r.Plan.Changes)
+	}
 	fmt.Fprintf(w, "throughput  %.0f seeds/min/core, %.0f events/s/core\n", r.SeedsPerMinCore, r.EventsPerSecond)
 	fmt.Fprintf(w, "history     %s, largest partition %d, slowest check %v\n", historyLine(r.History), r.History.Largest, r.History.Slowest.Round(10*time.Microsecond))
 	if r.Plan.Verify > 0 {

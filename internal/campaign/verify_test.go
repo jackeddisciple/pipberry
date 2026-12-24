@@ -85,6 +85,7 @@ func TestWhatOnlyTheVerifierSeesFailsTheCampaign(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := plain
+	p.Changes = "--latency minio --cg-size 4"
 	var mu sync.Mutex
 	seen := 0
 	p.Verify, p.Audit = 2, func(_ context.Context, w *sim.World) ([]audit.Finding, error) {
@@ -107,7 +108,11 @@ func TestWhatOnlyTheVerifierSeesFailsTheCampaign(t *testing.T) {
 	if f.Seed != 4 || f.Invariant != "V-08" || !strings.Contains(f.Detail, "a hole") || len(f.Verifier) != 2 || f.Bundle != "" {
 		t.Errorf("%+v", f)
 	}
-	if f.Reproduce != "pipberry sim run --scenario SC-03 --seed 4 --dump snap && pipberry verify snap --deep" {
+	if f.Reproduce != "pipberry sim run --scenario SC-03 --latency minio --cg-size 4 --seed 4 --dump snap && pipberry verify snap --deep" || rep.Plan.Changes != p.Changes {
+		t.Errorf("%q in %+v", f.Reproduce, rep.Plan)
+	}
+	p.File = "mine.yaml"
+	if f := failure(p, Run{Scenario: "SC-90", Seed: 1, Findings: []audit.Finding{{Code: "V-20"}}}); !strings.HasPrefix(f.Reproduce, "pipberry sim run --file mine.yaml --latency") {
 		t.Errorf("%q", f.Reproduce)
 	}
 	if left, _ := os.ReadDir(dir); len(left) != 0 {

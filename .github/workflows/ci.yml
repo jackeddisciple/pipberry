@@ -50,6 +50,8 @@ jobs:
           make proto-check
       - name: buf breaking
         run: make proto-breaking BASE=${{ github.event.pull_request.base.sha || github.event.before || 'HEAD~1' }}
+      - name: every round of the core's property tests
+        run: make test-core
       - name: planted bugs
         run: make test-planted
       - name: build
@@ -114,6 +116,28 @@ jobs:
         if: always()
         with:
           name: sim-smoke
+          path: sim-out/
+          if-no-files-found: ignore
+
+  sim-groups:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        cg_size: [1, 4, 16]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.mod"
+      - name: 4500 seeds across every scenario with ${{ matrix.cg_size }} partitions in a group, a fifth audited
+        run: make sim-groups CG_SIZES=${{ matrix.cg_size }} SIM_SEEDS=4500
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sim-groups-${{ matrix.cg_size }}
           path: sim-out/
           if-no-files-found: ignore
 

@@ -75,6 +75,9 @@ before it, but the next one that is left does not link to it. So a broken link r
 record also means starting over from the newest checkpoint, at most 3 times. If it is still broken then,
 it is damage and raises `corrupt_chain`.
 
+A checkpoint can be gone too by the time a slow answer lets its writer read it back. If three newer
+ones are listed it was pruned, and the next one links to the newest of them. If not, the store lost it.
+
 A record with [inline data](../formats.md#inline-blocks) holds the only copy of it. It stays, and so
 does every record after it, until the third newest checkpoint has that data below the log start.
 

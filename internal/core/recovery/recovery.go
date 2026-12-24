@@ -212,6 +212,8 @@ type Run struct {
 	// goneAt is the checkpoint whose record was missing when the run last
 	// started over.
 	goneAt string
+	// unlisted is what refused to list the checkpoints, if anything did.
+	unlisted store.Outcome
 }
 
 // Start begins a run. With from nil it reads the hint, looks for a
@@ -387,7 +389,8 @@ func (r *Run) plan() {
 }
 
 // checkpointListed takes the newest checkpoint after ckptAfter. Without one,
-// or when the store refuses, replay starts at genesis.
+// or when the store refuses, replay starts at genesis: that will do as long as
+// nothing was pruned.
 func (r *Run) checkpointListed(res core.StoreResult) {
 	switch {
 	case res.Outcome == store.OK:
@@ -400,6 +403,8 @@ func (r *Run) checkpointListed(res core.StoreResult) {
 	case res.Outcome.Retryable():
 		r.backoff(op{kind: opCheckpoint}, &r.ckptTries)
 		return
+	default:
+		r.unlisted = res.Outcome
 	}
 	r.startAt(nil)
 }
@@ -542,6 +547,10 @@ func (r *Run) restart(gen uint64, why string, objs []core.Object) {
 			why = "was pruned: the log goes back only to a checkpoint"
 		}
 		r.result = &Result{Code: core.Unavailable, State: r.st, Report: r.report, Pruned: true, Reason: fmt.Sprintf("record %d %s", gen, why)}
+		return
+	}
+	if r.unlisted.Valid() {
+		r.fail(core.RefusedBy(r.unlisted), fmt.Sprintf("record %d %s, and listing the checkpoints was refused: %v", gen, why, r.unlisted), nil)
 		return
 	}
 	if r.report.Restarts++; r.report.Restarts > MaxRestarts {

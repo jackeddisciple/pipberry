@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
-	"os"
 	"slices"
-	"strconv"
 	"testing"
 	"time"
 
@@ -21,12 +19,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
 
-func retrySchedules() int {
-	if n, err := strconv.Atoi(os.Getenv("PIPBERRY_RETRY_SCHEDULES")); err == nil && n > 0 {
-		return n
-	}
-	return 10000
-}
+func retrySchedules() int { return rounds("PIPBERRY_RETRY_SCHEDULES") }
 
 // TestEachSequenceCommitsAtMostOnce is INV-06 under random retry schedules:
 // clients retry each sequence with identical bytes after every unknown,

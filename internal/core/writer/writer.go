@@ -401,6 +401,7 @@ const (
 	opCkptTick
 	opCkptNewest // looks for a checkpoint to link to
 	opCkptBase
+	opCkptGone // asks whether pruning may have taken one
 	opHintPut
 	opHintRead
 	opHintTick
@@ -939,7 +940,7 @@ func (w *Writer) issue(kind opKind, f *flush) {
 		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Reserved: true})
 	case opMilestone:
 		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, w.cfg.Stride.Milestone(f.gen)), Reserved: true})
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opCkptNewest, opCkptBase, opHintPut, opHintRead, opHintTick, opDoubt, opStall, opTrimCheck:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opCkptNewest, opCkptBase, opCkptGone, opHintPut, opHintRead, opHintTick, opDoubt, opStall, opTrimCheck:
 	}
 }
 
@@ -1011,7 +1012,7 @@ func (w *Writer) storeResult(o op, r core.StoreResult) {
 		w.budgetRead(f, r)
 	case opMilestone:
 		w.milestoneRead(f, r)
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opCkptNewest, opCkptBase, opHintPut, opHintRead, opHintTick, opDoubt, opStall, opTrimCheck, opOffer:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opCkptNewest, opCkptBase, opCkptGone, opHintPut, opHintRead, opHintTick, opDoubt, opStall, opTrimCheck, opOffer:
 	}
 }
 

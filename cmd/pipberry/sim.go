@@ -62,8 +62,7 @@ func (c *cli) simScenariosCmd() *cobra.Command {
 
 func (c *cli) simRunCmd() *cobra.Command {
 	var (
-		scenario   string
-		file       string
+		which      choice
 		seed, from uint64
 		seeds      int
 		parallel   int
@@ -71,7 +70,6 @@ func (c *cli) simRunCmd() *cobra.Command {
 		dump       string
 		plant      string
 		bundles    string
-		latency    string
 	)
 	cmd := &cobra.Command{
 		Use:   "run --scenario <id|name|all> [--seed n | --seeds n [--from n]]",
@@ -93,11 +91,8 @@ within budget.`,
 			case sweep && seeds < 1:
 				return usagef("--seeds must be at least 1")
 			}
-			list, err := pickScenarios(scenario, file)
+			list, err := which.scenarios()
 			if err != nil {
-				return err
-			}
-			if list, err = calibrate(list, latency); err != nil {
 				return err
 			}
 			if err := sim.CheckPlant(plant); err != nil {
@@ -163,8 +158,7 @@ within budget.`,
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&scenario, "scenario", "", "scenario ID or name, or all with --seeds")
-	f.StringVar(&file, "file", "", "a scenario YAML file instead of the catalog")
+	which.flags(cmd, "scenario ID or name, or all with --seeds")
 	f.Uint64Var(&seed, "seed", 1, "the seed to run")
 	f.IntVar(&seeds, "seeds", 0, "sweep this many seeds")
 	f.Uint64Var(&from, "from", 0, "first seed of a sweep")
@@ -172,7 +166,6 @@ within budget.`,
 	f.BoolVar(&trace, "trace", false, "print the full trace before the summary")
 	f.StringVar(&dump, "dump", "", "write the final bucket to this new directory, for verify and debug --dir")
 	f.StringVar(&plant, "plant", "", plantUsage())
-	f.StringVar(&latency, "latency", "", latencyUsage())
 	f.StringVar(&bundles, "bundles", defaultBundles, "write a failing run as a bundle under this directory, or none if empty")
 	return cmd
 }

@@ -111,46 +111,12 @@ func ParseCalibration(raw []byte) (*Calibration, error) {
 	return &c, nil
 }
 
-// Calibrated is the scenario on a store like the measured one. The numbers
-// become part of its source. A strict scenario allows no throttling.
+// Calibrated is the scenario on a store like the measured one. A strict
+// scenario allows no throttling.
 func (sc Scenario) Calibrated(c *Calibration) (Scenario, error) {
-	if sc.Spec == nil {
-		return Scenario{}, fmt.Errorf("%s has no source to calibrate", sc.ID)
-	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(sc.Source, &doc); err != nil {
-		return Scenario{}, err
-	}
-	root := doc.Content[0]
-	st := child(root, "store")
-	if st == nil {
-		st = &yaml.Node{Kind: yaml.MappingNode}
-		root.Content = append(root.Content, scalar("store"), st)
-	}
-	n := child(st, "measured")
-	if n == nil {
-		n = &yaml.Node{}
-		st.Content = append(st.Content, scalar("measured"), n)
-	}
 	m := c.Store
-	if sc.Spec.Strict {
+	if sc.Spec != nil && sc.Spec.Strict {
 		m.ThrottlePerS = 0
 	}
-	if err := n.Encode(m); err != nil {
-		return Scenario{}, err
-	}
-	raw, err := yaml.Marshal(&doc)
-	if err != nil {
-		return Scenario{}, err
-	}
-	return LoadScenario(sc.File, raw)
-}
-
-func child(m *yaml.Node, key string) *yaml.Node {
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		if m.Content[i].Value == key {
-			return m.Content[i+1]
-		}
-	}
-	return nil
+	return sc.with("store", "measured", m)
 }

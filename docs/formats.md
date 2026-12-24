@@ -168,7 +168,7 @@ previous one write identical bytes ([ADR-012](adr/012-checkpoints-are-derived.md
 | `partitions` | `[{topic, partition, next, log_start, producers?}]` | strictly ordered by topic, then partition |
 | `producers` | `[{id, last_seq, last_write_ms, recent: [{seq, first, last}]}]` | ordered by id; `recent` is the dedup window, oldest first, ending at `last_seq` |
 | `manifest` | `{from, commits?: [{gen, created_ms, entries}]}` | every append in `(from, gen]` with its time and entries as in the commit record, but for [inline blocks](#inline-blocks): `inline`, their length in bytes, takes the place of `data` |
-| `prev` | `{gen, sha256}` | the previous checkpoint and the hash of its stored bytes; present only when `from` is its `gen` |
+| `prev` | `{gen, sha256}` | the previous checkpoint and the hash of its stored bytes; present only when `from` is its `gen`. Without it readers still go on at a checkpoint of generation `from`, if its appends end where these begin |
 | `digest` | hash | SHA-256 of the canonical bytes with `digest` set to 64 zeros |
 
 The digest makes any flipped bit fail decoding, even one that leaves valid JSON. Recovery

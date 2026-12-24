@@ -27,7 +27,7 @@ help: ## Show this help
 ## ---- everyday ---------------------------------------------------------------
 
 .PHONY: check
-check: fmt-check vet lint pipberrylint tidy-check proto-check test test-planted ## Everything that must pass before a commit
+check: fmt-check vet lint pipberrylint tidy-check proto-check test test-core test-planted ## Everything that must pass before a commit
 
 .PHONY: fmt
 fmt: ## Format all Go code
@@ -59,6 +59,10 @@ tidy-check: ## Fail if go.mod or go.sum are not tidy
 test: ## Unit, property and golden tests with the race detector, or a SHARD=i/n of the packages
 	@for m in $(MODULES); do (cd $$m && $(GO) test -race -shuffle=on -count=1 -timeout 30m \
 	  $$($(GO) list ./... | awk -v s=$(SHARD) 'BEGIN {split(s, p, "/")} NR % p[2] == p[1] % p[2]')) || exit 1; done
+
+.PHONY: test-core
+test-core: ## Every round of the core's property tests, without the race detector: nothing in there runs at once
+	@$(GO) test -shuffle=on -count=1 ./internal/core/...
 
 .PHONY: test-planted
 test-planted: ## Every bug planted in the core trips the invariant it breaks
@@ -191,6 +195,8 @@ build: bin/pipberry bin/pipberry-verify ## Build pipberry and pipberry-verify in
 
 SIM_SEEDS    ?= 2000
 SIM_FROM     ?= 0
+CG_SIZES     ?= 1 4 16
+SIM_ARGS     ?=
 SHARD        ?= 1/1
 SEEDS        ?= 100000
 DOUBLE_SEEDS ?= 1000
@@ -213,15 +219,20 @@ sim-smoke: build ## A SIM_SEEDS (2,000) seed campaign across every scenario, hal
 sim-calibrated: build ## SIM_SEEDS seeds across every scenario on a store as fast as the lab measured MinIO
 	@bin/pipberry sim campaign --scenario all --seeds $(SIM_SEEDS) --latency minio --verify 10 --bundles $(SIM_OUT)/calibrated-bundles --report $(SIM_OUT)/calibrated.json
 
+.PHONY: sim-groups
+sim-groups: build ## SIM_SEEDS seeds across every scenario at each of CG_SIZES (1 4 16) partitions a group, a fifth audited
+	@for n in $(CG_SIZES); do bin/pipberry sim campaign --scenario all --cg-size $$n --seeds $(SIM_SEEDS) --from $(SIM_FROM) --verify 5 \
+	  --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/groups-$$n.json || exit 1; done
+
 .PHONY: sim-campaign
 sim-campaign: build ## 1,000 seeds per scenario, or its SHARD=i/n, a tenth audited, with bundles and a report in SIM_OUT
 	@mkdir -p $(SIM_OUT)
 	@bin/pipberry sim campaign --scenario all --seeds 15000 --shard $(SHARD) --verify 10 --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/campaign.json
 
 .PHONY: sim-nightly
-sim-nightly: build ## SEEDS (100,000) swarm seeds from today's date, or its SHARD=i/n, every 20th audited
+sim-nightly: build ## SEEDS (100,000) swarm seeds from today's date, or its SHARD=i/n, every 20th audited, changed by SIM_ARGS
 	@mkdir -p $(SIM_OUT)
-	@bin/pipberry sim campaign --scenario swarm --seeds $(SEEDS) --from $$(date -u +%Y%m%d)00000 --shard $(SHARD) --verify 20 --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/nightly.json
+	@bin/pipberry sim campaign --scenario swarm --seeds $(SEEDS) --from $$(date -u +%Y%m%d)00000 --shard $(SHARD) --verify 20 --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/nightly.json $(SIM_ARGS)
 
 .PHONY: sim-double
 sim-double: bin/pipberry ## DOUBLE_SEEDS (1,000) seeds twice in one process and in two, GOMAXPROCS 1 then more: traces must agree

@@ -1,0 +1,27 @@
+# Any scenario runs with commit groups of any size. The size travels with the
+# bundle, and all else that the seed draws stays the same.
+exec pipberry sim run --scenario SC-01 --seed 7 --cg-size 1
+stdout '^result +ok$'
+cp stdout one
+exec pipberry sim run --scenario SC-01 --seed 7 --cg-size 16 --dump snap
+stdout '^batches +42 acked, 0 unknown of 42$'
+stdout '^result +ok$'
+! cmp stdout one
+exec pipberry debug chain orders.g0 --dir snap
+stdout 'genesis .* partitions orders/0 .*orders/15$'
+stdout 'append .*orders/[0-9]+ offsets .*, orders/'
+
+! exec pipberry sim run --scenario SC-11 --seed 53 --cg-size 16 --plant gc-skips-slot-check
+exec sh -c 'pipberry sim replay --bundle sim-out/bundles/*'
+stdout 'matches the bundle'
+exec sh -c 'grep cg_size: sim-out/bundles/*/scenario.yaml'
+stdout 'cg_size: 16$'
+
+exec pipberry sim campaign --scenario all --seeds 30 --cg-size 4 --latency minio
+stdout '30 seeds.* 0 failed'
+stdout '^changes +--latency minio --cg-size 4$'
+
+! exec pipberry sim run --scenario SC-01 --cg-size 17
+stderr 'groups of 1 to 16 partitions, not 17'
+! exec pipberry sim campaign --scenario all --seeds 30 --cg-size -1
+stderr 'groups of 1 to 16 partitions, not -1'

@@ -271,6 +271,35 @@ func TestMilestoneReadsRetryAndRefuse(t *testing.T) {
 	}
 }
 
+// Without checkpoints a run can only try from genesis. If that is no use
+// because the log was pruned, it is the refusal that stopped it: nothing is
+// wrong with the log.
+func TestARefusedListingIsNoDamageToAPrunedChain(t *testing.T) {
+	for refusal, code := range map[store.Outcome]core.AlertCode{store.Exhausted: core.AlertBudget, store.Fatal: core.AlertStoreRefused} {
+		t.Run(refusal.String(), func(t *testing.T) {
+			w := newWorld(t, memory.Config{})
+			w.owners(2, 40)
+			writeCheckpoints(t, w.s, 20, 40, 60)
+			model := w.model()
+			w.s.Inject(memory.Rule{Op: store.OpList, Prefix: "cg/" + cg + "/ckpt/", Fault: memory.Fault{Reject: refusal}})
+			r := w.recover(prunable())
+			ok(t, r)
+			sameState(t, model, r.State)
+			if al := w.d.Alerts(); len(al) != 0 {
+				t.Fatalf("nothing is pruned yet: %v", al)
+			}
+			coretest.Prune(t, w.s, cg, stride, 20)
+			r = w.recover(prunable())
+			if r.Code != core.Unavailable || !strings.Contains(r.Reason, refusal.String()) {
+				t.Fatalf("got %s: %s", r.Code, r.Reason)
+			}
+			if al := w.d.Alerts(); len(al) != 1 || al[0].Code != code {
+				t.Fatalf("alerts %v", al)
+			}
+		})
+	}
+}
+
 // resumed answers Recover with a run from a state it was given.
 type resumed struct {
 	cfg  recovery.Config

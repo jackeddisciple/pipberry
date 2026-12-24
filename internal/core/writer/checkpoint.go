@@ -41,7 +41,8 @@ type ckWrite struct {
 	damaged int
 }
 
-// maxDamaged is how often such a checkpoint is read before an older one is.
+// maxDamaged is how often such a checkpoint is read, as its bytes may have
+// been damaged on the way, before the next one links to an older one.
 const maxDamaged = 3
 
 // saw takes a record of another agent.
@@ -146,6 +147,8 @@ func (w *Writer) ckIssue(kind opKind, c *ckWrite) {
 		w.emit(core.StorePut{ID: id, Key: c.key, Body: c.raw, Cond: store.IfAbsent(), SHA256: c.sum})
 	case opCkptNewest:
 		w.emit(core.StoreList{ID: id, Prefix: "cg/" + w.cfg.CG + "/ckpt/", StartAfter: c.key, Max: 1})
+	case opCkptGone:
+		w.emit(core.StoreList{ID: id, Prefix: "cg/" + w.cfg.CG + "/ckpt/", Max: format.PruneKeep})
 	default:
 		w.emit(core.StoreGet{ID: id, Key: c.key})
 	}
@@ -219,6 +222,8 @@ func (w *Writer) ckptResult(o op, r core.StoreResult) {
 		w.newest(c, r.Keys)
 	case r.Outcome == store.OK && o.kind == opCkptBase, r.Outcome == store.NotFound && o.kind == opCkptBase:
 		w.baseRead(c, r)
+	case r.Outcome == store.OK && o.kind == opCkptGone:
+		w.gone(c, r.Keys)
 	case r.Outcome == store.OK && o.kind == opCkptPut:
 		w.stored(c, c.sum)
 	case r.Outcome == store.OK:
@@ -234,9 +239,10 @@ func (w *Writer) ckptResult(o op, r core.StoreResult) {
 		id := w.ids.Next()
 		w.ops[id] = op{kind: o.kind, ck: c, retry: true}
 		w.emit(core.SetTimer{ID: id, After: d/2 + time.Duration(w.env.Rand().Int64N(int64(d/2)+1))})
+	case r.Outcome == store.NotFound && o.kind == opCkptRead && w.cfg.Stride != 0:
+		w.ckIssue(opCkptGone, c)
 	case r.Outcome == store.NotFound && o.kind == opCkptRead:
-		w.ck.out = nil
-		w.alarm(core.AlertReadAfterWrite, fmt.Sprintf("checkpoint %d: 412 then 404 (C2)", c.gen))
+		w.gone(c, nil)
 	case r.Outcome == store.Exhausted:
 		// The group itself raises the budget alert when it matters.
 		w.ck.out = nil
@@ -246,9 +252,22 @@ func (w *Writer) ckptResult(o op, r core.StoreResult) {
 	}
 }
 
+// gone settles a 412 on a checkpoint that then reads 404, given the newest
+// ones. Pruning may have taken it, but never one of the PruneKeep newest.
+func (w *Writer) gone(c *ckWrite, keys []string) {
+	w.ck.out = nil
+	if len(keys) == format.PruneKeep {
+		if _, oldest, err := format.ParseCheckpointKey(keys[len(keys)-1]); err == nil && oldest > c.gen {
+			return
+		}
+	}
+	w.alarm(core.AlertReadAfterWrite, fmt.Sprintf("checkpoint %d: 412 then 404 (C2)", c.gen))
+}
+
 // found settles a 412 on a checkpoint. A checkpoint is derived, so another
 // writer's for the same record is as good as ours, and the next one links
-// to it. Anything else there is damage nobody may overwrite.
+// to it. Anything else there is damage nobody may overwrite: the next one
+// then covers what this one would have.
 func (w *Writer) found(c *ckWrite, body []byte) {
 	if bytes.Equal(body, c.raw) {
 		w.stored(c, c.sum)
@@ -260,8 +279,11 @@ func (w *Writer) found(c *ckWrite, body []byte) {
 		w.stored(c, format.SumSHA256(body))
 		return
 	}
+	if c.damaged++; c.damaged < maxDamaged {
+		w.ckIssue(opCkptRead, c)
+		return
+	}
 	w.ck.out = nil
-	w.ck.delta.Advance(c.gen)
 	w.alarm(core.AlertCorruptCheckpoint, fmt.Sprintf("checkpoint %d holds other bytes that do not describe record %d", c.gen, c.gen),
 		core.Object{Key: c.key, Body: body})
 }

@@ -41,6 +41,34 @@ jobs:
           path: sim-out/
           if-no-files-found: ignore
 
+  groups:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        cg_size: [1, 4, 16]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.mod"
+      - name: 25000 swarm seeds with ${{ matrix.cg_size }} partitions in a group
+        run: make sim-nightly SEEDS=25000 SIM_ARGS='--cg-size ${{ matrix.cg_size }}'
+      - name: minimize what failed
+        if: failure()
+        run: |
+          for b in sim-out/bundles/*/; do
+            bin/pipberry sim minimize "$b" --out sim-out/minimized || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sim-groups-${{ matrix.cg_size }}
+          path: sim-out/
+          if-no-files-found: ignore
+
   determinism:
     runs-on: ubuntu-latest
     timeout-minutes: 30

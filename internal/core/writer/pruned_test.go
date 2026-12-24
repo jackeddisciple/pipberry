@@ -502,6 +502,102 @@ func TestACheckpointAfterASlowRecoveryLinksToOneThatIsThere(t *testing.T) {
 	}
 }
 
+// An answer can take so long that others wrote newer checkpoints and pruning
+// took the one it is about. The store lost nothing then. It did if there are
+// too few newer ones for that.
+func TestACheckpointThatIsGoneWhenItIsReadBack(t *testing.T) {
+	for name, tc := range map[string]struct {
+		stride format.Stride
+		newer  int
+		alerts []core.AlertCode
+	}{
+		"three newer ones":            {stride, 3, nil},
+		"two newer ones":              {stride, 2, []core.AlertCode{core.AlertReadAfterWrite}},
+		"none":                        {stride, 0, []core.AlertCode{core.AlertReadAfterWrite}},
+		"a cluster that never prunes": {0, 3, []core.AlertCode{core.AlertReadAfterWrite}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCluster(t, 3)
+			for _, name := range []string{"a", "b"} {
+				cfg := pruning("agent-" + name)
+				cfg.Stride = tc.stride
+				c.add(name, cfg, nil)
+			}
+			c.d.RunUntilIdle(time.Second)
+			if c.takeOver("a"); len(c.d.Alerts()) != 0 {
+				t.Fatalf("alerts %v", c.d.Alerts())
+			}
+			seq := uint64(0)
+			grow := func(name string, n int) {
+				for range n {
+					if r := c.produce(name, produce(prodA, seq, 1)); r.Code != core.Committed {
+						t.Fatalf("%+v", r)
+					}
+					seq++
+				}
+				c.d.RunUntilIdle(time.Second)
+			}
+			ckpts := func() (out []uint64) {
+				for key := range c.bucket() {
+					if _, gen, err := format.ParseCheckpointKey(key); err == nil {
+						out = append(out, gen)
+					}
+				}
+				slices.Sort(out)
+				return out
+			}
+			slot, hangs := "", true
+			c.d.Intercept = func(node string, e core.Effect) (store.Result, bool) {
+				switch e := e.(type) {
+				case core.StorePut:
+					if node == "a" && slot == "" && strings.Contains(e.Key, "/ckpt/") {
+						slot = e.Key
+						c.store.Put(t.Context(), store.PutRequest{Key: e.Key, Body: e.Body, Cond: e.Cond})
+						return store.Result{Outcome: store.Ambiguous}, true
+					}
+				case core.StoreGet:
+					if node == "a" && e.Key == slot && hangs {
+						return store.Result{Outcome: store.Ambiguous}, true
+					}
+				}
+				return store.Result{}, false
+			}
+			grow("a", 14)
+			if tc.newer > 0 {
+				if r := c.takeOver("b"); r.Code != core.OK {
+					t.Fatalf("%+v", r)
+				}
+				for len(ckpts()) <= tc.newer {
+					grow("b", 1)
+				}
+			}
+			c.store.Delete(t.Context(), slot)
+			before := ckpts()
+			hangs = false
+			c.d.RunUntilIdle(time.Minute)
+			if got := alertCodes(c.d.Alerts()); !slices.Equal(got, tc.alerts) {
+				t.Fatalf("alerts %v with %v left, want %v", got, before, tc.alerts)
+			}
+			if tc.alerts != nil {
+				return
+			}
+			c.produce("a", produce(prodA, seq, 1))
+			if r := c.takeOver("a"); r.Code != core.OK {
+				t.Fatalf("%+v", r)
+			}
+			grow("a", 14)
+			gens, newest := ckpts(), before[len(before)-1]
+			if len(gens) == len(before) {
+				t.Fatalf("no checkpoint after %v", before)
+			}
+			ck, err := format.DecodeCheckpoint(c.bucket()[format.CheckpointKey(group, gens[len(before)])])
+			if err != nil || ck.Prev == nil || ck.Prev.Gen != newest {
+				t.Fatalf("the next checkpoint links to %+v, want %d: %v", ck.Prev, newest, err)
+			}
+		})
+	}
+}
+
 // A recovery that began at the newest checkpoint has read it already.
 func TestTheCheckpointARecoveryBeganAtIsNotReadAgain(t *testing.T) {
 	c := newCluster(t, 3)

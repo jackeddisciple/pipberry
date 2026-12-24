@@ -187,50 +187,88 @@ func TestCheckpointFaultsNeverHoldUpCommits(t *testing.T) {
 }
 
 // A checkpoint slot another writer filled with a checkpoint of the same
-// record is as good as ours; one filled with anything else is reported and
-// never linked to.
+// record is as good as ours.
 func TestA412OnACheckpointSlot(t *testing.T) {
-	for _, valid := range []bool{true, false} {
-		c := newCluster(t, 75)
+	c := newCluster(t, 75)
+	c.add("a", ckConfig(4), nil)
+	for seq := range uint64(2) {
+		c.produce("a", produce(prodA, seq, 1))
+	}
+	c.d.RunUntilIdle(time.Minute)
+	// Commit 4 is next. Plant a checkpoint of it with a manifest that
+	// starts later than the writer's would.
+	var planted []byte
+	c.d.Intercept = func(_ string, eff core.Effect) (store.Result, bool) {
+		p, ok := eff.(core.StorePut)
+		if !ok || !strings.Contains(p.Key, "/ckpt/") || planted != nil {
+			return store.Result{}, false
+		}
+		ck, _ := format.DecodeCheckpoint(p.Body)
+		ck.Manifest = format.Manifest{From: 3, Commits: ck.Manifest.Commits[len(ck.Manifest.Commits)-1:]}
+		planted, _ = format.EncodeCheckpoint(ck)
+		c.store.Put(context.Background(), store.PutRequest{Key: p.Key, Body: planted})
+		return store.Result{Outcome: store.PreconditionFailed}, true
+	}
+	for seq := uint64(2); seq < 7; seq++ {
+		c.produce("a", produce(prodA, seq, 1))
+	}
+	c.d.RunUntilIdle(time.Minute)
+	ck, err := format.DecodeCheckpoint(c.bucket()[format.CheckpointKey("orders.g0", 8)])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ck.Prev == nil || ck.Prev.SHA256 != format.SumSHA256(planted) || len(c.d.Alerts()) != 0 {
+		t.Fatalf("the next checkpoint must link to the other one: %+v", ck.Prev)
+	}
+	checkCheckpoints(t, c.bucket())
+}
+
+// Anything else in the slot is reported and never linked to. The next
+// checkpoint goes back to the last good one, or readers would miss what lies
+// between the two.
+func TestADamagedCheckpointLeavesNoGap(t *testing.T) {
+	for _, bad := range []uint64{4, 8} {
+		c := newCluster(t, 76)
 		c.add("a", ckConfig(4), nil)
-		for seq := range uint64(2) {
+		key := format.CheckpointKey("orders.g0", bad)
+		c.store.Put(t.Context(), store.PutRequest{Key: key, Body: []byte(`{"format":1}`)})
+		for seq := range uint64(15) {
 			c.produce("a", produce(prodA, seq, 1))
 		}
 		c.d.RunUntilIdle(time.Minute)
-		// Commit 4 is next. Plant a checkpoint of it with a manifest that
-		// starts later than the writer's would.
-		var planted []byte
-		c.d.Intercept = func(_ string, eff core.Effect) (store.Result, bool) {
-			p, ok := eff.(core.StorePut)
-			if !ok || !strings.Contains(p.Key, "/ckpt/") || planted != nil {
-				return store.Result{}, false
-			}
-			ck, _ := format.DecodeCheckpoint(p.Body)
-			ck.Manifest = format.Manifest{From: 3, Commits: ck.Manifest.Commits[len(ck.Manifest.Commits)-1:]}
-			planted, _ = format.EncodeCheckpoint(ck)
-			if !valid {
-				planted = []byte(`{"format":1}`)
-			}
-			c.store.Put(context.Background(), store.PutRequest{Key: p.Key, Body: planted})
-			return store.Result{Outcome: store.PreconditionFailed}, true
+		if codes := alertCodes(c.d.Alerts()); !slices.Equal(codes, []core.AlertCode{core.AlertCorruptCheckpoint}) {
+			t.Fatalf("alerts %v", codes)
 		}
-		for seq := uint64(2); seq < 7; seq++ {
-			c.produce("a", produce(prodA, seq, 1))
+		b := c.bucket()
+		delete(b, key)
+		if gens := checkCheckpoints(t, b); len(gens) != 3 {
+			t.Fatalf("checkpoints at %v", gens)
 		}
-		c.d.RunUntilIdle(time.Minute)
-		ck, err := format.DecodeCheckpoint(c.bucket()[format.CheckpointKey("orders.g0", 8)])
-		if err != nil {
-			t.Fatalf("valid %v: %v", valid, err)
+		ck, _ := format.DecodeCheckpoint(b[format.CheckpointKey("orders.g0", bad+4)])
+		if ck.Manifest.From != bad-4 || (ck.Prev != nil) != (bad > 4) {
+			t.Fatalf("with %d damaged, the next one starts at %d and links to %+v", bad, ck.Manifest.From, ck.Prev)
 		}
-		switch {
-		case valid && (ck.Prev == nil || ck.Prev.SHA256 != format.SumSHA256(planted) || len(c.d.Alerts()) != 0):
-			t.Fatalf("the next checkpoint must link to the other one: %+v", ck.Prev)
-		case !valid && (ck.Prev != nil || ck.Manifest.From != 4 || alertCodes(c.d.Alerts())[0] != core.AlertCorruptCheckpoint):
-			t.Fatalf("the next checkpoint must not link to damage: %+v, alerts %v", ck.Prev, alertCodes(c.d.Alerts()))
-		}
-		if valid {
-			checkCheckpoints(t, c.bucket())
-		}
+	}
+}
+
+// The checkpoint is fine and only the answer that shows it is damaged.
+func TestADamagedAnswerIsNoDamagedCheckpoint(t *testing.T) {
+	c := newCluster(t, 77)
+	c.add("a", ckConfig(4), nil)
+	key := format.CheckpointKey("orders.g0", 4)
+	c.store.Inject(memory.Rule{Op: store.OpPut, Key: key, Times: 1, Fault: memory.Fault{Mask: store.Ambiguous}})
+	c.store.Inject(memory.Rule{Op: store.OpGet, Key: key, Times: 2, Fault: memory.Fault{Corrupt: true}})
+	for seq := range uint64(9) {
+		c.produce("a", produce(prodA, seq, 1))
+	}
+	c.d.RunUntilIdle(time.Minute)
+	if codes := alertCodes(c.d.Alerts()); len(codes) != 0 {
+		t.Fatalf("alerts %v", codes)
+	}
+	checkCheckpoints(t, c.bucket())
+	ck, err := format.DecodeCheckpoint(c.bucket()[format.CheckpointKey("orders.g0", 8)])
+	if err != nil || ck.Prev == nil || ck.Prev.Gen != 4 {
+		t.Fatalf("checkpoint 8 links to %+v, %v", ck.Prev, err)
 	}
 }
 
