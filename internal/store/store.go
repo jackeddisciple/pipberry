@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Store is an object store as Pipberry uses it. Keys are relative to the
@@ -93,6 +94,9 @@ type Result struct {
 	Body []byte
 	// Size is the full object size for Get and Head.
 	Size int64
+	// Age is how long ago the store at least says the object of a Get was
+	// written, on its own clock. Zero if it does not say, or too recently.
+	Age time.Duration
 	// Objects are a List page in key order; Truncated says more follow.
 	Objects   []ObjectInfo
 	Truncated bool

@@ -115,6 +115,7 @@ const (
 	opRound
 	opList
 	opPeer
+	opLastCall
 	opResume
 )
 
@@ -283,7 +284,7 @@ func (m *Machine) stored(o op, r core.StoreResult) {
 		m.listed(o, r)
 	case opPeer:
 		m.peerRead(o, r)
-	case opBeat, opRound:
+	case opBeat, opRound, opLastCall:
 	}
 }
 
@@ -318,6 +319,8 @@ func (m *Machine) fired(id uint64, o op) {
 		}
 	case opRound:
 		m.startRound()
+	case opLastCall:
+		m.lastCall(id, o)
 	case opResume:
 		m.resume()
 	case opBeatPut, opList, opPeer:

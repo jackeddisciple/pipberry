@@ -28,8 +28,17 @@ agents: known ones are read with or without it.
 | `leaving` | Its heartbeat says so. It wants no groups but still serves those it lists |
 | `dead` | Its heartbeat did not change for the lease timeout (10 s). It is then read every fourth round |
 
-Only time between two successful reads counts, and at most one and a half listing intervals per
-read. An agent counts itself as live only while its own heartbeats land.
+Three things count towards the lease timeout:
+
+- the time between two reads that found the same heartbeat, on the clock of the agent that reads;
+- how old the heartbeat was when it was read first. The store knows when it was written and what
+  time it is, both on its own clock and to the second. At most the time since the read before
+  counts, which did not find it yet;
+- after a gap between reads of more than one and a half listing intervals, only that much of it
+  and no age: whoever was paused or cut off from the store cannot tell who else was.
+
+An agent that has fallen silent is read once more when its lease runs out, not at the next round.
+An agent counts itself as live only while its own heartbeats land.
 
 ## Assignment
 
@@ -84,8 +93,9 @@ round.
 | Setting | Default | Trade-off |
 |---|---|---|
 | `heartbeat_interval` | 2 s | One PUT per interval and agent |
-| `listing_interval` | 5 s | One LIST and one GET per other agent |
+| `listing_interval` | 5 s | One LIST and one GET per other agent. How soon others hear of a change |
 | `lease_timeout` | 10 s | Shorter notices crashes sooner, longer forgives longer pauses |
 | `min_dwell` | 30 s | How long a group stays put before it may move to a better owner |
 
-A crash is noticed 10 to 15 s after the last heartbeat with these.
+A crash is noticed 10 to 12 s after the last heartbeat with these. On a store that does not say
+when an object was written it takes up to 15.5 s.

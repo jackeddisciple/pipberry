@@ -889,10 +889,11 @@ func (f *flush) place(index []format.BlockIndexEntry, at uint64) {
 }
 
 // startDeadline restarts f's deadline. A batch gets one at sealing and a
-// fresh one when its commit is first sent.
+// fresh one when its commit is first sent. The timer does not name f, which
+// is mostly done long before and would stay in memory until then.
 func (w *Writer) startDeadline(f *flush) {
 	f.deadline = w.ids.Next()
-	w.ops[f.deadline] = op{kind: opDeadline, f: f}
+	w.ops[f.deadline] = op{kind: opDeadline}
 	w.emit(core.SetTimer{ID: f.deadline, After: w.cfg.CommitDeadline})
 }
 
@@ -973,8 +974,11 @@ func (w *Writer) timer(id uint64, o op) {
 			w.trySeal()
 		}
 	case o.kind == opDeadline:
-		if w.current(o.f) && o.f.deadline == id {
-			w.deadlinePassed(o.f)
+		for _, f := range []*flush{w.sealed, w.inflight} {
+			if f != nil && f.deadline == id {
+				w.deadlinePassed(f)
+				return
+			}
 		}
 	case o.kind == opRecheck:
 		if w.phase == uncertain && w.inflight == o.f && o.f.recheck == id {

@@ -28,17 +28,30 @@ type cluster struct {
 	t *testing.T
 	*coretest.Driver
 	seed uint64
-	// cut agents get no answer from the store.
-	cut map[string]bool
+	tune func(*Config)
+	// cut agents get no answer from the store, and to those of an ageless one
+	// it does not say when an object was written.
+	cut     map[string]bool
+	ageless bool
 	// hosted are the writers running, as agent/group.
 	hosted map[string]bool
 }
 
 func newCluster(t *testing.T, seed uint64, agents ...string) *cluster {
 	t.Helper()
+	return newClusterWith(t, seed, func(*Config) {}, agents...)
+}
+
+func newClusterWith(t *testing.T, seed uint64, tune func(*Config), agents ...string) *cluster {
+	t.Helper()
 	clock := env.NewManual(seed)
-	c := &cluster{t: t, Driver: coretest.New(memory.New(memory.Config{Clock: clock, Seed: seed}), clock, seed), seed: seed, cut: map[string]bool{}, hosted: map[string]bool{}}
-	c.Intercept = func(node string, _ core.Effect) (store.Result, bool) {
+	c := &cluster{t: t, Driver: coretest.New(memory.New(memory.Config{Clock: clock, Seed: seed}), clock, seed), seed: seed, tune: tune, cut: map[string]bool{}, hosted: map[string]bool{}}
+	c.Intercept = func(node string, eff core.Effect) (store.Result, bool) {
+		if get, ok := eff.(core.StoreGet); ok && c.ageless && !c.cut[node] {
+			r := c.Store().Get(t.Context(), get.Request())
+			r.Age = 0
+			return r, true
+		}
 		return store.Result{Outcome: store.Transient, Status: 503}, c.cut[node]
 	}
 	for _, a := range agents {
@@ -53,7 +66,9 @@ func config(agent string) Config {
 
 func (c *cluster) boot(agent string) *Machine {
 	c.t.Helper()
-	m, err := New(config(agent))
+	cfg := config(agent)
+	c.tune(&cfg)
+	m, err := New(cfg)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -165,6 +180,99 @@ func TestAgentsFindEachOtherAndNoticeACrash(t *testing.T) {
 	}
 }
 
+// died runs three agents, kills b at some point and returns how long after
+// its last heartbeat a presumes it dead.
+func died(t *testing.T, seed uint64, ageless bool) time.Duration {
+	t.Helper()
+	c := newCluster(t, seed, "a", "b", "c")
+	c.ageless = ageless
+	c.Advance(3*list + time.Duration(seed%61)*97*time.Millisecond)
+	var last time.Duration
+	reads := 0
+	hold := c.Intercept
+	c.Intercept = func(node string, eff core.Effect) (store.Result, bool) {
+		if _, ok := heartbeatOf("b", node, eff); ok {
+			last, reads = c.Clock().Now(), 0
+		}
+		if get, ok := eff.(core.StoreGet); ok && node == "a" && get.Key == format.AgentKey("b") {
+			reads++
+		}
+		return hold(node, eff)
+	}
+	c.Advance(beat * 5 / 4)
+	c.kill("b")
+	for c.state("a", "b") != Dead {
+		if c.Advance(20 * time.Millisecond); c.Clock().Now()-last > time.Minute {
+			t.Fatalf("seed %d: nobody noticed", seed)
+		}
+	}
+	if reads > 4 {
+		t.Fatalf("seed %d: it took %d reads", seed, reads)
+	}
+	return c.Clock().Now() - last
+}
+
+// How old a heartbeat is already when it is read first is what the store
+// says, to the second. And nobody waits for the next round to look again.
+func TestACrashIsNoticedWhenTheLeaseRunsOut(t *testing.T) {
+	for seed := range uint64(200) {
+		if took := died(t, seed, false); took < lease || took > lease+2*time.Second+50*time.Millisecond {
+			t.Fatalf("seed %d: noticed after %v", seed, took)
+		}
+	}
+}
+
+// A store that does not say costs the time since the round before.
+func TestACrashIsNoticedOnAStoreWithoutAges(t *testing.T) {
+	for seed := range uint64(200) {
+		if took := died(t, seed, true); took < lease || took > lease+list*11/10+50*time.Millisecond {
+			t.Fatalf("seed %d: noticed after %v", seed, took)
+		}
+	}
+}
+
+// However wrong the clock of a store is, an agent is not taken for dead
+// because of it.
+func TestAStoreWithAWrongClockKillsNobody(t *testing.T) {
+	c := newCluster(t, 12, "a", "b")
+	c.Intercept = func(_ string, eff core.Effect) (store.Result, bool) {
+		get, ok := eff.(core.StoreGet)
+		if !ok {
+			return store.Result{}, false
+		}
+		r := c.Store().Get(t.Context(), get.Request())
+		r.Age = time.Hour
+		return r, true
+	}
+	c.Advance(2 * list)
+	for range 600 {
+		c.Advance(100 * time.Millisecond)
+		if s := c.state("a", "b"); s != Live {
+			t.Fatalf("b is %q at %v", s, c.Clock().Now())
+		}
+	}
+}
+
+// Another look costs a request, so only those get one that seem to be gone.
+func TestLiveAgentsAreReadOnceARound(t *testing.T) {
+	c := newCluster(t, 11, "a", "b", "c")
+	c.Advance(3 * list)
+	rounds, reads := 0, 0
+	c.Intercept = func(_ string, eff core.Effect) (store.Result, bool) {
+		switch eff.(type) {
+		case core.StoreList:
+			rounds++
+		case core.StoreGet:
+			reads++
+		}
+		return store.Result{}, false
+	}
+	c.Advance(100 * list)
+	if rounds < 250 || reads > 2*rounds {
+		t.Fatalf("%d reads in %d rounds", reads, rounds)
+	}
+}
+
 func TestARestartWithinTheLeaseIsNotADeath(t *testing.T) {
 	c := newCluster(t, 3, "a", "b")
 	c.Advance(2 * list)
@@ -195,25 +303,30 @@ func TestAPausedObserverDoesNotWakeUpToADeadCluster(t *testing.T) {
 	}
 }
 
+// Some miss a heartbeat before the store is gone for all.
 func TestAStoreOutageKillsNobody(t *testing.T) {
-	c := newCluster(t, 5, "a", "b", "c")
-	c.Advance(3 * list)
-	for _, a := range []string{"a", "b", "c"} {
-		c.cut[a] = true
-	}
-	c.Advance(5 * time.Minute)
-	if got := c.live("a"); slices.Contains(got, "a") {
-		t.Fatalf("a counts itself among %v although no heartbeat of it lands", got)
-	}
-	clear(c.cut)
-	for range 60 {
-		c.Advance(500 * time.Millisecond)
-		if s := c.state("a", "b"); s != Live {
-			t.Fatalf("b is %q %v", s, c.Clock().Now())
+	for seed := range uint64(150) {
+		c := newClusterWith(t, seed, func(cfg *Config) { cfg.Listing += time.Duration(seed%2) * time.Second }, "a", "b", "c")
+		c.Advance(3*list + time.Duration(seed)*137*time.Millisecond)
+		c.cut["b"] = true
+		c.Advance(time.Duration(seed%5) * beat / 4)
+		for _, a := range []string{"a", "b", "c"} {
+			c.cut[a] = true
 		}
-	}
-	if got := c.live("a"); !slices.Equal(got, []string{"a", "b", "c"}) {
-		t.Fatalf("a sees %v once the store is back", got)
+		c.Advance(5 * time.Minute)
+		if got := c.live("a"); slices.Contains(got, "a") {
+			t.Fatalf("a counts itself among %v although no heartbeat of it lands", got)
+		}
+		clear(c.cut)
+		for range 60 {
+			c.Advance(500 * time.Millisecond)
+			if s := c.state("a", "b"); s != Live {
+				t.Fatalf("seed %d: b is %q %v", seed, s, c.Clock().Now())
+			}
+		}
+		if got := c.live("a"); !slices.Equal(got, []string{"a", "b", "c"}) {
+			t.Fatalf("a sees %v once the store is back", got)
+		}
 	}
 }
 

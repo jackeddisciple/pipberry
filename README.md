@@ -49,7 +49,7 @@ offset, err := p.Send(ctx, pipberry.Record{Key: []byte("order-42"), Value: body}
 - Ownership: agents share a bucket, and every move of a group is fenced by an epoch change in
   its chain. A stale owner always steps down, and no two agents commit at one epoch.
 - Failover: agents watch each other's heartbeats in the bucket. A dead agent's groups are taken
-  over in 10 to 15 s, groups spread over the agents that are up, and one that stops hands its
+  over in 10 to 12 s, groups spread over the agents that are up, and one that stops hands its
   groups over first. Heartbeats only suggest an owner, the chain decides.
 - Consumer groups: offsets are chains too, served by any agent. A group resumes where it
   committed, and two members on one partition find out.

@@ -134,15 +134,20 @@ func TestTrimmedInlineDataGoesWithThePruning(t *testing.T) {
 		t.Fatalf("the log starts at %d of %d and %d records with inline data are left", start, seq, n)
 	}
 	for name, at := range map[string]*Agent{"the owner": a, "a new agent": startTuned(t, s, func(c *AgentConfig) { c.Agent = "agent-b" })} {
-		res, err := at.Fetch(testCtx(t), reader.Fetch{Topic: "orders", Offset: 0, Mode: reader.Fresh})
-		if err != nil || res.Code != core.OffsetOutOfRange || res.LogStart < start {
-			t.Fatalf("%s: %+v %v", name, res, err)
-		}
-		first := res.LogStart
-		res, err = at.Fetch(testCtx(t), reader.Fetch{Topic: "orders", Offset: first, Mode: reader.Fresh})
-		if err != nil || res.Code != core.OK || len(res.Records) == 0 || res.Records[0].Offset != first {
-			t.Fatalf("%s: %+v %v", name, res, err)
-		}
+		// A reader may be behind the owner, and retention goes on meanwhile:
+		// the start moves on until a fetch from it finds a record.
+		from := uint64(0)
+		eventually(t, name+" to serve the start of the log", func() bool {
+			res, err := at.Fetch(testCtx(t), reader.Fetch{Topic: "orders", Offset: from, Mode: reader.Fresh})
+			if err == nil && res.Code == core.OffsetOutOfRange && res.LogStart > from {
+				from = res.LogStart
+				return false
+			}
+			if err != nil || res.Code != core.OK || from < start || len(res.Records) == 0 || res.Records[0].Offset != from {
+				t.Fatalf("%s from %d: %+v %v", name, from, res, err)
+			}
+			return true
+		})
 	}
 }
 

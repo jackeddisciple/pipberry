@@ -1,7 +1,8 @@
 # ADR-035: Heartbeats say who should own a group, the chain says who does
 
 - Status: Accepted
-- Date: 2026-12-22, amended 2026-12-23: heartbeats are written with `If-Match`
+- Date: 2026-12-22, amended 2026-12-23: heartbeats are written with `If-Match`, and 2026-12-24:
+  the store says how old a heartbeat is
 
 ## Context
 
@@ -19,10 +20,15 @@ are up, without a coordinator and without adding a second source of truth about 
   is from before its restart, it takes note of the groups in it.
 - A store that refuses three in a row with no lost answer to explain it, while it takes
   heartbeats without a condition, gets them that way and keeps the gap this closes.
-- Others go by change, not by time stamps. An agent is presumed dead once its heartbeat stayed
-  the same for the lease timeout of the observer's own monotonic time. Only time between two
-  successful reads counts, and at most one and a half listing intervals per read, so an observer
-  that was paused or cut off from the store never wakes up and declares everybody dead.
+- Others go by change, not by the clocks of agents. An agent is presumed dead once its heartbeat
+  stayed the same for the lease timeout of the observer's own monotonic time. Only time between
+  two successful reads counts, and at most one and a half listing intervals per read, so an
+  observer that was paused or cut off from the store never wakes up and declares everybody dead.
+- A heartbeat is up to a listing interval old when it is read first. The answer says how old:
+  `Date` less `Last-Modified`, two times on the store's one clock. This counts too, up to the
+  time since the read before, so a store with a wrong clock cannot make much of a difference.
+- A silent agent is read again when its lease runs out, not when the next round is due. Live
+  agents are never read twice in a round.
 - The live agents rank themselves for each group by rendezvous hashing. The same live set gives
   the same owner everywhere, and an agent that leaves moves only its own groups.
 - The winner takes a group over when its owner is presumed dead, or when a live agent stopped
@@ -46,7 +52,8 @@ are up, without a coordinator and without adding a second source of truth about 
 
 - A wrong guess costs an epoch and a short stall. Every write is still decided by the
   create-if-absent of the commit record, so no liveness bug can lose or duplicate data.
-- A crash is noticed after one to one and a half lease timeouts with the default intervals.
+- A crash is noticed within two seconds of the lease timeout. Going by change alone and in
+  rounds, as decided at first, took up to 18.4 s in 200 simulated crashes at the defaults.
 - Each agent costs one PUT per heartbeat interval, and one LIST plus one GET per other agent per
   listing interval. Agents gone for long are read every fourth round.
 - Known groups come from heartbeats, also those of dead agents, and from groups opened here. No

@@ -303,7 +303,9 @@ func (s *Store) get(now time.Duration, req store.GetRequest) store.Result {
 		}
 		body, status = body[r.Off:min(r.Off+r.Len, size)], 206
 	}
-	return store.Result{Outcome: store.OK, Status: status, ETag: obj.etag, Body: bytes.Clone(body), Size: size}
+	// No finer than what the headers of a real store say.
+	age := now.Truncate(time.Second) - obj.written.Truncate(time.Second) - time.Second
+	return store.Result{Outcome: store.OK, Status: status, ETag: obj.etag, Body: bytes.Clone(body), Size: size, Age: max(0, age)}
 }
 
 func (s *Store) list(now time.Duration, req store.ListRequest) store.Result {

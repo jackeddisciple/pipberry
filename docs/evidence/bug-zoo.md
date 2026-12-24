@@ -44,7 +44,7 @@ the ones above.
 | `trusts-slot` | a takeover that landed in a pruned slot is believed | INV-12 | SC-15 | 8 | 45 | 18% | 50,000 | 1,530 | 2 | 6 |
 | `serves-unclaimed` | a writer serves at another agent's epoch | INV-13 | SC-11 | 1 | 2 | 100% | 34,510 | 82 | 0 | 4 |
 | `offsets-past-log` | agents take an offset past the end of the log | INV-14 | SC-13 | 1 | 1 | 100% | 3,666 | 67 | 0 | 2 |
-| `skips-failover` | agents do not take over the groups of a dead agent | INV-15 | SC-05 | 1 | 4 | 61% | 11,259 | 721 | 2 | 3 |
+| `skips-failover` | agents do not take over the groups of a dead agent | INV-15 | SC-05 | 1 | 4 | 61% | 11,268 | 725 | 2 | 3 |
 | `forgets-retry` | a commit that timed out is never looked at again | INV-15 | SC-03 | 1 | 1 | 100% | 31,815 | 114 | 1 | 1 |
 | `admits-any-store` | agents start on a store whose profile is unsupported | INV-16 | SC-01 | 1 | 1 | 100% | 1,877 | 32 | 0 | 2 |
 

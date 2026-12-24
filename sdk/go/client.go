@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -136,7 +137,9 @@ func Dial(ctx context.Context, addr string, opts ...Option) (*Client, error) {
 	}
 	if o.httpClient == nil {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
-		tr.MaxIdleConnsPerHost = 64
+		// A request holds a connection while it waits for its commit. Those
+		// closed after it would only be opened again for the next one.
+		tr.MaxIdleConns, tr.MaxIdleConnsPerHost = 0, math.MaxInt
 		if o.grpc {
 			tr.Protocols = new(http.Protocols)
 			tr.Protocols.SetHTTP2(true)

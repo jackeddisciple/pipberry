@@ -42,6 +42,8 @@ type StoreResult struct {
 	ETag    string
 	Body    []byte
 	Size    int64
+	// Age is at least how old a Get found the object. See store.Result.
+	Age time.Duration
 	// Keys are a List page, Sizes their sizes in bytes.
 	Keys      []string
 	Sizes     []int64
@@ -189,7 +191,7 @@ func (l StoreList) Request() store.ListRequest {
 
 // ResultFor turns a store answer into the event a machine sees.
 func ResultFor(id uint64, r store.Result) StoreResult {
-	out := StoreResult{ID: id, Outcome: r.Outcome, ETag: r.ETag, Body: r.Body, Size: r.Size, Truncated: r.Truncated}
+	out := StoreResult{ID: id, Outcome: r.Outcome, ETag: r.ETag, Body: r.Body, Size: r.Size, Age: r.Age, Truncated: r.Truncated}
 	if len(r.Objects) > 0 {
 		out.Keys, out.Sizes = r.Keys(), make([]int64, len(r.Objects))
 		for i, o := range r.Objects {

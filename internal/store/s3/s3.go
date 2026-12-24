@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/middleware"
 	"github.com/aws/aws-sdk-go-v2/aws/ratelimit"
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
@@ -244,6 +245,10 @@ func (s *Store) Get(ctx context.Context, req store.GetRequest) store.Result {
 		return store.Result{Outcome: store.Ambiguous, Err: fmt.Errorf("s3: body has %d bytes, content-length %d", len(body), *n)}
 	}
 	r := store.Result{Outcome: store.OK, Status: 200, ETag: aws.ToString(out.ETag), Body: body, Size: int64(len(body))}
+	if now, ok := middleware.GetServerTime(out.ResultMetadata); ok && out.LastModified != nil {
+		// Both are cut to the second.
+		r.Age = max(0, now.Sub(*out.LastModified)-time.Second)
+	}
 	if req.Range == nil {
 		return r
 	}

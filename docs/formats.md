@@ -143,7 +143,7 @@ decides who should take a group over, never who may write to it
 | `free_groups` | `[cg]` | groups the agent knows of that nobody claims, strictly ordered, none of them owned; absent when empty |
 
 There is no timestamp: observers go by whether `incarnation` or `seq` changed between two of
-their own reads, so clocks never have to agree.
+their own reads, and by how old the store says the object is. Clocks of agents never have to agree.
 
 <!-- golden:heartbeat -->
 ```json

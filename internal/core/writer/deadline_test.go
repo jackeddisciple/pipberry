@@ -1,9 +1,11 @@
 package writer
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -47,6 +49,30 @@ func alertCodes(alerts []coretest.NodeAlert) []core.AlertCode {
 		out = append(out, a.Code)
 	}
 	return out
+}
+
+// Its deadline is still a minute away by then, and an agent that kept what
+// it writes in one would soon run out of memory.
+func TestACommittedBatchIsNotKept(t *testing.T) {
+	s := newStepper(t, testConfig())
+	s.started()
+	var value, segment, record weak.Pointer[byte]
+	func() {
+		p := produce(prodA, 0, 1)
+		p.Records[0].Value = make([]byte, 1<<10)
+		delay := one[core.SetTimer](t, s.send(core.Request{From: 1, Body: p}))
+		seg := one[core.StorePut](t, s.send(core.TimerFired{ID: delay.ID}))
+		commit := one[core.StorePut](t, s.send(core.StoreResult{ID: seg.ID, Outcome: store.OK}))
+		value, segment, record = weak.Make(&p.Records[0].Value[0]), weak.Make(&seg.Body[0]), weak.Make(&commit.Body[0])
+		if got := replies(s.send(core.StoreResult{ID: commit.ID, Outcome: store.OK})); got[1].Code != core.Committed {
+			t.Fatalf("%+v", got)
+		}
+	}()
+	runtime.GC()
+	if value.Value() != nil || segment.Value() != nil || record.Value() != nil {
+		t.Fatalf("still there: records %t, segment %t, commit %t", value.Value() != nil, segment.Value() != nil, record.Value() != nil)
+	}
+	runtime.KeepAlive(s)
 }
 
 func TestAnAmbiguousCommitPastItsDeadlineTurnsUncertain(t *testing.T) {

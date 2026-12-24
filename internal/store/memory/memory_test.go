@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"pgregory.net/rapid"
 
@@ -247,4 +248,24 @@ func TestStrongStoreMatchesAMapModel(t *testing.T) {
 			}
 		}
 	})
+}
+
+// The simulator's store is as vague about ages as a real one.
+func TestAgesAreNeverTooHigh(t *testing.T) {
+	clock := env.NewManual(1)
+	s := New(Config{Clock: clock, Seed: 1})
+	clock.Advance(1700 * time.Millisecond)
+	s.Put(t.Context(), store.PutRequest{Key: "agents/a.json", Body: []byte("x")})
+	written, most := clock.Now(), time.Duration(0)
+	for range 100 {
+		clock.Advance(130 * time.Millisecond)
+		age, is := s.Get(t.Context(), store.GetRequest{Key: "agents/a.json"}).Age, clock.Now()-written
+		if age > is || age < is-2*time.Second || age < 0 {
+			t.Fatalf("age %v after %v", age, is)
+		}
+		most = max(most, age)
+	}
+	if most < 11*time.Second {
+		t.Fatalf("no older than %v after 13s", most)
+	}
 }

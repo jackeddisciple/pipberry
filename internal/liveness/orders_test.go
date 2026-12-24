@@ -197,6 +197,21 @@ func TestSurvivorsTakeOverTheGroupsOfACrashedAgent(t *testing.T) {
 	}
 }
 
+func TestGroupsAreTakenOverAsSoonAsTheLeaseRunsOut(t *testing.T) {
+	for seed := range uint64(40) {
+		f := newFarm(t, seed, "a", "b", "c")
+		groups := f.create("a", "orders", 6)
+		f.Advance(2*list + time.Duration(seed)*131*time.Millisecond)
+		f.crash("a")
+		f.Advance(lease + 2*time.Second + 50*time.Millisecond)
+		for cg, owner := range f.owners(groups) {
+			if owner == "a" {
+				t.Fatalf("seed %d: %s has no new owner", seed, cg)
+			}
+		}
+	}
+}
+
 func TestAQuickRestartTakesItsOwnGroupsBack(t *testing.T) {
 	f := newFarm(t, 2, "a", "b", "c")
 	groups := f.create("a", "orders", 6)

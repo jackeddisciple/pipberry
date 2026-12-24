@@ -301,6 +301,32 @@ func TestRangesAreSentAndChecked(t *testing.T) {
 	}
 }
 
+// Both times come from the store, to the second, so the object is at least a
+// second younger than they say.
+func TestGetSaysHowOldAnObjectIs(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		written time.Time
+		want    time.Duration
+	}{
+		"some seconds ago": {now.Add(-7 * time.Second), 6 * time.Second},
+		"just now":         {now, 0},
+		"in the future":    {now.Add(time.Hour), 0},
+		"unknown":          {time.Time{}, 0},
+	} {
+		f := newFake(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Date", now.Format(http.TimeFormat))
+			if !tc.written.IsZero() {
+				w.Header().Set("Last-Modified", tc.written.Format(http.TimeFormat))
+			}
+			object("x", `"e"`)(w, r)
+		})
+		if r := f.store(t).Get(t.Context(), store.GetRequest{Key: "agents/a.json"}); r.Outcome != store.OK || r.Age != tc.want {
+			t.Errorf("%s: %v, age %v, want %v", name, r, r.Age, tc.want)
+		}
+	}
+}
+
 func TestListUsesThePrefixBothWays(t *testing.T) {
 	page := `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><Name>b</Name><IsTruncated>true</IsTruncated>` +
 		`<Contents><Key>pfx/log/1</Key><Size>3</Size><ETag>"a"</ETag></Contents>` +
