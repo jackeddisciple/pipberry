@@ -2,6 +2,7 @@ package corpus
 
 import (
 	"context"
+	"encoding/base64"
 	"maps"
 	"math/rand/v2"
 	"path/filepath"
@@ -189,6 +190,43 @@ func TestAManifestMayNotKnowWhatCameBefore(t *testing.T) {
 	}
 }
 
+// Nothing links to what is older than a missing record, and readers still
+// find the data in there, by the manifests that name it.
+func TestOnlyTheMissingRecordTakesItsData(t *testing.T) {
+	tried := 0
+	for name, files := range histories(t) {
+		b := &bucket{Files: maps.Clone(files), Rand: rand.New(rand.NewPCG(1, 1))}
+		low := map[string][]uint64{}
+		for _, x := range b.batches() {
+			if n := b.newest(x.cg); x.live && inRecord(x) && x.gen%stride != 0 && n != nil && x.gen < milestone(n) {
+				low[x.cg] = append(low[x.cg], x.gen)
+			}
+		}
+		b.prune()
+		for cg, gens := range low {
+			last := slices.Max(gens)
+			if slices.Min(gens) == last {
+				continue
+			}
+			tried++
+			d := &bucket{Files: maps.Clone(b.Files)}
+			delete(d.Files, record(cg, last))
+			var gone []string
+			for _, f := range deep(t, d.Files).Findings {
+				if f.Code == verifier.DataMissing {
+					gone = append(gone, f.Keys...)
+				}
+			}
+			if !slices.Equal(gone, []string{record(cg, last)}) {
+				t.Errorf("%s without generation %d of %s: %v are gone", name, last, cg, gone)
+			}
+		}
+	}
+	if tried == 0 {
+		t.Error("no history holds data in two old records")
+	}
+}
+
 // What stays below the checkpoint a replay starts from is still judged.
 func TestWhatPruningLeftHasToFitTogether(t *testing.T) {
 	kept := func(kind string) func(b *bucket, c cut) (uint64, bool) {
@@ -208,8 +246,18 @@ func TestWhatPruningLeftHasToFitTogether(t *testing.T) {
 		"a takeover that skips one":  {kept("epoch_change"), func(o object) { o["epoch"] = num(o["epoch"]) + 1 }, codes{"V-03", "V-06"}},
 		"a stranger takes over":      {kept("epoch_change"), func(o object) { o["change"].(object)["owner"] = "stranger" }, codes{"V-06"}},
 		"a genesis at another epoch": {kept("genesis"), func(o object) { o["epoch"] = uint64(2) }, codes{"V-04"}},
-		"another group's":            {kept("append"), func(o object) { o["cg"] = "another.g0" }, codes{"V-22"}},
-		"another generation":         {kept("append"), func(o object) { o["gen"] = num(o["gen"]) + 1 }, codes{"V-03"}},
+		"a bit in dead data": {func(b *bucket, c cut) (uint64, bool) {
+			return pick(b, c.kept, func(gen uint64) bool {
+				return num(b.load(record(c.cg, gen))["format"]) == 2 && slices.Contains(c.gone, gen+1)
+			})
+		}, func(o object) {
+			ref := objects(objects(o["entries"])[0]["blocks"])[0]
+			block := dataOf(ref)
+			block[len(block)/2] ^= 1
+			ref["data"] = base64.StdEncoding.EncodeToString(block)
+		}, codes{"V-10"}},
+		"another group's":    {kept("append"), func(o object) { o["cg"] = "another.g0" }, codes{"V-22"}},
+		"another generation": {kept("append"), func(o object) { o["gen"] = num(o["gen"]) + 1 }, codes{"V-03"}},
 	} {
 		tried := 0
 		for history, files := range histories(t) {

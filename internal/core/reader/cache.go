@@ -6,8 +6,8 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/format"
 )
 
-// blockCache holds decoded blocks by the byte range they were read from.
-// Segments are immutable and every range is hash-checked, so an entry never
+// blockCache holds decoded blocks by where they were read from. Segments and
+// records are immutable and every block is hash-checked, so an entry never
 // goes stale; it is charged its encoded size.
 type blockCache struct {
 	max, used int64

@@ -74,17 +74,23 @@ before it, but the next one that is left does not link to it. So a broken link r
 record also means starting over from the newest checkpoint, at most 3 times. If it is still broken then,
 it is damage and raises `corrupt_chain`.
 
+A record with [inline data](../formats.md#inline-blocks) holds the only copy of it. It stays, and so
+does every record after it, until the third newest checkpoint has that data below the log start.
+
 The collector prunes after it has collected the segments. For each log with something to prune it:
 
 1. **Reads** the three newest checkpoints and, manifest by manifest, whatever they lead back to.
-2. **Replays** every record from the oldest usable checkpoint through the newest one, and compares
-   the state with each checkpoint on the way.
+   If the oldest live inline data lies further back, it goes on as if the three checkpoints after
+   that were the newest.
+2. **Replays** every record from the oldest usable checkpoint through the newest of the three, and
+   compares the state with each checkpoint on the way.
 3. **Deletes** the records, oldest first, then the checkpoints nothing leads back to any more.
 
-If anything does not fit, the log stays whole and the run says why. A run that sees records vanish
-which it had listed leaves that log to the other run that is pruning it. A log with no new records to
-prune costs a few requests. What a stopped run or a late create left behind goes with the next one,
-except for epoch changes: those stay, whoever wrote them.
+If anything does not fit, the log stays whole and the run says why. A record that is gone may have
+been pruned by another run, which may see newer checkpoints, so a run looks again and leaves the log
+to the other one if it has to. A record still missing at the next look is reported as lost. A log
+with no new records to prune costs a few requests. What a stopped run or a late create left behind
+goes with the next one, except for epoch changes: those stay, whoever wrote them.
 
 ## Running it
 

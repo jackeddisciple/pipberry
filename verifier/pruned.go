@@ -89,19 +89,24 @@ type pruned struct {
 	ckpts map[uint64]*wire.Checkpoint
 	sums  map[uint64]wire.Hash // of those checkpoints
 	// kept are the hashes of the records left below base, and appends those
-	// of the entries of each append. late are records that do not belong.
-	kept, appends map[uint64]wire.Hash
-	late          map[uint64]bool
+	// of the entries of each append. late are those of appends that nothing
+	// links to.
+	kept, appends, late map[uint64]wire.Hash
 	// linked are the batches in segments that the records from whole on
 	// name, which have no gap up to base.
 	linked []ref
 	whole  uint64
 }
 
-// holds is whether the record at gen is still there, readable or not.
-func (p *pruned) holds(gen uint64) bool {
-	i, _ := slices.BinarySearchFunc(p.records, gen, func(s span, gen uint64) int { return cmp.Compare(s.last, gen) })
-	return i < len(p.records) && p.records[i].first <= gen && !p.late[gen]
+// holds is whether the record a manifest names is there. One that differs or
+// cannot be read is reported as that.
+func (p *pruned) holds(m wire.ManifestCommit) bool {
+	i, _ := slices.BinarySearchFunc(p.records, m.Gen, func(s span, gen uint64) int { return cmp.Compare(s.last, gen) })
+	if i == len(p.records) || p.records[i].first > m.Gen {
+		return false
+	}
+	sum, late := p.late[m.Gen]
+	return !late || sum == wire.Sum(m.EntriesRaw)
 }
 
 // split returns nil for a chain that has to be whole from genesis, or is.
@@ -113,7 +118,7 @@ func (a *audit) split(cg string, keys *chainKeys, refilled bool) *pruned {
 	at, _ := slices.BinarySearch(keys.checkpoints, floor)
 	return &pruned{
 		cg: cg, base: keys.checkpoints[at], whole: keys.checkpoints[at], floor: floor, records: keys.records, checkpoints: keys.checkpoints,
-		ckpts: map[uint64]*wire.Checkpoint{}, sums: map[uint64]wire.Hash{}, kept: map[uint64]wire.Hash{}, appends: map[uint64]wire.Hash{}, late: map[uint64]bool{},
+		ckpts: map[uint64]*wire.Checkpoint{}, sums: map[uint64]wire.Hash{}, kept: map[uint64]wire.Hash{}, appends: map[uint64]wire.Hash{}, late: map[uint64]wire.Hash{},
 	}
 }
 
@@ -193,7 +198,7 @@ func (a *audit) below(ctx context.Context, p *pruned, shrink bool) ([]ref, error
 	if !found && !broken {
 		report(CheckpointState, p.checkpoints[len(p.checkpoints)-1], "no checkpoint with a whole log after it leads back to every record")
 	}
-	return slices.DeleteFunc(refs, func(r ref) bool { return r.gen >= p.base || r.Inline() && p.holds(r.gen) }), nil
+	return slices.DeleteFunc(refs, func(r ref) bool { return r.gen >= p.base }), nil
 }
 
 // leftRecords reads the records left below base, newest first. Genesis,
@@ -250,7 +255,7 @@ func (a *audit) leftRecords(ctx context.Context, p *pruned, shrink bool) error {
 			late := s.gen < p.floor && a.milestone(s.gen) != 0
 			if late && !fits && (linked || c.Kind != wire.EpochChange || epoch != 0 && c.Epoch > epoch) {
 				report(ZombieCommit, s.gen, "a record of kind %s by %s where the log was pruned", c.Kind, c.Writer)
-				link, p.late[s.gen] = nil, true
+				link, p.late[s.gen] = nil, wire.Sum(c.EntriesRaw)
 				return nil
 			}
 			who := c.Writer
@@ -349,9 +354,10 @@ func refsOf(cg string, gen uint64, entries []wire.Entry) []ref {
 }
 
 // walk follows manifests back from a checkpoint, as readers do, until they
-// name every live batch. It is lost at a manifest that says it does not
-// know what came before, as one may after too many appends: readers then
-// start from an older checkpoint. An error is damage.
+// name every live batch. It returns those in segments, and those in records
+// that are gone. It is lost at a manifest that says it does not know what
+// came before, as one may after too many appends: readers then start from an
+// older checkpoint. An error is damage.
 func (p *pruned) walk(ck *wire.Checkpoint) (refs []ref, lost bool, err error) {
 	need, start := map[wire.Partition]uint64{}, map[wire.Partition]uint64{}
 	for _, cp := range ck.Partitions {
@@ -377,7 +383,9 @@ func (p *pruned) walk(ck *wire.Checkpoint) (refs []ref, lost bool, err error) {
 				}
 				need[e.Partition] = e.First
 			}
-			refs = append(refs, refsOf(p.cg, m.Gen, entries)...)
+			if got := refsOf(p.cg, m.Gen, entries); !got[0].Inline() || !p.holds(m) {
+				refs = append(refs, got...)
+			}
 		}
 		if done() {
 			break

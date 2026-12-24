@@ -376,10 +376,14 @@ func TestStoreFaultsNeverLoseOrDuplicateACommit(t *testing.T) {
 		"lost reply twice!": {Mask: store.Ambiguous},
 	}
 	for name, f := range faults {
-		for _, prefix := range []string{"cg/orders.g0/log/", "seg/"} {
+		for _, prefix := range []string{"cg/orders.g0/log/", "seg/", "inline"} {
 			t.Run(name+" on "+prefix, func(t *testing.T) {
 				c := newCluster(t, 11)
-				w := c.add("w", testConfig(), nil)
+				cfg, prefix := testConfig(), prefix
+				if prefix == "inline" {
+					cfg.InlineBytes, prefix = format.MaxInline, "cg/orders.g0/log/"
+				}
+				w := c.add("w", cfg, nil)
 				times := 3
 				if name == "lost reply twice!" {
 					times = 6

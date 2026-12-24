@@ -53,7 +53,7 @@ func (w *world) prune(change func(*Config), req Prune) (PruneReport, []Pruned) {
 // owned replaces the writer by one of another agent that takes over.
 func (w *world) owned(agent string) {
 	w.t.Helper()
-	wr, err := writer.New(writer.Config{Cluster: cluster, CG: cg, Agent: agent, Partitions: []format.PartitionRef{p0}, MaxBatchDelay: time.Millisecond, CheckpointEvery: 4, Stride: stride}, nil)
+	wr, err := writer.Recover(writer.Config{Cluster: cluster, CG: cg, Agent: agent, Partitions: w.parts, MaxBatchDelay: time.Millisecond, CheckpointEvery: w.every, Stride: stride, InlineBytes: w.inline})
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -136,8 +136,10 @@ func (w *world) commits(b map[string][]byte, below uint64) *manifest.Result {
 }
 
 // history is a log by three owners with trims in it.
-func history(t *testing.T) *world {
-	w := newWorld(t)
+func history(t *testing.T) *world { return historyWith(t, 0) }
+
+func historyWith(t *testing.T, inline int) *world {
+	w := newInlineWorld(t, inline, p0)
 	w.append(9)
 	w.owned("agent-b")
 	w.append(20)
@@ -200,7 +202,7 @@ func (w *world) same(full, left map[string][]byte) {
 		w.t.Fatalf("recovers to %d, before to %d", b.Head(), a.Head())
 	}
 	cks := gensOf(full, "ckpt")
-	for i := range format.PruneKeep {
+	for i := range min(format.PruneKeep, len(cks)) {
 		below := cks[len(cks)-1-i] + 1
 		x, y := w.commits(full, below), w.commits(left, below)
 		if x.Code != core.OK || y.Code != core.OK || x.State.Head() != y.State.Head() || !slices.EqualFunc(x.Commits, y.Commits, func(a, b format.ManifestCommit) bool { return a.Gen == b.Gen }) {
@@ -313,9 +315,17 @@ func TestThereMayBeNothingToPrune(t *testing.T) {
 // Whenever a run dies, whatever it had sent may still land. The next one
 // finishes the work.
 func TestARunThatDiesIsFinishedByTheNext(t *testing.T) {
-	t.Parallel()
-	full := history(t).s.Snapshot()
-	gone, _ := allowed(t, full)
+	for _, inline := range []int{0, format.MaxInline} {
+		t.Run(fmt.Sprint(inline), func(t *testing.T) {
+			t.Parallel()
+			finishedByTheNext(t, inline)
+		})
+	}
+}
+
+func finishedByTheNext(t *testing.T, inline int) {
+	full := historyWith(t, inline).s.Snapshot()
+	gone, _ := allowedInline(t, full, full)
 	want := slices.DeleteFunc(gensOf(full, "log"), func(gen uint64) bool { return slices.Contains(gone, gen) })
 	for step := 0; ; step += 5 {
 		w := newWorld(t)
@@ -596,7 +606,7 @@ func TestAPruneThatRunsOutOfBudgetEnds(t *testing.T) {
 // Two pruners and a collector work on a log while its owner writes on, their
 // requests interleaved at random.
 func TestEverythingAtOnce(t *testing.T) {
-	for seed := range uint64(40) {
+	for seed := range uint64(60) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			t.Parallel()
 			everythingAtOnce(t, seed)
@@ -605,7 +615,11 @@ func TestEverythingAtOnce(t *testing.T) {
 }
 
 func everythingAtOnce(t *testing.T, seed uint64) {
-	w := history(t)
+	inline := 0
+	if seed >= 40 {
+		inline = format.MaxInline
+	}
+	w := historyWith(t, inline)
 	w.d.Shuffle = true
 	mirror := w.s.Snapshot()
 	w.orphan(format.Intent{CG: cg, Gen: 3}, format.Intent{CG: cg, Gen: 30})
@@ -653,6 +667,7 @@ func everythingAtOnce(t *testing.T, seed uint64) {
 		t.Fatalf("seed %d: the next run: %+v", seed, r)
 	}
 	w.same(mirror, w.s.Snapshot())
+	kept(t, mirror, w.s.Snapshot())
 	w.append(3)
 }
 
@@ -840,6 +855,37 @@ func TestARunOnItsLastLookLeavesALogToAnother(t *testing.T) {
 	}
 	if a := w.d.Alerts(); len(a) != 0 {
 		t.Fatalf("alerts %v", a)
+	}
+}
+
+// Another run may see newer checkpoints and prune what this one was going to
+// leave. If it was no other run, the next one says so.
+func TestARecordPastTheFloorMayGoToARunThatSeesMore(t *testing.T) {
+	w := history(t)
+	_, anchor := allowed(t, w.s.Snapshot())
+	for _, last := range []uint64{anchor - 1, anchor + 1} {
+		w := history(t)
+		damaged := 0
+		w.d.Intercept = func(node string, eff core.Effect) (store.Result, bool) {
+			get, ok := eff.(core.StoreGet)
+			if _, gen, err := format.ParseLogKey(get.Key); !ok || err != nil || !strings.HasPrefix(node, "prune") {
+				return store.Result{}, false
+			} else if damaged < maxRestarts {
+				damaged++
+				return store.Result{Outcome: store.OK, Body: []byte("{}")}, true
+			} else if gen == last {
+				w.s.Delete(t.Context(), get.Key)
+			}
+			return store.Result{}, false
+		}
+		r, told := w.prune(nil, Prune{})
+		if a := w.d.Alerts(); damaged != maxRestarts || r.Kept != 1 || r.Deleted != 0 || !strings.Contains(told[0].Kept, "another run") || len(a) != 0 {
+			t.Fatalf("record %d of %d: after %d damaged reads %+v, told %+v, alerts %v", last, anchor, damaged, r, told, a)
+		}
+		r, _ = w.prune(nil, Prune{})
+		if a := w.d.Alerts(); r.Kept != 1 || r.Deleted != 0 || len(a) != 1 || a[0].Code != core.AlertCorruptChain {
+			t.Fatalf("record %d of %d is really gone: %+v, alerts %v", last, anchor, r, a)
+		}
 	}
 }
 

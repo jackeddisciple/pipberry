@@ -20,6 +20,9 @@ workload:
 
 active: [10s, 20s]
 
+writer:
+  inline: {bytes: [100, 2000], on: 40}
+
 store:
   max_apply_delay: [10s, 60s]
   faults:

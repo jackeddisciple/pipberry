@@ -179,11 +179,9 @@ func (l *ledger) entry(g *groupLedger, gen uint64, e *format.Entry) bool {
 		return false
 	}
 	for _, blk := range e.Blocks {
-		seg := l.segment(blk.Segment)
-		i := slices.IndexFunc(seg.Index, func(x format.BlockIndexEntry) bool { return x.Offset == blk.Range.Offset })
-		b := &seg.Blocks[i]
+		b, where := l.block(&blk)
 		if len(b.Records) != int(blk.Records) || b.Topic != ref.Topic || b.Partition != ref.Partition || b.Producer != blk.Producer.ID || b.Seq != blk.Producer.Seq {
-			l.breaks(g, "INV-09", "%s record %d: block %s@%d holds %d records of %s/%d seq %d", g.cg, gen, blk.Segment, blk.Range.Offset, len(b.Records), b.Topic, b.Partition, b.Seq)
+			l.breaks(g, "INV-09", "%s record %d: block %s holds %d records of %s/%d seq %d", g.cg, gen, where, len(b.Records), b.Topic, b.Partition, b.Seq)
 			return false
 		}
 		first := uint64(len(log))
@@ -197,6 +195,19 @@ func (l *ledger) entry(g *groupLedger, gen uint64, e *format.Entry) bool {
 	}
 	l.logs[ref] = log
 	return true
+}
+
+func (l *ledger) block(ref *format.BlockRef) (*format.Block, string) {
+	if ref.IsInline() {
+		b, err := format.DecodeBlock(ref.Data, ref.SHA256)
+		if err != nil {
+			panic(fmt.Sprintf("sim: a valid record holds a block that is none: %v", err))
+		}
+		return &b, "inline"
+	}
+	seg := l.segment(ref.Segment)
+	i := slices.IndexFunc(seg.Index, func(x format.BlockIndexEntry) bool { return x.Offset == ref.Range.Offset })
+	return &seg.Blocks[i], fmt.Sprintf("%s@%d", ref.Segment, ref.Range.Offset)
 }
 
 // stateAt is the model's state right after record gen, if it has it.

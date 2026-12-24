@@ -178,6 +178,9 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 		if a.cfg.Catalog.PruneStride != 0 && res.Stride == 0 {
 			a.log.Warn("records stay for good: the cluster was created without gc.prune_chain")
 		}
+		if a.cfg.Writer.InlineBytes > 0 && res.Stride == 0 {
+			a.log.Warn("inline data stays for good, even past retention: the cluster was created without gc.prune_chain")
+		}
 		err = a.startLiveness()
 	}
 	if err != nil {

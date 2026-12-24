@@ -81,7 +81,7 @@ func (r *Reader) loaded() {
 	for i := range res.Commits {
 		c := &res.Commits[i]
 		for j := range c.Entries {
-			r.indexEntry(c.CreatedMs, &c.Entries[j])
+			r.indexEntry(c.Gen, c.CreatedMs, &c.Entries[j])
 		}
 	}
 	for _, ref := range r.st.Partitions() {
@@ -348,8 +348,12 @@ func (r *Reader) apply(raw []byte) bool {
 		r.halt(fmt.Sprintf("record 1 is for %s/%s", c.Cluster, c.CG))
 		return false
 	}
-	for i := range c.Entries {
-		r.indexEntry(c.CreatedMs, &c.Entries[i])
+	entries := format.NamedEntries(c.Entries)
+	for i := range entries {
+		r.indexEntry(c.Gen, c.CreatedMs, &entries[i])
+	}
+	if blocks, err := inlined(format.LogKey(r.cfg.CG, c.Gen), c); err == nil {
+		r.keep(blocks)
 	}
 	for i := range c.Trims {
 		if pi := r.index[c.Trims[i].Ref()]; pi != nil {
@@ -373,12 +377,13 @@ type extent struct {
 
 type planned struct {
 	first, last uint64
+	gen         uint64
 	createdMs   int64
 	ref         format.BlockRef
 	part        format.PartitionRef
 }
 
-func (r *Reader) indexEntry(createdMs int64, e *format.Entry) {
+func (r *Reader) indexEntry(gen uint64, createdMs int64, e *format.Entry) {
 	pi := r.index[e.Ref()]
 	if pi == nil {
 		pi = &partIndex{}
@@ -388,7 +393,7 @@ func (r *Reader) indexEntry(createdMs int64, e *format.Entry) {
 	first := e.Offsets.First
 	for _, b := range e.Blocks {
 		last := first + uint64(b.Records) - 1
-		ext.blocks = append(ext.blocks, planned{first: first, last: last, createdMs: createdMs, ref: b, part: e.Ref()})
+		ext.blocks = append(ext.blocks, planned{first: first, last: last, gen: gen, createdMs: createdMs, ref: b, part: e.Ref()})
 		first = last + 1
 	}
 	pi.extents = append(pi.extents, ext)
@@ -404,11 +409,11 @@ func (pi *partIndex) blocksFrom(offset uint64, budget int) []planned {
 			if b.last < offset {
 				continue
 			}
-			if len(out) > 0 && budget < int(b.ref.Range.Length) {
+			if len(out) > 0 && budget < b.ref.Size() {
 				return out
 			}
 			out = append(out, b)
-			budget -= int(b.ref.Range.Length)
+			budget -= b.ref.Size()
 		}
 	}
 	return out

@@ -60,4 +60,6 @@ const (
 	PlantTrustsSlot Plant = "trusts-slot"
 	// PlantPrunesTakeovers prunes epoch changes like any other record.
 	PlantPrunesTakeovers Plant = "prunes-takeovers"
+	// PlantPrunesInline prunes a record although it holds live data inline.
+	PlantPrunesInline Plant = "prunes-inline"
 )

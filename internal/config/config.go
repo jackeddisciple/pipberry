@@ -203,8 +203,8 @@ func (c *Config) Validate() error {
 		return bad("budget.per_month", "%q is not from_profile; pipberry budget set changes the limit", c.Budget.PerMonth)
 	case w.MaxBatchBytes < 1<<10 || w.MaxBatchBytes > 64<<20:
 		return bad("write.max_batch_bytes", "%v is not between 1KiB and 64MiB", w.MaxBatchBytes)
-	case w.InlineThreshold != 0:
-		return bad("write.inline_threshold", "inline commits are not supported yet; leave it at 0")
+	case w.InlineThreshold < 0 || w.InlineThreshold > format.MaxInline:
+		return bad("write.inline_threshold", "%v is not between 0 and %v", w.InlineThreshold, Size(format.MaxInline))
 	case w.GroupBuffer < w.MaxBatchBytes:
 		return bad("write.group_buffer", "%v is smaller than max_batch_bytes", w.GroupBuffer)
 	case w.AgentBuffer < w.GroupBuffer:

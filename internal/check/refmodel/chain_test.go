@@ -352,6 +352,42 @@ func TestSegmentIntentsAndFooters(t *testing.T) {
 	ch.mustApply(ch.appendRec("agent-a", p0, blk{prodA, 0, 1}))
 }
 
+// An inline block needs no segment to say it may be in this slot, but it has
+// to be the block the record names.
+func TestAnInlineBlockIsTheOneItsReferenceNames(t *testing.T) {
+	for _, segments := range []Segments{nil, fakeSegments{}} {
+		ch := newChain(t, Config{}, segments)
+		record := func(change func(*format.BlockRef)) *format.Commit {
+			b := format.Block{Topic: p0.Topic, Partition: p0.Partition, Producer: prodA, Records: []format.Record{{Value: []byte("a")}, {Value: []byte("b")}}}
+			raw, sum, err := format.EncodeBlock(&b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := ch.next(format.KindAppend, "agent-a")
+			c.Format = format.InlineCommitFormat
+			ref := format.BlockRef{Data: raw, SHA256: sum, Records: 2, Producer: format.ProducerSeq{ID: prodA}}
+			if change != nil {
+				change(&ref)
+			}
+			c.Entries = []format.Entry{{Topic: p0.Topic, Partition: p0.Partition, Offsets: format.OffsetRange{Last: uint64(ref.Records) - 1}, Blocks: []format.BlockRef{ref}}}
+			return c
+		}
+		for _, change := range []func(*format.BlockRef){
+			func(b *format.BlockRef) { b.SHA256[0] ^= 1 },
+			func(b *format.BlockRef) { b.Data = b.Data[:len(b.Data)-1] },
+			func(b *format.BlockRef) { b.Records = 3 },
+			func(b *format.BlockRef) { b.Producer.ID = prodB },
+			func(b *format.BlockRef) { b.Producer.Seq = 1 },
+		} {
+			ch.reject(record(change), ErrMalformed)
+		}
+		ch.mustApply(record(nil))
+		if next := ch.nextOffset(p0); next != 2 {
+			t.Fatalf("next offset %d", next)
+		}
+	}
+}
+
 func TestApplyBytesLinksByCanonicalHash(t *testing.T) {
 	ch := newChain(t, Config{}, nil)
 	c := ch.appendRec("agent-a", p0, blk{prodA, 0, 1})

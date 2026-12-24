@@ -8,6 +8,8 @@ data only through the block references in commit records.
 - The chain `cg/<cg>/log/` is the only authority for offsets, and every record is validated
   before it is used.
 - LIST is a hint for finding records faster. It never decides where the chain ends.
+- A block is in the segment its reference names, or [inline](../formats.md#inline-blocks) in the
+  commit record itself.
 - Readers never list `seg/` ([ADR-018](../adr/018-readers-never-list-segments.md)). A segment
   that no commit references is invisible, even when its intents name a real slot.
 - Caches hold only immutable, hash-checked data. They are never consulted for metadata.
@@ -42,8 +44,8 @@ by run number.
 ## Offset index
 
 Each `append` entry adds an extent to its partition: the offset range, the commit's
-`created_ms` and one slice per block (offsets, segment, byte range, SHA-256, producer and
-sequence). Extents are contiguous and found by binary search. A `trim` drops extents below the
+`created_ms` and one slice per block (offsets, where it is, SHA-256, producer and sequence).
+Extents are contiguous and found by binary search. A `trim` drops extents below the
 new log start, which may lie inside a batch. A fetch below it answers `OFFSET_OUT_OF_RANGE`
 with the log start, where the reader can go on.
 
@@ -54,19 +56,22 @@ committed records starting exactly at `offset`.
 
 1. Plan the blocks from the one holding `offset` forward, until `max_bytes` (default 1 MiB) of
    block bytes. At least one block is always planned, so a large batch cannot stall a consumer.
-2. Each block is one ranged GET of exactly its range. A block already in the cache or already
-   being read is shared.
+2. Each block in a segment is one ranged GET of exactly its range. Blocks held inline take one GET
+   of their record, which brings all of them. A block already in the cache or already being read is
+   shared.
 3. Check the SHA-256 before decoding anything. Then check that the block's topic, partition,
    producer, sequence and record count match its commit entry.
 4. A block that fails its hash is read twice more, to absorb a bit flip in transit, then the
-   fetch fails with `UNAVAILABLE` (`corrupt block`). When a committed segment
-   is missing the head is read again: if a trim has passed the offset, garbage collection was
-   right to take it and the answer is `OFFSET_OUT_OF_RANGE`, otherwise it is `UNAVAILABLE`. No
-   fetch ever returns a prefix that silently ends early.
+   fetch fails with `UNAVAILABLE` (`corrupt block`). When a committed segment, or a record with
+   inline blocks, is missing the head is read again: if a trim has passed the offset, garbage
+   collection was right to take it and the answer is `OFFSET_OUT_OF_RANGE`, otherwise it is
+   `UNAVAILABLE`. No fetch ever returns a prefix that silently ends early.
 5. Records before `offset` in the first block are skipped. Timestamps are the commit's
    `created_ms` plus each record's delta.
 
-Decoded blocks go into an LRU cache charged by encoded size (default 256 MiB).
+Decoded blocks go into an LRU cache charged by encoded size (default 256 MiB). So do the inline
+blocks of every record the reader applies, so a consumer at the end of the log gets them without
+another request.
 
 ## Freshness
 
@@ -132,5 +137,4 @@ and does not start the refresh timer.
 
 ## Open items
 
-- Start from the newest checkpoint instead of genesis, once checkpoints exist.
 - Direct reads from object storage in the Go SDK, using the same index logic.

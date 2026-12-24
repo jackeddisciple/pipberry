@@ -25,7 +25,8 @@ from last month for the end of the log.
 - Some records are never deleted: genesis, every epoch change, and every record whose generation
   the stride divides, called a milestone.
 - Any other record at `g` may be deleted only once the first milestone after it is at or below the
-  third newest checkpoint.
+  third newest checkpoint, and never while it or an older record holds live data
+  [inline](016-inline-commits.md).
 - A 404 at `g` counts only if that milestone, read **after** it, is a 404 too. The milestone never
   goes away, so if it is missing now, `g` had not been pruned when it was read. If it exists,
   `g` is read once more, as the log may just have grown past it. Still missing means pruned: the

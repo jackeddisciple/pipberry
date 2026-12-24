@@ -14,8 +14,9 @@ const stride = 4
 // cut is a chain that lost records to pruning.
 type cut struct {
 	cg string
-	// floor is where the whole log starts. gone are the generations that
-	// were deleted, and kept the others below floor.
+	// floor is where the whole log starts: at a milestone, or before that at
+	// a record that holds live data. gone are the generations that were
+	// deleted, and kept the others below floor.
 	floor      uint64
 	gone, kept []uint64
 	newest     []uint64 // three checkpoints, oldest first
@@ -38,19 +39,18 @@ func (b *bucket) prune() []cut {
 	o["format"], o["prune_stride"] = uint64(2), uint64(stride)
 	b.store("cluster.json", o)
 	var out []cut
+	all := b.batches()
 	for _, cg := range b.groups() {
-		var gens []uint64
-		for _, key := range b.keys(wire.CheckpointKey) {
-			if k := wire.ParseKey(key); k.CG == cg {
-				gens = append(gens, k.Gen)
-			}
-		}
-		slices.Sort(gens)
-		if len(gens) < 3 {
+		newest := b.newest(cg)
+		if newest == nil {
 			continue
 		}
-		c := cut{cg: cg, newest: gens[len(gens)-3:], lost: map[string][]byte{}}
-		c.floor = c.newest[0] - c.newest[0]%stride
+		c := cut{cg: cg, newest: newest, floor: milestone(newest), lost: map[string][]byte{}}
+		for _, x := range all {
+			if x.cg == cg && x.live && inRecord(x) {
+				c.floor = min(c.floor, x.gen)
+			}
+		}
 		for gen := uint64(1); gen < c.floor; gen++ {
 			key := record(cg, gen)
 			if gen == 1 || gen%stride == 0 || b.load(key)["kind"] == "epoch_change" {
@@ -67,6 +67,24 @@ func (b *bucket) prune() []cut {
 	}
 	return out
 }
+
+// newest returns a group's three newest checkpoints, or nil if it has fewer.
+func (b *bucket) newest(cg string) []uint64 {
+	var gens []uint64
+	for _, key := range b.keys(wire.CheckpointKey) {
+		if k := wire.ParseKey(key); k.CG == cg {
+			gens = append(gens, k.Gen)
+		}
+	}
+	slices.Sort(gens)
+	if len(gens) < 3 {
+		return nil
+	}
+	return gens[len(gens)-3:]
+}
+
+// milestone is the last one the third newest checkpoint has passed.
+func milestone(newest []uint64) uint64 { return newest[0] - newest[0]%stride }
 
 // onPruned prunes a bucket and then damages one of the chains.
 func onPruned(change func(b *bucket, c cut) bool) func(*bucket) bool {
@@ -115,7 +133,7 @@ var prunedClasses = []Class{
 		delete(o, "entries")
 		delete(o, "trims")
 		delete(o, "seal")
-		o["kind"], o["epoch"] = "epoch_change", epoch+1
+		o["format"], o["kind"], o["epoch"] = uint64(1), "epoch_change", epoch+1
 		o["change"] = object{"from": epoch, "owner": o["writer"].(object)["agent"], "reason": "takeover"}
 		b.store(record(c.cg, gen), o)
 		return ok
@@ -129,13 +147,13 @@ var prunedClasses = []Class{
 	{"pruned-takeover", "pruning takes an epoch change", codes{"V-03"}, nil, onPruned(func(b *bucket, c cut) bool {
 		return b.lose(c, func(gen uint64) bool { return gen > 1 && gen%stride != 0 })
 	})},
-	{"pruned-too-far", "pruning goes past the third newest checkpoint", codes{"V-03"}, codes{"V-14"}, onPruned(func(b *bucket, c cut) bool {
-		for gen := c.floor; gen < c.newest[1]; gen++ {
+	{"pruned-too-far", "pruning goes past the third newest checkpoint", codes{"V-03"}, codes{"V-14", "V-20"}, onPruned(func(b *bucket, c cut) bool {
+		for gen := milestone(c.newest); gen < c.newest[1]; gen++ {
 			if gen%stride != 0 {
 				delete(b.Files, record(c.cg, gen))
 			}
 		}
-		return c.newest[1] > c.floor+1
+		return c.newest[1] > milestone(c.newest)+1
 	})},
 	{"pruned-anyway", "a chain is pruned in a cluster that does not allow it", codes{"V-03"}, nil, onPruned(func(b *bucket, _ cut) bool {
 		o := b.load("cluster.json")
@@ -157,6 +175,15 @@ var prunedClasses = []Class{
 		delete(b.Files, x.segment)
 		return ok
 	})},
+	{"pruned-inline", "pruning takes a record that holds live data", codes{"V-20"}, codes{"V-18"}, func(b *bucket) bool {
+		x, ok := pick(b, b.batches(), func(x batch) bool {
+			newest := b.newest(x.cg)
+			return x.live && inRecord(x) && x.gen%stride != 0 && newest != nil && x.gen < milestone(newest)
+		})
+		b.prune()
+		delete(b.Files, record(x.cg, x.gen))
+		return ok
+	}},
 	{"pruned-block", "a bit flips in a block that only a manifest still names", codes{"V-10"}, nil, onPruned(func(b *bucket, c cut) bool {
 		x, ok := pick(b, c.named, isLive)
 		if ok {

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jackeddisciple/pipberry/internal/core/coretest"
+	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
 )
 
@@ -89,6 +90,32 @@ func TestDeletesThatPruningMayNotDoAreCaught(t *testing.T) {
 				t.Fatalf("want %s %q, got %v", tc.inv, tc.why, v)
 			}
 		})
+	}
+}
+
+func TestDeletingARecordWithLiveInlineDataIsCaught(t *testing.T) {
+	const cg = "orders.g0"
+	ref := format.PartitionRef{Topic: "orders"}
+	for _, inline := range []int{0, format.MaxInline} {
+		w := NewWorld(Config{Seed: 1, Agents: []string{"agent-a"}, Topics: []Topic{{Name: "orders", Partitions: 1}}, Producers: 1, Batches: [2]int{12, 12}, Records: [2]int{1, 1}, Stride: 2, Writer: writer.Config{InlineBytes: inline, CheckpointEvery: 2}})
+		if r := w.Run(); !r.OK() {
+			t.Fatal(r.Violations)
+		}
+		gen := w.watch.pruned[cg].anchor() / 2 * 2
+		for gen--; w.watch.l.groups[cg].recs[gen-1].Kind != format.KindAppend; gen -= 2 {
+		}
+		e := w.watch.l.groups[cg].recs[gen-1].Entries[0]
+		w.watch.l.starts[ref] = e.Offsets.Last + 1
+		w.watch.deleting(format.LogKey(cg, gen))
+		if len(w.violations) != 0 {
+			t.Fatalf("inline %d: it was trimmed: %v", inline, w.violations)
+		}
+		delete(w.watch.pruned[cg].gone, gen)
+		w.watch.l.starts[ref] = e.Offsets.Last
+		w.watch.deleting(format.LogKey(cg, gen))
+		if inline == 0 && len(w.violations) != 0 || inline > 0 && (len(w.violations) != 1 || w.violations[0].Invariant != "INV-10") {
+			t.Fatalf("inline %d: %v", inline, w.violations)
+		}
 	}
 }
 

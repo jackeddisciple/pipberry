@@ -273,6 +273,9 @@ func (c Chain) replay(t T) (refmodel.State, int, int) {
 		rec, _ := format.DecodeCommit(raw)
 		for _, e := range rec.Entries {
 			for _, b := range e.Blocks {
+				if b.IsInline() {
+					continue
+				}
 				body, ok := readRange(t, c, b.Segment, &store.ByteRange{Off: int64(b.Range.Offset), Len: int64(b.Range.Length)})
 				if !ok {
 					t.Fatalf("gen %d references missing segment %s", gen, b.Segment)

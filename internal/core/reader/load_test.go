@@ -14,7 +14,7 @@ import (
 
 func (w *world) addCheckpointingWriter(every uint64) {
 	w.t.Helper()
-	wr, err := writer.New(writer.Config{Cluster: "c1", CG: cg, Agent: "agent-a", Partitions: []format.PartitionRef{p0, {Topic: "orders", Partition: 1}}, MaxBatchDelay: time.Millisecond, CheckpointEvery: every}, nil)
+	wr, err := writer.New(writer.Config{Cluster: "c1", CG: cg, Agent: "agent-a", Partitions: []format.PartitionRef{p0, {Topic: "orders", Partition: 1}}, MaxBatchDelay: time.Millisecond, CheckpointEvery: every, InlineBytes: w.inline}, nil)
 	if err != nil {
 		w.t.Fatal(err)
 	}

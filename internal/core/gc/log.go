@@ -18,7 +18,7 @@ type phase uint8
 
 const (
 	looking   phase = iota // listing checkpoints, then records
-	probing                // for a record that is new below floor
+	probing                // for the oldest record that could go
 	sorting                // what is left of the log before start
 	vouching               // loading what the replay is held against
 	replaying              // from start through the newest checkpoint
@@ -39,11 +39,15 @@ type log struct {
 	rules producer.Config
 	phase phase
 	round int
-	lost  uint64 // the last record that was listed and gone when read
+	lost  uint64 // the record that was missing at the look before, if any
 	// cut is the record after a takeover that came too late, which looks like
 	// part of the log without a gap. Each one found is worth another round.
-	cut   uint64
-	cuts  int
+	cut  uint64
+	cuts int
+	// until is the newest checkpoint this look is about, and below what goes,
+	// once live inline data was found further back than the newest three.
+	until, below uint64
+
 	out   int // requests in flight, but for those of walk
 	moved bool
 	done  bool
@@ -56,8 +60,10 @@ type log struct {
 	anchor, floor uint64
 	// whole is where the log without a gap up to anchor starts.
 	whole uint64
-	// fresh: records from whole on can go.
-	fresh bool
+	// oldest is the first record from whole on that is no epoch change, and
+	// fresh says that it can go.
+	oldest *format.Commit
+	fresh  bool
 
 	// start is the checkpoint the replay starts after, 0 for genesis.
 	start uint64
@@ -121,7 +127,7 @@ func (p *Pruner) logResult(l *log, o pruneOp, res core.StoreResult) {
 func (p *Pruner) checkpointsListed(l *log, o pruneOp, res core.StoreResult) {
 	for _, key := range res.Keys {
 		l.after = key
-		if cg, gen, err := format.ParseCheckpointKey(key); err == nil && cg == l.cg {
+		if cg, gen, err := format.ParseCheckpointKey(key); err == nil && cg == l.cg && (l.until == 0 || gen <= l.until) {
 			l.listed = append(l.listed, gen)
 		}
 	}
@@ -132,6 +138,9 @@ func (p *Pruner) checkpointsListed(l *log, o pruneOp, res core.StoreResult) {
 	if len(l.listed) >= format.PruneKeep {
 		l.anchor = l.listed[format.PruneKeep-1]
 		l.floor = l.anchor - l.anchor%uint64(p.cfg.Stride)
+		if l.until > 0 {
+			l.floor = l.below
+		}
 	}
 	if l.floor == 0 {
 		p.drop(l)
@@ -176,31 +185,25 @@ func (p *Pruner) recordsListed(l *log, o pruneOp, res core.StoreResult) {
 		return
 	}
 	l.whole = max(l.spans[n-1].first, l.cut)
-	l.phase, l.asked = probing, l.floor
+	l.phase, l.asked = probing, max(l.whole, 2)-1
 }
 
 // hole deals with a record that has to be there and is not.
 func (p *Pruner) hole(l *log, gen uint64) {
-	before, listed := l.lost, l.lists(gen)
-	if listed {
-		l.lost = gen
-	}
+	before := l.lost
+	l.lost = gen
 	if p.again(l) {
 		return
 	}
-	// It went since it was listed. If it did so before and is listed again,
-	// the store shows what it cannot read.
-	if listed && gen != before && gen < l.floor && p.cfg.Stride.Milestone(gen) != 0 {
+	// A run that sees newer checkpoints may prune more than this one, just
+	// ahead of it. What is still missing at the next look is lost.
+	if gen != before && p.cfg.Stride.Milestone(gen) != 0 {
 		p.keep(l, "another run is pruning it")
 		return
 	}
 	why := fmt.Sprintf("record %d is missing", gen)
 	p.alert(core.AlertCorruptChain, l, why)
 	p.keep(l, why)
-}
-
-func (l *log) lists(gen uint64) bool {
-	return slices.ContainsFunc(l.spans, func(s span) bool { return s.first <= gen && gen <= s.last })
 }
 
 // feed asks for what a log needs next.
@@ -225,14 +228,14 @@ func (p *Pruner) read(l *log, gen uint64) {
 	p.issue(pruneOp{kind: askRecord, l: l, gen: gen, key: format.LogKey(l.cg, gen)})
 }
 
-// probe looks below floor for a record that is no epoch change. Without one
-// a former run was here already, and there is no need to vouch for the log
-// again.
+// probe looks for the oldest record below floor that is no epoch change.
+// Without one a former run was here already, and there is no need to vouch for
+// the log again.
 func (p *Pruner) probe(l *log) {
 	if l.out > 0 {
 		return
 	}
-	for l.asked--; !l.fresh && l.asked >= max(l.whole, 2); l.asked-- {
+	for l.asked++; !l.fresh && l.asked < l.floor; l.asked++ {
 		if p.cfg.Stride.Milestone(l.asked) != 0 {
 			p.read(l, l.asked)
 			return
@@ -252,6 +255,32 @@ func (p *Pruner) probe(l *log) {
 	}
 	l.phase, l.asked = sorting, 1
 	p.sort(l)
+}
+
+// judge decides whether the oldest record can go. If it holds live data inline
+// it stays, and so does all that follows.
+func (p *Pruner) judge(l *log) {
+	anchor := l.held[l.anchor]
+	switch {
+	case l.until > 0 || l.oldest.Format != format.InlineCommitFormat:
+		l.fresh = true
+	case anchor == nil:
+		p.issue(pruneOp{kind: askHeld, l: l, gen: l.anchor, key: format.CheckpointKey(l.cg, l.anchor)})
+	case p.holdsLive(l.oldest.Entries, anchor.ck):
+		l.floor = l.oldest.Gen
+	default:
+		l.fresh = true
+	}
+}
+
+// holdsLive is whether any of the entries has data inline that the state in ck
+// still counts to its log.
+func (p *Pruner) holdsLive(entries []format.Entry, ck *format.Checkpoint) bool {
+	return !env.Planted(p.env, env.PlantPrunesInline) && slices.ContainsFunc(entries, func(e format.Entry) bool {
+		return e.Blocks[0].IsInline() && slices.ContainsFunc(ck.Partitions, func(part format.CheckpointPartition) bool {
+			return part.Ref() == e.Ref() && part.LogStart <= e.Offsets.Last
+		})
+	})
 }
 
 // sort reads the records up to start for their kind.
@@ -319,12 +348,34 @@ func (p *Pruner) walked(l *log) {
 		}
 		l.held[link.Gen] = &held{ck: link.Checkpoint, sum: format.SumSHA256(raw)}
 	}
+	if at := slices.IndexFunc(res.Commits, func(c format.ManifestCommit) bool { return p.holdsLive(c.Entries, l.held[l.anchor].ck) }); at >= 0 && l.until == 0 {
+		gen := res.Commits[at].Gen
+		l.floor = min(l.floor, gen)
+		if p.stepBack(l, gen) {
+			return
+		}
+	}
 	for _, gen := range append(slices.Clone(l.listed[:format.PruneKeep-1]), l.start) {
 		if gen > 0 && l.held[gen] == nil {
 			p.issue(pruneOp{kind: askHeld, l: l, gen: gen, key: format.CheckpointKey(l.cg, gen)})
 		}
 	}
 	p.vouched(l)
+}
+
+// stepBack looks at the log again as if the three checkpoints after gen were
+// the newest. The record there holds live data inline, so it stays along with
+// all that follows, however much that is, and there is no need to read it.
+func (p *Pruner) stepBack(l *log, gen uint64) bool {
+	i := len(l.listed) - 1
+	for l.listed[i] < gen {
+		i--
+	}
+	if i < format.PruneKeep {
+		return false
+	}
+	p.restart(l, log{until: l.listed[i-format.PruneKeep+1], below: l.floor})
+	return true
 }
 
 func (p *Pruner) heldResult(l *log, o pruneOp, res core.StoreResult) {
@@ -345,6 +396,10 @@ func (p *Pruner) heldResult(l *log, o pruneOp, res core.StoreResult) {
 		return
 	}
 	l.held[o.gen] = &held{ck: ck, sum: format.SumSHA256(res.Body)}
+	if l.phase == probing {
+		p.judge(l)
+		return
+	}
 	p.vouched(l)
 }
 
@@ -422,7 +477,8 @@ func (p *Pruner) recordResult(l *log, o pruneOp, res core.StoreResult) {
 	switch {
 	case c.Kind == format.KindEpochChange && !env.Planted(p.env, env.PlantPrunesTakeovers):
 	case l.phase == probing:
-		l.fresh = true
+		l.oldest = c
+		p.judge(l)
 	default:
 		l.stale = append(l.stale, o.gen)
 	}
@@ -466,7 +522,7 @@ func (p *Pruner) replay(l *log) {
 			l.records++
 		}
 		if c.Kind == format.KindAppend {
-			l.commits = append(l.commits, format.ManifestCommit{Gen: c.Gen, CreatedMs: c.CreatedMs, Entries: c.Entries})
+			l.commits = append(l.commits, format.ManifestCommit{Gen: c.Gen, CreatedMs: c.CreatedMs, Entries: format.NamedEntries(c.Entries)})
 		}
 		if h := l.held[gen]; h != nil {
 			if why := l.differs(h.ck); why != "" {
@@ -529,6 +585,8 @@ func (l *log) differs(ck *format.Checkpoint) string {
 
 // condemn decides what goes, now that nothing speaks against it.
 func (p *Pruner) condemn(l *log) {
+	// The floor may have come down since these were found.
+	l.stale = slices.DeleteFunc(l.stale, func(gen uint64) bool { return gen >= l.floor })
 	l.records += uint64(len(l.stale))
 	if l.fresh {
 		for _, gen := range slices.Backward(l.listed) {

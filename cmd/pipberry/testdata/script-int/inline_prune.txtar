@@ -1,0 +1,71 @@
+# Data inline in a commit record goes with the record: not before it is
+# trimmed, and then without a collection.
+runid RUN
+freeport PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+env PIPBERRY_STORAGE_ENDPOINT=$PIPBERRY_S3_ENDPOINT
+env PIPBERRY_STORAGE_PREFIX=inline/$RUN
+minio-role agent agent-$RUN inline/$RUN
+minio-role collector collector-$RUN inline/$RUN
+env PIPBERRY_S3_ACCESS_KEY=agent-$RUN
+env PIPBERRY_S3_SECRET_KEY=agent-$RUN
+env PIPBERRY_GC_ACCESS_KEY=collector-$RUN
+env PIPBERRY_GC_SECRET_KEY=collector-$RUN
+
+! exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT &agent&
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry topic create orders --partitions 1
+commits orders 600
+
+# Every record holds live data, so all of them stay.
+exec pipberry gc run --config pipberry.yaml --grace 0s
+stdout '^groups +1$'
+stdout '^pruned +0 records, 0 checkpoints$'
+exec pipberry consume orders --partition 0
+stdout -count=600 '^\d+\t'
+
+# Three checkpoints have to know of the trim before a record goes.
+exec pipberry topic alter orders --retention-bytes 1
+eventually '^log start: +[1-9]' pipberry partition describe orders 0
+exec pipberry gc run --config pipberry.yaml --grace 0s
+stdout '^pruned +0 records, 0 checkpoints$'
+commits orders 100
+exec pipberry gc run --config pipberry.yaml --grace 0s
+stdout '^pruned 509 records and \d+ checkpoints of orders\.g0 before record 512$'
+exec pipberry gc run --config pipberry.yaml --grace 0s
+stdout '^pruned +0 records, 0 checkpoints$'
+exec pipberry verify --config pipberry.yaml --deep --strict
+stdout '^segments  0 of 0 read'
+stdout '^result    ok$'
+
+# What is left is served by whoever takes over.
+commits orders 5
+freeport PORT2
+env PIPBERRY_SERVER_AGENT_ID=inline-2
+! exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT2 &other&
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT2
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry partition takeover orders 0
+stdout '^inline-2 owns orders/0 '
+commits orders 3
+exec pipberry consume orders --partition 0
+stdout '^707\t'
+exec pipberry verify --config pipberry.yaml --deep --strict
+stdout '^result    ok$'
+
+-- pipberry.yaml --
+cluster: inline
+storage:
+  bucket: pipberry-test
+  profile: minio
+write:
+  max_batch_delay: 1ms
+  inline_threshold: 64KiB
+checkpoint:
+  every_generations: 25
+retention:
+  check_interval: 200ms
+gc:
+  prune_chain: true
+server:
+  agent_id: inline-1

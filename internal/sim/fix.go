@@ -122,6 +122,11 @@ func (sp *Spec) Fix(seed uint64) *Spec {
 	wr := &out.Writer
 	wr.CheckpointEvery, wr.CheckpointInterval = wr.CheckpointEvery.fix(s), wr.CheckpointInterval.fix(s)
 	wr.HintEvery, wr.IdleProbe, wr.MaxBatchDelay = wr.HintEvery.fix(s), wr.IdleProbe.fix(s), wr.MaxBatchDelay.fix(s)
+
+	s = e.Stream("scenario/inline")
+	if wr.Inline = drawn(s, wr.Inline, func(i *InlineSpec) **Pct { return &i.On }); wr.Inline != nil {
+		wr.Inline.Bytes = wr.Inline.Bytes.fix(s)
+	}
 	return &out
 }
 

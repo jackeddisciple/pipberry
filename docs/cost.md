@@ -41,6 +41,10 @@ A partition without records costs nothing, so this is the worst case. `--appends
 arrive a second when that is too few to fill every flush.
 
 - A reader that looks at the head ten times a second costs about $10 a month for each group.
+- `write.inline_threshold` puts flushes of up to 64 KiB into the commit record
+  ([ADR-016](adr/016-inline-commits.md)): half the PUTs of separate segments, for a third more bytes.
+  Set it once every agent runs 0.1.7, and create the cluster with `gc.prune_chain` if retention is
+  to free that data again.
 - An idle group costs its owner $0.52 a month in probes.
 - 10 MiB/s kept for 7 days is about 6 TB, or $140 a month.
 

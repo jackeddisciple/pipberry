@@ -326,6 +326,7 @@ func (c Config) Features() []string {
 	add(c.Admin.On(), "workload.admin")
 	add(c.Groups > 0, "workload.groups")
 	add(c.RateChange > 0, "workload.rate_change")
+	add(c.Writer.InlineBytes > 0, "writer.inline")
 	add(c.Plant != "", "plant."+c.Plant)
 	slices.Sort(out)
 	return out

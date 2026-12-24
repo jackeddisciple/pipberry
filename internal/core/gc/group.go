@@ -195,7 +195,9 @@ func (c *Collector) settle(g *group, why string) {
 				for j := range commits[i].Entries {
 					if e := &commits[i].Entries[j]; g.needs(e) {
 						for _, b := range e.Blocks {
-							c.run.live[b.Segment] = true
+							if !b.IsInline() {
+								c.run.live[b.Segment] = true
+							}
 						}
 					}
 				}

@@ -68,7 +68,7 @@ func (r *Reader) expired(p Retain) (out []format.Trim, unseen bool) {
 
 func (e *extent) bytes() (n int64) {
 	for i := range e.blocks {
-		n += int64(e.blocks[i].ref.Range.Length)
+		n += int64(e.blocks[i].ref.Size())
 	}
 	return n
 }

@@ -27,7 +27,9 @@ after the other. A quiet group that flushes a few hundred bytes pays as much as 
 - While a commit is in flight, a batch that would go inline stays open. There is no segment to
   upload ahead of its turn, so it takes more records instead.
 - In a cluster that [prunes](039-pruned-chains-keep-milestones.md) its chains, everything from the
-  oldest record with live inline blocks on stays.
+  oldest record with live inline blocks on stays. Below it the pruner goes by the three checkpoints
+  after that record, not the newest three. What a run reads then depends on what goes, not on how
+  much stays.
 
 ## Consequences
 

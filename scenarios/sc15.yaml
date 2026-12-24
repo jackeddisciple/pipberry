@@ -37,9 +37,10 @@ buggify:
 
 writer:
   checkpoint_every: [2, 8]
+  inline: {bytes: [80, 400], on: 20}
 
 chaos:
-  disrupt: {every: [500ms, 3s], down: [100ms, 1s], crash: 10, takeover: 80, handoff: 10}
+  disrupt: {every: [200ms, 1s], down: [100ms, 1s], crash: 10, takeover: 80, handoff: 10}
   pause: {every: [2s, 6s], for: [500ms, 4s], takeover: 80, on: 60}
 
 operator:

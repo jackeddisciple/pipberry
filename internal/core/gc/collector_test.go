@@ -37,19 +37,30 @@ type world struct {
 	seq   uint64
 	n     int
 	told  []Verdict
+	// parts are what a writer of this world serves, inline is its threshold and
+	// every how many records there are to a checkpoint.
+	parts  []format.PartitionRef
+	inline int
+	every  uint64
 }
 
 // newWorld has a writer that checkpoints every 4 records.
-func newWorld(t *testing.T) *world {
+func newWorld(t *testing.T) *world { return newInlineWorld(t, 0, p0) }
+
+func newInlineWorld(t *testing.T, inline int, parts ...format.PartitionRef) *world {
+	return newWorldOf(t, 4, inline, parts...)
+}
+
+func newWorldOf(t *testing.T, every uint64, inline int, parts ...format.PartitionRef) *world {
 	clock := env.NewManual(1)
 	s := memory.New(memory.Config{Clock: clock})
-	w := &world{t: t, d: coretest.New(s, clock, 1), s: s, clock: clock}
+	w := &world{t: t, d: coretest.New(s, clock, 1), s: s, clock: clock, parts: parts, inline: inline, every: every}
 	w.d.OnTell = func(_ string, body any) {
 		if v, ok := body.(Verdict); ok {
 			w.told = append(w.told, v)
 		}
 	}
-	wr, err := writer.New(writer.Config{Cluster: cluster, CG: cg, Agent: "agent-a", Partitions: []format.PartitionRef{p0}, MaxBatchDelay: time.Millisecond, CheckpointEvery: 4}, nil)
+	wr, err := writer.New(writer.Config{Cluster: cluster, CG: cg, Agent: "agent-a", Partitions: parts, MaxBatchDelay: time.Millisecond, CheckpointEvery: every, InlineBytes: inline}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

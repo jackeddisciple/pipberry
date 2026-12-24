@@ -42,8 +42,10 @@ func TestEachSequenceCommitsAtMostOnce(t *testing.T) {
 			t.Parallel()
 			var st retryStats
 			for seed := uint64(shard); seed < uint64(n); seed += shards {
-				if !runRetrySchedule(t, seed, &st) {
-					t.Fatalf("seed %d failed; rerun with PIPBERRY_RETRY_SCHEDULES and that seed", seed)
+				for _, inline := range slices.Compact([]int{0, inlineFor(seed)}) {
+					if !runRetrySchedule(t, seed, inline, &st) {
+						t.Fatalf("seed %d failed; rerun with PIPBERRY_RETRY_SCHEDULES and that seed", seed)
+					}
 				}
 			}
 			t.Logf("%+v", st)
@@ -82,7 +84,7 @@ func (cl *retryClient) produce(seq uint64) Produce {
 	return Produce{Topic: cl.key.Part.Topic, Partition: cl.key.Part.Partition, Producer: cl.key.ID, Seq: seq, Records: cl.batches[seq]}
 }
 
-func runRetrySchedule(t *testing.T, seed uint64, st *retryStats) bool {
+func runRetrySchedule(t *testing.T, seed uint64, inline int, st *retryStats) bool {
 	r := rand.New(rand.NewPCG(seed, 0x1d06))
 	fail := func(format string, args ...any) bool {
 		t.Errorf("seed %d: "+format, append([]any{seed}, args...)...)
@@ -91,7 +93,7 @@ func runRetrySchedule(t *testing.T, seed uint64, st *retryStats) bool {
 	parts := []format.PartitionRef{p0, {Topic: "orders", Partition: 1}}[:1+r.IntN(2)]
 	ids := []format.UUID{prodA, prodB, {0x01, 0x93, 15: 0xc}}[:1+r.IntN(3)]
 	cfg := testConfig()
-	cfg.Partitions = parts
+	cfg.Partitions, cfg.InlineBytes = parts, inline
 	cfg.MaxBatchDelay = time.Duration(1+r.IntN(20)) * time.Millisecond
 	cfg.CommitDeadline = []time.Duration{150 * time.Millisecond, time.Second, time.Minute}[r.IntN(3)]
 	cfg.RecheckBase, cfg.RecheckMax = 20*time.Millisecond, 300*time.Millisecond

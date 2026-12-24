@@ -69,8 +69,8 @@ func TestDecodeChecksTheBlockAgainstItsCommit(t *testing.T) {
 	}
 	raw := body[idx[0].Offset : idx[0].Offset+uint64(idx[0].Length)]
 	rng := format.ByteRange{Offset: idx[0].Offset, Length: idx[0].Length}
-	good := planned{part: p0, ref: format.BlockRef{Range: rng, SHA256: idx[0].SHA256, Records: 1, Producer: format.ProducerSeq{ID: prodA, Seq: 4}}}
-	if _, err := decode(good, raw); err != nil {
+	good := planned{part: p0, ref: format.BlockRef{Segment: "seg/x", Range: rng, SHA256: idx[0].SHA256, Records: 1, Producer: format.ProducerSeq{ID: prodA, Seq: 4}}}
+	if _, err := decode(blockKey{}, good, raw); err != nil {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(*planned){
@@ -83,7 +83,7 @@ func TestDecodeChecksTheBlockAgainstItsCommit(t *testing.T) {
 	} {
 		p := good
 		mutate(&p)
-		if _, err := decode(p, raw); err == nil {
+		if _, err := decode(blockKey{}, p, raw); err == nil {
 			t.Errorf("a block with the wrong %s decoded", name)
 		}
 	}
@@ -178,7 +178,7 @@ func TestConcurrentFetchesShareOneBlockRead(t *testing.T) {
 
 func TestCacheEvictsLeastRecentlyUsedByBytes(t *testing.T) {
 	c := newBlockCache(100)
-	k := func(i int, n uint32) blockKey { return blockKey{segment: "seg/x", offset: uint64(i), length: n} }
+	k := func(i int, n uint32) blockKey { return blockKey{object: "seg/x", offset: uint64(i), length: n} }
 	c.put(k(1, 40), nil)
 	c.put(k(2, 40), nil)
 	c.get(k(1, 40))

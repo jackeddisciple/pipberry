@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
@@ -12,14 +13,18 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
 
+// blockKey is the object a block is in, where in it, and which block it is.
+// An inline block is in its log record, at no offset of its own.
 type blockKey struct {
-	segment string
-	offset  uint64
-	length  uint32
-	sha     format.Hash
+	object string
+	offset uint64
+	length uint32
+	sha    format.Hash
 }
 
-// blockRead is one ranged GET shared by every fetch that needs the block.
+// blockRead is one GET shared by every fetch that needs what it brings: a
+// block of a segment, or a record and every block inside. Its key has no
+// length then.
 type blockRead struct {
 	loc     planned
 	waiters []*fetch
@@ -27,26 +32,45 @@ type blockRead struct {
 	corrupt int
 }
 
-func compareBlockKeys(a, b blockKey) int {
-	return cmp.Or(strings.Compare(a.segment, b.segment), cmp.Compare(a.offset, b.offset), cmp.Compare(a.length, b.length), bytes.Compare(a.sha[:], b.sha[:]))
+type readBlock struct {
+	key     blockKey
+	records []format.Record
 }
 
-func keyOf(b planned) blockKey {
-	return blockKey{segment: b.ref.Segment, offset: b.ref.Range.Offset, length: b.ref.Range.Length, sha: b.ref.SHA256}
+func compareBlockKeys(a, b blockKey) int {
+	return cmp.Or(strings.Compare(a.object, b.object), cmp.Compare(a.offset, b.offset), cmp.Compare(a.length, b.length), bytes.Compare(a.sha[:], b.sha[:]))
+}
+
+func (r *Reader) keyOf(b planned) blockKey {
+	if b.ref.IsInline() {
+		return blockKey{object: format.LogKey(r.cfg.CG, b.gen), length: uint32(b.ref.Size()), sha: b.ref.SHA256}
+	}
+	return blockKey{object: b.ref.Segment, offset: b.ref.Range.Offset, length: b.ref.Range.Length, sha: b.ref.SHA256}
+}
+
+// readKey names the read that brings b.
+func (r *Reader) readKey(b planned) blockKey {
+	k := r.keyOf(b)
+	if b.ref.IsInline() {
+		return blockKey{object: k.object}
+	}
+	return k
 }
 
 func (r *Reader) serve(f *fetch, plan []planned) {
 	f.plan, f.ready = plan, 0
 	f.parts = make([][]format.Record, len(f.plan))
 	for i, b := range f.plan {
-		k := keyOf(b)
-		if recs, ok := r.cache.get(r.cacheKey(k)); ok {
+		if recs, ok := r.cache.get(r.cacheKey(r.keyOf(b))); ok {
 			f.parts[i] = recs
 			f.ready++
 			continue
 		}
+		k := r.readKey(b)
 		if br := r.reads[k]; br != nil {
-			br.waiters = append(br.waiters, f)
+			if br.waiters[len(br.waiters)-1] != f {
+				br.waiters = append(br.waiters, f)
+			}
 			continue
 		}
 		r.reads[k] = &blockRead{loc: b, waiters: []*fetch{f}}
@@ -67,7 +91,11 @@ func (r *Reader) cacheKey(k blockKey) blockKey {
 func (r *Reader) getBlock(k blockKey) {
 	id := r.ids.Next()
 	r.ops[id] = op{kind: opBlock, block: k}
-	r.emit(core.StoreGet{ID: id, Key: k.segment, Range: &store.ByteRange{Off: int64(k.offset), Len: int64(k.length)}})
+	get := core.StoreGet{ID: id, Key: k.object}
+	if k.length > 0 {
+		get.Range = &store.ByteRange{Off: int64(k.offset), Len: int64(k.length)}
+	}
+	r.emit(get)
 }
 
 func (r *Reader) blockResult(k blockKey, res core.StoreResult) {
@@ -77,58 +105,94 @@ func (r *Reader) blockResult(k blockKey, res core.StoreResult) {
 	}
 	switch {
 	case res.Outcome == store.OK:
-		recs, err := decode(br.loc, res.Body)
+		got, err := decode(k, br.loc, res.Body)
 		if err != nil {
 			if br.corrupt < r.cfg.CorruptRetries {
 				br.corrupt++
 				r.getBlock(k)
 				return
 			}
-			r.dropRead(k, fmt.Sprintf("corrupt block at %s [%d+%d]: %v", k.segment, k.offset, k.length, err))
+			r.dropRead(k, fmt.Sprintf("corrupt %s: %v", k, err))
 			return
 		}
-		r.cache.put(r.cacheKey(k), recs)
-		r.delivered(k, recs)
+		r.keep(got)
+		r.delivered(k, got)
 	case res.Outcome == store.NotFound:
 		r.missing(k)
 	case res.Outcome.Retryable():
 		r.backoff(op{kind: opBlock, block: k}, &br.tries)
 	default:
-		r.dropRead(k, fmt.Sprintf("reading %s: %v", k.segment, res.Outcome))
+		r.dropRead(k, fmt.Sprintf("reading %s: %v", k.object, res.Outcome))
 	}
 }
 
-// decode verifies the block's SHA-256 before decoding anything, then checks
-// that the block is the one its commit record describes.
-func decode(loc planned, body []byte) ([]format.Record, error) {
-	if len(body) != int(loc.ref.Range.Length) {
-		return nil, fmt.Errorf("%w: got %d bytes, want %d", format.ErrBlockHash, len(body), loc.ref.Range.Length)
+func (k blockKey) String() string {
+	if k.length == 0 {
+		return "record " + k.object
 	}
-	blk, err := format.DecodeBlock(body, loc.ref.SHA256)
+	return fmt.Sprintf("block at %s [%d+%d]", k.object, k.offset, k.length)
+}
+
+// decode checks what the read k brought before it decodes any of it.
+func decode(k blockKey, loc planned, body []byte) ([]readBlock, error) {
+	if !loc.ref.IsInline() {
+		blk, err := loc.ref.Open(loc.part, body)
+		if err != nil {
+			return nil, err
+		}
+		return []readBlock{{k, blk.Records}}, nil
+	}
+	c, err := format.DecodeCommit(body)
 	if err != nil {
 		return nil, err
 	}
-	if blk.Topic != loc.part.Topic || blk.Partition != loc.part.Partition || blk.Producer != loc.ref.Producer.ID ||
-		blk.Seq != loc.ref.Producer.Seq || uint64(len(blk.Records)) != uint64(loc.ref.Records) {
-		return nil, fmt.Errorf("block does not match its commit record")
-	}
-	return blk.Records, nil
+	return inlined(k.object, c)
 }
 
-// missing settles a block that is not there. It is lost, unless a trim this
-// reader has not seen let garbage collection take it, so the head is read
-// again before anyone hears of it.
+// inlined decodes the blocks in the record at key.
+func inlined(key string, c *format.Commit) ([]readBlock, error) {
+	var out []readBlock
+	for i := range c.Entries {
+		for _, b := range c.Entries[i].Blocks {
+			if !b.IsInline() {
+				return nil, nil
+			}
+			blk, err := format.DecodeBlock(b.Data, b.SHA256)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, readBlock{blockKey{object: key, length: uint32(len(b.Data)), sha: b.SHA256}, blk.Records})
+		}
+	}
+	return out, nil
+}
+
+func (r *Reader) keep(blocks []readBlock) {
+	for _, b := range blocks {
+		r.cache.put(r.cacheKey(b.key), b.records)
+	}
+}
+
 func (r *Reader) missing(k blockKey) {
 	br := r.reads[k]
 	delete(r.reads, k)
 	for _, f := range br.waiters {
-		if f.done || f.lost != "" {
-			continue
+		if !f.done && f.lost == "" {
+			r.lose(f, k)
 		}
-		r.clock++
-		f.lost, f.arrived, f.plan, f.parts = k.segment, r.clock, nil, nil
-		r.wait(f)
 	}
+}
+
+// lose settles a block that is not there. It is lost, unless a trim this
+// reader has not seen let garbage collection take it, so the head is read
+// again before anyone hears of it.
+func (r *Reader) lose(f *fetch, k blockKey) {
+	r.clock++
+	f.lost, f.arrived, f.plan, f.parts = "segment "+k.object, r.clock, nil, nil
+	if k.length == 0 {
+		f.lost = "record " + k.object
+	}
+	r.wait(f)
 }
 
 func (r *Reader) dropRead(k blockKey, why string) {
@@ -139,20 +203,32 @@ func (r *Reader) dropRead(k blockKey, why string) {
 	}
 }
 
-func (r *Reader) delivered(k blockKey, recs []format.Record) {
+// delivered hands the blocks of the read k to the fetches that wait for it. A
+// record without a block that a checkpoint has seen there is another record.
+func (r *Reader) delivered(k blockKey, got []readBlock) {
 	br := r.reads[k]
 	delete(r.reads, k)
 	for _, f := range br.waiters {
 		if f.done || f.lost != "" {
 			continue
 		}
+		missed := false
 		for i, b := range f.plan {
-			if keyOf(b) == k && f.parts[i] == nil {
-				f.parts[i] = recs
-				f.ready++
+			if f.parts[i] != nil || r.readKey(b) != k {
+				continue
 			}
+			at := slices.IndexFunc(got, func(g readBlock) bool { return g.key == r.keyOf(b) })
+			if at < 0 {
+				missed = true
+				break
+			}
+			f.parts[i] = got[at].records
+			f.ready++
 		}
-		if f.ready == len(f.plan) || env.Planted(r.env, env.PlantPartialFetch) {
+		switch {
+		case missed:
+			r.lose(f, k)
+		case f.ready == len(f.plan) || env.Planted(r.env, env.PlantPartialFetch):
 			r.assemble(f)
 		}
 	}

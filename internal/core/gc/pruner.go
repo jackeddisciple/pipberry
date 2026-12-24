@@ -94,8 +94,9 @@ type pruneOp struct {
 // Pruner deletes the records and checkpoints of a log that nobody needs any
 // more: those below the third newest checkpoint, but for genesis, epoch
 // changes and milestones. It does so only after it has replayed the log
-// through all three and found every live offset from each of them. Any
-// number may run at once.
+// through all three and found every live offset from each of them. A log with
+// live data in its records is pruned as of the three checkpoints after the
+// oldest of those. Any number may run at once.
 type Pruner struct {
 	cfg Config
 	ids core.IDs
@@ -339,9 +340,15 @@ func (p *Pruner) again(l *log) bool {
 	if l.round++; l.round > maxRestarts+l.cuts {
 		return false
 	}
-	*l = log{cg: l.cg, rules: p.cfg.Producers, round: l.round, lost: l.lost, cut: l.cut, cuts: l.cuts, moved: true}
-	p.look(l)
+	p.restart(l, log{})
 	return true
+}
+
+// restart looks at a log from the start with what is in as.
+func (p *Pruner) restart(l *log, as log) {
+	as.cg, as.rules, as.round, as.lost, as.cut, as.cuts, as.moved = l.cg, p.cfg.Producers, l.round, l.lost, l.cut, l.cuts, true
+	*l = as
+	p.look(l)
 }
 
 func (p *Pruner) loadWalk(l *log) {

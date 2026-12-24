@@ -100,7 +100,7 @@ func TestCheckpointsEqualReplay(t *testing.T) {
 			}
 			d.Add(c)
 			if c.Kind == format.KindAppend {
-				appends = append(appends, format.ManifestCommit{Gen: c.Gen, CreatedMs: c.CreatedMs, Entries: c.Entries})
+				appends = append(appends, format.ManifestCommit{Gen: c.Gen, CreatedMs: c.CreatedMs, Entries: format.NamedEntries(c.Entries)})
 			}
 			for _, r := range restored {
 				if _, err := r.ApplyBytes(raw); err != nil {

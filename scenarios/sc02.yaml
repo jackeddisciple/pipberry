@@ -20,6 +20,9 @@ workload:
 
 active: [8s, 15s]
 
+writer:
+  inline: {bytes: [100, 2000], on: 30}
+
 store:
   faults:
     - {kind: lost_reply, op: put, match: /log/, p: [1, 5], on: 50}

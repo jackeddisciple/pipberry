@@ -21,6 +21,7 @@ active: [10s, 20s]
 writer:
   checkpoint_every: [2, 8]
   checkpoint_interval: [500ms, 3s]
+  inline: {bytes: [100, 2000], on: 40}
 
 store:
   faults:

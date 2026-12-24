@@ -39,11 +39,11 @@ func (b bucket) Segment(key string) (SegmentInfo, bool) {
 	return SegmentInfoOf(seg), true
 }
 
-// replay rebuilds the test group from the bucket alone, walking log keys in order.
-func (b bucket) replay() (*Model, error) {
+// replay rebuilds a group from the bucket alone, walking log keys in order.
+func (b bucket) replay(cg string) (*Model, error) {
 	var keys []string
 	for k := range b {
-		if strings.HasPrefix(k, "cg/"+testCG+"/log/") {
+		if strings.HasPrefix(k, "cg/"+cg+"/log/") {
 			keys = append(keys, k)
 		}
 	}
@@ -57,8 +57,8 @@ func (b bucket) replay() (*Model, error) {
 	return m, nil
 }
 
-func TestGoldenSnapshotReplays(t *testing.T) {
-	root := "../../../testdata/formats/snapshot"
+func golden(t *testing.T, name, cg string) State {
+	root := filepath.Join("../../../testdata/formats", name)
 	b := bucket{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -71,11 +71,22 @@ func TestGoldenSnapshotReplays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := b.replay()
+	m, err := b.replay(cg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := m.State()
+	return m.State()
+}
+
+func TestGoldenInlineReplays(t *testing.T) {
+	s := golden(t, "inline", "clicks.g0")
+	if s.Head != 3 || len(s.Partitions) != 2 || s.Partitions[0].NextOffset != 3 || s.Partitions[1].NextOffset != 1 {
+		t.Fatalf("state %+v", s)
+	}
+}
+
+func TestGoldenSnapshotReplays(t *testing.T) {
+	s := golden(t, "snapshot", testCG)
 	if s.Head != 6 || s.Epoch != 3 || s.Owner != "agent-c" || s.Sealed {
 		t.Fatalf("state %+v", s)
 	}
@@ -126,6 +137,18 @@ func (w *writer) record(kind format.Kind, agent string) *format.Commit {
 		c.Prev = &format.PrevLink{Gen: s.Head, SHA256: s.HeadHash}
 	}
 	return c
+}
+
+// inlined moves the blocks of entries out of the segment upload put them in.
+func (w *writer) inlined(entries []format.Entry) []format.Entry {
+	for i := range entries {
+		for j := range entries[i].Blocks {
+			b := &entries[i].Blocks[j]
+			b.Data = w.b[b.Segment][b.Range.Offset:][:b.Range.Length]
+			b.Segment, b.Range = "", format.ByteRange{}
+		}
+	}
+	return entries
 }
 
 // upload writes a segment whose only intent is the next slot and returns the
@@ -208,7 +231,12 @@ func TestEndToEndBucketReplay(t *testing.T) {
 		var orphans [][]format.Entry
 
 		for range rapid.IntRange(1, 25).Draw(t, "steps") {
-			switch rapid.SampledFrom([]string{"append", "append", "append", "orphan", "takeover"}).Draw(t, "op") {
+			switch rapid.SampledFrom([]string{"append", "append", "append", "inline", "orphan", "takeover"}).Draw(t, "op") {
+			case "inline":
+				c := w.record(format.KindAppend, owner)
+				c.Format, c.Entries = format.InlineCommitFormat, w.inlined(w.upload(owner))
+				w.commit(c)
+				w.acked(c.Entries)
 			case "append":
 				entries := w.upload(owner)
 				c := w.record(format.KindAppend, owner)
@@ -240,7 +268,7 @@ func TestEndToEndBucketReplay(t *testing.T) {
 			}
 		}
 
-		replayed, err := w.b.replay()
+		replayed, err := w.b.replay(testCG)
 		if err != nil {
 			t.Fatalf("replay: %v", err)
 		}
@@ -256,7 +284,7 @@ func TestEndToEndBucketReplay(t *testing.T) {
 			bad := bytes.Clone(orig)
 			bad[rapid.IntRange(0, len(bad)-1).Draw(t, "byte")] ^= byte(1 << rapid.IntRange(0, 7).Draw(t, "bit"))
 			w.b[key] = bad
-			if _, err := w.b.replay(); err == nil {
+			if _, err := w.b.replay(testCG); err == nil {
 				t.Fatalf("bit flip in gen %d of %d went unnoticed", gen, head)
 			}
 			w.b[key] = orig
@@ -275,7 +303,7 @@ func TestEndToEndBucketReplay(t *testing.T) {
 			bad := bytes.Clone(orig)
 			bad[rapid.IntRange(0, len(bad)-1).Draw(t, "seg byte")] ^= 0x10
 			w.b[key] = bad
-			_, err := w.b.replay()
+			_, err := w.b.replay(testCG)
 			referenced := w.referenced(key)
 			if referenced && !errors.Is(err, ErrUnknownSegment) {
 				t.Fatalf("corrupt referenced segment: %v", err)

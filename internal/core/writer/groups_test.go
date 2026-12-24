@@ -51,13 +51,13 @@ func randomAppends(r *rand.Rand) []sending {
 // each partition holds, by offset. Every entry of every commit is checked on
 // the way: no partition twice for a producer, in order, each where the one
 // before it ended.
-func logsOf(t *testing.T, seed uint64, size uint32, appends []sending) (logs [groupedPartitions][]string, commits int) {
+func logsOf(t *testing.T, seed uint64, size uint32, inline int, appends []sending) (logs [groupedPartitions][]string, commits int) {
 	c := newCluster(t, seed)
 	c.d.Shuffle = true
 	group := func(p uint32) string { return format.GroupID("orders", p, size) }
 	for p := uint32(0); p < groupedPartitions; p += size {
 		cfg := testConfig()
-		cfg.CG, cfg.Partitions = group(p), nil
+		cfg.CG, cfg.Partitions, cfg.InlineBytes = group(p), nil, inline
 		for q := range size {
 			cfg.Partitions = append(cfg.Partitions, format.PartitionRef{Topic: "orders", Partition: p + q})
 		}
@@ -123,8 +123,9 @@ func logsOf(t *testing.T, seed uint64, size uint32, appends []sending) (logs [gr
 	return logs, commits
 }
 
-// Partitions share a chain to save requests and nothing else: whatever the
-// group size, each holds the same records at the same offsets.
+// Partitions share a chain, and small batches go into its records, to save
+// requests and nothing else: whatever the group size and the threshold, each
+// partition holds the same records at the same offsets.
 func TestGroupingNeverChangesWhatAPartitionHolds(t *testing.T) {
 	seeds := uint64(streams() / 25)
 	const shards = 8
@@ -133,16 +134,19 @@ func TestGroupingNeverChangesWhatAPartitionHolds(t *testing.T) {
 			t.Parallel()
 			for seed := shard; seed < seeds; seed += shards {
 				appends := randomAppends(rand.New(rand.NewPCG(seed, 0x9a0)))
-				alone, before := logsOf(t, seed, 1, appends)
-				for _, size := range []uint32{4, 16} {
-					logs, commits := logsOf(t, seed, size, appends)
-					if diff := cmp.Diff(alone, logs); diff != "" {
-						t.Fatalf("seed %d: groups of %d change the logs (-alone +grouped):\n%s", seed, size, diff)
+				alone, _ := logsOf(t, seed, 1, 0, appends)
+				for _, inline := range []int{0, 250, format.MaxInline} {
+					before := len(appends)
+					for _, size := range []uint32{1, 4, 16} {
+						logs, commits := logsOf(t, seed, size, inline, appends)
+						if diff := cmp.Diff(alone, logs); diff != "" {
+							t.Fatalf("seed %d: groups of %d with %d bytes inline change the logs (-alone +grouped):\n%s", seed, size, inline, diff)
+						}
+						if commits > before {
+							t.Fatalf("seed %d with %d bytes inline: %d commits in groups of %d, %d in smaller ones", seed, inline, commits, size, before)
+						}
+						before = commits
 					}
-					if commits > before {
-						t.Fatalf("seed %d: %d commits in groups of %d, %d in smaller ones", seed, commits, size, before)
-					}
-					before = commits
 				}
 			}
 		})

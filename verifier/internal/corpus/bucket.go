@@ -4,6 +4,7 @@ package corpus
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -163,7 +164,7 @@ func (b *bucket) relink(cg string, from uint64) {
 			ck["sha256"] = sum
 			for _, m := range objects(ck["manifest"].(object)["commits"]) {
 				if at := num(m["gen"]); at >= from {
-					m["entries"] = b.load(record(cg, at))["entries"]
+					m["entries"] = named(b.load(record(cg, at)))
 				}
 			}
 			b.seal(key, ck)
@@ -176,9 +177,38 @@ func (b *bucket) relink(cg string, from uint64) {
 	}
 }
 
+// named is a record's entries as a manifest repeats them.
+func named(c object) any {
+	for _, e := range objects(c["entries"]) {
+		for _, r := range objects(e["blocks"]) {
+			if data := dataOf(r); data != nil {
+				delete(r, "data")
+				r["inline"] = uint64(len(data))
+			}
+		}
+	}
+	return c["entries"]
+}
+
+// dataOf is the block a reference holds itself, or nil.
+func dataOf(ref object) []byte {
+	s, ok := ref["data"].(string)
+	if !ok {
+		return nil
+	}
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
 // seal stores a checkpoint with the digest it should have, and tells the
 // next checkpoint.
 func (b *bucket) seal(key string, ck object) {
+	if ck["format"] = uint64(2); hasInline(ck) {
+		ck["format"] = uint64(3)
+	}
 	ck["digest"] = wire.Hash{}.String()
 	ck["digest"] = wire.Sum(canonical(nil, ck)).String()
 	b.store(key, ck)
@@ -252,7 +282,8 @@ func (b *bucket) add(t *tip, epoch uint64, kind, body string, v any) {
 	b.store(record(t.cg, t.head), o)
 }
 
-// batch is one block reference in the chain.
+// batch is one block reference in the chain. segment is empty if the record
+// holds the block.
 type batch struct {
 	cg          string
 	gen         uint64
@@ -274,7 +305,8 @@ func (b *bucket) batches() []batch {
 				for j, r := range objects(e["blocks"]) {
 					last := first + num(r["records"]) - 1
 					p := partitionOf(e)
-					out = append(out, batch{cg, gen, i, j, p, first, last, r, r["segment"].(string), last >= t.logStart[p]})
+					segment, _ := r["segment"].(string)
+					out = append(out, batch{cg, gen, i, j, p, first, last, r, segment, last >= t.logStart[p]})
 					first = last + 1
 				}
 			}

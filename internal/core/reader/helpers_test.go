@@ -32,6 +32,8 @@ type world struct {
 	seq   uint64
 	sent  map[uint64][]format.Record
 	nodes int
+	// inline is the writer's threshold.
+	inline int
 }
 
 func newWorld(t testing.TB, s store.Store, clock *env.Manual) *world {
@@ -47,7 +49,7 @@ func memWorld(t testing.TB, cfg memory.Config) (*world, *memory.Store) {
 
 func (w *world) addWriter() {
 	w.t.Helper()
-	wr, err := writer.New(writer.Config{Cluster: "c1", CG: cg, Agent: "agent-a", Partitions: []format.PartitionRef{p0, {Topic: "orders", Partition: 1}}, MaxBatchDelay: time.Millisecond}, nil)
+	wr, err := writer.New(writer.Config{Cluster: "c1", CG: cg, Agent: "agent-a", Partitions: []format.PartitionRef{p0, {Topic: "orders", Partition: 1}}, MaxBatchDelay: time.Millisecond, InlineBytes: w.inline}, nil)
 	if err != nil {
 		w.t.Fatal(err)
 	}

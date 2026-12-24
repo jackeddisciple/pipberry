@@ -17,7 +17,7 @@ var ErrCheckpoint = errors.New("chain: checkpoint does not describe a valid stat
 // follow from the chain alone.
 func (s *State) Checkpoint(manifest format.Manifest, prev *format.PrevLink) *format.Checkpoint {
 	ck := &format.Checkpoint{
-		Format: format.CheckpointFormat, Cluster: s.cluster, CG: s.cg, Gen: s.head, SHA256: s.headHash, CreatedMs: s.headMs,
+		Format: format.ManifestFormat(manifest), Cluster: s.cluster, CG: s.cg, Gen: s.head, SHA256: s.headHash, CreatedMs: s.headMs,
 		Epoch: s.epoch, Owner: s.owner, Sealed: s.sealed, Successor: s.successor, Manifest: manifest,
 	}
 	if prev != nil && prev.Gen == manifest.From {
@@ -90,7 +90,8 @@ const DefaultDeltaLimit = 4096
 func NewDelta(from uint64) Delta { return Delta{From: from, Through: from} }
 
 // Add takes the record at the next generation and keeps it if it is an
-// append. After a gap nothing before c is known, so the manifest restarts.
+// append, but for inline data, which a manifest only names. After a gap
+// nothing before c is known, so the manifest restarts.
 func (d *Delta) Add(c *format.Commit) {
 	switch {
 	case c.Gen <= d.Through:
@@ -100,7 +101,7 @@ func (d *Delta) Add(c *format.Commit) {
 	}
 	d.Through = c.Gen
 	if c.Kind == format.KindAppend {
-		d.Commits = append(d.Commits, format.ManifestCommit{Gen: c.Gen, CreatedMs: c.CreatedMs, Entries: c.Entries})
+		d.Commits = append(d.Commits, format.ManifestCommit{Gen: c.Gen, CreatedMs: c.CreatedMs, Entries: format.NamedEntries(c.Entries)})
 		d.trim()
 	}
 }

@@ -73,6 +73,9 @@ func (a *Agent) policy(name string, fn func(reader.Retain)) {
 }
 
 func (a *Agent) retain(g *group, p reader.Retain) {
+	if g.writer == nil {
+		return // It halted as it opened, while the catalog was asked.
+	}
 	g.writer.Call(writer.Describe{}, func(b any) {
 		if b.(writer.Status).Phase != "serving" {
 			return
@@ -137,7 +140,7 @@ func (o *watcher) due(cg string, wallMs int64, p reader.Retain) []format.Trim {
 				l.more = true
 			}
 			for _, b := range e.Blocks {
-				l.size += int64(b.Range.Length)
+				l.size += int64(b.Size())
 			}
 		}
 	}
@@ -173,7 +176,7 @@ func (o *watcher) unjustified(t format.Trim, wallMs int64, p reader.Retain) stri
 				continue
 			}
 			for _, b := range e.Blocks {
-				size += int64(b.Range.Length)
+				size += int64(b.Size())
 			}
 			if e.Offsets.Last < t.LogStart {
 				whole = whole || e.Offsets.Last+1 == t.LogStart

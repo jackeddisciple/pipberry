@@ -29,7 +29,7 @@ passes everything else on. On a store that bills, it sets the request caps from 
 Data that is [inline](formats.md#inline-blocks) in a commit record is checked whenever the record is
 read, in any mode. A sample is chosen by hashing keys: the same `--sample-seed` picks the same
 segments again.
-What each mode notices of 65 kinds of damage is in the
+What each mode notices of 71 kinds of damage is in the
 [detection matrix](evidence/detection-matrix.md).
 
 ## Codes

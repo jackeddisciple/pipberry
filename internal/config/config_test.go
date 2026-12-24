@@ -64,7 +64,7 @@ func TestFileErrors(t *testing.T) {
 		"invalid cluster":   "cluster: a/b\n",
 		"no bucket":         "storage:\n  bucket: \"\"\n",
 		"bad provider":      "storage:\n  provider: gcs\n",
-		"inline commits":    "write:\n  inline_threshold: 64KiB\n",
+		"large inline":      "write:\n  inline_threshold: 65KiB\n",
 		"tiny buffer":       "write:\n  group_buffer: 1MiB\n",
 		"agent below group": "write:\n  agent_buffer: 32MiB\n",
 		"zero delay":        "write:\n  max_batch_delay: 0s\n",

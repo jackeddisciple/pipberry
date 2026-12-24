@@ -222,9 +222,10 @@ func (m *Model) applyAppend(c *format.Commit) error {
 	return nil
 }
 
-// checkBlock enforces rule 4 when segment metadata is available.
+// checkBlock enforces rule 4 when segment metadata is available. An inline
+// block is in the slot it belongs to, and was checked with its record.
 func (m *Model) checkBlock(c *format.Commit, b *format.BlockRef) error {
-	if m.segments == nil {
+	if m.segments == nil || b.IsInline() {
 		return nil
 	}
 	seg, ok := m.segments.Segment(b.Segment)

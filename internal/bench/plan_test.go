@@ -51,6 +51,28 @@ func TestAPlanIsEveryCombination(t *testing.T) {
 	}
 }
 
+// Whether the records of a flush go inline follows from how many there are.
+func TestSmallFlushesGoInline(t *testing.T) {
+	at := Point{Agents: 1, Partitions: 4, CGSize: 1, Rate: 40, Records: 1, Bytes: 1 << 10}
+	for _, tc := range []struct {
+		threshold string
+		delay     time.Duration
+		want      cost.Layout
+	}{
+		{"0", 100 * time.Millisecond, cost.Separate},
+		{"64KiB", 100 * time.Millisecond, cost.Inline},
+		{"64KiB", 10 * time.Second, cost.Separate},
+	} {
+		cfg, err := config.Load("", []string{"PIPBERRY_WRITE_INLINE_THRESHOLD=" + tc.threshold, "PIPBERRY_WRITE_MAX_BATCH_DELAY=" + tc.delay.String()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l, err := at.Load(cfg); err != nil || l.Layout != tc.want {
+			t.Errorf("up to %s inline and a flush every %v: %+v %v", tc.threshold, tc.delay, l, err)
+		}
+	}
+}
+
 func TestARateByItsData(t *testing.T) {
 	p, err := ParsePlan([]byte("id: x\ntitle: y\nbase: {mib_per_second: 50, records: 64, bytes: 1KiB}\n"))
 	if err != nil || len(p.Points) != 1 || p.Points[0].Rate != 800 || p.Points[0].Data() != 50<<20 {

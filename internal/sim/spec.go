@@ -199,6 +199,13 @@ type WriterSpec struct {
 	HintEvery          IntRange `yaml:"hint_every,omitempty"`
 	IdleProbe          DurRange `yaml:"idle_probe,omitempty"`
 	MaxBatchDelay      DurRange `yaml:"max_batch_delay,omitempty"`
+	// Inline has writers keep small batches in the commit record.
+	Inline *InlineSpec `yaml:"inline,omitempty"`
+}
+
+type InlineSpec struct {
+	Bytes IntRange `yaml:"bytes"`
+	On    *Pct     `yaml:"on,omitempty"`
 }
 
 var windowKinds = map[string]WindowKind{
@@ -624,6 +631,9 @@ func (sp *Spec) Validate() error {
 	durs("writer checkpoint_interval", wr.CheckpointInterval, time.Hour)
 	durs("writer idle_probe", wr.IdleProbe, time.Minute)
 	durs("writer max_batch_delay", wr.MaxBatchDelay, time.Second)
+	if wr.Inline != nil {
+		ints("writer inline bytes", wr.Inline.Bytes, 1, format.MaxInline)
+	}
 	if c := sp.Chaos.SplitBrain; c != nil {
 		durs("split_brain every", c.Every, time.Minute)
 		durs("split_brain last", c.Last, 5*time.Minute)
@@ -837,6 +847,9 @@ func (sp *Spec) Build(seed uint64) Config {
 	}
 	if d := wr.MaxBatchDelay[0]; d > 0 {
 		cfg.Writer.MaxBatchDelay = d
+	}
+	if wr.Inline != nil {
+		cfg.Writer.InlineBytes = wr.Inline.Bytes[0]
 	}
 	return cfg
 }

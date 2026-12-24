@@ -396,7 +396,11 @@ func detail(c *format.Commit) string {
 		return "owner " + c.Genesis.Owner + ", partitions " + strings.Join(parts, " ")
 	case format.KindAppend:
 		for _, e := range c.Entries {
-			parts = append(parts, fmt.Sprintf("%s/%d offsets %d..%d in %d blocks", e.Topic, e.Partition, e.Offsets.First, e.Offsets.Last, len(e.Blocks)))
+			where := ""
+			if e.Blocks[0].IsInline() {
+				where = " inline"
+			}
+			parts = append(parts, fmt.Sprintf("%s/%d offsets %d..%d in %d blocks%s", e.Topic, e.Partition, e.Offsets.First, e.Offsets.Last, len(e.Blocks), where))
 		}
 		return strings.Join(parts, ", ")
 	case format.KindEpochChange:

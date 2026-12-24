@@ -37,6 +37,10 @@ type Config struct {
 	MaxBatchBytes  int
 	MaxBatchDelay  time.Duration
 	MaxRecordBytes int
+	// InlineBytes is how large the blocks of a batch may be to go into the
+	// commit record instead of a segment (ADR-016). Zero turns that off, and
+	// format.MaxInline is the most it can be.
+	InlineBytes int
 	// Retries of ambiguous requests back off exponentially from RetryBase
 	// to RetryMax with jitter.
 	RetryBase, RetryMax time.Duration
@@ -95,6 +99,7 @@ func (c Config) withDefaults() Config {
 	if c.RecheckMax < c.RecheckBase {
 		c.RecheckMax = max(DefaultRecheckMax, c.RecheckBase)
 	}
+	c.InlineBytes = min(max(c.InlineBytes, 0), format.MaxInline)
 	c.Producers = c.Producers.WithDefaults()
 	return c
 }
@@ -120,6 +125,10 @@ func (p Produce) Size() int {
 		n += RecordSize(&p.Records[i])
 	}
 	return n
+}
+
+func (p Produce) block() format.Block {
+	return format.Block{Topic: p.Topic, Partition: p.Partition, Producer: p.Producer, Seq: p.Seq, Records: p.Records}
 }
 
 // RecordSize is how a record is measured against the record limit.
@@ -216,8 +225,9 @@ func (p phase) String() string {
 }
 
 // Writer is the single owner's append path for one commit group: it batches
-// produces, uploads a segment naming its slot, creates the next generation
-// and acknowledges only what the chain proves is committed.
+// produces, uploads a segment naming its slot unless the batch is small enough
+// to go inline, creates the next generation and acknowledges only what the
+// chain proves is committed.
 type Writer struct {
 	cfg Config
 	// baseBatch is the configured batch size, before a record limit raised it.
@@ -313,8 +323,10 @@ type doubt struct {
 type batch struct {
 	reqs  []*accepted
 	bytes int
-	timer uint64
-	due   bool
+	// encoded is what the blocks of reqs take, inline or in a segment.
+	encoded int
+	timer   uint64
+	due     bool
 }
 
 type flush struct {
@@ -324,11 +336,14 @@ type flush struct {
 	reqs      []*accepted
 	trims     []trim
 
+	// refs name the blocks of reqs, in the same order.
+	refs []format.BlockRef
+	// stored: the blocks are where refs say. An inline batch always is, as
+	// it has no segment.
+	stored   bool
 	segKey   string
 	segBody  []byte
 	segSum   [32]byte
-	segIndex []format.BlockIndexEntry
-	segDone  bool
 	segTries int
 	// segGone is set once the segment vanished after our own 412, until
 	// another attempt may have landed.
@@ -742,6 +757,8 @@ func (w *Writer) accept(from core.ClientRef, p Produce, k producer.Key) {
 	}
 	w.open.reqs = append(w.open.reqs, a)
 	w.open.bytes += p.Size()
+	b := p.block()
+	w.open.encoded += b.EncodedSize()
 	if w.open.bytes >= w.cfg.MaxBatchBytes || w.env.Buggify(env.SiteTinyBatches) {
 		w.open.due = true
 	}
@@ -760,15 +777,19 @@ func (w *Writer) unqueue(a *accepted) {
 	}
 }
 
-// trySeal turns the open batch into the next slot's segment once it is due
-// and the pipeline has room: at most one commit in flight plus one segment
-// uploaded ahead of it.
+// trySeal turns the open batch into the next slot's once it is due and the
+// pipeline has room: at most one commit in flight plus one segment uploaded
+// ahead of it.
 func (w *Writer) trySeal() {
 	if (w.phase != serving && w.phase != sealing) || !w.open.due || len(w.open.reqs) == 0 || w.sealed != nil || w.phase == serving && len(w.trims) > 0 {
 		return
 	}
 	gen := w.st.Head() + 1
 	if w.inflight != nil {
+		if w.open.encoded <= w.cfg.InlineBytes && w.open.bytes < w.cfg.MaxBatchBytes {
+			// There is no segment to upload ahead, so it takes more meanwhile.
+			return
+		}
 		gen = w.inflight.gen + 1
 	}
 	createdMs := w.nowMs()
@@ -779,30 +800,62 @@ func (w *Writer) trySeal() {
 		return
 	}
 	slices.SortStableFunc(reqs, func(a, b *accepted) int { return producer.ComparePartitions(a.key.Part, b.key.Part) })
-	blocks := make([]format.Block, len(reqs))
-	for i, a := range reqs {
-		blocks[i] = format.Block{Topic: a.req.Topic, Partition: a.req.Partition, Producer: a.req.Producer, Seq: a.req.Seq, Records: a.req.Records}
-	}
-	hdr := format.SegmentHeader{WriterEpoch: w.st.Epoch(), CreatedMs: createdMs, WriterAgent: w.cfg.Agent, Intents: []format.Intent{{CG: w.cfg.CG, Gen: gen}}}
-	body, index, err := format.EncodeSegment(hdr, blocks)
-	if err != nil {
+	f := &flush{gen: gen, createdMs: createdMs, reqs: reqs}
+	if err := w.pack(f); err != nil {
 		for _, a := range reqs {
 			w.unqueue(a)
 			w.answer(a, Result{Code: core.InvalidRequest, Reason: err.Error()})
 		}
 		return
 	}
-	f := &flush{gen: gen, createdMs: createdMs, reqs: reqs, segBody: body, segSum: format.SumSHA256(body), segIndex: index}
-	f.segKey = format.SegmentKey(createdMs, w.cfg.Agent, w.st.Epoch(), w.ulid(createdMs))
 	if env.Planted(w.env, env.PlantOffsetsAtSeal) || env.Planted(w.env, env.PlantLinkAtSeal) {
 		f.early = w.st.Clone()
 	}
 	w.sealed = f
 	w.startDeadline(f)
+	if f.segKey == "" {
+		w.blocksStored(f)
+		return
+	}
 	w.putSegment(f)
 	if env.Planted(w.env, env.PlantCommitBeforeUpload) {
-		w.segmentStored(f)
+		w.blocksStored(f)
 	}
+}
+
+// pack encodes the batches of f, inline if they are small enough and else as
+// a segment that names the slot.
+func (w *Writer) pack(f *flush) error {
+	blocks, size := make([]format.Block, len(f.reqs)), 0
+	for i, a := range f.reqs {
+		blocks[i] = a.req.block()
+		size += blocks[i].EncodedSize()
+	}
+	f.refs = make([]format.BlockRef, len(blocks))
+	if size <= w.cfg.InlineBytes {
+		for i := range blocks {
+			raw, sum, err := format.EncodeBlock(&blocks[i])
+			if err != nil {
+				return err
+			}
+			f.refs[i] = format.BlockRef{Data: raw, SHA256: sum}
+		}
+	} else {
+		hdr := format.SegmentHeader{WriterEpoch: w.st.Epoch(), CreatedMs: f.createdMs, WriterAgent: w.cfg.Agent, Intents: []format.Intent{{CG: w.cfg.CG, Gen: f.gen}}}
+		body, index, err := format.EncodeSegment(hdr, blocks)
+		if err != nil {
+			return err
+		}
+		f.segBody, f.segSum = body, format.SumSHA256(body)
+		f.segKey = format.SegmentKey(f.createdMs, w.cfg.Agent, w.st.Epoch(), w.ulid(f.createdMs))
+		for i, at := range index {
+			f.refs[i] = format.BlockRef{Segment: f.segKey, Range: format.ByteRange{Offset: at.Offset, Length: at.Length}, SHA256: at.SHA256}
+		}
+	}
+	for i, a := range f.reqs {
+		f.refs[i].Records, f.refs[i].Producer = uint32(len(a.req.Records)), format.ProducerSeq{ID: a.req.Producer, Seq: a.req.Seq}
+	}
+	return nil
 }
 
 // startDeadline restarts f's deadline. A batch gets one at sealing and a
@@ -936,7 +989,7 @@ func (w *Writer) storeResult(o op, r core.StoreResult) {
 func (w *Writer) segmentPut(f *flush, r core.StoreResult) {
 	switch {
 	case r.Outcome == store.OK:
-		w.segmentStored(f)
+		w.blocksStored(f)
 	case r.Outcome == store.PreconditionFailed:
 		w.issue(opSegmentRead, f)
 	case r.Outcome.Retryable():
@@ -956,9 +1009,12 @@ func (w *Writer) segmentPut(f *flush, r core.StoreResult) {
 func (w *Writer) segmentRead(f *flush, r core.StoreResult) {
 	switch {
 	case r.Outcome == store.OK && bytes.Equal(r.Body, f.segBody):
-		w.segmentStored(f)
+		w.blocksStored(f)
 	case r.Outcome == store.OK:
 		f.segKey = format.SegmentKey(f.createdMs, w.cfg.Agent, w.st.Epoch(), w.ulid(f.createdMs))
+		for i := range f.refs {
+			f.refs[i].Segment = f.segKey
+		}
 		w.putSegment(f)
 	case r.Outcome == store.NotFound && !f.segGone:
 		f.segGone = true
@@ -970,10 +1026,10 @@ func (w *Writer) segmentRead(f *flush, r core.StoreResult) {
 	}
 }
 
-// segmentStored commits f next, unless buggify first holds it back a while
-// to widen the window between a segment and its commit.
-func (w *Writer) segmentStored(f *flush) {
-	f.segDone = true
+// blocksStored commits f next, unless buggify first holds it back a while to
+// widen the window between a segment and its commit.
+func (w *Writer) blocksStored(f *flush) {
+	f.stored = true
 	if w.env.Buggify(env.SiteDelayCommit) {
 		f.stalled = true
 		id := w.ids.Next()
@@ -1005,15 +1061,15 @@ func (w *Writer) bootstrap() {
 	w.issue(opCommitPut, f)
 }
 
-// tryCommit builds the next generation from the head once its segment is up
-// and no other commit is in flight. Offsets are assigned only here.
+// tryCommit builds the next generation from the head once its blocks are
+// stored and no other commit is in flight. Offsets are assigned only here.
 func (w *Writer) tryCommit() {
 	f := w.sealed
-	if w.inflight != nil || f == nil || !f.segDone || f.stalled || !w.linkable() {
+	if w.inflight != nil || f == nil || !f.stored || f.stalled || !w.linkable() {
 		return
 	}
 	if f.gen != w.st.Head()+1 {
-		w.stop(core.AlertImpossible, fmt.Sprintf("bug: segment names slot %d, head is %d", f.gen, w.st.Head()))
+		w.stop(core.AlertImpossible, fmt.Sprintf("bug: batch is for slot %d, head is %d", f.gen, w.st.Head()))
 		return
 	}
 	if err := w.intended(f); err != nil {
@@ -1025,6 +1081,9 @@ func (w *Writer) tryCommit() {
 		Writer:    format.Writer{Agent: w.cfg.Agent, Attempt: w.ulid(f.createdMs)},
 		Prev:      &format.PrevLink{Gen: w.st.Head(), SHA256: w.st.HeadHash()},
 		CreatedMs: f.createdMs,
+	}
+	if f.segKey == "" {
+		c.Format = format.InlineCommitFormat
 	}
 	if env.Planted(w.env, env.PlantLinkAtSeal) {
 		c.Prev.SHA256 = f.early.HeadHash()
@@ -1052,11 +1111,7 @@ func (w *Writer) tryCommit() {
 		next[ref] += n
 		e := &c.Entries[len(c.Entries)-1]
 		e.Offsets.Last = a.offsets.Last
-		loc := f.segIndex[i]
-		e.Blocks = append(e.Blocks, format.BlockRef{
-			Segment: f.segKey, Range: format.ByteRange{Offset: loc.Offset, Length: loc.Length}, SHA256: loc.SHA256,
-			Records: uint32(n), Producer: format.ProducerSeq{ID: a.req.Producer, Seq: a.req.Seq},
-		})
+		e.Blocks = append(e.Blocks, f.refs[i])
 	}
 	raw, err := format.EncodeCommit(c)
 	if err != nil {
@@ -1370,6 +1425,9 @@ func attempt(f *flush) core.Object { return core.Object{Key: attemptObject, Body
 // intended checks the bytes about to be referenced: a commit at (cg, gen)
 // may name a segment only if that segment's intents list (cg, gen).
 func (w *Writer) intended(f *flush) error {
+	if f.segKey == "" {
+		return nil
+	}
 	hdr, _, err := format.DecodeSegmentHeader(f.segBody)
 	if err != nil {
 		return fmt.Errorf("bug: own segment %s: %w", f.segKey, err)

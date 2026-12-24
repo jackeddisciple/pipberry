@@ -89,7 +89,7 @@ func (c *checker) intact(g *groupLedger) bool {
 		}
 		for _, e := range g.recs[i].Entries {
 			for _, blk := range e.Blocks {
-				if _, gone := c.w.watch.gone[blk.Segment]; gone {
+				if _, gone := c.w.watch.gone[blk.Segment]; gone || blk.IsInline() {
 					continue
 				}
 				if seg, ok := c.b[blk.Segment]; !ok || !bytes.Equal(seg, c.w.watch.segs[blk.Segment]) {

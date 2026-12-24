@@ -2,7 +2,9 @@ package corpus
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/binary"
+	"fmt"
 	"hash/crc32"
 	"math/rand/v2"
 	"slices"
@@ -38,10 +40,12 @@ type codes = []verifier.Code
 
 // Classes lists every class, by what it damages.
 func Classes() []Class {
-	return slices.Concat(segmentClasses, chainClasses, checkpointClasses, prunedClasses, otherClasses)
+	return slices.Concat(segmentClasses, inlineClasses, chainClasses, checkpointClasses, prunedClasses, otherClasses)
 }
 
-func isLive(x batch) bool { return x.live }
+func isLive(x batch) bool    { return x.live }
+func inSegment(x batch) bool { return x.live && x.segment != "" }
+func inRecord(x batch) bool  { return x.segment == "" }
 
 func resum(b []byte) {
 	binary.BigEndian.PutUint32(b[len(b)-4:], crc32.Checksum(b[:len(b)-4], crc32.MakeTable(crc32.Castagnoli)))
@@ -50,7 +54,7 @@ func resum(b []byte) {
 // onSegment damages the bytes of a segment with live data in it.
 func onSegment(change func(b *bucket, seg []byte, x batch, header *wire.Header) []byte) func(*bucket) bool {
 	return func(b *bucket) bool {
-		x, ok := pick(b, b.batches(), isLive)
+		x, ok := pick(b, b.batches(), inSegment)
 		if !ok {
 			return false
 		}
@@ -62,6 +66,13 @@ func onSegment(change func(b *bucket, seg []byte, x batch, header *wire.Header) 
 		b.Files[x.segment] = change(b, seg, x, h)
 		return true
 	}
+}
+
+// oneMore raises a block's record count.
+func oneMore(block []byte, p wire.Partition) {
+	count := 8 + 2 + len(p.Topic) + 4 + 16 + 8
+	binary.BigEndian.PutUint32(block[count:], binary.BigEndian.Uint32(block[count:])+1)
+	resum(block)
 }
 
 func rangeOf(ref object) (offset, length int) {
@@ -95,13 +106,13 @@ var segmentClasses = []Class{
 		return nil
 	})},
 	{"delete-segment", "a segment with committed data is deleted", codes{"V-20"}, nil, func(b *bucket) bool {
-		x, ok := pick(b, b.batches(), isLive)
+		x, ok := pick(b, b.batches(), inSegment)
 		delete(b.Files, x.segment)
 		return ok
 	}},
 	{"wrong-segment", "a segment holds the bytes of another", codes{"V-10", "V-12"}, nil, func(b *bucket) bool {
 		all := b.batches()
-		x, ok := pick(b, all, isLive)
+		x, ok := pick(b, all, inSegment)
 		y, ok2 := pick(b, all, func(y batch) bool {
 			return b.has(y.segment) && (y.cg != x.cg || y.gen != x.gen) && !slices.Equal(b.Files[y.segment], b.Files[x.segment])
 		})
@@ -130,17 +141,14 @@ var segmentClasses = []Class{
 		return seg
 	})},
 	{"block-count", "a block says it holds one record more, and every hash agrees", codes{"V-11"}, nil, func(b *bucket) bool {
-		all := b.batches()
-		x, ok := pick(b, all, isLive)
+		x, ok := pick(b, b.batches(), inSegment)
 		if !ok {
 			return false
 		}
 		seg := b.Files[x.segment]
 		at, n := rangeOf(x.ref)
 		block := seg[at : at+n]
-		count := 8 + 2 + len(x.part.Topic) + 4 + 16 + 8
-		binary.BigEndian.PutUint32(block[count:], binary.BigEndian.Uint32(block[count:])+1)
-		resum(block)
+		oneMore(block, x.part)
 		old, sum := num(x.ref["records"]), wire.Sum(block)
 		footer, _ := wire.FooterLength(seg[len(seg)-wire.TrailerSize:])
 		index := seg[len(seg)-int(footer):]
@@ -161,13 +169,72 @@ var segmentClasses = []Class{
 		return ok
 	}},
 	{"range-past-end", "a reference points past the end of its segment", codes{"V-10"}, nil, func(b *bucket) bool {
-		x, ok := pick(b, b.batches(), isLive)
+		x, ok := pick(b, b.batches(), inSegment)
 		if ok {
 			b.edit(x, func(_, ref object) { ref["range"].([]any)[0] = uint64(len(b.Files[x.segment])) })
 		}
 		return ok
 	}},
 }
+
+// onInline changes a block that its record holds. The chain is hashed anew,
+// as if it had been written that way.
+func onInline(change func(b *bucket, x batch, block []byte) (out []byte, rehash bool)) func(*bucket) bool {
+	return func(b *bucket) bool {
+		x, ok := pick(b, b.batches(), inRecord)
+		if !ok {
+			return false
+		}
+		block, rehash := change(b, x, dataOf(x.ref))
+		if block == nil {
+			return false
+		}
+		b.edit(x, func(_, ref object) {
+			ref["data"] = base64.StdEncoding.EncodeToString(block)
+			if rehash {
+				ref["sha256"] = wire.Sum(block).String()
+			}
+		})
+		return true
+	}
+}
+
+var inlineClasses = []Class{
+	{"inline-byte", "one bit is wrong in a block that its record holds", codes{"V-10"}, nil, onInline(func(b *bucket, _ batch, block []byte) ([]byte, bool) {
+		block[b.IntN(len(block))] ^= 1 << b.IntN(8)
+		return block, false
+	})},
+	{"inline-cut", "a record holds only part of a block", codes{"V-10"}, nil, onInline(func(b *bucket, _ batch, block []byte) ([]byte, bool) {
+		return block[:1+b.IntN(len(block)-1)], false
+	})},
+	{"inline-other", "a record holds the block of another batch, and every hash agrees", codes{"V-11"}, nil, onInline(func(b *bucket, x batch, _ []byte) ([]byte, bool) {
+		y, _ := pick(b, b.batches(), func(y batch) bool {
+			return inRecord(y) && (y.cg != x.cg || y.gen != x.gen || y.entry != x.entry || y.at != x.at)
+		})
+		return dataOf(y.ref), true
+	})},
+	{"inline-count", "a block in a record says it holds one record more, and every hash agrees", codes{"V-11"}, nil, onInline(func(_ *bucket, x batch, block []byte) ([]byte, bool) {
+		oneMore(block, x.part)
+		return block, true
+	})},
+	{"inline-manifest", "a checkpoint names another length for a block that a record holds", codes{"V-14"}, nil, onCheckpoint(hasInline, func(b *bucket, ck object) {
+		ref, _ := pick(b, manifestRefs(ck), isNamed)
+		ref["inline"] = num(ref["inline"]) + 1
+	})},
+}
+
+func manifestRefs(ck object) []object {
+	var out []object
+	for _, m := range objects(ck["manifest"].(object)["commits"]) {
+		for _, e := range objects(m["entries"]) {
+			out = append(out, objects(e["blocks"])...)
+		}
+	}
+	return out
+}
+
+func isNamed(ref object) bool  { return ref["inline"] != nil }
+func hasInline(ck object) bool { return slices.ContainsFunc(manifestRefs(ck), isNamed) }
 
 // onRecord damages one record that has others after it.
 func onRecord(after uint64, kind string, change func(b *bucket, cg string, gen uint64) bool) func(*bucket) bool {
@@ -241,9 +308,9 @@ var chainClasses = []Class{
 	})},
 	{"reorder-keys", "a record's keys are in another order", codes{"V-05"}, nil, onRecord(1, "", func(b *bucket, cg string, gen uint64) bool {
 		key := record(cg, gen)
-		tail := []byte(`,"format":1`)
-		raw := bytes.Replace(b.Files[key], tail, nil, 1)
-		b.Files[key] = append([]byte(`{"format":1,`), raw[1:]...)
+		format := fmt.Appendf(nil, `"format":%d,`, num(b.load(key)["format"]))
+		raw := bytes.Replace(b.Files[key], format, nil, 1)
+		b.Files[key] = slices.Concat([]byte("{"), format, raw[1:])
 		return true
 	})},
 	{"add-whitespace", "a record gains a newline at its end", codes{"V-05"}, nil, onRecord(0, "", func(b *bucket, cg string, gen uint64) bool {
@@ -341,7 +408,7 @@ var chainClasses = []Class{
 		return true
 	})},
 	{"batch-twice", "a batch that is committed is committed again", codes{"V-12", "V-13"}, nil, atTip(func(b *bucket, t *tip, p wire.Partition) bool {
-		x, ok := pick(b, b.batches(), func(x batch) bool { return x.cg == t.cg && x.part == p && x.live })
+		x, ok := pick(b, b.batches(), func(x batch) bool { return x.cg == t.cg && x.part == p && inSegment(x) })
 		if !ok {
 			return false
 		}
@@ -364,7 +431,7 @@ var chainClasses = []Class{
 		return ok
 	}},
 	{"unknown-format", "a record is of a format from the future", codes{"V-22"}, nil, rewrite("", func(_ *bucket, c object) {
-		c["format"] = uint64(2)
+		c["format"] = uint64(3)
 	})},
 	{"foreign-cluster", "a record belongs to another cluster", codes{"V-22"}, nil, rewrite("", func(_ *bucket, c object) {
 		c["cluster"] = "another"

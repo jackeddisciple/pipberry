@@ -35,7 +35,10 @@ func TestRandomStreamsMatchTheReferenceModel(t *testing.T) {
 		t.Run(fmt.Sprintf("shard%d", shard), func(t *testing.T) {
 			t.Parallel()
 			for seed := uint64(shard); seed < uint64(n); seed += shards {
-				runStream(t, seed)
+				runStream(t, seed, 0)
+				if inline := inlineFor(seed); inline > 0 {
+					runStream(t, seed, inline)
+				}
 				if t.Failed() {
 					t.Fatalf("seed %d failed; rerun with that seed to reproduce", seed)
 				}
@@ -51,12 +54,13 @@ type sent struct {
 	n    uint64 // batches accepted for the key before this one
 }
 
-func runStream(t *testing.T, seed uint64) {
+func runStream(t *testing.T, seed uint64, inline int) {
 	r := rand.New(rand.NewPCG(seed, 0xa11ce))
 	parts := []format.PartitionRef{p0, {Topic: "orders", Partition: 1}, {Topic: "audit", Partition: 0}}[:1+r.IntN(3)]
 	ids := []format.UUID{prodA, prodB, {0x01, 0x93, 15: 0xc}, {0x01, 0x93, 15: 0xd}}[:1+r.IntN(4)]
 	cfg := testConfig()
 	cfg.Partitions = parts
+	cfg.InlineBytes = inline
 	cfg.MaxBatchBytes = 200 + r.IntN(3000)
 	cfg.MaxBatchDelay = time.Duration(1+r.IntN(20)) * time.Millisecond
 
@@ -237,12 +241,16 @@ func indexBlocks(recs []*format.Commit) map[blockID]blockAt {
 // sameRecords reads the committed block the way a reader does and compares
 // it with what the producer sent.
 func sameRecords(b bucket, ref format.BlockRef, want []format.Record) error {
-	seg := b[ref.Segment]
-	end := ref.Range.Offset + uint64(ref.Range.Length)
-	if end > uint64(len(seg)) {
-		return fmt.Errorf("block range past the end of %s", ref.Segment)
+	raw := ref.Data
+	if !ref.IsInline() {
+		seg := b[ref.Segment]
+		end := ref.Range.Offset + uint64(ref.Range.Length)
+		if end > uint64(len(seg)) {
+			return fmt.Errorf("block range past the end of %s", ref.Segment)
+		}
+		raw = seg[ref.Range.Offset:end]
 	}
-	blk, err := format.DecodeBlock(seg[ref.Range.Offset:end], ref.SHA256)
+	blk, err := format.DecodeBlock(raw, ref.SHA256)
 	if err != nil {
 		return err
 	}

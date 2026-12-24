@@ -1,0 +1,62 @@
+# Small flushes go into the commit record. No segment is written for them, and
+# whoever reads the log finds them as before.
+localstore PIPBERRY_STORAGE_ENDPOINT
+freeport PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT &agent&
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry topic create orders --partitions 2 --cg-size 2
+
+exec pipberry produce orders --partition 0 --file small.jsonl
+exec pipberry produce orders --partition 1 --file small.jsonl
+exec pipberry consume orders --partition 1
+cmp stdout consumed.golden
+exec pipberry debug chain orders.g0 --config pipberry.yaml
+stdout 'append .*orders/0 offsets 0\.\.2 in 1 blocks inline'
+stdout 'append .*orders/1 offsets 0\.\.2 in 1 blocks inline'
+exec pipberry verify --config pipberry.yaml --deep
+stdout '^segments  0 of 0 read'
+stdout '^result    ok$'
+
+# What does not fit goes into a segment.
+exec pipberry produce orders --partition 0 --file large.jsonl
+exec pipberry consume orders --partition 0 --from 3
+stdout '^3\t\ta line longer than'
+exec pipberry debug chain orders.g0 --config pipberry.yaml
+stdout 'append .*orders/0 offsets 3\.\.3 in 1 blocks$'
+exec pipberry verify --config pipberry.yaml --deep
+stdout '^segments  1 of 1 read'
+stdout '^result    ok$'
+
+kill -INT agent
+wait agent
+stderr 'inline data stays for good, even past retention: the cluster was created without gc.prune_chain'
+
+! exec pipberry server start --config toomuch.yaml
+stderr 'write.inline_threshold'
+
+-- small.jsonl --
+{"value": "one"}
+{"value": "two"}
+{"value": "three"}
+-- large.jsonl --
+{"value": "a line longer than the threshold of this agent, which keeps no more than two hundred bytes of blocks in a commit record, headers and all, so that this one has to go into a segment"}
+-- consumed.golden --
+0		one
+1		two
+2		three
+-- pipberry.yaml --
+cluster: test
+storage:
+  bucket: b
+  profile: minio
+write:
+  inline_threshold: 200B
+server:
+  agent_id: a1
+-- toomuch.yaml --
+cluster: test
+storage:
+  provider: memory
+write:
+  inline_threshold: 65KiB

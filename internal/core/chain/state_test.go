@@ -231,6 +231,10 @@ func (g *gen) nextSeq(k producer.Key, staged map[producer.Key]uint64) uint64 {
 
 func (g *gen) append() *format.Commit {
 	c := g.record(format.KindAppend)
+	inline := rapid.Bool().Draw(g.t, "inline")
+	if inline {
+		c.Format = format.InlineCommitFormat
+	}
 	used := map[format.PartitionRef]bool{}
 	staged := map[producer.Key]uint64{}
 	for range rapid.IntRange(1, 2).Draw(g.t, "entries") {
@@ -255,10 +259,18 @@ func (g *gen) append() *format.Commit {
 			staged[k] = seq + 1
 			n := rapid.Uint32Range(1, 4).Draw(g.t, "records")
 			g.salt++
-			e.Blocks = append(e.Blocks, format.BlockRef{
-				Segment: segKey(g.salt), Range: format.ByteRange{Offset: g.salt, Length: 9}, SHA256: format.SumSHA256([]byte(fmt.Sprint(g.salt))),
-				Records: n, Producer: format.ProducerSeq{ID: k.ID, Seq: seq},
-			})
+			b := format.BlockRef{Records: n, Producer: format.ProducerSeq{ID: k.ID, Seq: seq}}
+			if inline {
+				blk := format.Block{Topic: ref.Topic, Partition: ref.Partition, Producer: k.ID, Seq: seq, Records: make([]format.Record, n)}
+				raw, sum, err := format.EncodeBlock(&blk)
+				if err != nil {
+					g.t.Fatal(err)
+				}
+				b.Data, b.SHA256 = raw, sum
+			} else {
+				b.Segment, b.Range, b.SHA256 = segKey(g.salt), format.ByteRange{Offset: g.salt, Length: 9}, format.SumSHA256([]byte(fmt.Sprint(g.salt)))
+			}
+			e.Blocks = append(e.Blocks, b)
 			total += uint64(n)
 		}
 		e.Offsets.Last = first + total - 1

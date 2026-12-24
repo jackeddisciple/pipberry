@@ -229,7 +229,7 @@ type fetch struct {
 	retain *Retain
 	// peeked, for a planted bug: it has been through seg/.
 	peeked bool
-	// lost is a segment it needed that was not there.
+	// lost is the segment or record it needed that was not there.
 	lost string
 
 	plan  []planned
@@ -413,7 +413,7 @@ func (r *Reader) evaluate(f *fetch) {
 	}
 	if f.lost != "" {
 		if r.confirmedSeq > f.arrived {
-			r.fail(f, "committed segment "+f.lost+" is missing")
+			r.fail(f, "committed "+f.lost+" is missing")
 		} else {
 			r.wait(f)
 		}

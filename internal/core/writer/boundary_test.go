@@ -150,12 +150,12 @@ func (c *cluster) stopAtPut(name, prefix string) {
 	c.t.Fatalf("%s never put under %s", name, prefix)
 }
 
-// crashAt crashes name once it queues a PUT under prefix. That PUT reaches
-// the store anyway when sent is set; nothing else of name's does.
-func (c *cluster) crashAt(name, prefix string, sent bool) {
+// crashAt crashes agent a once it queues a PUT under prefix. That PUT reaches
+// the store anyway when sent is set; nothing else of a's does.
+func (c *cluster) crashAt(prefix string, sent bool) {
 	c.t.Helper()
-	c.stopAtPut(name, prefix)
-	c.d.Crash(name, func(e core.Effect) bool {
+	c.stopAtPut("a", prefix)
+	c.d.Crash("a", func(e core.Effect) bool {
 		p, ok := e.(core.StorePut)
 		return sent && ok && strings.HasPrefix(p.Key, prefix)
 	})
@@ -283,7 +283,7 @@ func withB(c *cluster) {
 func crashBeforeSegment(t *testing.T) {
 	c := oneBatch(t, 201)
 	ref := c.d.Call("a", produce(prodA, 1, 1))
-	c.crashAt("a", "seg/", false)
+	c.crashAt("seg/", false)
 	if _, ok := c.d.Reply(ref); ok {
 		t.Fatal("a crashed writer answered")
 	}
@@ -298,7 +298,7 @@ func crashAfterSegment(t *testing.T) {
 	c := oneBatch(t, 202)
 	before := c.segments()
 	c.d.Call("a", produce(prodA, 1, 1))
-	c.crashAt("a", logPrefix, false)
+	c.crashAt(logPrefix, false)
 	orphans := slices.DeleteFunc(c.segments(), func(k string) bool { return slices.Contains(before, k) })
 	if len(orphans) != 1 {
 		t.Fatalf("orphans %v", orphans)
@@ -319,7 +319,7 @@ func crashAfterSegment(t *testing.T) {
 func appliedThenCrash(t *testing.T) {
 	c := oneBatch(t, 203)
 	c.d.Call("a", produce(prodA, 1, 1))
-	c.crashAt("a", logPrefix, true)
+	c.crashAt(logPrefix, true)
 	if c.record(3).Kind != format.KindAppend {
 		t.Fatal("the create did not land")
 	}

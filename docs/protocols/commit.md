@@ -21,8 +21,8 @@ records in one chain per commit group, and each generation is created exactly on
 - Checkpoint keys use `99999999999999999999 - gen`, so `LIST MaxKeys=1` returns the newest.
 - Only `log/` records are authoritative. Segments are data that commits point to; checkpoints,
   hints and heartbeats are derived or advisory and can be rebuilt or ignored.
-- A commit group is a set of partitions sharing one chain, owner and epoch sequence. v1 uses one
-  partition per group, but every record already carries a list of partition entries.
+- A commit group is a set of partitions sharing one chain, owner and epoch sequence: one partition
+  by default, up to `cg_size` of a topic otherwise ([ADR-006](../adr/006-commit-groups.md)).
 
 ## Commit records
 
@@ -46,7 +46,8 @@ Every record MUST satisfy, and the reference model and verifier check:
 3. For every partition entry, `offsets.first` equals that partition's next offset, and the
    block record counts sum to `last - first + 1`.
 4. Every block's segment lists `(cg, gen)` among its intents, and its byte range and SHA-256
-   match the segment's footer.
+   match the segment's footer. A block held [inline](../formats.md#inline-blocks) matches its own
+   hash.
 5. No `(producer, partition, seq)` appears in more than one committed block.
 
 In addition, the reference model enforces the ownership rules below: records other than
@@ -59,16 +60,19 @@ In addition, the reference model enforces the ownership rules below: records oth
    sequence is next. Duplicates inside the window are answered with their original offsets.
 2. **Batch** per group until `max_batch_bytes` (4 MiB) or `max_batch_delay` (50 ms).
 3. **Upload the segment** to a fresh key with `If-None-Match: *`, listing the intent
-   `(cg, head + 1)`. An uploaded segment is not a commit and acknowledges nothing.
+   `(cg, head + 1)`. An uploaded segment is not a commit and acknowledges nothing. A batch that is
+   no larger than `write.inline_threshold` skips this and travels in the record
+   ([ADR-016](../adr/016-inline-commits.md)).
 4. **Build** record `g + 1` from the current head: previous hash, epoch, offsets from each
-   partition's next offset, block references, a fresh attempt ID.
+   partition's next offset, block references or the blocks themselves, a fresh attempt ID.
 5. **Create** `cg/<cg>/log/<g+1>.json` with `If-None-Match: *`. This is the linearization point.
 6. **Resolve** the outcome (below). Only a resolved commit moves the head, the producer table
    and the next offsets.
 7. **Acknowledge** every request in the commit with `COMMITTED` and its offsets.
 
 Each group has at most one outstanding commit, because record `g + 2` names the hash of `g + 1`.
-Segment uploads for later batches may overlap it.
+Segment uploads for later batches may overlap it. A batch that would go inline has nothing to
+upload, so it stays open and takes more records until the commit ahead of it is settled.
 
 ## Outcome resolution
 
@@ -198,9 +202,10 @@ Only Serving and Committing accept or acknowledge writes. The writer reports the
   carrying a newer topic revision changes the record limit for requests after it.
 - **Seal.** A batch seals at 4 MiB or 50 ms after its first request, whichever comes first.
   Requests are ordered stably by partition, so each partition's blocks keep arrival order. One
-  segment per batch carries the single intent `(cg, gen)` and a key drawn from `env`.
+  segment per batch carries the single intent `(cg, gen)` and a key drawn from `env`, unless the
+  batch is small enough to go inline.
 - **Pipeline.** While commit `g + 1` is outstanding, the next batch seals for slot `g + 2` and
-  uploads its segment. Its commit is built only once `g + 1` resolves, from the new head. At
+  uploads its segment, or waits open if it would go inline. Its commit is built only once `g + 1` resolves, from the new head. At
   sealing, sequences are checked again against the in-flight commit and commit-time expiry, so
   the writer never builds a record the chain would reject.
 - **Segments.** A segment 412 is read back. Our bytes mean it landed. Other bytes mean a key
@@ -280,7 +285,3 @@ Only Serving and Committing accept or acknowledge writes. The writer reports the
 
 Only commit records move the head, the producer table and offsets. An acknowledgement always
 follows the resolution of the record that holds it.
-
-## Open items
-
-- Inline commits for small flushes (records embedded in the commit, no segment).

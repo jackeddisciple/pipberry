@@ -101,8 +101,20 @@ func (o *watcher) pruning(cg string, gen uint64) {
 	}
 	if why != "" {
 		o.l.breaks(g, "INV-08", "%s record %d deleted, %s", cg, gen, why)
+	} else if e := liveInline(g.recs[gen-1], o.l.starts); e != nil {
+		o.w.violate("INV-10", fmt.Sprintf("%s record %d deleted while it holds %s up to %d", cg, gen, partName(e.Ref()), e.Offsets.Last))
 	}
 	p.gone[gen] = nil
+}
+
+// liveInline is an entry whose records are in c itself and still in the log.
+func liveInline(c *format.Commit, starts map[format.PartitionRef]uint64) *format.Entry {
+	for i := range c.Entries {
+		if e := &c.Entries[i]; e.Blocks[0].IsInline() && e.Offsets.Last >= starts[e.Ref()] {
+			return e
+		}
+	}
+	return nil
 }
 
 func (o *watcher) droppingCheckpoint(cg string, gen uint64) {

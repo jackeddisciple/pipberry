@@ -222,6 +222,9 @@ func (p *Point) Data() float64 { return p.Rate * float64(p.Records) * float64(p.
 func (p *Point) Load(cfg config.Config) (cost.Load, error) {
 	l := Upkeep(cfg)
 	l.Agents, l.Groups, l.Appends, l.BytesPerSecond = p.Agents, p.Groups(), p.Rate, p.Data()
+	if l.BytesPerSecond <= l.Commits()*float64(cfg.Write.InlineThreshold) {
+		l.Layout = cost.Inline
+	}
 	return l, l.Validate()
 }
 

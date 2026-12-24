@@ -22,8 +22,8 @@ import (
 
 // checkCheckpoints is INV-12 over a bucket: every checkpoint describes the
 // state the chain has at its generation, lists exactly the appends after
-// its manifest's start, and links only to a stored checkpoint. It returns
-// the generations checked.
+// its manifest's start, naming inline data only, and links only to a stored
+// checkpoint. It returns the generations checked.
 func checkCheckpoints(t testing.TB, b bucket) []uint64 {
 	t.Helper()
 	raws := map[uint64][]byte{}
@@ -69,7 +69,7 @@ func checkCheckpoints(t testing.TB, b bucket) []uint64 {
 		var want []format.ManifestCommit
 		for _, r := range recs {
 			if r.Kind == format.KindAppend && r.Gen > ck.Manifest.From {
-				want = append(want, format.ManifestCommit{Gen: r.Gen, CreatedMs: r.CreatedMs, Entries: r.Entries})
+				want = append(want, format.ManifestCommit{Gen: r.Gen, CreatedMs: r.CreatedMs, Entries: format.NamedEntries(r.Entries)})
 			}
 		}
 		if diff := cmp.Diff(want, ck.Manifest.Commits); diff != "" {
@@ -240,11 +240,15 @@ func TestA412OnACheckpointSlot(t *testing.T) {
 // checkpoint in the bucket equals the chain, and recovery from them equals
 // recovery from genesis.
 func TestCheckpointsEqualTheChainThroughCrashes(t *testing.T) {
-	for seed := range uint64(streams() / 50) {
+	for run := range uint64(streams() / 25) {
+		seed := run / 2
 		r := rand.New(rand.NewPCG(seed, 0x12))
 		c := newCluster(t, seed)
 		c.d.Shuffle = true
 		cfg := ckConfig(1 + r.Uint64N(6))
+		if run%2 == 1 {
+			cfg.InlineBytes = []int{100, 250, format.MaxInline}[seed%3]
+		}
 		if r.IntN(2) == 0 {
 			cfg.CheckpointInterval = time.Duration(1+r.IntN(5)) * 100 * time.Millisecond
 		}
