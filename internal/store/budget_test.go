@@ -230,3 +230,20 @@ func TestWhatSettlesTheWorkInHand(t *testing.T) {
 		t.Fatalf("no cap: %d and %d", a, b)
 	}
 }
+
+func TestTheMeterKnowsTheShareItUsed(t *testing.T) {
+	m := store.NewMeter(store.Budget{ClassB: 10, Reserve: 5})
+	for i := range 6 {
+		if err := m.Take(store.OpGet, i == 5); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if share, capped := m.Used(store.ClassB); share != 0.6 || !capped {
+		t.Errorf("6 of 10: %v %v", share, capped)
+	}
+	for _, c := range []store.Class{store.ClassA, store.ClassFree} {
+		if _, capped := m.Used(c); capped {
+			t.Errorf("%v has no cap", c)
+		}
+	}
+}

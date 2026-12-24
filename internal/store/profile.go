@@ -57,6 +57,18 @@ type Prices struct {
 	Source              string  `yaml:"source"`
 }
 
+// PerMillion is the price of a million requests of a class.
+func (p *Prices) PerMillion(c Class) float64 {
+	switch c {
+	case ClassA:
+		return p.ClassAPerMillionUSD
+	case ClassB:
+		return p.ClassBPerMillionUSD
+	default:
+		return 0
+	}
+}
+
 type Observed struct {
 	CreateIfAbsent      RaceTrials         `yaml:"create_if_absent"`
 	ReadAfterCreate     ReadTrials         `yaml:"read_after_create"`

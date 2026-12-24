@@ -23,6 +23,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/liveness"
+	"github.com/jackeddisciple/pipberry/internal/metrics"
 	"github.com/jackeddisciple/pipberry/internal/server"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
@@ -52,9 +53,34 @@ type serveOptions struct {
 type bucket struct {
 	store store.Store
 	tag   string
-	// meter is nil without a budget.
-	meter *store.Meter
-	close func()
+	tally *store.Tally
+	// provider and meter are empty without a budget, month is without a
+	// ledger.
+	provider string
+	meter    *store.Meter
+	month    *budget.Run
+	close    func()
+}
+
+// metrics are what a scrape tells about the bucket.
+func (b *bucket) metrics() ([]metrics.Source, error) {
+	var lists []*store.Profile
+	for _, name := range profiles.Names() {
+		p, err := profiles.Load(name)
+		if err != nil {
+			return nil, err
+		}
+		lists = append(lists, p)
+	}
+	out := []metrics.Source{server.Requests(b.tally, lists...)}
+	if b.meter != nil {
+		var month server.Capped
+		if b.month != nil {
+			month = b.month
+		}
+		out = append(out, server.BudgetUse(b.provider, b.meter, month))
+	}
+	return out, nil
 }
 
 // access is how a command gets at the bucket of a config.
@@ -136,7 +162,8 @@ func (c *cli) devCmd() *cobra.Command {
 }
 
 func inMemory() *bucket {
-	return &bucket{store: memory.New(memory.Config{}), tag: "in-memory store, gone on exit", close: func() {}}
+	t := &store.Tally{}
+	return &bucket{store: store.Counted(memory.New(memory.Config{}), t), tally: t, tag: "in-memory store, gone on exit", close: func() {}}
 }
 
 func (c *cli) devMinIO(ctx context.Context) (*bucket, error) {
@@ -144,8 +171,9 @@ func (c *cli) devMinIO(ctx context.Context) (*bucket, error) {
 	if !s3.Local(endpoint) {
 		return nil, usagef("dev --minio only uses a local endpoint, not %s", endpoint)
 	}
+	t := &store.Tally{}
 	s, err := s3.New(ctx, s3.Config{
-		Endpoint: endpoint, Bucket: "pipberry-dev", Prefix: "dev", PathStyle: true,
+		Endpoint: endpoint, Bucket: "pipberry-dev", Prefix: "dev", PathStyle: true, Tally: t,
 		AccessKey: c.getenv("PIPBERRY_S3_ACCESS_KEY", devAccessKey), SecretKey: c.getenv("PIPBERRY_S3_SECRET_KEY", devSecretKey),
 	})
 	if err == nil {
@@ -154,7 +182,7 @@ func (c *cli) devMinIO(ctx context.Context) (*bucket, error) {
 	if err != nil {
 		return nil, fmt.Errorf("MinIO at %s: %w (start it with make minio-up)", endpoint, err)
 	}
-	return &bucket{store: s, tag: "MinIO at " + endpoint + ", bucket pipberry-dev under dev/", close: func() {}}, nil
+	return &bucket{store: s, tally: t, tag: "MinIO at " + endpoint + ", bucket pipberry-dev under dev/", close: func() {}}, nil
 }
 
 // openStore opens the bucket of a config. One that somebody bills for needs
@@ -180,19 +208,21 @@ func (c *cli) openStore(ctx context.Context, cfg config.Config, a access) (*buck
 	if !local && !a.allowSpend {
 		return nil, refuseRemote(endpoint)
 	}
-	b := &bucket{tag: fmt.Sprintf("%s bucket %s under %s/ at %s", prof.Provider, sc.Bucket, strings.Trim(sc.Prefix, "/"), endpoint), close: func() {}}
+	b := &bucket{tally: &store.Tally{}, provider: prof.Provider, tag: fmt.Sprintf("%s bucket %s under %s/ at %s", prof.Provider, sc.Bucket, strings.Trim(sc.Prefix, "/"), endpoint), close: func() {}}
 	switch caps, on := perRun(cfg.Budget, local); {
 	case !on:
 	case local:
 		b.meter = store.NewMeter(store.Budget{ClassA: caps.ClassA, ClassB: caps.ClassB, Reserve: budget.ReserveOf(caps.ClassB)})
 	default:
-		if b.meter, b.close, err = c.allowance(errand{profile: prof, bucket: sc.Bucket, limits: cfg.Budget, needs: a.needs, about: a.about}); err != nil {
+		may, err := c.allow(errand{profile: prof, bucket: sc.Bucket, limits: cfg.Budget, needs: a.needs, about: a.about})
+		if err != nil {
 			return nil, err
 		}
+		b.meter, b.month, b.close = may.meter, may.month, may.close
 	}
 	b.store, err = s3.New(ctx, s3.Config{
 		Endpoint: endpoint, Region: sc.Region, Bucket: sc.Bucket, Prefix: sc.Prefix, PathStyle: sc.PathStyle,
-		RequestTimeout: sc.RequestTimeout.D(), Meter: b.meter,
+		RequestTimeout: sc.RequestTimeout.D(), Meter: b.meter, Tally: b.tally,
 		AccessKey: c.getenv("PIPBERRY_S3_ACCESS_KEY", ""), SecretKey: c.getenv("PIPBERRY_S3_SECRET_KEY", ""),
 	})
 	if err != nil {
@@ -308,6 +338,10 @@ type serving struct {
 // it still answers, drains HTTP and stops actors.
 func (c *cli) serve(ctx context.Context, o serveOptions) error {
 	log := slog.New(slog.NewTextHandler(c.stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	sources, err := o.bucket.metrics()
+	if err != nil {
+		return err
+	}
 	ln, err := net.Listen("tcp", o.listen)
 	if err != nil {
 		return err
@@ -318,7 +352,7 @@ func (c *cli) serve(ctx context.Context, o serveOptions) error {
 		return err
 	}
 	defer a.Close()
-	srv := server.NewHTTPServer(o.listen, server.NewHandler(a, server.HTTPConfig{Tokens: o.tokens, ForwardToOwner: o.cfg.Server.ForwardToOwner}))
+	srv := server.NewHTTPServer(o.listen, server.NewHandler(a, server.HTTPConfig{Tokens: o.tokens, ForwardToOwner: o.cfg.Server.ForwardToOwner, Metrics: sources}))
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 

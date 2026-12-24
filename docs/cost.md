@@ -42,6 +42,19 @@ A partition without records costs nothing, so this is the worst case.
 - An idle group costs its owner $0.52 a month in probes.
 - 10 MiB/s kept for 7 days is about 6 TB, or $140 a month.
 
+## The bill while it runs
+
+`/metrics` of an agent has the running bill for the Prometheus text format:
+
+| Metric | Labels | |
+|---|---|---|
+| `pipberry_estimated_cost_usd_total` | `op`, `provider` | what the requests so far cost at the list prices of each provider, before any free tier |
+| `pipberry_store_requests_total` | `op`, `outcome`, `prefix_class`, `billing_class` | what was sent, SDK retries included |
+| `pipberry_budget_used_ratio` | `provider`, `billing_class`, `window` | how much of the caps of the run and the limit of the month is gone, if there are any |
+
+An agent on MinIO shows what it would cost elsewhere. `prefix_class` says what a request was for:
+`commit`, `segment`, `checkpoint`, `hint`, `heartbeat`, `topic`, `offset` or `cluster`.
+
 ## R2 gives away a million writes
 
 That is 0.39 writes or lists a second. One idle agent sends 0.7 with its heartbeats and listings,

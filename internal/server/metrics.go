@@ -1,0 +1,55 @@
+package server
+
+import (
+	"github.com/jackeddisciple/pipberry/internal/metrics"
+	"github.com/jackeddisciple/pipberry/internal/store"
+)
+
+// Requests are the metrics of what went to the store: how many requests,
+// and what they cost at the list prices of each provider, whoever got them.
+func Requests(t *store.Tally, lists ...*store.Profile) metrics.Source {
+	return func(w *metrics.Writer) {
+		const requests, usd = "pipberry_store_requests_total", "pipberry_estimated_cost_usd_total"
+		w.Counter(requests, "Requests sent to the store, retries included.")
+		t.Each(func(op store.Op, k store.Kind, o store.Outcome, n uint64) {
+			w.Sample(requests, float64(n), "op", op.String(), "outcome", o.String(), "prefix_class", k.String(), "billing_class", op.Class().String())
+		})
+		w.Counter(usd, "What those requests cost at list prices, before any free tier.")
+		used := t.Usage()
+		for _, p := range lists {
+			if p.Prices == nil {
+				continue
+			}
+			for _, op := range store.Ops() {
+				w.Sample(usd, float64(used.Count(op))*p.Prices.PerMillion(op.Class())/1e6, "op", op.String(), "provider", p.Provider)
+			}
+		}
+	}
+}
+
+// Capped is a budget that knows how much of it is used.
+type Capped interface {
+	Used(c store.Class) (share float64, capped bool)
+}
+
+// BudgetUse is the metric of how much of a run's caps and of the month's
+// limit is gone. Either may be nil.
+func BudgetUse(provider string, run, month Capped) metrics.Source {
+	return func(w *metrics.Writer) {
+		const name = "pipberry_budget_used_ratio"
+		w.Gauge(name, "Share of the request budget that is used up.")
+		for _, by := range []struct {
+			window string
+			budget Capped
+		}{{"run", run}, {"month", month}} {
+			if by.budget == nil {
+				continue
+			}
+			for _, c := range []store.Class{store.ClassA, store.ClassB} {
+				if share, capped := by.budget.Used(c); capped {
+					w.Sample(name, share, "provider", provider, "billing_class", c.String(), "window", by.window)
+				}
+			}
+		}
+	}
+}

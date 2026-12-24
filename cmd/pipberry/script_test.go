@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -66,6 +67,7 @@ func scripts(t *testing.T, dir string) {
 			"runid":      runid,
 			"commits":    commits,
 			"paidstore":  paidstore,
+			"fetch":      fetch,
 			"booked":     booked,
 			"minio-role": func(ts *testscript.TestScript, neg bool, args []string) { minioRole(ts, root, neg, args) },
 		},
@@ -151,6 +153,22 @@ func booked(ts *testscript.TestScript, neg bool, args []string) {
 	if got.ClassA < sent.ClassA || got.ClassB < sent.ClassB || (got == sent) == neg {
 		ts.Fatalf("the ledger says %+v and %+v arrived", got, sent)
 	}
+}
+
+// fetch URL FILE saves what a GET of the URL answers.
+func fetch(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) != 2 {
+		ts.Fatalf("usage: fetch URL FILE")
+	}
+	res, err := http.Get(args[0])
+	ts.Check(err)
+	defer res.Body.Close()
+	raw, err := io.ReadAll(res.Body)
+	ts.Check(err)
+	if res.StatusCode != http.StatusOK {
+		ts.Fatalf("%s: %s", res.Status, raw)
+	}
+	ts.Check(os.WriteFile(ts.MkAbs(args[1]), raw, 0o600))
 }
 
 // commits TOPIC N makes N commits, one record in each.

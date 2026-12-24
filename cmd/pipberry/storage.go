@@ -124,12 +124,12 @@ func (c *cli) storageCheck(cmd *cobra.Command, f checkFlags) error {
 	var meter *store.Meter
 	if tgt.billed != nil {
 		tgt.billed.needs = budget.SpentOf(projected.usage)
-		m, done, err := c.allowance(*tgt.billed)
+		a, err := c.allow(*tgt.billed)
 		if err != nil {
 			return err
 		}
-		defer done()
-		meter = m
+		defer a.close()
+		meter = a.meter
 	}
 	got, rep := probe(ctx, tgt, meter)
 	res.fill(got, rep)

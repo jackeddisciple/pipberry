@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/jackeddisciple/pipberry/api/gen/pipberry/v1/pipberryv1connect"
+	"github.com/jackeddisciple/pipberry/internal/metrics"
 )
 
 // AgentHeader names the agent that answered, so clients can map owner hints
@@ -27,10 +28,12 @@ type HTTPConfig struct {
 	// ForwardToOwner passes produces for groups of another agent on to it
 	// instead of sending the client there.
 	ForwardToOwner bool
+	// Metrics are served at /metrics, to who has a token if there are any.
+	Metrics []metrics.Source
 }
 
 // NewHandler serves the Connect API (Connect, gRPC and gRPC-Web, binary or
-// JSON) plus an unauthenticated /healthz.
+// JSON) plus /metrics and an unauthenticated /healthz.
 func NewHandler(a *Agent, cfg HTTPConfig) http.Handler {
 	if cfg.MaxRequestBytes <= 0 {
 		cfg.MaxRequestBytes = DefaultMaxRequestBytes
@@ -48,6 +51,14 @@ func NewHandler(a *Agent, cfg HTTPConfig) http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set(AgentHeader, a.ID())
 		_, _ = w.Write([]byte("ok\n"))
+	})
+	scrape := metrics.Handler(cfg.Metrics...)
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		if !authorized(cfg.Tokens, r.Header) {
+			http.Error(w, needsToken, http.StatusUnauthorized)
+			return
+		}
+		scrape.ServeHTTP(w, r)
 	})
 	return mux
 }
@@ -86,13 +97,19 @@ func bearer(tokens []string) connect.UnaryInterceptorFunc {
 			return next
 		}
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-			got, ok := strings.CutPrefix(req.Header().Get("Authorization"), "Bearer ")
-			if !ok || !accepted(tokens, got) {
-				return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("a valid bearer token is required"))
+			if !authorized(tokens, req.Header()) {
+				return nil, connect.NewError(connect.CodeUnauthenticated, errors.New(needsToken))
 			}
 			return next(ctx, req)
 		}
 	}
+}
+
+const needsToken = "a valid bearer token is required"
+
+func authorized(tokens []string, h http.Header) bool {
+	got, ok := strings.CutPrefix(h.Get("Authorization"), "Bearer ")
+	return len(tokens) == 0 || ok && accepted(tokens, got)
 }
 
 func accepted(tokens []string, got string) bool {

@@ -349,3 +349,24 @@ func TestDollarsNeverRoundDown(t *testing.T) {
 		}
 	}
 }
+
+// The share is of the whole month: what others sent counts, and what is
+// booked but not sent does not.
+func TestTheShareOfTheMonth(t *testing.T) {
+	l := ledger(t)
+	limit := &Spent{ClassA: 1000, ClassB: 10_000}
+	take(t, start(t, l, other, limit, 0), store.ClassA, 200)
+	r := start(t, l, r2, limit, 500)
+	take(t, r, store.ClassA, 50)
+	for c, want := range map[store.Class]float64{store.ClassA: 0.25, store.ClassB: 0} {
+		if share, capped := r.Used(c); !capped || share < want-1e-9 || share > want+1e-9 {
+			t.Errorf("%v: %v %v, want %v", c, share, capped, want)
+		}
+	}
+	if _, capped := r.Used(store.ClassFree); capped {
+		t.Error("deletes are free")
+	}
+	if _, capped := start(t, l, Key{Provider: "minio"}, nil, 0).Used(store.ClassA); capped {
+		t.Error("a share of no limit")
+	}
+}

@@ -55,6 +55,8 @@ type Config struct {
 	ConnectTo string
 	// Meter, if set, counts and caps the requests of all clients sharing it.
 	Meter *store.Meter
+	// Tally, if set, counts them by kind of object and outcome.
+	Tally *store.Tally
 }
 
 const (
@@ -103,7 +105,7 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 	st := &Store{bucket: cfg.Bucket, prefix: prefix, timeout: cfg.RequestTimeout, usage: &store.Counter{}}
 	opts := []func(*config.LoadOptions) error{
 		config.WithRegion(cfg.Region),
-		config.WithHTTPClient(countingClient{inner: cfg.HTTPClient, usage: st.usage, meter: cfg.Meter}),
+		config.WithHTTPClient(countingClient{inner: cfg.HTTPClient, usage: st.usage, meter: cfg.Meter, tally: cfg.Tally}),
 		config.WithRetryer(func() aws.Retryer {
 			return retry.NewStandard(func(o *retry.StandardOptions) {
 				o.MaxAttempts = cfg.ReadAttempts
@@ -203,7 +205,7 @@ func (s *Store) Put(ctx context.Context, req store.PutRequest) store.Result {
 	} else if req.Cond.IsIfAbsent() {
 		in.IfNoneMatch = aws.String("*")
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	ctx, cancel := s.call(ctx, purpose{kind: store.KindOf(req.Key)})
 	defer cancel()
 	out, err := s.client.PutObject(ctx, in, noRetries)
 	if err != nil {
@@ -220,11 +222,8 @@ func (s *Store) Get(ctx context.Context, req store.GetRequest) store.Result {
 	if req.Range != nil {
 		in.Range = aws.String(req.Range.Header())
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	ctx, cancel := s.call(ctx, purpose{store.KindOf(req.Key), req.Reserved})
 	defer cancel()
-	if req.Reserved {
-		ctx = context.WithValue(ctx, reserved{}, true)
-	}
 	out, err := s.client.GetObject(ctx, in)
 	if err != nil {
 		return classify(err)
@@ -286,7 +285,7 @@ func (s *Store) Head(ctx context.Context, key string) store.Result {
 	if err := store.ValidateKey(key); err != nil {
 		return store.Invalid(err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	ctx, cancel := s.call(ctx, purpose{kind: store.KindOf(key)})
 	defer cancel()
 	out, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(s.prefix + key)})
 	if err != nil {
@@ -307,7 +306,7 @@ func (s *Store) List(ctx context.Context, req store.ListRequest) store.Result {
 	if req.StartAfter != "" {
 		in.StartAfter = aws.String(s.prefix + req.StartAfter)
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	ctx, cancel := s.call(ctx, purpose{kind: store.KindOf(req.Prefix)})
 	defer cancel()
 	out, err := s.client.ListObjectsV2(ctx, in)
 	if err != nil {
@@ -328,7 +327,7 @@ func (s *Store) Delete(ctx context.Context, key string) store.Result {
 	if err := store.ValidateKey(key); err != nil {
 		return store.Invalid(err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	ctx, cancel := s.call(ctx, purpose{kind: store.KindOf(key)})
 	defer cancel()
 	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(s.prefix + key)}, noRetries)
 	if err != nil {
@@ -368,20 +367,38 @@ type countingClient struct {
 	inner aws.HTTPClient
 	usage *store.Counter
 	meter *store.Meter
+	tally *store.Tally
 }
 
-// reserved marks the context of a read that may spend a meter's reserve.
-type reserved struct{}
+// purpose travels with a request's context to the client that counts it.
+type purpose struct {
+	kind store.Kind
+	// reserved reads may spend a meter's reserve.
+	reserved bool
+}
+
+type purposeKey struct{}
+
+func (s *Store) call(ctx context.Context, p purpose) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithValue(ctx, purposeKey{}, p), s.timeout)
+}
 
 func (c countingClient) Do(req *http.Request) (*http.Response, error) {
 	op := opOf(req)
+	p, _ := req.Context().Value(purposeKey{}).(purpose)
 	if c.meter != nil {
-		if err := c.meter.Take(op, req.Context().Value(reserved{}) != nil); err != nil {
+		if err := c.meter.Take(op, p.reserved); err != nil {
 			return nil, err
 		}
 	}
 	c.usage.Add(op)
-	return c.inner.Do(req)
+	res, err := c.inner.Do(req)
+	status := 0
+	if err == nil {
+		status = res.StatusCode
+	}
+	c.tally.Add(op, p.kind, store.Classify(status, ""))
+	return res, err
 }
 
 func opOf(r *http.Request) store.Op {

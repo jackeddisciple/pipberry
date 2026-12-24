@@ -30,6 +30,13 @@ exec pipberry topic create orders --partitions 2
 exec pipberry produce orders --file examples/orders.jsonl
 exec pipberry consume orders --partition 0 --from beginning --fresh
 stdout .
+# The bill so far, at the prices of both providers, and the shares of the caps.
+fetch $PIPBERRY_SERVER/metrics metrics.txt
+grep '^pipberry_store_requests_total.op="put",outcome="ok",prefix_class="commit",billing_class="class_a". [1-9]' metrics.txt
+grep '^pipberry_estimated_cost_usd_total.op="put",provider="aws-s3". [0-9.e-]*[1-9]' metrics.txt
+grep '^pipberry_estimated_cost_usd_total.op="list",provider="cloudflare-r2". [0-9.e-]*[1-9]' metrics.txt
+grep '^pipberry_budget_used_ratio.provider="paid",billing_class="class_a",window="run". [0-9.e-]*[1-9]$' metrics.txt
+grep '^pipberry_budget_used_ratio.provider="paid",billing_class="class_b",window="month". [0-9.e-]*[1-9]$' metrics.txt
 kill -INT agent
 wait agent
 stderr '^caps of this run: at most 10000 class A and 150000 class B requests, \$0 after what is free each month$'

@@ -56,24 +56,30 @@ func (c *cli) agree(e errand) (budget.Plan, *budget.Ledger, error) {
 	return plan, l, nil
 }
 
-// allowance is the meter for an errand on a store somebody bills for. done
-// gives back what was booked and not sent.
-func (c *cli) allowance(e errand) (*store.Meter, func(), error) {
+// allowance is what an errand on a store somebody bills for may send.
+type allowance struct {
+	meter *store.Meter
+	month *budget.Run
+	// close gives back what was booked and not sent.
+	close func()
+}
+
+func (c *cli) allow(e errand) (*allowance, error) {
 	plan, l, err := c.agree(e)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	run, err := l.Start(budget.Key{Provider: e.profile.Provider, Bucket: e.bucket}, plan.Month, plan.Caps.Reserve)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	m := store.NewMeter(plan.Caps).With(run)
-	return m, func() {
+	return &allowance{meter: m, month: run, close: func() {
 		if err := run.Close(); err != nil {
 			fmt.Fprintf(c.stderr, "warning: %v\n", err)
 		}
 		fmt.Fprintf(c.stderr, "sent to %s: %v\n", e.profile.Provider, m.Usage())
-	}, nil
+	}}, nil
 }
 
 // idleHour is what an agent sends in an hour of doing nothing.

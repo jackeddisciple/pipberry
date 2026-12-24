@@ -3,6 +3,7 @@ package s3
 import (
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -115,6 +116,23 @@ func TestAMeterCountsSDKRetries(t *testing.T) {
 	}
 	if n := len(f.requests()); n != 2 {
 		t.Fatalf("%d requests arrived", n)
+	}
+}
+
+func TestTheTallyCountsEveryAttempt(t *testing.T) {
+	f := newFake(t, s3Error(503, "SlowDown"), s3Error(500, "InternalError"), object("x", `"e1"`), s3Error(412, "PreconditionFailed"), s3Error(404, "NoSuchKey"))
+	tally := &store.Tally{}
+	s := f.store(t, func(c *Config) { c.Tally, c.RequestTimeout = tally, 5*time.Second })
+	s.Get(ctx, store.GetRequest{Key: "cg/g/log/1.json"})
+	s.Put(ctx, store.PutRequest{Key: "cg/g/log/1.json", Cond: store.IfAbsent()})
+	s.Head(ctx, "seg/x")
+	got := map[string]uint64{}
+	tally.Each(func(op store.Op, k store.Kind, o store.Outcome, n uint64) {
+		got[op.String()+" "+k.String()+" "+o.String()] = n
+	})
+	want := map[string]uint64{"get commit transient": 2, "get commit ok": 1, "put commit precondition_failed": 1, "head segment not_found": 1}
+	if !maps.Equal(got, want) || tally.Usage() != s.Usage() {
+		t.Fatalf("%v, want %v (%v)", got, want, s.Usage())
 	}
 }
 

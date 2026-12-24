@@ -147,6 +147,25 @@ func (m *Meter) Open() (classA, classB uint64) {
 	return classA, classB
 }
 
+// Used is the share of a class's cap that is spent. There may be no cap.
+func (m *Meter) Used(c Class) (share float64, capped bool) {
+	switch c {
+	case ClassA:
+		return shareOf(m.spend.a.Load(), m.spend.limit.ClassA)
+	case ClassB:
+		return shareOf(m.spend.b.Load()+m.spend.reserve.Load(), m.spend.limit.ClassB)
+	default:
+		return 0, false
+	}
+}
+
+func shareOf(n, limit uint64) (float64, bool) {
+	if limit == 0 {
+		return 0, false
+	}
+	return float64(n) / float64(limit), true
+}
+
 // Left is what the caps still allow, for a program that sends requests of
 // its own. It is not ok if a capped class has nothing left, because zero in
 // a Budget means no cap.

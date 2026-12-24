@@ -398,6 +398,23 @@ func (r *Run) Open() (classA, classB uint64) {
 	return addUp(r.free.ClassA, r.open.ClassA), addUp(r.free.ClassB, r.open.ClassB)
 }
 
+// Used is the share of the month's limit that is spent, by anybody, as far
+// as this run knows. There may be no limit.
+func (r *Run) Used(c store.Class) (share float64, capped bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	open := r.open.of(c)
+	if r.limit == nil || open == nil || *r.limit.of(c) == 0 {
+		return 0, false
+	}
+	left := addUp(*r.free.of(c), *open)
+	if c == store.ClassB {
+		left = addUp(left, r.kept)
+	}
+	limit := *r.limit.of(c)
+	return float64(limit-min(left, limit)) / float64(limit), true
+}
+
 // Close gives back what was booked and not sent.
 func (r *Run) Close() error {
 	r.mu.Lock()
