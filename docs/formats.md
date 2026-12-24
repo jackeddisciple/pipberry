@@ -202,8 +202,8 @@ commit chain.
 | `rev` | uint64 | starts at 1 |
 | `prev` | `{rev, sha256}` | absent only at revision 1 |
 | `created_ms` | int64 | informational |
-| `partitions` | uint32 | 1 to 65536, never decreases |
-| `cg_size` | uint32 | partitions per commit group; `1` in v1 |
+| `partitions` | uint32 | 1 to 65536, a multiple of `cg_size`, never decreases |
+| `cg_size` | uint32 | partitions per commit group, at least 1 |
 | `retention_ms`, `retention_bytes` | int64 | `0` means no limit |
 | `max_record_bytes` | uint32 | 1 byte to 8 MiB |
 | `producers` | `{window, expiry_ms}` | dedup window and producer expiry |
@@ -212,7 +212,7 @@ Rules for revision `n + 1`: `prev` names revision `n` and the SHA-256 of its sto
 `cluster`, `topic`, `topic_id`, `cg_size` and `producers` are unchanged; `partitions` does not
 decrease. Producer rules decide whether a sequence is valid when a group's chain is replayed,
 so they are fixed for the life of the topic. Partition `p` belongs to commit group
-`<topic>.g<p div cg_size>`.
+`<topic>.g<p div cg_size>`, see [ADR-006](adr/006-commit-groups.md).
 
 Revision 1 of the golden topic:
 

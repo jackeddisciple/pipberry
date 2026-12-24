@@ -439,14 +439,20 @@ func checkCreate(b *Create) string {
 	switch {
 	case b.Partitions == 0 || b.Partitions > format.MaxPartitions:
 		return fmt.Sprintf("partitions must be 1 to %d", format.MaxPartitions)
-	case b.CGSize != 1:
-		return "cg_size above 1 is not supported yet"
+	case b.Partitions%b.CGSize != 0:
+		return wholeGroups(b.CGSize)
 	case b.RetentionMs < 0 || b.RetentionBytes < 0:
 		return "retention cannot be negative"
 	case b.MaxRecordBytes > format.MaxRecordLimit:
 		return fmt.Sprintf("max_record_bytes cannot exceed %d", format.MaxRecordLimit)
 	}
 	return ""
+}
+
+// wholeGroups refuses a number of partitions that leaves the last group with
+// fewer than the others. Its genesis would list only those, for good.
+func wholeGroups(size uint32) string {
+	return fmt.Sprintf("partitions must be a multiple of cg_size, %d", size)
 }
 
 // ---- loading ---------------------------------------------------------------
@@ -687,6 +693,10 @@ func (c *Catalog) loadedAlter(j *job, b Alter) {
 	}
 	if next == *e.rev {
 		c.answer(j, Result{Outcome: OK, Topic: e.rev})
+		return
+	}
+	if next.Partitions%next.CGSize != 0 {
+		c.answer(j, Result{Outcome: Invalid, Reason: wholeGroups(next.CGSize)})
 		return
 	}
 	next.Rev, next.Prev = e.rev.Rev+1, &format.RevLink{Rev: e.rev.Rev, SHA256: format.SumSHA256(e.raw)}

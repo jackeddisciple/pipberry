@@ -88,7 +88,7 @@ offset, err := p.Send(ctx, pipberry.Record{Key: []byte("order-42"), Value: body}
 
 ```sh
 pipberry sim run --scenario SC-11 --seed 53 --plant gc-skips-slot-check   # fails, writes a bundle
-pipberry sim minimize sim-out/bundles/sc11-0x35-340af9861e16              # 4,894 events to 59
+pipberry sim minimize sim-out/bundles/sc11-0x35-b13b7c8c132a              # 4,894 events to 59
 pipberry sim inspect --html sim-out/bundles/sc11-0x35-dcd4312858ca > bug.html
 pipberry sim diff sim-out/bundles/sc11-0x35-dcd4312858ca                  # after a fix: what changed
 ```

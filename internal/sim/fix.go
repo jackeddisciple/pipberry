@@ -41,6 +41,7 @@ func (sp *Spec) Fix(seed uint64) *Spec {
 		s := e.Stream("scenario/admin")
 		a := *w.Admin
 		a.Topics, a.Partitions, a.Grow, a.Batches = a.Topics.fix(s), a.Partitions.fix(s), a.Grow.fix(s), a.Batches.fix(s)
+		a.CGSize = a.CGSize.fix(s)
 		w.Admin = &a
 		if a.Topics[0] == 0 {
 			w.Admin = nil

@@ -138,7 +138,7 @@ func (c *cli) topicCmd() *cobra.Command {
 	}
 	f := create.Flags()
 	f.Uint32Var(&spec.Partitions, "partitions", 1, "number of partitions")
-	f.Uint32Var(&spec.CGSize, "cg-size", 0, "partitions per commit group (default 1)")
+	f.Uint32Var(&spec.CGSize, "cg-size", 0, "partitions that share a commit group, and --partitions is a multiple of it (default 1)")
 	f.Var(retentionFlag{&spec.RetentionMs}, "retention", "how long records are kept: 7d, 12h or forever")
 	f.Var(sizeFlag{&retentionBytes}, "retention-bytes", "bytes kept per partition, 0 for unlimited")
 	f.Var(sizeFlag{&maxRecord}, "max-record-bytes", "largest record accepted (default 1MiB)")

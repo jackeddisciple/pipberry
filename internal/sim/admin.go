@@ -18,8 +18,9 @@ type AdminConfig struct {
 	// Topics is the most topics the admin creates.
 	Topics int
 	// Partitions bounds a created topic and Grow the partitions one alter
-	// adds. The catalog takes cg_size 1 only, for now.
+	// adds, both rounded up to whole groups of CGSize.
 	Partitions, Grow [2]int
+	CGSize           int
 	// Batches bounds each new partition's producer.
 	Batches [2]int
 	// Retention bounds the age a change sets.
@@ -103,7 +104,7 @@ func (a *Admin) act() {
 
 func (a *Admin) create() {
 	cfg := a.w.cfg.Admin
-	t := &adminTopic{name: "events-" + strconv.Itoa(len(a.topics)), partitions: uint32(between(a.r, cfg.Partitions[0], cfg.Partitions[1])), cgSize: 1}
+	t := &adminTopic{name: "events-" + strconv.Itoa(len(a.topics)), partitions: a.wholeGroups(cfg.Partitions), cgSize: uint32(max(cfg.CGSize, 1))}
 	a.topics = append(a.topics, t)
 	a.send(&adminOp{t: t, body: topics.Create{Name: t.name, Partitions: t.partitions, CGSize: t.cgSize}, apply: func(rev *format.TopicRevision) {
 		t.created, t.retentionMs, t.rev = true, rev.RetentionMs, rev.Rev
@@ -111,10 +112,14 @@ func (a *Admin) create() {
 	}})
 }
 
+func (a *Admin) wholeGroups(bounds [2]int) uint32 {
+	size := max(a.w.cfg.Admin.CGSize, 1)
+	return uint32((between(a.r, bounds[0], bounds[1]) + size - 1) / size * size)
+}
+
 func (a *Admin) grow(t *adminTopic) {
-	cfg := a.w.cfg.Admin
 	from := t.partitions
-	to := min(from+uint32(between(a.r, cfg.Grow[0], cfg.Grow[1])), format.MaxPartitions)
+	to := min(from+a.wholeGroups(a.w.cfg.Admin.Grow), format.MaxPartitions)
 	a.send(&adminOp{t: t, body: topics.Alter{Name: t.name, Partitions: &to, IfRev: t.rev}, apply: func(rev *format.TopicRevision) {
 		t.partitions, t.rev = rev.Partitions, rev.Rev
 		a.spawn(t, from, rev.Partitions)

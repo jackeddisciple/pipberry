@@ -42,6 +42,27 @@ stdout '"partitions": 6'
 ! exec pipberry topic describe nope
 stderr 'topic not found'
 
+# Four partitions to a group: one owner, one chain, offsets of their own.
+! exec pipberry topic create clicks --partitions 6 --cg-size 4
+stderr 'partitions must be a multiple of cg_size, 4'
+exec pipberry topic create clicks --partitions 8 --cg-size 4
+exec pipberry topic describe clicks
+stdout '^cg size:           4$'
+exec pipberry produce clicks --partition 1 --file examples/orders.jsonl
+exec pipberry produce clicks --partition 2 --file examples/orders.jsonl
+exec pipberry partition describe clicks 1
+stdout '^commit group: +clicks\.g0$'
+exec pipberry partition describe clicks 5
+stdout '^commit group: +clicks\.g1$'
+exec pipberry consume clicks --partition 2 --from beginning
+stdout '^0\t'
+exec pipberry consume clicks --partition 3 --from beginning
+! stdout .
+! exec pipberry topic alter clicks --partitions 10
+stderr 'partitions must be a multiple of cg_size, 4'
+exec pipberry topic alter clicks --partitions 12
+exec pipberry produce clicks --partition 11 --file examples/orders.jsonl
+
 -- created.golden --
 created topic orders with 4 partitions
 -- altered.golden --

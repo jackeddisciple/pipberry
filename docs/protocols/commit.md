@@ -283,8 +283,4 @@ follows the resolution of the record that holds it.
 
 ## Open items
 
-- Automatic failover. Takeovers are requested by an operator or by a restart; heartbeats
-  and rendezvous assignment that would request them are not implemented.
 - Inline commits for small flushes (records embedded in the commit, no segment).
-- Checkpoint and consumer offset record schemas.
-- Multi-partition commit groups beyond `cg_size = 1`.

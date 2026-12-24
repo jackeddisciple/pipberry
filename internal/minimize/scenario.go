@@ -204,6 +204,12 @@ func amounts(r *result) []edit {
 		}
 		return &s.Workload.Admin.Topics
 	})
+	each(1, func(s *sim.Spec) *sim.IntRange {
+		if s.Workload.Admin == nil {
+			return nil
+		}
+		return &s.Workload.Admin.CGSize
+	})
 	bounds(1, admin(func(a *sim.AdminSpec) *sim.Bounds { return &a.Partitions }))
 	bounds(1, admin(func(a *sim.AdminSpec) *sim.Bounds { return &a.Grow }))
 	bounds(1, admin(func(a *sim.AdminSpec) *sim.Bounds { return &a.Batches }))

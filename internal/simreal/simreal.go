@@ -52,14 +52,15 @@ func (s Side) Quantile(perMille int) time.Duration {
 
 // Workload is a scenario made comparable. Agents and clients share a
 // process on the real side, so links cost next to nothing. Nobody can slow
-// a real CPU down on cue, so slow agents are left out, and real agents
-// take one partition per group so far. Stretch makes each producer send
-// that many times more, to meet the faults.
+// a real CPU down on cue, so slow agents are left out, and a real topic has
+// whole groups only. Stretch makes each producer send that many times more,
+// to meet the faults.
 func Workload(sc sim.Scenario, seed uint64, stretch int) sim.Config {
 	cfg := sc.Build(seed)
 	cfg.Slow = sim.SlowNodes{}
 	for i := range cfg.Topics {
-		cfg.Topics[i].CGSize = 1
+		t := &cfg.Topics[i]
+		t.Partitions = (t.Partitions + t.CGSize - 1) / t.CGSize * t.CGSize
 	}
 	cfg.Batches[0], cfg.Batches[1] = cfg.Batches[0]*stretch, cfg.Batches[1]*stretch
 	cfg.Links = sim.LinkConfig{Delay: sim.Latency{Min: 5 * time.Microsecond, Typical: 50 * time.Microsecond}}

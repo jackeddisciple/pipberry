@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
+	"github.com/jackeddisciple/pipberry/internal/core/topics"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
@@ -100,6 +101,50 @@ func TestTwoAgentsShareABucketAndMoveAGroupByTakeover(t *testing.T) {
 	}
 	if st := replayGroup(t, s, "orders.g0"); st.Head != 4 || st.Epoch != 2 || st.Owner != "agent-b" {
 		t.Fatalf("chain %+v", st)
+	}
+}
+
+// The partitions of a group share a chain and an owner, and nothing else.
+func TestAGroupOfPartitionsMovesAsOne(t *testing.T) {
+	s := memory.New(memory.Config{})
+	a, b := startAgent(t, s, "agent-a"), startAgent(t, s, "agent-b")
+	r, err := a.CreateTopic(testCtx(t), topics.Create{Name: "orders", Partitions: 8, CGSize: 4})
+	if err != nil || r.Outcome != topics.OK {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if g := genesisOf(t, s, "orders.g1").Genesis.Partitions; len(g) != 4 || g[0].Partition != 4 || g[3].Partition != 7 {
+		t.Fatalf("the second group has %+v", g)
+	}
+	batch := func(p uint32, seq uint64) writer.Produce {
+		return writer.Produce{Topic: "orders", Partition: p, Producer: producerA, Seq: seq, Records: recs(fmt.Sprintf("p%d s%d", p, seq), int(p%4)+1)}
+	}
+	for p := range uint32(8) {
+		mustProduce(t, a, batch(p, 0), core.Committed)
+	}
+	if res, cg, err := b.TakeOver(testCtx(t), "orders", 2); err != nil || res.Code != core.OK || cg != "orders.g0" {
+		t.Fatalf("%+v %s %v", res, cg, err)
+	}
+	for p := range uint32(8) {
+		owner, other := b, a
+		if p >= 4 {
+			owner, other = a, b
+		}
+		if r := mustProduce(t, other, batch(p, 1), core.NotOwner); r.Owner != owner.ID() {
+			t.Fatalf("partition %d belongs to %s, not %s", p, owner.ID(), r.Owner)
+		}
+		if r := mustProduce(t, owner, batch(p, 1), core.Committed); r.Offsets.First != uint64(p%4+1) {
+			t.Fatalf("partition %d goes on at %d", p, r.Offsets.First)
+		}
+		got := fetchAll(t, other, "orders", p)
+		if len(got) != 2*int(p%4+1) || string(got[0].Value) != fmt.Sprintf("p%d s0-0", p) || string(got[p%4+1].Value) != fmt.Sprintf("p%d s1-0", p) {
+			t.Fatalf("partition %d holds %d records", p, len(got))
+		}
+	}
+	if st := replayGroup(t, s, "orders.g0"); st.Epoch != 2 || st.Owner != "agent-b" || len(st.Partitions) != 4 {
+		t.Fatalf("%+v", st)
+	}
+	if st := replayGroup(t, s, "orders.g1"); st.Epoch != 1 || st.Owner != "agent-a" {
+		t.Fatalf("%+v", st)
 	}
 }
 

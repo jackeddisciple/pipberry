@@ -132,6 +132,7 @@ type AdminSpec struct {
 	Topics     IntRange `yaml:"topics,omitempty"`
 	Partitions Bounds   `yaml:"partitions,omitempty"`
 	Grow       Bounds   `yaml:"grow,omitempty"`
+	CGSize     IntRange `yaml:"cg_size,omitempty"`
 	Batches    Bounds   `yaml:"batches,omitempty"`
 	// Retention bounds the ages the admin sets, 1h to 7d if not given.
 	Retention DurRange `yaml:"retention,omitempty"`
@@ -553,6 +554,7 @@ func (sp *Spec) Validate() error {
 		ints("admin topics", a.Topics, 0, 16)
 		bounds("admin partitions", a.Partitions, 1, 16)
 		bounds("admin grow", a.Grow, 1, 16)
+		ints("admin cg_size", a.CGSize, 0, 16)
 		bounds("admin batches", a.Batches, 1, 1000)
 		durs("admin retention", a.Retention, 7*24*time.Hour)
 	}
@@ -756,7 +758,7 @@ func (sp *Spec) Build(seed uint64) Config {
 	cfg.Batches, cfg.Records, cfg.ValueBytes, cfg.Members = w.Batches.ends(), w.Records.ends(), w.ValueBytes.ends(), w.Members.ends()
 	cfg.Think, cfg.RateChange, cfg.MemberCrash = w.Think[0], w.RateChange[0], w.MemberCrash[0]
 	if a := w.Admin; a != nil {
-		cfg.Admin = AdminConfig{Every: a.Every, Topics: a.Topics[0], Partitions: a.Partitions.ends(), Grow: a.Grow.ends(), Batches: a.Batches.ends(), Retention: a.Retention}
+		cfg.Admin = AdminConfig{Every: a.Every, Topics: a.Topics[0], Partitions: a.Partitions.ends(), Grow: a.Grow.ends(), CGSize: a.CGSize[0], Batches: a.Batches.ends(), Retention: a.Retention}
 	}
 	st := sp.Store
 	cfg.Store.Profile, _ = memory.ParseProfile(cmpOr(st.Profile, memory.S3Strong.String()))

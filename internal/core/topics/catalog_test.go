@@ -176,6 +176,8 @@ func TestCreateRejectsBadRequestsWithoutWriting(t *testing.T) {
 		{Name: "orders"},
 		{Name: "orders", Partitions: format.MaxPartitions + 1},
 		{Name: "orders", Partitions: 1, CGSize: 2},
+		{Name: "orders", Partitions: 6, CGSize: 4},
+		{Name: "orders", Partitions: 4, CGSize: 8},
 		{Name: "orders", Partitions: 1, RetentionMs: -1},
 		{Name: "orders", Partitions: 1, MaxRecordBytes: format.MaxRecordLimit + 1},
 	} {
@@ -272,6 +274,26 @@ func TestAlterAppendsLinkedRevisions(t *testing.T) {
 	w.add("b", "c1")
 	if d := w.want("b", Describe{Name: "orders"}, OK); d.Topic.Rev != 3 {
 		t.Fatalf("fresh catalog sees rev %d", d.Topic.Rev)
+	}
+}
+
+// A group gets all of its partitions when it is created: its genesis lists
+// them for good.
+func TestATopicOnlyHasWholeGroups(t *testing.T) {
+	w := newWorld(t)
+	w.add("a", "c1")
+	r := w.want("a", Create{Name: "orders", Partitions: 8, CGSize: 4}, OK)
+	if r.Topic.CGSize != 4 || r.Topic.Group(3) != "orders.g0" || r.Topic.Group(4) != "orders.g1" {
+		t.Fatalf("%+v", r.Topic)
+	}
+	if r := w.want("a", Alter{Name: "orders", Partitions: u32(10)}, Invalid); !strings.Contains(r.Reason, "multiple of cg_size, 4") {
+		t.Fatal(r.Reason)
+	}
+	if r := w.want("a", Alter{Name: "orders", Partitions: u32(12)}, OK); r.Topic.Partitions != 12 || r.Topic.CGSize != 4 {
+		t.Fatalf("%+v", r.Topic)
+	}
+	if r := w.want("a", Create{Name: "orders", Partitions: 12, CGSize: 2}, Exists); r.Topic.CGSize != 4 {
+		t.Fatalf("%+v", r.Topic)
 	}
 }
 

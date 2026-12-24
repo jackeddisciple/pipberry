@@ -58,11 +58,17 @@ func TestBothSidesRunTheSameWorkload(t *testing.T) {
 }
 
 func TestAWorkloadAsksForNothingAgentsCannotDo(t *testing.T) {
+	sizes := map[uint32]bool{}
 	for seed := range uint64(30) {
 		cfg := Workload(scenario(t, "SC-09"), seed, 3)
-		if cfg.Topics[0].CGSize != 1 || cfg.Slow != (sim.SlowNodes{}) || cfg.Batches[1] != 3*scenario(t, "SC-09").Build(seed).Batches[1] {
+		top := cfg.Topics[0]
+		sizes[top.CGSize] = true
+		if top.Partitions == 0 || top.Partitions%top.CGSize != 0 || cfg.Slow != (sim.SlowNodes{}) || cfg.Batches[1] != 3*scenario(t, "SC-09").Build(seed).Batches[1] {
 			t.Fatalf("seed %d: %+v", seed, cfg)
 		}
+	}
+	if !sizes[1] || !sizes[2] {
+		t.Fatalf("group sizes %v", sizes)
 	}
 }
 

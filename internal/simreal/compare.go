@@ -102,8 +102,8 @@ comparison. Written by ` + "`make sim-real`" + ` on %s.
 - A scenario's latency spikes and 503 bursts are put in front of the real store at the same times.
   A spike of 40 adds 39 times what requests of the same run take in calm times, not of what the
   request itself took: in a spike the store is nearly idle, and an idle local MinIO is slower.
-- Slow agents are left out, because nobody can slow a real processor down on cue. Every partition
-  is a commit group of its own, which is all that real agents support so far.
+- Slow agents are left out, because nobody can slow a real processor down on cue. Partitions are
+  rounded up to whole commit groups, because a real topic has no others.
 - Refusals are not judged. They come in storms, when a consumer catches up during a burst, and two
   runs of the same seeds on the real store can differ several times over.
 
