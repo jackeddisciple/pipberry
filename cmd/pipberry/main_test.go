@@ -22,7 +22,6 @@ func TestRun(t *testing.T) {
 		{name: "version", args: []string{"version"}, wantCode: 0, wantStdout: "pipberry " + version},
 		{name: "version bad flag", args: []string{"version", "--nope"}, wantCode: 2, wantStderr: "unknown flag: --nope"},
 		{name: "version extra arg", args: []string{"version", "now"}, wantCode: 2, wantStderr: `unexpected argument "now"`},
-		{name: "known but unimplemented", args: []string{"budget", "--dir", "x"}, wantCode: 2, wantStderr: "pipberry budget: not yet implemented"},
 		{name: "unknown command", args: []string{"frobnicate"}, wantCode: 2, wantStderr: `unknown command "frobnicate"`},
 		{name: "bare server", args: []string{"server"}, wantCode: 2, wantStderr: "pipberry server start --config"},
 	}

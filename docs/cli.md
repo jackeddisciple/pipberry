@@ -14,6 +14,7 @@ pipberry partition takeover <topic> <p> [--agent id]  claim the group with an ep
 pipberry partition handoff <topic> <p> --to id [--force]  drain and seal for a successor
 pipberry status                                       every agent and every partition
 pipberry bench cost [--partitions n] [--cg-size n] [--flush d] [--table]  what a workload costs a month
+pipberry budget show|set|reset [--provider p] [--bucket b]  what paid stores were sent this month
 pipberry storage check [--config f | --memory p]      probe C1 to C7 and print a verdict
 pipberry provider suites                              the lab's suites and what each one sends
 pipberry provider test --profile p --bucket b [--dry-run] [--allow-spend usd] [--out f]
@@ -172,6 +173,25 @@ a month on          requests      storage        total      per GiB
 aws-s3               $273.66        $2.08      $275.75      $0.1081
 cloudflare-r2        $241.80        $1.49      $243.29      $0.0973
 ```
+
+## budget
+
+Requests to a store that is not local are counted by calendar month (UTC), provider and
+bucket in `~/.pipberry/budget.json` (`PIPBERRY_BUDGET_FILE` names another file).
+
+- `budget show [--provider p]` prints what was sent, the limit and what is left.
+- `budget set --provider p --class-a n --class-b n` sets the monthly limit over all buckets
+  of a provider. Without one it is the free tier in the provider's profile;
+  `--from-profile` goes back to that.
+- `budget set --provider p --bucket b --used-class-a n --used-class-b n` corrects what a
+  bucket was sent. Do this for requests the ledger cannot know of: another machine, another
+  program, or a version before this one.
+- `budget reset --provider p [--bucket b]` forgets this month, `--all` starts the file over.
+
+Requests are written down in blocks before they are sent, and what was not used is given
+back at the end. A process that is killed leaves up to 100 class A and 1,000 class B
+requests, plus its reserve, booked too many. A ledger that cannot be read stops everything
+that would add to it.
 
 ## sim
 

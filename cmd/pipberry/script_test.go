@@ -40,6 +40,7 @@ func scripts(t *testing.T, dir string) {
 		Setup: func(e *testscript.Env) error {
 			e.Setenv("REPO", root)
 			e.Setenv("PIPBERRY_VERIFY", verify)
+			e.Setenv("PIPBERRY_BUDGET_FILE", filepath.Join(e.WorkDir, "budget.json"))
 			if proxy := filepath.Join(root, "bin", faultproxy.Program); fileExists(proxy) {
 				e.Setenv("PIPBERRY_TOXIPROXY", proxy)
 			}
