@@ -28,7 +28,8 @@ segment is collected under it.
    every record after the newest one up to a 404, then the head once more.
 5. **Read each intent slot.** Above the head it is open and the segment stays. A record that names
    the segment at or above a log start makes it live.
-6. **Delete** the segment once every slot holds a record and nothing live names it.
+6. **Delete** the segment once every slot holds a record and nothing live names it. One that groups
+   [share](../adr/040-groups-share-segments.md) waits for the last of them.
 
 | Verdict | Means | Goes |
 |---|---|---|

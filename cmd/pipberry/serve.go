@@ -306,7 +306,7 @@ func agentConfig(o serveOptions, addr net.Addr, log *slog.Logger) server.AgentCo
 	ac := server.AgentConfig{
 		Cluster: cfg.Cluster, Agent: o.agent, Store: o.bucket.store, Version: version, Logger: log,
 		Writer: writer.Config{
-			MaxBatchBytes: int(cfg.Write.MaxBatchBytes), MaxBatchDelay: cfg.Write.MaxBatchDelay.D(), InlineBytes: int(cfg.Write.InlineThreshold),
+			MaxBatchBytes: int(cfg.Write.MaxBatchBytes), MaxBatchDelay: cfg.Write.MaxBatchDelay.D(), InlineBytes: int(cfg.Write.InlineThreshold), Shared: cfg.Write.SharedSegments,
 			CommitDeadline: cfg.Storage.CommitDeadline.D(),
 			IdleProbe:      server.DefaultIdleProbe, MinDwell: cfg.Liveness.MinDwell.D(),
 			CheckpointEvery: uint64(cfg.Checkpoint.EveryGenerations), CheckpointInterval: cfg.Checkpoint.MaxInterval.D(),

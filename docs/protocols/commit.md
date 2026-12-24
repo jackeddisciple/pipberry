@@ -62,7 +62,8 @@ In addition, the reference model enforces the ownership rules below: records oth
 3. **Upload the segment** to a fresh key with `If-None-Match: *`, listing the intent
    `(cg, head + 1)`. An uploaded segment is not a commit and acknowledges nothing. A batch that is
    no larger than `write.inline_threshold` skips this and travels in the record
-   ([ADR-016](../adr/016-inline-commits.md)).
+   ([ADR-016](../adr/016-inline-commits.md)). With `write.shared_segments` one segment takes the
+   batches of all groups and lists the slot of each ([ADR-040](../adr/040-groups-share-segments.md)).
 4. **Build** record `g + 1` from the current head: previous hash, epoch, offsets from each
    partition's next offset, block references or the blocks themselves, a fresh attempt ID.
 5. **Create** `cg/<cg>/log/<g+1>.json` with `If-None-Match: *`. This is the linearization point.
@@ -204,10 +205,13 @@ Only Serving and Committing accept or acknowledge writes. The writer reports the
   Requests are ordered stably by partition, so each partition's blocks keep arrival order. One
   segment per batch carries the single intent `(cg, gen)` and a key drawn from `env`, unless the
   batch is small enough to go inline.
+- **Share.** With `Shared` set, a batch seals at the next multiple of `MaxBatchDelay` on the clock
+  that all writers of the agent read, and goes to the packer as an `Ask`. The `Answer` says where
+  its blocks are and brings the segment's header. One that comes after the deadline changes nothing.
 - **Pipeline.** While commit `g + 1` is outstanding, the next batch seals for slot `g + 2` and
-  uploads its segment, or waits open if it would go inline. Its commit is built only once `g + 1` resolves, from the new head. At
-  sealing, sequences are checked again against the in-flight commit and commit-time expiry, so
-  the writer never builds a record the chain would reject.
+  uploads its segment, or waits open if it would go inline. Its commit is built only once `g + 1`
+  resolves, from the new head. At sealing, sequences are checked again against the in-flight
+  commit and commit-time expiry, so the writer never builds a record the chain would reject.
 - **Segments.** A segment 412 is read back. Our bytes mean it landed. Other bytes mean a key
   collision, and the same bytes move to a fresh key. A 404 means it landed and was collected,
   which GC does only once every slot the segment names is filled, so another writer took
@@ -234,8 +238,8 @@ Only Serving and Committing accept or acknowledge writes. The writer reports the
   `DUPLICATE` with the original offsets; a higher epoch, which fences it; or a record that
   breaks the chain, which halts it. A late 200 or read-back of our bytes ends it at once.
 - **Intents.** Before building a commit, the writer decodes the header of the segment bytes
-  it uploaded and requires `(cg, gen)` among the intents. Anything else is a bug: the batch
-  fails with `UNAVAILABLE`, no commit is sent, and the writer halts.
+  it uploaded, or got from the packer, and requires `(cg, gen)` among the intents. Anything else
+  is a bug: the batch fails with `UNAVAILABLE`, no commit is sent, and the writer halts.
 - **Halt.** Halting fails everything queued with `UNAVAILABLE` and refuses new requests. The
   commit in flight still resolves and acknowledges. Every halt raises an alert:
   `impossible_state`, `read_after_write_violated`, `store_refused` or `corrupt_chain`. It
@@ -285,3 +289,16 @@ Only Serving and Committing accept or acknowledge writes. The writer reports the
 
 Only commit records move the head, the producer table and offsets. An acknowledgement always
 follows the resolution of the record that holds it.
+
+## Packer
+
+`internal/core/packer` uploads the shared segments of an agent.
+
+- **Collect.** The first batch opens a segment, which stays open for 5 ms or up to 16 MiB. A slot
+  that is offered twice, because its writer gave the first batch up, is listed once.
+- **Upload.** Retries, a 412 and a collision are settled as for a segment of the writer's own.
+  Uploads do not wait for each other. A segment without a clear answer is given up after the commit
+  deadline, when the writers have given up its batches too.
+- **Answer.** Every batch gets exactly one answer: the key, the header and where its blocks begin,
+  or what the store said. A refusal (403, 400, budget) halts the writers in it as one of their own
+  uploads would. The next segment is a new try.

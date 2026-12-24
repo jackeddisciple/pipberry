@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // Segment format v1. All integers are big-endian; see docs/formats.md.
@@ -124,7 +125,14 @@ func NewSegmentWriter(h SegmentHeader) (*SegmentWriter, error) {
 	if err := h.validate(); err != nil {
 		return nil, fmt.Errorf("%w: header: %w", ErrInvalidSegment, err)
 	}
-	return &SegmentWriter{buf: appendHeader(make([]byte, 0, 4096), &h)}, nil
+	return &SegmentWriter{buf: appendHeader(nil, &h)}, nil
+}
+
+// Grow makes room for this many more blocks of size bytes in all, and for the
+// footer after them.
+func (w *SegmentWriter) Grow(blocks, size int) {
+	w.buf = slices.Grow(w.buf, size+(len(w.index)+blocks)*footerEntrySize+footerTrailerSize)
+	w.index = slices.Grow(w.index, blocks)
 }
 
 // Size is the number of bytes written so far, without the footer.
@@ -144,6 +152,31 @@ func (w *SegmentWriter) Append(b *Block) (BlockIndexEntry, error) {
 	e := BlockIndexEntry{Offset: uint64(start), Length: uint32(len(buf) - start), SHA256: SumSHA256(buf[start:])}
 	w.index = append(w.index, e)
 	return e, nil
+}
+
+// AppendEncoded adds blocks that EncodeBlocks encoded, and returns where the
+// first of them landed.
+func (w *SegmentWriter) AppendEncoded(raw []byte, index []BlockIndexEntry) (uint64, error) {
+	if w.done {
+		return 0, fmt.Errorf("%w: writer already finished", ErrInvalidSegment)
+	}
+	next := uint64(0)
+	for _, e := range index {
+		if e.Offset != next {
+			break
+		}
+		next += uint64(e.Length)
+	}
+	if len(index) == 0 || next != uint64(len(raw)) {
+		return 0, fmt.Errorf("%w: %d encoded blocks do not fill their %d bytes", ErrInvalidSegment, len(index), len(raw))
+	}
+	at := uint64(len(w.buf))
+	w.buf = append(w.buf, raw...)
+	for _, e := range index {
+		e.Offset += at
+		w.index = append(w.index, e)
+	}
+	return at, nil
 }
 
 // Finish appends the footer and returns the segment bytes.
@@ -176,6 +209,7 @@ func EncodeSegment(h SegmentHeader, blocks []Block) ([]byte, []BlockIndexEntry, 
 	if err != nil {
 		return nil, nil, err
 	}
+	w.Grow(len(blocks), encodedSize(blocks))
 	for i := range blocks {
 		if _, err := w.Append(&blocks[i]); err != nil {
 			return nil, nil, err
@@ -247,6 +281,29 @@ func (b *Block) EncodedSize() int {
 		n += uvarintLen(uint64(size)) + size
 	}
 	return n
+}
+
+func encodedSize(blocks []Block) int {
+	n := 0
+	for i := range blocks {
+		n += blocks[i].EncodedSize()
+	}
+	return n
+}
+
+// EncodeBlocks returns the bytes a segment would hold for blocks, one after
+// the other, and where each of them is in there.
+func EncodeBlocks(blocks []Block) ([]byte, []BlockIndexEntry, error) {
+	raw, index := make([]byte, 0, encodedSize(blocks)), make([]BlockIndexEntry, len(blocks))
+	for i := range blocks {
+		start := len(raw)
+		var err error
+		if raw, err = appendBlock(raw, &blocks[i]); err != nil {
+			return nil, nil, fmt.Errorf("%w: block %d: %w", ErrInvalidSegment, i, err)
+		}
+		index[i] = BlockIndexEntry{Offset: uint64(start), Length: uint32(len(raw) - start), SHA256: SumSHA256(raw[start:])}
+	}
+	return raw, index, nil
 }
 
 // EncodeBlock returns the bytes a segment would hold for b, and their hash.

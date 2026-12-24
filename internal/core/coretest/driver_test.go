@@ -411,3 +411,94 @@ func TestPauseFreezesOneMachine(t *testing.T) {
 		t.Fatal("a crashed machine stays paused")
 	}
 }
+
+// curious passes every request on to "oracle" and replies with the answer.
+type curious struct {
+	ids     core.IDs
+	waiting map[uint64]core.ClientRef
+	heard   []any
+}
+
+func (c *curious) Handle(ev core.Event, _ env.Env) []core.Effect {
+	switch ev := ev.(type) {
+	case core.Request:
+		id := c.ids.Next()
+		c.waiting[id] = ev.From
+		return []core.Effect{core.Ask{ID: id, Body: ev.Body}}
+	case core.Answer:
+		c.heard = append(c.heard, ev.Body)
+		return []core.Effect{core.Reply{To: c.waiting[ev.ID], Body: ev.Body}}
+	}
+	return nil
+}
+
+// oracle doubles what it is asked.
+type oracle struct{ asked []any }
+
+func (o *oracle) Handle(ev core.Event, _ env.Env) []core.Effect {
+	if r, ok := ev.(core.Request); ok {
+		o.asked = append(o.asked, r.Body)
+		return []core.Effect{core.Reply{To: r.From, Body: 2 * r.Body.(int)}}
+	}
+	return nil
+}
+
+func TestMachinesAskEachOther(t *testing.T) {
+	d := newDriver(1)
+	d.Route = func(any) string { return "oracle" }
+	who, what := &curious{waiting: map[uint64]core.ClientRef{}}, &oracle{}
+	d.Add("curious", who, 1)
+	call := func(n int) core.ClientRef { return d.Call("curious", n) }
+	replied := func(ref core.ClientRef, want any) {
+		t.Helper()
+		if got, ok := d.Reply(ref); ok != (want != nil) || got != want {
+			t.Errorf("replied %v %v, want %v", got, ok, want)
+		}
+	}
+
+	nobody := call(1)
+	d.Settle()
+	replied(nobody, nil)
+
+	d.Add("oracle", what, 2)
+	ok := call(2)
+	if d.Queued() != 1 || len(d.Pending()) != 0 || len(what.asked) != 0 {
+		t.Fatalf("%d queued, %d of them store effects, asked %v already", d.Queued(), len(d.Pending()), what.asked)
+	}
+	d.Settle()
+	replied(ok, 4)
+
+	d.Pause("oracle")
+	late := call(3)
+	d.Settle()
+	replied(late, nil)
+	d.Resume("oracle")
+	d.Settle()
+	replied(late, 6)
+
+	// The question dies with whoever should answer it. A new machine under
+	// that name has not heard it.
+	lost := call(4)
+	if refs := d.Crash("oracle", func(core.Effect) bool { return true }); len(refs) != 0 {
+		t.Errorf("clients %v lost, but the oracle has none of its own", refs)
+	}
+	d.Add("oracle", what, 3)
+	d.Settle()
+	replied(lost, nil)
+
+	// An answer that comes after the asker died goes nowhere.
+	gone := call(5)
+	d.Step()
+	if refs := d.Crash("curious", func(core.Effect) bool { return true }); !slices.Contains(refs, gone) || !slices.Contains(refs, lost) {
+		t.Errorf("clients %v lost, want %d and %d among them", refs, lost, gone)
+	}
+	again := &curious{waiting: map[uint64]core.ClientRef{}}
+	d.Add("curious", again, 4)
+	d.Settle()
+	if want := []any{2, 3, 5}; !slices.Equal(what.asked, want) || len(again.heard) != 0 {
+		t.Errorf("asked %v, want %v; the new machine heard %v", what.asked, want, again.heard)
+	}
+	if d.Queued() != 0 {
+		t.Errorf("%d left in the queue", d.Queued())
+	}
+}

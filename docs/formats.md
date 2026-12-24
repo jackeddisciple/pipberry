@@ -260,7 +260,8 @@ assigns them.
 
 A commit at `(cg, gen)` may reference the segment only if `(cg, gen)` is one of its intents.
 That is what makes garbage collection decidable: once every intent slot is filled, the segment
-can never become committed.
+can never become committed. A segment that [several groups share](adr/040-groups-share-segments.md)
+has an intent for each, and the newest epoch among their writers.
 
 ### Block
 
@@ -289,7 +290,7 @@ All lengths are varints and must be minimally encoded, so every segment has one 
 |---|---|
 | body length | uvarint |
 | attributes (reserved, `0`) | uvarint |
-| timestamp delta from the segment's `created_ms` | zigzag varint |
+| timestamp delta from the `created_ms` of the commit that names the block | zigzag varint |
 | key length (`-1` = null key), key | zigzag varint + bytes |
 | value length, value | uvarint + bytes |
 | header count, then per header: key length, key, value length, value | uvarints + bytes |

@@ -298,6 +298,8 @@ func plain(e *trace.Event) (Class, string, bool) {
 		}
 		text := e.Str("machine") + " asks for " + e.Str("eff")
 		switch {
+		case e.Str("eff") == "ask":
+			text = e.Str("machine") + " passes on " + e.Str("body")
 		case e.Has("key"):
 			text += " " + name(e.Str("key"))
 		case e.Has("prefix"):

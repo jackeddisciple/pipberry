@@ -269,6 +269,97 @@ func TestSegmentRoundTripProperty(t *testing.T) {
 	})
 }
 
+// Blocks encoded apart, a run at a time, make the segment that encoding them
+// in one go makes.
+func TestEncodedRunsMakeTheSameSegment(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		h, blocks := genSegment(t)
+		want, index, err := EncodeSegment(h, blocks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := NewSegmentWriter(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []BlockIndexEntry
+		for rest := blocks; len(rest) > 0; {
+			n := rapid.IntRange(1, len(rest)).Draw(t, "run")
+			raw, run, err := EncodeBlocks(rest[:n])
+			if err != nil {
+				t.Fatal(err)
+			}
+			at, err := w.AppendEncoded(raw, run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range run {
+				e.Offset += at
+				got = append(got, e)
+			}
+			rest = rest[n:]
+		}
+		b, err := w.Finish()
+		if err != nil || !bytes.Equal(b, want) {
+			t.Fatalf("%v, or other bytes", err)
+		}
+		if diff := cmp.Diff(index, got); diff != "" {
+			t.Fatalf("index (-one go +runs):\n%s", diff)
+		}
+	})
+}
+
+func TestAnEncodedRunMustBeWhole(t *testing.T) {
+	raw, index, err := EncodeBlocks(sampleBlocks())
+	if err != nil {
+		t.Fatal(err)
+	}
+	shifted := []BlockIndexEntry{index[0], index[1]}
+	shifted[1].Offset++
+	for name, run := range map[string]struct {
+		raw   []byte
+		index []BlockIndexEntry
+	}{
+		"nothing": {}, "no index": {raw: raw}, "bytes no block covers": {raw, index[:1]}, "a block missing": {raw[:index[0].Length], index},
+		"a gap": {raw, shifted}, "cut short": {raw[:len(raw)-1], index},
+	} {
+		w, err := NewSegmentWriter(sampleHeader())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.AppendEncoded(run.raw, run.index); !errors.Is(err, ErrInvalidSegment) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	w, _ := NewSegmentWriter(sampleHeader())
+	if _, err := w.AppendEncoded(raw, index); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.AppendEncoded(raw, index); !errors.Is(err, ErrInvalidSegment) {
+		t.Errorf("after the footer: %v", err)
+	}
+	if _, _, err := EncodeBlocks([]Block{{Topic: "a/b"}}); !errors.Is(err, ErrInvalidSegment) {
+		t.Errorf("a bad block: %v", err)
+	}
+}
+
+func BenchmarkEncodeSegment(b *testing.B) {
+	records := make([]Record, 1000)
+	for i := range records {
+		records[i].Value = bytes.Repeat([]byte{byte(i)}, 1024)
+	}
+	blocks := []Block{{Topic: "orders", Producer: testProducer, Records: records}, {Topic: "orders", Partition: 1, Producer: testProducer, Records: records}}
+	b.SetBytes(2 * 1000 * 1024)
+	for b.Loop() {
+		if _, _, err := EncodeSegment(sampleHeader(), blocks); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func FuzzDecodeSegment(f *testing.F) {
 	b, _ := encodeSample(f)
 	f.Add(b)

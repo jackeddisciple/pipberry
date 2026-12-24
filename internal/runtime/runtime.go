@@ -32,7 +32,8 @@ type Sizer interface{ Size() int }
 
 type Config struct {
 	Store store.Store
-	// NewEnv gives each actor its environment. Nil means env.NewSystem.
+	// NewEnv gives each actor its environment. Nil means env.System, with one
+	// clock for all of them.
 	NewEnv  func(name string) env.Env
 	Workers Workers
 	// MaxGroupBytes caps the request bytes one actor holds unanswered, and
@@ -46,6 +47,8 @@ type Config struct {
 	// OnTell, when set, gets what machines tell their host, on the telling
 	// actor's goroutine. It must not wait for that actor.
 	OnTell func(name string, body any)
+	// Route names the actor that takes what another one asks.
+	Route func(body any) string
 }
 
 // Workers is how many store calls of each class run at once. Segment uploads
@@ -89,7 +92,8 @@ type Runtime struct {
 
 func New(cfg Config) *Runtime {
 	if cfg.NewEnv == nil {
-		cfg.NewEnv = func(string) env.Env { return env.NewSystem() }
+		all := env.NewSystem()
+		cfg.NewEnv = func(string) env.Env { return all.Fork() }
 	}
 	if cfg.MaxGroupBytes <= 0 {
 		cfg.MaxGroupBytes = DefaultMaxGroupBytes

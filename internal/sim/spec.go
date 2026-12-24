@@ -201,11 +201,18 @@ type WriterSpec struct {
 	MaxBatchDelay      DurRange `yaml:"max_batch_delay,omitempty"`
 	// Inline has writers keep small batches in the commit record.
 	Inline *InlineSpec `yaml:"inline,omitempty"`
+	// Shared has the groups of an agent share segments.
+	Shared *SharedSpec `yaml:"shared,omitempty"`
 }
 
 type InlineSpec struct {
 	Bytes IntRange `yaml:"bytes"`
 	On    *Pct     `yaml:"on,omitempty"`
+}
+
+type SharedSpec struct {
+	Linger DurRange `yaml:"linger"`
+	On     *Pct     `yaml:"on,omitempty"`
 }
 
 var windowKinds = map[string]WindowKind{
@@ -634,6 +641,9 @@ func (sp *Spec) Validate() error {
 	if wr.Inline != nil {
 		ints("writer inline bytes", wr.Inline.Bytes, 1, format.MaxInline)
 	}
+	if wr.Shared != nil {
+		durs("writer shared linger", wr.Shared.Linger, time.Second)
+	}
 	if c := sp.Chaos.SplitBrain; c != nil {
 		durs("split_brain every", c.Every, time.Minute)
 		durs("split_brain last", c.Last, 5*time.Minute)
@@ -850,6 +860,9 @@ func (sp *Spec) Build(seed uint64) Config {
 	}
 	if wr.Inline != nil {
 		cfg.Writer.InlineBytes = wr.Inline.Bytes[0]
+	}
+	if wr.Shared != nil {
+		cfg.Writer.Shared, cfg.Linger = true, wr.Shared.Linger[0]
 	}
 	return cfg
 }

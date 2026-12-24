@@ -41,6 +41,9 @@ type Load struct {
 	// the first of them, so groups with few flush less often. Zero is plenty.
 	Appends float64
 	Layout  Layout
+	// Ticks: all groups of an agent flush at the same moments, a flush
+	// interval apart, as they must to share segments.
+	Ticks bool
 
 	Heartbeat, Listing time.Duration
 	IdleProbe          time.Duration
@@ -118,17 +121,30 @@ func per(d time.Duration) float64 {
 
 // flushes is how often a busy group flushes a second.
 func (l Load) flushes() float64 {
-	n := per(l.Flush)
-	if l.Groups == 0 || n == 0 {
-		return n
+	if l.Groups == 0 {
+		return per(l.Flush)
 	}
-	if l.Appends > 0 {
-		n = 1 / (l.Flush.Seconds() + float64(l.Groups)/l.Appends)
+	return l.flushesOf(float64(l.Groups))
+}
+
+// flushesOf is how often each of n flushes a second if they split the load.
+func (l Load) flushesOf(n float64) float64 {
+	flushes := per(l.Flush)
+	if flushes == 0 {
+		return 0
+	}
+	switch arrivals := l.Appends / n; {
+	case l.Appends <= 0:
+	case l.Ticks || l.Layout == Shared:
+		// Appends come at random, so some ticks have none.
+		flushes *= -math.Expm1(-arrivals * l.Flush.Seconds())
+	default:
+		flushes = 1 / (l.Flush.Seconds() + 1/arrivals)
 	}
 	if l.BatchBytes > 0 {
-		n = max(n, l.BytesPerSecond/float64(l.Groups)/float64(l.BatchBytes))
+		flushes = max(flushes, l.BytesPerSecond/n/float64(l.BatchBytes))
 	}
-	return n
+	return flushes
 }
 
 // Commits is how many commit records are created a second.
@@ -140,7 +156,11 @@ func (l Load) Segments() float64 {
 	case Separate:
 		return l.Commits()
 	case Shared:
-		return float64(min(l.Agents, l.Groups)) * l.flushes()
+		if l.Groups == 0 {
+			return 0
+		}
+		writers := float64(min(l.Agents, l.Groups))
+		return min(writers*l.flushesOf(writers), l.Commits())
 	default:
 		return 0
 	}

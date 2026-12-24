@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/offsets"
+	"github.com/jackeddisciple/pipberry/internal/core/packer"
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/topics"
@@ -31,6 +32,7 @@ const (
 	DefaultOpenTimeout  = time.Minute
 	DefaultOpenParallel = 16
 	maxLoggedBody       = 4 << 10
+	packerName          = "packer"
 )
 
 // Owner housekeeping defaults: an idle owner looks for a takeover every
@@ -159,6 +161,8 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 	a.rt = runtime.New(runtime.Config{
 		Store: store.Protect(cfg.Store, store.RoleAgent), NewEnv: cfg.NewEnv, Workers: cfg.Workers, MaxGroupBytes: cfg.MaxGroupBytes, MaxAgentBytes: cfg.MaxAgentBytes,
 		OnAlert: func(actor string, al core.Alert) { logAlert(log, actor, al) }, OnTell: a.told,
+		// Only writers ask anything, and only the packer.
+		Route: func(any) string { return packerName },
 	})
 	if a.catalog, err = a.rt.Spawn("catalog", cat); err != nil {
 		a.Close()
@@ -167,6 +171,16 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 	if a.offsets, err = a.rt.Spawn("offsets", off); err != nil {
 		a.Close()
 		return nil, err
+	}
+	if w := cfg.Writer; w.Shared {
+		p, err := packer.New(packer.Config{Agent: cfg.Agent, RetryBase: w.RetryBase, RetryMax: w.RetryMax, Deadline: w.CommitDeadline})
+		if err == nil {
+			_, err = a.rt.Spawn(packerName, p)
+		}
+		if err != nil {
+			a.Close()
+			return nil, err
+		}
 	}
 	res, err := a.callCatalog(ctx, topics.Ready{})
 	if err == nil && res.Outcome != topics.OK {

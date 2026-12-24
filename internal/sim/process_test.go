@@ -191,6 +191,53 @@ func TestUnhostedMachineHearsNothingMore(t *testing.T) {
 
 var parts = []format.PartitionRef{{Topic: "orders", Partition: 0}}
 
+type relay struct{ to core.ClientRef }
+
+func (m *relay) Handle(ev core.Event, _ env.Env) []core.Effect {
+	switch ev := ev.(type) {
+	case core.Request:
+		m.to = ev.From
+		return []core.Effect{core.Ask{ID: 7, Body: ev.Body}}
+	case core.Answer:
+		return []core.Effect{core.Reply{To: m.to, Body: ev.Body}}
+	}
+	return nil
+}
+
+func TestAMachineMayAskAnother(t *testing.T) {
+	r := newHost(3, DefaultStoreConfig())
+	w := r.p.w
+	w.Route = func(body any) string {
+		if _, ok := body.(wait); ok {
+			return "toy"
+		}
+		return "nobody"
+	}
+	r.p.Wire(w)
+	r.p.Host("toy", newToy())
+	h := r.p.Host("relay", &relay{})
+	var got []any
+	h.Call(wait{time.Second}, func(a any) { got = append(got, a) })
+	r.s.Run(nil, Limits{})
+	if len(got) != 1 || got[0] != "woke" {
+		t.Fatalf("heard %v", got)
+	}
+	text := string(r.tr.JSONL())
+	for _, want := range []string{`"machine":"relay","eff":"ask","id":7,"body":"sim.wait"`, `"machine":"relay","ev":"answer","id":7,"body":"string"`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %s in the trace", want)
+		}
+	}
+
+	h.Call(get{"k"}, func(a any) { got = append(got, a) })
+	h.Call(wait{time.Second}, func(a any) { got = append(got, a) })
+	r.s.After(500*time.Millisecond, func() { r.p.Unhost("toy") })
+	r.s.Run(nil, Limits{})
+	if len(got) != 1 {
+		t.Fatalf("heard %v from nobody", got[1:])
+	}
+}
+
 func writerConfig(agent string) writer.Config {
 	return writer.Config{Cluster: "sim", CG: "orders.g0", Agent: agent, Partitions: parts, MaxBatchDelay: 5 * time.Millisecond}
 }

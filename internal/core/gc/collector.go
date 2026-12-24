@@ -451,6 +451,9 @@ func (c *Collector) headerResult(s *candidate, res core.StoreResult) {
 		c.run.active--
 		return
 	}
+	if env.Planted(c.env, env.PlantCollectsForOne) {
+		h.Intents = h.Intents[:1]
+	}
 	s.h, s.filled, s.bad = h, map[format.Intent]bool{}, 0
 	c.advance(s)
 }

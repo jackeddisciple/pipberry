@@ -52,10 +52,17 @@ type StoreResult struct {
 // ignore IDs they no longer wait for: drivers never cancel timers.
 type TimerFired struct{ ID uint64 }
 
+// Answer is the reply to the Ask with the same ID.
+type Answer struct {
+	ID   uint64
+	Body any
+}
+
 func (Start) isEvent()       {}
 func (Request) isEvent()     {}
 func (StoreResult) isEvent() {}
 func (TimerFired) isEvent()  {}
+func (Answer) isEvent()      {}
 
 // StorePut writes Key. Cond is IfAbsent unless set otherwise.
 type StorePut struct {
@@ -115,6 +122,14 @@ type Tell struct {
 	Body any
 }
 
+// Ask sends Body as a request to another machine of the same host, which
+// knows by its type who takes it. The Answer comes unless one of the two is
+// gone by then, so whoever asks needs a timer too.
+type Ask struct {
+	ID   uint64
+	Body any
+}
+
 type Object struct {
 	Key  string
 	Body []byte
@@ -149,6 +164,7 @@ func (SetTimer) isEffect()    {}
 func (Reply) isEffect()       {}
 func (Alert) isEffect()       {}
 func (Tell) isEffect()        {}
+func (Ask) isEffect()         {}
 
 // RefusedBy is the alert for a store call refused for good: a budget
 // refusal, or a configuration error such as 403.

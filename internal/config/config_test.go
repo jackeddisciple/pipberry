@@ -41,12 +41,12 @@ func TestNoFileMeansDefaults(t *testing.T) {
 }
 
 func TestPartialFileKeepsOtherDefaults(t *testing.T) {
-	got, err := Load(write(t, "cluster: prod\nwrite:\n  max_batch_delay: 10ms\n  group_buffer: 128MiB\n"), nil)
+	got, err := Load(write(t, "cluster: prod\nwrite:\n  max_batch_delay: 10ms\n  group_buffer: 128MiB\n  shared_segments: true\n"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := Defaults()
-	want.Cluster, want.Write.MaxBatchDelay, want.Write.GroupBuffer = "prod", Duration(10*time.Millisecond), 128<<20
+	want.Cluster, want.Write.MaxBatchDelay, want.Write.GroupBuffer, want.Write.SharedSegments = "prod", Duration(10*time.Millisecond), 128<<20, true
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Fatal(diff)
 	}

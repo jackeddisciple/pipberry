@@ -339,14 +339,7 @@ func (m *Machine) jitter(d time.Duration) time.Duration {
 }
 
 func (m *Machine) ulid(ms uint64) string {
-	r := m.env.Rand()
-	var entropy [10]byte
-	a, b := r.Uint64(), r.Uint64()
-	for i := range 8 {
-		entropy[i] = byte(a >> (8 * i))
-	}
-	entropy[8], entropy[9] = byte(b), byte(b>>8)
-	return format.NewULID(ms, entropy)
+	return format.NewULID(ms, env.Entropy(m.env.Rand()))
 }
 
 // resume reads the heartbeat in the store before the next one replaces it. At

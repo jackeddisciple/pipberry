@@ -73,6 +73,30 @@ func TestSmallFlushesGoInline(t *testing.T) {
 	}
 }
 
+func TestTheLayoutFollowsTheConfig(t *testing.T) {
+	at := Point{Agents: 1, Partitions: 8, CGSize: 1, Rate: 40, Records: 1, Bytes: 1 << 10}
+	load := func(env ...string) cost.Load {
+		cfg, err := config.Load("", append(env, "PIPBERRY_WRITE_MAX_BATCH_DELAY=200ms"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, err := at.Load(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	apart, shared := load(), load("PIPBERRY_WRITE_SHARED_SEGMENTS=true")
+	if apart.Layout != cost.Separate || shared.Layout != cost.Shared || shared.Segments() > apart.Segments()/3 {
+		t.Errorf("%v segments a second apart, %v shared", apart.Segments(), shared.Segments())
+	}
+	// Small flushes have no segment to share, and go on the same ticks.
+	small := load("PIPBERRY_WRITE_SHARED_SEGMENTS=true", "PIPBERRY_WRITE_INLINE_THRESHOLD=64KiB")
+	if small.Layout != cost.Inline || small.Commits() != shared.Commits() || small.Segments() != 0 {
+		t.Errorf("%v commits a second inline, %v shared, layout %s", small.Commits(), shared.Commits(), small.Layout)
+	}
+}
+
 func TestARateByItsData(t *testing.T) {
 	p, err := ParsePlan([]byte("id: x\ntitle: y\nbase: {mib_per_second: 50, records: 64, bytes: 1KiB}\n"))
 	if err != nil || len(p.Points) != 1 || p.Points[0].Rate != 800 || p.Points[0].Data() != 50<<20 {

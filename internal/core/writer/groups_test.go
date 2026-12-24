@@ -10,6 +10,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/packer"
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/format"
 )
@@ -47,17 +48,28 @@ func randomAppends(r *rand.Rand) []sending {
 	return out
 }
 
-// logsOf runs the appends through groups of size partitions and returns what
-// each partition holds, by offset. Every entry of every commit is checked on
-// the way: no partition twice for a producer, in order, each where the one
-// before it ended.
-func logsOf(t *testing.T, seed uint64, size uint32, inline int, appends []sending) (logs [groupedPartitions][]string, commits int) {
+// way is how the partitions are grouped and where their batches go.
+type way struct {
+	size   uint32
+	inline int
+	shared bool
+}
+
+// logsOf runs the appends through groups and returns what each partition
+// holds, by offset. Every entry of every commit is checked on the way: no
+// partition twice for a producer, in order, each where the one before it
+// ended.
+func logsOf(t *testing.T, seed uint64, how way, appends []sending) (logs [groupedPartitions][]string, commits int) {
+	size := how.size
 	c := newCluster(t, seed)
 	c.d.Shuffle = true
+	if how.shared {
+		c.share(packer.Config{Linger: 2 * time.Millisecond, MaxBytes: 600})
+	}
 	group := func(p uint32) string { return format.GroupID("orders", p, size) }
 	for p := uint32(0); p < groupedPartitions; p += size {
 		cfg := testConfig()
-		cfg.CG, cfg.Partitions, cfg.InlineBytes = group(p), nil, inline
+		cfg.CG, cfg.Partitions, cfg.InlineBytes, cfg.Shared = group(p), nil, how.inline, how.shared
 		for q := range size {
 			cfg.Partitions = append(cfg.Partitions, format.PartitionRef{Topic: "orders", Partition: p + q})
 		}
@@ -123,8 +135,8 @@ func logsOf(t *testing.T, seed uint64, size uint32, inline int, appends []sendin
 	return logs, commits
 }
 
-// Partitions share a chain, and small batches go into its records, to save
-// requests and nothing else: whatever the group size and the threshold, each
+// Partitions share a chain, small batches go into its records and groups share
+// segments, to save requests and nothing else: in all of these ways each
 // partition holds the same records at the same offsets.
 func TestGroupingNeverChangesWhatAPartitionHolds(t *testing.T) {
 	seeds := uint64(streams() / 25)
@@ -134,16 +146,17 @@ func TestGroupingNeverChangesWhatAPartitionHolds(t *testing.T) {
 			t.Parallel()
 			for seed := shard; seed < seeds; seed += shards {
 				appends := randomAppends(rand.New(rand.NewPCG(seed, 0x9a0)))
-				alone, _ := logsOf(t, seed, 1, 0, appends)
-				for _, inline := range []int{0, 250, format.MaxInline} {
+				alone, _ := logsOf(t, seed, way{size: 1}, appends)
+				for _, how := range []way{{}, {inline: 250}, {inline: format.MaxInline}, {shared: true}, {inline: 250, shared: true}} {
 					before := len(appends)
 					for _, size := range []uint32{1, 4, 16} {
-						logs, commits := logsOf(t, seed, size, inline, appends)
+						how.size = size
+						logs, commits := logsOf(t, seed, how, appends)
 						if diff := cmp.Diff(alone, logs); diff != "" {
-							t.Fatalf("seed %d: groups of %d with %d bytes inline change the logs (-alone +grouped):\n%s", seed, size, inline, diff)
+							t.Fatalf("seed %d: %+v changes the logs (-alone +this way):\n%s", seed, how, diff)
 						}
 						if commits > before {
-							t.Fatalf("seed %d with %d bytes inline: %d commits in groups of %d, %d in smaller ones", seed, inline, commits, size, before)
+							t.Fatalf("seed %d: %d commits for %+v, %d in smaller groups", seed, commits, how, before)
 						}
 						before = commits
 					}

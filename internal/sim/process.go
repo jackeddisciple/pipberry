@@ -51,6 +51,8 @@ type Wiring struct {
 	Alert   func(node, machine string, a core.Alert)
 	// Tell gets what the machines tell their host.
 	Tell func(machine string, body any)
+	// Route names the machine that takes what another one asks.
+	Route func(body any) string
 	// Plant is the core bug planted in this process's machines, if any.
 	Plant env.Plant
 	// Cost is the time one event takes to handle on a process at full speed.
@@ -348,6 +350,8 @@ func (h *Hosted) handle(ev core.Event) {
 		l.S("ev", "store").U("id", e.ID).S("outcome", e.Outcome.String()).End()
 	case core.TimerFired:
 		l.S("ev", "timer").U("id", e.ID).End()
+	case core.Answer:
+		l.S("ev", "answer").U("id", e.ID).S("body", fmt.Sprintf("%T", e.Body)).End()
 	}
 	for _, eff := range effects {
 		h.exec(eff)
@@ -394,6 +398,11 @@ func (h *Hosted) exec(eff core.Effect) {
 		l.S("eff", "alert").S("code", string(e.Code)).Q("reason", e.Reason).End()
 		if p.w.Alert != nil {
 			p.w.Alert(p.name, h.name, e)
+		}
+	case core.Ask:
+		l.S("eff", "ask").U("id", e.ID).S("body", fmt.Sprintf("%T", e.Body)).End()
+		if to := p.hosted[p.w.Route(e.Body)]; to != nil {
+			to.Call(e.Body, func(r any) { h.deliver(core.Answer{ID: e.ID, Body: r}) })
 		}
 	default:
 		panic(fmt.Sprintf("sim: %s/%s returned unknown effect %T", p.name, h.name, eff))

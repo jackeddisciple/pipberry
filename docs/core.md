@@ -15,7 +15,7 @@ type Machine interface {
 
 | Events | Effects |
 |---|---|
-| `Start`, `Request{From, Body}`, `StoreResult{ID, Outcome, ...}`, `TimerFired{ID}` | `StorePut`, `StoreGet`, `StoreList`, `StoreDelete`, `SetTimer`, `Reply{To, Body}`, `Alert{Code, Reason, Objects}`, `Tell{Body}` |
+| `Start`, `Request{From, Body}`, `StoreResult{ID, Outcome, ...}`, `TimerFired{ID}`, `Answer{ID, Body}` | `StorePut`, `StoreGet`, `StoreList`, `StoreDelete`, `SetTimer`, `Reply{To, Body}`, `Alert{Code, Reason, Objects}`, `Tell{Body}`, `Ask{ID, Body}` |
 
 - Each store effect and timer carries an ID that comes back with its result. Effects can
   complete in any order.
@@ -27,6 +27,9 @@ type Machine interface {
 - `Tell` passes news to the host: a writer tells who owns its group whenever that changes
   (`ownership.Holding`), liveness tells what to do about a group (`liveness.Order`). Nothing
   comes back from it either.
+- `Ask` sends a request to another machine of the same host, which knows by the body who takes it.
+  The reply comes back as the `Answer` with the same ID, unless one of the two is gone by then. A
+  writer asks the packer to store its blocks (`packer.Offer`).
 - A `Request` with `From` 0 is a notice and gets no reply: the agent tells a writer that a
   read saw a newer epoch (`writer.Observe`).
 - `StoreGet.Reserved` marks a read that decides a write already sent. A request budget lets
@@ -63,6 +66,8 @@ time, with a scheduled store, network, clocks and faults, all drawn from one see
   whose calls hang do not add up to a full pool. A fault in one group never blocks another.
 - The topic catalog and the offsets machine serve many topics and consumer groups with one
   actor. They name a lane per key (`runtime.Laned`), and the pools treat a lane as a group.
+- All actors of an agent read one clock. An `Ask` goes straight into the other actor's inbox and
+  counts against no cap: what it carries belongs to requests that already do.
 - Timers use `time.AfterFunc`. Replies go to the waiting caller. Alerts go to `OnAlert`, which
   the agent logs at error level with the objects attached: short text inline, anything else
   by size and SHA-256. `Stop` ends one actor and frees its name, so a group that halted while

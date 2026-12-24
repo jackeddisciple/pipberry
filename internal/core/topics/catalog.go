@@ -950,12 +950,5 @@ func (c *Catalog) storeResult(o op, r core.StoreResult) {
 }
 
 func (c *Catalog) ulid(ms int64) string {
-	r := c.env.Rand()
-	var entropy [10]byte
-	a, b := r.Uint64(), r.Uint64()
-	for i := range 8 {
-		entropy[i] = byte(a >> (8 * i))
-	}
-	entropy[8], entropy[9] = byte(b), byte(b>>8)
-	return format.NewULID(uint64(ms), entropy)
+	return format.NewULID(uint64(ms), env.Entropy(c.env.Rand()))
 }

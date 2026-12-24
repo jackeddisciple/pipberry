@@ -263,18 +263,20 @@ func TestWhatPruningLeftHasToFitTogether(t *testing.T) {
 		for history, files := range histories(t) {
 			for seed := range uint64(5) {
 				b := &bucket{Files: maps.Clone(files), Rand: rand.New(rand.NewPCG(seed, 1))}
+				var gen uint64
 				cuts := b.prune()
-				if len(cuts) == 0 {
-					continue
-				}
-				gen, ok := c.find(b, cuts[0])
-				if !ok {
+				i := slices.IndexFunc(cuts, func(at cut) (ok bool) {
+					gen, ok = c.find(b, at)
+					return ok
+				})
+				if i < 0 {
 					continue
 				}
 				tried++
-				o := b.load(record(cuts[0].cg, gen))
+				key := record(cuts[i].cg, gen)
+				o := b.load(key)
 				c.change(o)
-				b.store(record(cuts[0].cg, gen), o)
+				b.store(key, o)
 				if r := deep(t, b.Files); !slices.ContainsFunc(Found(r), func(code verifier.Code) bool { return slices.Contains(c.want, code) }) {
 					t.Errorf("%s in %s at %d: %+v", name, history, gen, r.Findings)
 				}

@@ -127,6 +127,11 @@ func (sp *Spec) Fix(seed uint64) *Spec {
 	if wr.Inline = drawn(s, wr.Inline, func(i *InlineSpec) **Pct { return &i.On }); wr.Inline != nil {
 		wr.Inline.Bytes = wr.Inline.Bytes.fix(s)
 	}
+
+	s = e.Stream("scenario/shared")
+	if wr.Shared = drawn(s, wr.Shared, func(i *SharedSpec) **Pct { return &i.On }); wr.Shared != nil {
+		wr.Shared.Linger = wr.Shared.Linger.fix(s)
+	}
 	return &out
 }
 

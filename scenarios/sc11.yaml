@@ -6,7 +6,7 @@ invariants: [INV-02, INV-09, INV-10]
 cluster:
   agents: [2, 3]
   topics:
-    - {name: orders, partitions: [1, 4], cg_size: [1, 2]}
+    - {name: orders, partitions: [2, 6], cg_size: [1, 2]}
   retention: {every: [300ms, 2s], age: [500ms, 10s], age_on: 60, bytes: [500, 10000], bytes_on: 60, on: 70}
 
 workload:
@@ -22,6 +22,7 @@ active: [10s, 20s]
 
 writer:
   inline: {bytes: [100, 2000], on: 40}
+  shared: {linger: [1ms, 20ms], on: 60}
 
 store:
   max_apply_delay: [10s, 60s]

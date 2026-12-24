@@ -73,6 +73,7 @@ type Write struct {
 	MaxBatchBytes   Size     `yaml:"max_batch_bytes"`
 	MaxBatchDelay   Duration `yaml:"max_batch_delay"`
 	InlineThreshold Size     `yaml:"inline_threshold"`
+	SharedSegments  bool     `yaml:"shared_segments"`
 	GroupBuffer     Size     `yaml:"group_buffer"`
 	AgentBuffer     Size     `yaml:"agent_buffer"`
 }

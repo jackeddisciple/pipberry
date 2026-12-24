@@ -1,7 +1,9 @@
 package cost
 
 import (
+	"fmt"
 	"math"
+	"math/rand/v2"
 	"testing"
 	"time"
 
@@ -69,6 +71,59 @@ func TestLayouts(t *testing.T) {
 	if got := l.Rates().Put; got != 6 {
 		t.Errorf("3 groups on 8 agents: %v puts a second, want 6", got)
 	}
+}
+
+// flushed plays appends at random times and counts the flushes of each group
+// and the moments at which an agent flushes anything.
+func flushed(r *rand.Rand, l Load, d time.Duration) (commits, segments float64) {
+	next := make([]float64, l.Groups) // when a group's open batch is flushed
+	ticks := map[[2]int]bool{}
+	every := l.Flush.Seconds()
+	for now := 0.0; now < d.Seconds(); now += r.ExpFloat64() / l.Appends {
+		g := r.IntN(l.Groups)
+		if now < next[g] {
+			continue
+		}
+		commits++
+		if !l.Ticks {
+			next[g] = now + every
+			segments++
+			continue
+		}
+		tick := int(now/every) + 1
+		next[g] = float64(tick) * every
+		ticks[[2]int{g % l.Agents, tick}] = true
+	}
+	if l.Ticks {
+		segments = float64(len(ticks))
+	}
+	return commits / d.Seconds(), segments / d.Seconds()
+}
+
+// Groups with a segment of their own flush an interval after the first append
+// since the last flush. Those that share one flush on the ticks of their agent.
+func TestFlushesOfRandomAppends(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	for _, l := range []Load{
+		{Agents: 1, Groups: 1, Appends: 4}, {Agents: 1, Groups: 16, Appends: 4}, {Agents: 2, Groups: 16, Appends: 40}, {Agents: 4, Groups: 64, Appends: 400}, {Agents: 1, Groups: 4, Appends: 1000},
+	} {
+		l.Flush = 250 * time.Millisecond
+		for _, l.Layout = range []Layout{Separate, Shared} {
+			l.Ticks = l.Layout == Shared
+			commits, segments := flushed(r, l, 2*time.Hour)
+			near(t, fmt.Sprintf("commits of %+v", l), l.Commits()/commits, 1, 0.02)
+			near(t, fmt.Sprintf("segments of %+v", l), l.Segments()/segments, 1, 0.02)
+		}
+	}
+}
+
+// A segment never takes more than one full batch of each group.
+func TestSharedSegmentsOfLargeBatches(t *testing.T) {
+	l := Load{Agents: 1, Groups: 4, Flush: time.Second, BatchBytes: 4 << 20, BytesPerSecond: 64 << 20, Layout: Shared}
+	near(t, "commits", l.Commits(), 16, 1e-9)
+	near(t, "segments", l.Segments(), 16, 1e-9)
+	l.BytesPerSecond = 2 << 20
+	near(t, "segments of small batches", l.Segments(), 1, 1e-9)
 }
 
 func TestSteadyRequests(t *testing.T) {

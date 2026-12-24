@@ -75,6 +75,7 @@ func sections(r *result) []edit {
 	spec(func(s *sim.Spec) bool { return drop(&s.Store.Budget) })
 	spec(func(s *sim.Spec) bool { return drop(&s.Cluster.Prune) })
 	spec(func(s *sim.Spec) bool { return drop(&s.Writer.Inline) })
+	spec(func(s *sim.Spec) bool { return drop(&s.Writer.Shared) })
 	spec(func(s *sim.Spec) bool { return clear(&s.Writer) })
 	spec(func(s *sim.Spec) bool { return clear(&s.Workload.RateChange) })
 	spec(func(s *sim.Spec) bool { return clear(&s.Workload.MemberCrash) })

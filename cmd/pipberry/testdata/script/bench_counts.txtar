@@ -1,0 +1,21 @@
+# What agents send is what the cost model says: with a segment for each group,
+# with one for all, and with none. A run this short misses the hints and gains
+# or loses a flush at either end, so 10% off is fine here.
+localstore PIPBERRY_STORAGE_ENDPOINT
+exec pipberry bench run plan.yaml --out results
+stdout '^\| shared_segments=false inline_threshold=0 +\| 100\.00% +\| -?[0-9]\.[0-9]% +\|$'
+stdout '^\| shared_segments=false inline_threshold=64KiB \| 100\.00% +\| -?[0-9]\.[0-9]% +\|$'
+stdout '^\| shared_segments=true inline_threshold=0 +\| 100\.00% +\| -?[0-9]\.[0-9]% +\|$'
+stdout '^\| shared_segments=true inline_threshold=64KiB +\| 100\.00% +\| -?[0-9]\.[0-9]% +\|$'
+
+-- plan.yaml --
+id: B-00
+title: Counted against the model
+runs: 1
+warmup: 500ms
+measure: 4s
+show: [acked, off]
+base: {partitions: 8, rate: 1600, bytes: 100, write.max_batch_delay: 100ms}
+vary:
+  write.shared_segments: [false, true]
+  write.inline_threshold: [0, 64KiB]

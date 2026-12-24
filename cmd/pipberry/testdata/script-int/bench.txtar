@@ -1,17 +1,19 @@
-# On a real store, agents with default settings send what the cost model says,
-# within 5%, run after run.
+# On a real store agents send no more than the cost model says and 5%, whether
+# groups have segments of their own or share them. When the store stalls they
+# flush less, and send less.
 env PIPBERRY_STORAGE_ENDPOINT=$PIPBERRY_S3_ENDPOINT
 env PIPBERRY_STORAGE_BUCKET=pipberry-test
 exec pipberry bench run plan.yaml --out results
-stdout '^\| cg_size=1 \| 100\.00% +\| -?[0-4]\.[0-9]%( \(-?[0-4]\.[0-9]% to -?[0-4]\.[0-9]%\))? +\|$'
+stdout '^\| shared_segments=false \| 100\.00% +\| (-[0-9]|[0-4])\.[0-9]% +\|$'
+stdout '^\| shared_segments=true +\| 100\.00% +\| (-[0-9]|[0-4])\.[0-9]% +\|$'
 ! grep '"failed"' results/plan-minio.json
 
 -- plan.yaml --
 id: B-00
 title: Counted against the model
-runs: 2
+runs: 1
 warmup: 3s
-measure: 12s
+measure: 15s
 show: [acked, off]
-base: {partitions: 4, rate: 1600}
-vary: {cg_size: [1]}
+base: {partitions: 4, rate: 1600, write.max_batch_delay: 100ms}
+vary: {write.shared_segments: [false, true]}

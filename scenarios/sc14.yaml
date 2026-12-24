@@ -63,6 +63,7 @@ buggify:
 writer:
   checkpoint_every: [0, 20]
   inline: {bytes: [100, 4000], on: 40}
+  shared: {linger: [1ms, 50ms], on: 40}
 
 chaos:
   disrupt: {every: [500ms, 5s], down: [50ms, 3s], crash: 50, takeover: 35, handoff: 15, stay: 10, on: 50}

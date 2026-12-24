@@ -9,7 +9,9 @@ A log on object storage pays per request, so the bill follows from a few knobs.
 ```
 commits/s    busy groups / (flush interval + mean gap between the appends of a group),
              or more if write.max_batch_bytes fills up first
-segments/s   as many (separate), one per agent and flush (shared), none (inline)
+             shared: busy groups x the share of ticks in which a group got an append / flush interval
+segments/s   as many (separate), none (inline)
+             shared: agents x the share of ticks in which an agent got an append / flush interval
 PUT/s        commits + segments + heartbeats + hints + checkpoints
 LIST/s       one per agent every 5 s, billed like a PUT
 GET/s        an idle owner's probe every 2 s
@@ -45,6 +47,10 @@ arrive a second when that is too few to fill every flush.
   ([ADR-016](adr/016-inline-commits.md)): half the PUTs of separate segments, for a third more bytes.
   Set it once every agent runs 0.1.7, and create the cluster with `gc.prune_chain` if retention is
   to free that data again.
+- `write.shared_segments` has all groups of an agent flush together into one segment
+  ([ADR-040](adr/040-groups-share-segments.md)). With 16 busy groups that is 17 PUTs a flush
+  instead of 32. One group alone gains nothing, and groups with an append or two per flush commit
+  up to 30% more often.
 - An idle group costs its owner $0.52 a month in probes.
 - 10 MiB/s kept for 7 days is about 6 TB, or $140 a month.
 

@@ -74,9 +74,9 @@ var Kinds = []Kind{
 	{"death", LaneAgent, "the process will never come back", nil},
 	{"drift", LaneAgent, "the clock's rate changed", []FieldSpec{str("ppm", "parts per million, signed")}},
 	{"effect", LaneAgent, "a machine returned an effect", []FieldSpec{
-		str("machine", "writer/<group>, reader/<group>, catalog, liveness, pass-<n> or prune-<n>"), str("eff", "put, get, list, timer, reply or alert"),
-		opt(num("id", "of a request or timer")), opt(str("key", "of a put or get")), opt(str("prefix", "of a list")), opt(nanos("after", "of a timer")),
-		opt(num("to", "the client a reply goes to")), opt(str("body", "the reply's type")), opt(str("code", "of an alert")), opt(str("reason", "of an alert")),
+		str("machine", "writer/<group>, reader/<group>, catalog, liveness, packer, pass-<n> or prune-<n>"), str("eff", "put, get, list, timer, reply, alert or ask"),
+		opt(num("id", "of a request, timer or question")), opt(str("key", "of a put or get")), opt(str("prefix", "of a list")), opt(nanos("after", "of a timer")),
+		opt(num("to", "the client a reply goes to")), opt(str("body", "the reply's or question's type")), opt(str("code", "of an alert")), opt(str("reason", "of an alert")),
 	}},
 	{"fault", LaneStore, "a fault hit a request", []FieldSpec{str("kind", "the fault"), request}},
 	{"gc.delete", LaneGC, "the GC deletes a segment", []FieldSpec{str("key", "the segment")}},
@@ -85,8 +85,8 @@ var Kinds = []Kind{
 	{"group.open", LaneAgent, "a writer recovered its group", []FieldSpec{str("cg", "the commit group"), str("phase", "the writer's phase"), num("head", "the newest generation"), num("epoch", "the epoch in effect"), str("owner", "its owner")}},
 	{"half_open", LaneNet, "messages one way began to vanish", []FieldSpec{str("from", "sender"), str("to", "receiver")}},
 	{"handle", LaneAgent, "a machine was handed an event", []FieldSpec{
-		str("machine", "writer/<group>, reader/<group>, catalog, liveness, pass-<n> or prune-<n>"), str("ev", "start, request, store or timer"),
-		opt(num("id", "of a store result or timer")), opt(outcome), opt(num("from", "the client asking")), opt(str("body", "the request's type")),
+		str("machine", "writer/<group>, reader/<group>, catalog, liveness, packer, pass-<n> or prune-<n>"), str("ev", "start, request, store, timer or answer"),
+		opt(num("id", "of a store result, timer or answer")), opt(outcome), opt(num("from", "the client asking")), opt(str("body", "the request's or answer's type")),
 	}},
 	{"heal", LaneNet, "every partition healed", nil},
 	{"join", LaneOperator, "an agent will join late", []FieldSpec{str("agent", "who"), nanos("at", "when")}},

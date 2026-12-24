@@ -1,0 +1,59 @@
+# The groups of an agent share a segment per flush, and nothing else changes:
+# each has its own chain, and the segment stays for as long as one needs it.
+localstore PIPBERRY_STORAGE_ENDPOINT
+freeport PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT &agent&
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry topic create orders --partitions 4
+exec pipberry topic create clicks --partitions 4
+exec pipberry produce orders --partition 0 --file warm.jsonl
+exec pipberry produce orders --partition 1 --file warm.jsonl
+exec pipberry produce orders --partition 2 --file warm.jsonl
+exec pipberry produce orders --partition 3 --file warm.jsonl
+exec pipberry verify --config pipberry.yaml --deep
+stdout '^segments  4 of 4 read'
+
+exec pipberry produce orders --file keys.jsonl
+exec pipberry debug chain orders.g0 --config pipberry.yaml
+stdout 'append .*orders/0 offsets 1\.\.[0-9]+ in 1 blocks$'
+exec pipberry debug chain orders.g3 --config pipberry.yaml
+stdout 'append .*orders/3 offsets 1\.\.[0-9]+ in 1 blocks$'
+exec pipberry verify --config pipberry.yaml --deep
+stdout '^segments  [56] of [56] read'
+stdout '^result    ok$'
+exec pipberry gc run --config pipberry.yaml --grace 0s --dry-run
+stdout '^kept +[56] \([0-9]+B\) live, 0 '
+
+kill -INT agent
+wait agent
+
+-- warm.jsonl --
+{"value": "first"}
+-- keys.jsonl --
+{"key": "a", "value": "1"}
+{"key": "b", "value": "2"}
+{"key": "c", "value": "3"}
+{"key": "d", "value": "4"}
+{"key": "e", "value": "5"}
+{"key": "f", "value": "6"}
+{"key": "g", "value": "7"}
+{"key": "h", "value": "8"}
+{"key": "i", "value": "9"}
+{"key": "j", "value": "10"}
+{"key": "k", "value": "11"}
+{"key": "l", "value": "12"}
+{"key": "m", "value": "13"}
+{"key": "n", "value": "14"}
+{"key": "o", "value": "15"}
+{"key": "p", "value": "16"}
+-- pipberry.yaml --
+cluster: test
+storage:
+  bucket: b
+  profile: minio
+write:
+  max_batch_delay: 400ms
+  shared_segments: true
+server:
+  agent_id: a1

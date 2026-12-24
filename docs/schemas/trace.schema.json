@@ -444,7 +444,7 @@
               "type": "integer"
             },
             "body": {
-              "description": "the reply's type",
+              "description": "the reply's or question's type",
               "type": "string"
             },
             "code": {
@@ -452,11 +452,11 @@
               "type": "string"
             },
             "eff": {
-              "description": "put, get, list, timer, reply or alert",
+              "description": "put, get, list, timer, reply, alert or ask",
               "type": "string"
             },
             "id": {
-              "description": "of a request or timer",
+              "description": "of a request, timer or question",
               "type": "integer"
             },
             "key": {
@@ -464,7 +464,7 @@
               "type": "string"
             },
             "machine": {
-              "description": "writer/<group>, reader/<group>, catalog, liveness, pass-<n> or prune-<n>",
+              "description": "writer/<group>, reader/<group>, catalog, liveness, packer, pass-<n> or prune-<n>",
               "type": "string"
             },
             "prefix": {
@@ -781,11 +781,11 @@
         "f": {
           "properties": {
             "body": {
-              "description": "the request's type",
+              "description": "the request's or answer's type",
               "type": "string"
             },
             "ev": {
-              "description": "start, request, store or timer",
+              "description": "start, request, store, timer or answer",
               "type": "string"
             },
             "from": {
@@ -793,11 +793,11 @@
               "type": "integer"
             },
             "id": {
-              "description": "of a store result or timer",
+              "description": "of a store result, timer or answer",
               "type": "integer"
             },
             "machine": {
-              "description": "writer/<group>, reader/<group>, catalog, liveness, pass-<n> or prune-<n>",
+              "description": "writer/<group>, reader/<group>, catalog, liveness, packer, pass-<n> or prune-<n>",
               "type": "string"
             },
             "outcome": {

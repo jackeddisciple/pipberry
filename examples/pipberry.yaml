@@ -28,7 +28,8 @@ server:
 write:
   max_batch_bytes: 4MiB
   max_batch_delay: 50ms
-  inline_threshold: 0
+  inline_threshold: 0              # flushes up to this size, 64KiB at most, go into the commit itself
+  shared_segments: false           # one segment per tick for all groups of the agent, not one for each
   group_buffer: 64MiB
   agent_buffer: 512MiB
 read:

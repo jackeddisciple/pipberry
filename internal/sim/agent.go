@@ -4,6 +4,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/offsets"
 	"github.com/jackeddisciple/pipberry/internal/core/ownership"
+	"github.com/jackeddisciple/pipberry/internal/core/packer"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/topics"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
@@ -75,7 +76,7 @@ type group struct {
 
 func newAgent(w *World, name string, eager bool) *Agent {
 	a := &Agent{w: w, p: NewProcess(w.s, name), eager: eager}
-	a.p.Wire(Wiring{Tell: a.told, Store: w.st, Trace: w.tr, Entropy: w.e, Budget: w.cfg.Budget, Buggify: w.buggify, Alert: w.alert, Cost: w.cfg.Cost, Plant: env.Plant(w.cfg.Plant)})
+	a.p.Wire(Wiring{Tell: a.told, Route: func(any) string { return "packer" }, Store: w.st, Trace: w.tr, Entropy: w.e, Budget: w.cfg.Budget, Buggify: w.buggify, Alert: w.alert, Cost: w.cfg.Cost, Plant: env.Plant(w.cfg.Plant)})
 	a.p.Boot(a.boot)
 	return a
 }
@@ -114,6 +115,13 @@ func (a *Agent) boot() {
 			panic(err)
 		}
 		a.p.Host("liveness", m)
+	}
+	if wc := a.w.cfg.Writer; wc.Shared {
+		p, err := packer.New(packer.Config{Agent: a.p.name, Linger: a.w.cfg.Linger, RetryBase: wc.RetryBase, RetryMax: wc.RetryMax, Deadline: wc.CommitDeadline})
+		if err != nil {
+			panic(err)
+		}
+		a.p.Host("packer", p)
 	}
 	a.retention()
 	if !a.eager {

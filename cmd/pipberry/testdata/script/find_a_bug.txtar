@@ -1,9 +1,9 @@
 # The README's bug hunt, verbatim. The bundle names follow from the traces, so
 # whatever changes those changes the README too.
 ! exec pipberry sim run --scenario SC-11 --seed 53 --plant gc-skips-slot-check
-stdout 'sim-out/bundles/sc11-0x35-d2abeb962e94'
-exec pipberry sim minimize sim-out/bundles/sc11-0x35-d2abeb962e94
-stdout '^events +4894 +60$'
-exec pipberry sim inspect --html sim-out/bundles/sc11-0x35-4ebb148a13ec
+stdout 'sim-out/bundles/sc11-0x35-a5bc32a7eaf5'
+exec pipberry sim minimize sim-out/bundles/sc11-0x35-a5bc32a7eaf5
+stdout '^events +5993 +59$'
+exec pipberry sim inspect --html sim-out/bundles/sc11-0x35-f30ce8d8707b
 stdout 'INV-10'
-exec pipberry sim diff sim-out/bundles/sc11-0x35-4ebb148a13ec
+exec pipberry sim diff sim-out/bundles/sc11-0x35-f30ce8d8707b

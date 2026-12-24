@@ -60,6 +60,7 @@ var plants = []Plant{
 	corePlant(env.PlantLinkAtSeal, "", "INV-08", "SC-02", "a commit links to a head that has moved"),
 	corePlant(env.PlantCommitBeforeUpload, "", "INV-09", "SC-02", "a commit does not wait for its segment"),
 	corePlant(env.PlantServesUnclaimed, "", "INV-13", "SC-11", "a writer serves at another agent's epoch"),
+	corePlant(env.PlantCollectsForOne, "", "INV-10", "SC-11", "the gc deletes a shared segment once its first group is done with it"),
 	corePlant(env.PlantPrunesTakeovers, "", "INV-08", "SC-15", "pruning deletes epoch changes like any other record"),
 	corePlant(env.PlantPrunesInline, "", "INV-10", "SC-15", "pruning deletes records that hold live data inline"),
 	corePlant(env.PlantTrustsMissing, "", "INV-11", "SC-15", "a pruned record is taken for the end of the chain"),

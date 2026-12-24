@@ -58,6 +58,9 @@ const (
 	// PlantTrustsSlot serves once its epoch change has a slot, although the
 	// record there before may have been pruned.
 	PlantTrustsSlot Plant = "trusts-slot"
+	// PlantCollectsForOne collects a segment by the first slot it lists,
+	// although other groups may share it.
+	PlantCollectsForOne Plant = "collects-for-one"
 	// PlantPrunesTakeovers prunes epoch changes like any other record.
 	PlantPrunesTakeovers Plant = "prunes-takeovers"
 	// PlantPrunesInline prunes a record although it holds live data inline.

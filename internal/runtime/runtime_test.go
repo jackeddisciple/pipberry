@@ -570,3 +570,147 @@ func TestStopEndsOneActorAndFreesItsName(t *testing.T) {
 	r.Stop("a")
 	r.Stop("never spawned")
 }
+
+// asker passes each request on to another actor and replies with the answer.
+type asker struct {
+	ids     core.IDs
+	waiting map[uint64]core.ClientRef
+}
+
+type question struct{ n, size int }
+
+func (q question) Size() int { return q.size }
+
+func (m *asker) Handle(ev core.Event, _ env.Env) []core.Effect {
+	switch ev := ev.(type) {
+	case core.Request:
+		id := m.ids.Next()
+		m.waiting[id] = ev.From
+		return []core.Effect{core.Ask{ID: id, Body: ev.Body}}
+	case core.Answer:
+		to := m.waiting[ev.ID]
+		delete(m.waiting, ev.ID)
+		return []core.Effect{core.Reply{To: to, Body: ev.Body}}
+	}
+	return nil
+}
+
+func toOracle(body any) string {
+	if _, ok := body.(question); ok {
+		return "oracle"
+	}
+	return ""
+}
+
+// oracle doubles the questions it gets, eight at a time and last one first.
+func oracle() machineFunc {
+	var held []core.Request
+	return func(ev core.Event, _ env.Env) []core.Effect {
+		req, ok := ev.(core.Request)
+		if !ok {
+			return nil
+		}
+		if held = append(held, req); len(held) < 8 {
+			return nil
+		}
+		var out []core.Effect
+		for _, h := range slices.Backward(held) {
+			out = append(out, core.Reply{To: h.From, Body: 2 * h.Body.(question).n})
+		}
+		held = nil
+		return out
+	}
+}
+
+func TestAnAnswerFindsWhoAsked(t *testing.T) {
+	r := newRuntime(t, Config{Route: toOracle})
+	spawn(t, r, "oracle", oracle())
+	var wg sync.WaitGroup
+	for i := range 4 {
+		a := spawn(t, r, "asker"+string(rune('0'+i)), &asker{waiting: map[uint64]core.ClientRef{}})
+		for j := range 200 {
+			wg.Go(func() {
+				n := 1000*i + j
+				if got := call(t, a, question{n: n}); got != 2*n {
+					t.Errorf("asked %d, heard %v", n, got)
+				}
+			})
+		}
+	}
+	wg.Wait()
+}
+
+// What an actor asks about is already counted as part of what it was asked.
+func TestAnAskNeedsNoRoomOfItsOwn(t *testing.T) {
+	r := newRuntime(t, Config{Route: toOracle, MaxGroupBytes: 1000 + RequestOverhead, MaxAgentBytes: 1000 + RequestOverhead})
+	holds := make(chan core.ClientRef, 1)
+	o := spawn(t, r, "oracle", machineFunc(func(ev core.Event, _ env.Env) []core.Effect {
+		switch ev := ev.(type) {
+		case core.Request:
+			holds <- ev.From
+		case core.TimerFired:
+			return []core.Effect{core.Reply{To: core.ClientRef(ev.ID), Body: "ok"}}
+		}
+		return nil
+	}))
+	a := spawn(t, r, "asker", &asker{waiting: map[uint64]core.ClientRef{}})
+	done := make(chan any, 1)
+	go func() { got, _ := a.Call(context.Background(), question{size: 1000}); done <- got }()
+	ref := <-holds
+	if got := r.Buffered(); got != 1000+RequestOverhead {
+		t.Errorf("%d bytes held for one request", got)
+	}
+	_ = o.Send(core.TimerFired{ID: uint64(ref)})
+	if got := <-done; got != "ok" || r.Buffered() != 0 {
+		t.Errorf("heard %v, %d bytes held after it", got, r.Buffered())
+	}
+}
+
+func TestAnAskEndsWithEitherActor(t *testing.T) {
+	r := newRuntime(t, Config{Route: toOracle})
+	a := spawn(t, r, "asker", &asker{waiting: map[uint64]core.ClientRef{}})
+	silent := func(body any) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		if got, err := a.Call(ctx, body); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("heard %v, %v", got, err)
+		}
+	}
+	silent("nobody takes this")
+	silent(question{})
+	release := make(chan struct{})
+	spawn(t, r, "oracle", machineFunc(func(ev core.Event, _ env.Env) []core.Effect {
+		if req, ok := ev.(core.Request); ok {
+			<-release
+			return []core.Effect{core.Reply{To: req.From, Body: "late"}}
+		}
+		return nil
+	}))
+	silent(question{})
+	r.Stop("asker")
+	close(release)
+	r.Stop("oracle")
+	a = spawn(t, r, "asker", &asker{waiting: map[uint64]core.ClientRef{}})
+	silent(question{})
+	if r.Buffered() != 64 {
+		t.Errorf("%d bytes held for the one request left", r.Buffered())
+	}
+}
+
+func TestActorsReadOneClock(t *testing.T) {
+	r := newRuntime(t, Config{})
+	now := machineFunc(func(ev core.Event, e env.Env) []core.Effect {
+		if req, ok := ev.(core.Request); ok {
+			return []core.Effect{core.Reply{To: req.From, Body: e.Now()}}
+		}
+		return nil
+	})
+	a := spawn(t, r, "a", now)
+	time.Sleep(50 * time.Millisecond)
+	b := spawn(t, r, "b", now)
+	first, second := call(t, a, nil).(time.Duration), call(t, b, nil).(time.Duration)
+	if second < first || first < 50*time.Millisecond {
+		t.Fatalf("a says %v, then b says %v", first, second)
+	}
+}

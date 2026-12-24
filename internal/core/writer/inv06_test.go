@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackeddisciple/pipberry/internal/check/refmodel"
 	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/packer"
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
@@ -42,9 +43,13 @@ func TestEachSequenceCommitsAtMostOnce(t *testing.T) {
 			t.Parallel()
 			var st retryStats
 			for seed := uint64(shard); seed < uint64(n); seed += shards {
-				for _, inline := range slices.Compact([]int{0, inlineFor(seed)}) {
-					if !runRetrySchedule(t, seed, inline, &st) {
-						t.Fatalf("seed %d failed; rerun with PIPBERRY_RETRY_SCHEDULES and that seed", seed)
+				ways := slices.Compact([]way{{}, {inline: inlineFor(seed)}})
+				if seed/8%2 == 0 {
+					ways = append(ways, way{shared: true})
+				}
+				for _, how := range ways {
+					if !runRetrySchedule(t, seed, how, &st) {
+						t.Fatalf("seed %d failed with %+v; rerun with PIPBERRY_RETRY_SCHEDULES and that seed", seed, how)
 					}
 				}
 			}
@@ -84,7 +89,7 @@ func (cl *retryClient) produce(seq uint64) Produce {
 	return Produce{Topic: cl.key.Part.Topic, Partition: cl.key.Part.Partition, Producer: cl.key.ID, Seq: seq, Records: cl.batches[seq]}
 }
 
-func runRetrySchedule(t *testing.T, seed uint64, inline int, st *retryStats) bool {
+func runRetrySchedule(t *testing.T, seed uint64, how way, st *retryStats) bool {
 	r := rand.New(rand.NewPCG(seed, 0x1d06))
 	fail := func(format string, args ...any) bool {
 		t.Errorf("seed %d: "+format, append([]any{seed}, args...)...)
@@ -93,7 +98,7 @@ func runRetrySchedule(t *testing.T, seed uint64, inline int, st *retryStats) boo
 	parts := []format.PartitionRef{p0, {Topic: "orders", Partition: 1}}[:1+r.IntN(2)]
 	ids := []format.UUID{prodA, prodB, {0x01, 0x93, 15: 0xc}}[:1+r.IntN(3)]
 	cfg := testConfig()
-	cfg.Partitions, cfg.InlineBytes = parts, inline
+	cfg.Partitions, cfg.InlineBytes, cfg.Shared = parts, how.inline, how.shared
 	cfg.MaxBatchDelay = time.Duration(1+r.IntN(20)) * time.Millisecond
 	cfg.CommitDeadline = []time.Duration{150 * time.Millisecond, time.Second, time.Minute}[r.IntN(3)]
 	cfg.RecheckBase, cfg.RecheckMax = 20*time.Millisecond, 300*time.Millisecond
@@ -102,6 +107,13 @@ func runRetrySchedule(t *testing.T, seed uint64, inline int, st *retryStats) boo
 	c.d.Shuffle = r.IntN(2) == 0
 	injectFaults(c, r)
 	w := c.add("w", cfg, nil)
+	next := cfg
+	next.CG, next.Partitions = "clicks.g0", []format.PartitionRef{{Topic: "clicks", Partition: 0}}
+	pack := packer.Config{Deadline: cfg.CommitDeadline, Linger: time.Duration(1+r.IntN(5)) * time.Millisecond, RetryMax: 200 * time.Millisecond}
+	if how.shared {
+		c.share(pack)
+		c.add("next", next, nil)
+	}
 
 	var clients []*retryClient
 	for _, part := range parts {
@@ -116,9 +128,13 @@ func runRetrySchedule(t *testing.T, seed uint64, inline int, st *retryStats) boo
 	retryLater := func(cl *retryClient) {
 		cl.resend = c.clock.Now() + time.Duration(5+r.IntN(300))*time.Millisecond
 	}
-	crashes := 0
+	crashes, noise := 0, uint64(0)
 	for {
 		done := true
+		if how.shared && r.IntN(8) == 0 {
+			c.d.Call("next", Produce{Topic: "clicks", Producer: prodB, Seq: noise, Records: records(1, "noise")})
+			noise++
+		}
 		for _, cl := range clients {
 			for _, ref := range slices.Sorted(maps.Keys(cl.calls)) {
 				seq := cl.calls[ref]
@@ -177,7 +193,12 @@ func runRetrySchedule(t *testing.T, seed uint64, inline int, st *retryStats) boo
 		case x < 2 && crashes < 3:
 			crashes++
 			st.Crashes++
-			lost := c.d.Crash("w", func(core.Effect) bool { return r.IntN(2) == 0 })
+			sent := func(core.Effect) bool { return r.IntN(2) == 0 }
+			lost := c.d.Crash("w", sent)
+			if how.shared {
+				c.d.Crash(packerNode, sent)
+				c.d.Crash("next", sent)
+			}
 			c.d.Settle()
 			c.store.Flush()
 			for _, cl := range clients {
@@ -189,6 +210,10 @@ func runRetrySchedule(t *testing.T, seed uint64, inline int, st *retryStats) boo
 				}
 			}
 			w = c.recoverWriter("w", cfg)
+			if how.shared {
+				c.share(pack)
+				c.recoverWriter("next", next)
+			}
 		case x < 60 && c.d.Queued() > 0:
 			c.d.Step()
 		default:
@@ -210,6 +235,11 @@ func runRetrySchedule(t *testing.T, seed uint64, inline int, st *retryStats) boo
 	c.store.Flush()
 	b := c.bucket()
 	final, recs := replay(t, b)
+	if how.shared {
+		if _, _, err := b.Replay(next.CG, producer.Config{}); err != nil {
+			return fail("the other group: %v", err)
+		}
+	}
 	if ph, _ := w.Phase(); ph == "serving" {
 		if diff := cmp.Diff(final, stateOf(w.State())); diff != "" {
 			return fail("writer state differs from the chain:\n%s", diff)

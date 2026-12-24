@@ -118,9 +118,10 @@ func TestWhatOnlyTheVerifierSeesFailsTheCampaign(t *testing.T) {
 	}
 }
 
+// Seeds 2 and 3 both run into the planted bug.
 func TestInvariantAndVerifierFailuresAreOneFailure(t *testing.T) {
 	sc, _ := sim.Lookup("SC-11")
-	p := Plan{Scenarios: []sim.Scenario{sc}, Seeds: 2, Shards: 1, Parallel: 2, Plant: sim.PlantGCSkipsSlotCheck, Bundles: t.TempDir(), Build: bundle.Build{Commit: "c", Go: "g", Sim: "s"}, Verify: 1,
+	p := Plan{Scenarios: []sim.Scenario{sc}, From: 2, Seeds: 2, Shards: 1, Parallel: 2, Plant: sim.PlantGCSkipsSlotCheck, Bundles: t.TempDir(), Build: bundle.Build{Commit: "c", Go: "g", Sim: "s"}, Verify: 1,
 		Audit: func(context.Context, *sim.World) ([]audit.Finding, error) {
 			return []audit.Finding{{Code: "V-20", Severity: "error"}}, nil
 		}}

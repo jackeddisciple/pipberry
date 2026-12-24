@@ -1,6 +1,6 @@
 id: SC-02
 name: concurrent-producers
-about: many producers per partition in shared commit groups, with bursts and rate changes, so batches from many producers ride each commit
+about: many producers per partition in shared commit groups, with bursts and rate changes, so batches from many producers ride each commit and many groups each segment
 invariants: [INV-02, INV-06]
 
 cluster:
@@ -22,6 +22,7 @@ active: [8s, 15s]
 
 writer:
   inline: {bytes: [100, 2000], on: 30}
+  shared: {linger: [1ms, 20ms], on: 30}
 
 store:
   faults:

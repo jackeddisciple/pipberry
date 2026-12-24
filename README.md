@@ -75,7 +75,7 @@ offset, err := p.Send(ctx, pipberry.Record{Key: []byte("order-42"), Value: body}
   even while agents write to it. It has 22 checks and names all 71 kinds of damage it is tested
   with ([matrix](docs/evidence/detection-matrix.md)). It can only read, counts every request and
   never touches a paid endpoint unasked.
-- A bug zoo: twelve classic protocol mistakes and fifteen more, planted on purpose. Each is
+- A bug zoo: twelve classic protocol mistakes and sixteen more, planted on purpose. Each is
   caught within a median of 15 seeds or fewer ([results](docs/evidence/bug-zoo.md)).
 - Failures you can read: a failing run becomes a bundle that replays anywhere, shrinks to a few
   dozen events and opens as a timeline.
@@ -88,9 +88,9 @@ offset, err := p.Send(ctx, pipberry.Record{Key: []byte("order-42"), Value: body}
 
 ```sh
 pipberry sim run --scenario SC-11 --seed 53 --plant gc-skips-slot-check   # fails, writes a bundle
-pipberry sim minimize sim-out/bundles/sc11-0x35-d2abeb962e94              # 4,894 events to 60
-pipberry sim inspect --html sim-out/bundles/sc11-0x35-4ebb148a13ec > bug.html
-pipberry sim diff sim-out/bundles/sc11-0x35-4ebb148a13ec                  # after a fix: what changed
+pipberry sim minimize sim-out/bundles/sc11-0x35-a5bc32a7eaf5              # 5,993 events to 59
+pipberry sim inspect --html sim-out/bundles/sc11-0x35-f30ce8d8707b > bug.html
+pipberry sim diff sim-out/bundles/sc11-0x35-f30ce8d8707b                  # after a fix: what changed
 ```
 
 ## Develop

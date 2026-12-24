@@ -36,6 +36,9 @@ type Driver struct {
 	OnHandle func(Entry)
 	// OnTell, when set, gets what machines tell their host.
 	OnTell func(node string, body any)
+	// Route names the machine that takes what another one asks. Asks and
+	// their answers queue up with the store effects.
+	Route func(body any) string
 
 	store   store.Store
 	clock   *env.Manual
@@ -46,6 +49,7 @@ type Driver struct {
 	seq     uint64
 	refs    core.ClientRef
 	open    map[core.ClientRef]string
+	asks    map[core.ClientRef]ask
 	replies map[core.ClientRef]any
 	log     []Entry
 	alerts  []NodeAlert
@@ -65,12 +69,21 @@ type node struct {
 	env env.Env
 }
 
-// queued keeps the node that issued it, so a crashed machine's requests
-// never answer a new machine under the same name.
+// queued is a store effect of a node, or an event on its way to it. It keeps
+// the node itself, so a crashed machine's requests never answer a new machine
+// under the same name.
 type queued struct {
 	node string
 	n    *node
 	eff  core.Effect
+	ev   core.Event
+}
+
+// ask is who gets the reply to a request that another machine made.
+type ask struct {
+	node string
+	n    *node
+	id   uint64
 }
 
 type timer struct {
@@ -83,7 +96,7 @@ type timer struct {
 func New(s store.Store, clock *env.Manual, seed uint64) *Driver {
 	return &Driver{
 		store: s, clock: clock, rand: env.NewManual(seed).Rand(),
-		nodes: map[string]*node{}, open: map[core.ClientRef]string{}, replies: map[core.ClientRef]any{},
+		nodes: map[string]*node{}, open: map[core.ClientRef]string{}, replies: map[core.ClientRef]any{}, asks: map[core.ClientRef]ask{},
 		paused: map[string][]core.Event{},
 	}
 }
@@ -116,9 +129,11 @@ func (d *Driver) Timers() int         { return len(d.timers) }
 
 // Pending returns the queued store effects in queue order.
 func (d *Driver) Pending() []core.Effect {
-	out := make([]core.Effect, len(d.queue))
-	for i, q := range d.queue {
-		out[i] = q.eff
+	var out []core.Effect
+	for _, q := range d.queue {
+		if q.eff != nil {
+			out = append(out, q.eff)
+		}
 	}
 	return out
 }
@@ -157,13 +172,26 @@ func (d *Driver) Send(name string, ev core.Event) {
 				panic(fmt.Sprintf("coretest: %s replied to client %d, which it does not owe a reply", name, e.To))
 			}
 			delete(d.open, e.To)
-			d.replies[e.To] = e.Body
+			if a, ok := d.asks[e.To]; ok {
+				delete(d.asks, e.To)
+				d.queue = append(d.queue, queued{node: a.node, n: a.n, ev: core.Answer{ID: a.id, Body: e.Body}})
+			} else {
+				d.replies[e.To] = e.Body
+			}
 		case core.Alert:
 			d.alerts = append(d.alerts, NodeAlert{Node: name, Alert: e})
 		case core.Tell:
 			if d.OnTell != nil {
 				d.OnTell(name, e.Body)
 			}
+		case core.Ask:
+			to := d.Route(e.Body)
+			if d.nodes[to] == nil {
+				break
+			}
+			d.refs++
+			d.open[d.refs], d.asks[d.refs] = to, ask{node: name, n: n, id: e.ID}
+			d.queue = append(d.queue, queued{node: to, n: d.nodes[to], ev: core.Request{From: d.refs, Body: e.Body}})
 		default:
 			panic(fmt.Sprintf("coretest: %s returned unknown effect %T", name, eff))
 		}
@@ -176,9 +204,10 @@ func (d *Driver) Send(name string, ev core.Event) {
 // Call sends a client request and returns the ref its reply will carry.
 func (d *Driver) Call(name string, body any) core.ClientRef {
 	d.refs++
-	d.open[d.refs] = name
-	d.Send(name, core.Request{From: d.refs, Body: body})
-	return d.refs
+	ref := d.refs
+	d.open[ref] = name
+	d.Send(name, core.Request{From: ref, Body: body})
+	return ref
 }
 
 func (d *Driver) Reply(ref core.ClientRef) (any, bool) {
@@ -217,7 +246,7 @@ func (d *Driver) Paused(name string) bool {
 }
 
 // Step runs one queued store effect of a running machine and delivers its
-// result.
+// result, or delivers a question or answer between two of them.
 func (d *Driver) Step() bool {
 	var ready []int
 	for i, q := range d.queue {
@@ -234,9 +263,11 @@ func (d *Driver) Step() bool {
 	}
 	q := d.queue[i]
 	d.queue = slices.Delete(d.queue, i, i+1)
-	res := d.exec(q)
+	if q.eff != nil {
+		q.ev = d.exec(q)
+	}
 	if d.nodes[q.node] == q.n {
-		d.Send(q.node, res)
+		d.Send(q.node, q.ev)
 	}
 	return true
 }
@@ -251,14 +282,19 @@ func (d *Driver) Crash(name string, sent func(core.Effect) bool) []core.ClientRe
 	}
 	delete(d.nodes, name)
 	delete(d.paused, name)
-	d.queue = slices.DeleteFunc(d.queue, func(q queued) bool { return q.node == name && !sent(q.eff) })
+	d.queue = slices.DeleteFunc(d.queue, func(q queued) bool { return q.node == name && (q.eff == nil || !sent(q.eff)) })
 	d.timers = slices.DeleteFunc(d.timers, func(t timer) bool { return t.node == name })
 	var lost []core.ClientRef
 	//pipberry:orderless collects and deletes, sorted below
 	for ref, n := range d.open {
-		if n == name {
+		if n != name {
+			continue
+		}
+		delete(d.open, ref)
+		if _, asked := d.asks[ref]; asked {
+			delete(d.asks, ref)
+		} else {
 			lost = append(lost, ref)
-			delete(d.open, ref)
 		}
 	}
 	slices.Sort(lost)

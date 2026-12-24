@@ -90,7 +90,7 @@ func TestASegmentWhoseIntentsOmitTheSlotIsNeverReferenced(t *testing.T) {
 			s.started()
 			seg := one[core.StorePut](t, s.retryAfter(s.send(core.Request{From: 1, Body: produce(prodA, 0, 1)})))
 			f := s.w.sealed
-			hdr, _, err := format.DecodeSegmentHeader(f.segBody)
+			hdr, _, err := format.DecodeSegmentHeader(f.seg.Body)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -99,7 +99,7 @@ func TestASegmentWhoseIntentsOmitTheSlotIsNeverReferenced(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.segBody = seg2
+			f.seg.Body = seg2
 			effects := s.result(seg.ID, store.OK, nil)
 			if puts := all[core.StorePut](effects); len(puts) != 0 {
 				t.Fatalf("a commit referenced the segment: %s", puts[0].Key)

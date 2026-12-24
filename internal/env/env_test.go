@@ -140,3 +140,31 @@ func TestSitesAreSortedUniqueAndNeverFireInProduction(t *testing.T) {
 		}
 	}
 }
+
+func TestAForkSharesTheClockAndNotTheRandomStream(t *testing.T) {
+	a := NewSystem()
+	time.Sleep(2 * time.Millisecond)
+	b := a.Fork()
+	if x, y := a.Now(), b.Now(); y < x || x < 2*time.Millisecond {
+		t.Errorf("clocks at %v, then %v", x, y)
+	}
+	if a.Rand().Uint64() == b.Rand().Uint64() {
+		t.Error("the same random stream")
+	}
+}
+
+func TestEntropyIsTenRandomBytes(t *testing.T) {
+	seen := map[[10]byte]bool{}
+	var set [10]byte
+	r := newRand(1)
+	for range 100 {
+		e := Entropy(r)
+		seen[e] = true
+		for i := range e {
+			set[i] |= e[i]
+		}
+	}
+	if len(seen) != 100 || set != [10]byte{255, 255, 255, 255, 255, 255, 255, 255, 255, 255} {
+		t.Errorf("%d values, bits set in %x", len(seen), set)
+	}
+}

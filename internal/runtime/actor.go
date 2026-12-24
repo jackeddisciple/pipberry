@@ -33,8 +33,12 @@ type Actor struct {
 
 type stopper interface{ Stop() bool }
 
+// pending is a request without a reply yet: from a caller that waits on reply,
+// or from an actor that asked under id.
 type pending struct {
 	reply chan any
+	asker *Actor
+	id    uint64
 	size  int64
 }
 
@@ -186,10 +190,31 @@ func (a *Actor) perform(effects []core.Effect) {
 			if a.rt.cfg.OnTell != nil {
 				a.rt.cfg.OnTell(a.name, e.Body)
 			}
+		case core.Ask:
+			a.ask(e)
 		default:
 			panic(fmt.Sprintf("runtime: actor %s: unknown effect %T", a.name, eff))
 		}
 	}
+}
+
+// ask costs no buffer room: what an actor asks about is what it was asked
+// itself, and that is paid for.
+func (a *Actor) ask(e core.Ask) {
+	to, ok := a.rt.Actor(a.rt.cfg.Route(e.Body))
+	if !ok {
+		return
+	}
+	to.mu.Lock()
+	if to.stopped {
+		to.mu.Unlock()
+		return
+	}
+	to.refs++
+	to.waiters[to.refs] = &pending{asker: a, id: e.ID}
+	to.inbox = append(to.inbox, core.Request{From: to.refs, Body: e.Body})
+	to.mu.Unlock()
+	to.signal()
 }
 
 func (a *Actor) after(e core.SetTimer) {
@@ -216,6 +241,10 @@ func (a *Actor) deliver(e core.Reply) {
 	}
 	a.mu.Unlock()
 	if !ok {
+		return
+	}
+	if c.asker != nil {
+		c.asker.post(core.Answer{ID: c.id, Body: e.Body})
 		return
 	}
 	a.rt.bytes.Add(-c.size)

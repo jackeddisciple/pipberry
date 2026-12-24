@@ -20,6 +20,13 @@ func NewSystem() *System {
 	return &System{start: time.Now(), rand: newRand(binary.LittleEndian.Uint64(seed[:]))}
 }
 
+// Fork is an environment on the same clock with a random stream of its own.
+func (s *System) Fork() *System {
+	f := NewSystem()
+	f.start = s.start
+	return f
+}
+
 // Now uses the monotonic reading captured in start, so wall clock jumps
 // never move it.
 func (s *System) Now() time.Duration { return time.Since(s.start) }

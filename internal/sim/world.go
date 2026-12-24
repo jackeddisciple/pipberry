@@ -34,6 +34,8 @@ type Config struct {
 	// Writer and Reader are templates, as in the agent's config.
 	Writer writer.Config
 	Reader reader.Config
+	// Linger is how long the packer of writers that share segments waits.
+	Linger time.Duration
 	Budget store.Budget
 	// Overcommit lets agents accept appends that Budget may not settle.
 	Overcommit    bool

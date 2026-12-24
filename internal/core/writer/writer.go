@@ -10,6 +10,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/chain"
 	"github.com/jackeddisciple/pipberry/internal/core/ownership"
+	"github.com/jackeddisciple/pipberry/internal/core/packer"
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/core/recovery"
 	"github.com/jackeddisciple/pipberry/internal/env"
@@ -41,6 +42,10 @@ type Config struct {
 	// commit record instead of a segment (ADR-016). Zero turns that off, and
 	// format.MaxInline is the most it can be.
 	InlineBytes int
+	// Shared has a packer put the blocks of a batch into one segment with
+	// those of the agent's other groups (ADR-040). Such writers all seal on
+	// the same ticks, MaxBatchDelay apart.
+	Shared bool
 	// Retries of ambiguous requests back off exponentially from RetryBase
 	// to RetryMax with jitter.
 	RetryBase, RetryMax time.Duration
@@ -336,18 +341,17 @@ type flush struct {
 	reqs      []*accepted
 	trims     []trim
 
+	// offer is what a packer gets to store.
+	offer packer.Offer
 	// refs name the blocks of reqs, in the same order.
 	refs []format.BlockRef
 	// stored: the blocks are where refs say. An inline batch always is, as
 	// it has no segment.
-	stored   bool
-	segKey   string
-	segBody  []byte
-	segSum   [32]byte
+	stored, inline bool
+	// seg holds the blocks unless they are inline. Of a shared one there is
+	// only the key and the header, and nothing before the packer answers.
+	seg      packer.Upload
 	segTries int
-	// segGone is set once the segment vanished after our own 412, until
-	// another attempt may have landed.
-	segGone bool
 
 	commit      *format.Commit
 	raw         []byte
@@ -404,6 +408,7 @@ const (
 	opStall
 	opTrimCheck
 	opMilestone
+	opOffer
 )
 
 type op struct {
@@ -566,6 +571,12 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 			delete(w.ops, ev.ID)
 			w.timer(ev.ID, o)
 		}
+	case core.Answer:
+		o := w.ops[ev.ID]
+		delete(w.ops, ev.ID)
+		if s, ok := ev.Body.(packer.Stored); ok && w.current(o.f) {
+			w.packed(o.f, s)
+		}
 	}
 	if w.phase != bootstrapping && !w.opening {
 		for _, to := range w.describers {
@@ -623,14 +634,7 @@ func (w *Writer) answer(a *accepted, r Result) {
 func (w *Writer) nowMs() int64 { return max(w.env.Wall().UnixMilli(), w.lastMs) }
 
 func (w *Writer) ulid(ms int64) string {
-	r := w.env.Rand()
-	var entropy [10]byte
-	a, b := r.Uint64(), r.Uint64()
-	for i := range 8 {
-		entropy[i] = byte(a >> (8 * i))
-	}
-	entropy[8], entropy[9] = byte(b), byte(b>>8)
-	return format.NewULID(uint64(ms), entropy)
+	return format.NewULID(uint64(ms), env.Entropy(w.env.Rand()))
 }
 
 func (w *Writer) current(f *flush) bool { return f != nil && (f == w.inflight || f == w.sealed) }
@@ -753,7 +757,11 @@ func (w *Writer) accept(from core.ClientRef, p Produce, k producer.Key) {
 	if len(w.open.reqs) == 0 {
 		w.open.timer = w.ids.Next()
 		w.ops[w.open.timer] = op{kind: opDelay}
-		w.emit(core.SetTimer{ID: w.open.timer, After: w.cfg.MaxBatchDelay})
+		delay := w.cfg.MaxBatchDelay
+		if w.cfg.Shared {
+			delay -= w.env.Now() % delay
+		}
+		w.emit(core.SetTimer{ID: w.open.timer, After: delay})
 	}
 	w.open.reqs = append(w.open.reqs, a)
 	w.open.bytes += p.Size()
@@ -813,17 +821,21 @@ func (w *Writer) trySeal() {
 	}
 	w.sealed = f
 	w.startDeadline(f)
-	if f.segKey == "" {
+	if f.inline {
 		w.blocksStored(f)
 		return
 	}
-	w.putSegment(f)
+	if w.cfg.Shared {
+		w.issue(opOffer, f)
+		return
+	}
+	w.issue(opSegmentPut, f)
 	if env.Planted(w.env, env.PlantCommitBeforeUpload) {
 		w.blocksStored(f)
 	}
 }
 
-// pack encodes the batches of f, inline if they are small enough and else as
+// pack encodes the batches of f, inline if they are small enough and else for
 // a segment that names the slot.
 func (w *Writer) pack(f *flush) error {
 	blocks, size := make([]format.Block, len(f.reqs)), 0
@@ -832,7 +844,9 @@ func (w *Writer) pack(f *flush) error {
 		size += blocks[i].EncodedSize()
 	}
 	f.refs = make([]format.BlockRef, len(blocks))
-	if size <= w.cfg.InlineBytes {
+	f.inline = size <= w.cfg.InlineBytes
+	switch {
+	case f.inline:
 		for i := range blocks {
 			raw, sum, err := format.EncodeBlock(&blocks[i])
 			if err != nil {
@@ -840,22 +854,37 @@ func (w *Writer) pack(f *flush) error {
 			}
 			f.refs[i] = format.BlockRef{Data: raw, SHA256: sum}
 		}
-	} else {
+	case w.cfg.Shared:
+		raw, index, err := format.EncodeBlocks(blocks)
+		if err != nil {
+			return err
+		}
+		f.offer = packer.Offer{Intent: format.Intent{CG: w.cfg.CG, Gen: f.gen}, Epoch: w.st.Epoch(), Raw: raw, Index: index}
+	default:
 		hdr := format.SegmentHeader{WriterEpoch: w.st.Epoch(), CreatedMs: f.createdMs, WriterAgent: w.cfg.Agent, Intents: []format.Intent{{CG: w.cfg.CG, Gen: f.gen}}}
 		body, index, err := format.EncodeSegment(hdr, blocks)
 		if err != nil {
 			return err
 		}
-		f.segBody, f.segSum = body, format.SumSHA256(body)
-		f.segKey = format.SegmentKey(f.createdMs, w.cfg.Agent, w.st.Epoch(), w.ulid(f.createdMs))
-		for i, at := range index {
-			f.refs[i] = format.BlockRef{Segment: f.segKey, Range: format.ByteRange{Offset: at.Offset, Length: at.Length}, SHA256: at.SHA256}
-		}
+		f.seg = packer.Upload{Key: w.segmentKey(f), Body: body, Sum: format.SumSHA256(body)}
+		f.place(index, 0)
 	}
 	for i, a := range f.reqs {
 		f.refs[i].Records, f.refs[i].Producer = uint32(len(a.req.Records)), format.ProducerSeq{ID: a.req.Producer, Seq: a.req.Seq}
 	}
 	return nil
+}
+
+func (w *Writer) segmentKey(f *flush) string {
+	return format.SegmentKey(f.createdMs, w.cfg.Agent, w.st.Epoch(), w.ulid(f.createdMs))
+}
+
+// place says where in its segment the blocks of f are: index, from at on.
+func (f *flush) place(index []format.BlockIndexEntry, at uint64) {
+	for i, e := range index {
+		r := &f.refs[i]
+		r.Segment, r.Range, r.SHA256 = f.seg.Key, format.ByteRange{Offset: at + e.Offset, Length: e.Length}, e.SHA256
+	}
 }
 
 // startDeadline restarts f's deadline. A batch gets one at sealing and a
@@ -899,9 +928,11 @@ func (w *Writer) issue(kind opKind, f *flush) {
 	w.ops[id] = op{kind: kind, f: f}
 	switch kind {
 	case opSegmentPut:
-		w.emit(core.StorePut{ID: id, Key: f.segKey, Body: f.segBody, Cond: store.IfAbsent(), SHA256: f.segSum})
+		w.emit(f.seg.Put(id))
 	case opSegmentRead:
-		w.emit(core.StoreGet{ID: id, Key: f.segKey})
+		w.emit(f.seg.Read(id))
+	case opOffer:
+		w.emit(core.Ask{ID: id, Body: f.offer})
 	case opCommitPut:
 		w.emit(core.StorePut{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw, Cond: store.IfAbsent(), SHA256: f.sum})
 	case opCommitRead, opConflictRead, opBudgetRead:
@@ -911,8 +942,6 @@ func (w *Writer) issue(kind opKind, f *flush) {
 	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opCkptNewest, opCkptBase, opHintPut, opHintRead, opHintTick, opDoubt, opStall, opTrimCheck:
 	}
 }
-
-func (w *Writer) putSegment(f *flush) { w.issue(opSegmentPut, f) }
 
 // backoff waits before reissuing kind: exponential from RetryBase, capped at
 // RetryMax, with the upper half jittered.
@@ -971,9 +1000,9 @@ func (w *Writer) storeResult(o op, r core.StoreResult) {
 	}
 	switch o.kind {
 	case opSegmentPut:
-		w.segmentPut(f, r)
+		w.uploaded(f, r, f.seg.AfterPut(r), "segment upload failed")
 	case opSegmentRead:
-		w.segmentRead(f, r)
+		w.uploaded(f, r, f.seg.AfterRead(r), "segment read back after 412")
 	case opCommitPut:
 		w.commitPut(f, r)
 	case opCommitRead, opConflictRead:
@@ -982,47 +1011,45 @@ func (w *Writer) storeResult(o op, r core.StoreResult) {
 		w.budgetRead(f, r)
 	case opMilestone:
 		w.milestoneRead(f, r)
-	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opCkptNewest, opCkptBase, opHintPut, opHintRead, opHintTick, opDoubt, opStall, opTrimCheck:
+	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opCkptNewest, opCkptBase, opHintPut, opHintRead, opHintTick, opDoubt, opStall, opTrimCheck, opOffer:
 	}
 }
 
-func (w *Writer) segmentPut(f *flush, r core.StoreResult) {
-	switch {
-	case r.Outcome == store.OK:
+func (w *Writer) uploaded(f *flush, r core.StoreResult, step packer.Step, refused string) {
+	switch step {
+	case packer.Done:
 		w.blocksStored(f)
-	case r.Outcome == store.PreconditionFailed:
-		w.issue(opSegmentRead, f)
-	case r.Outcome.Retryable():
-		f.segGone = false
-		w.backoff(opSegmentPut, f, &f.segTries)
-	default:
-		w.stop(core.RefusedBy(r.Outcome), fmt.Sprintf("segment upload failed: %v", r.Outcome))
-	}
-}
-
-// segmentRead settles a 412 on our own segment key: an earlier attempt
-// landed, or (never in practice) the random key collided. A 404 means it
-// landed and was collected, which GC does once every slot the segment names
-// is filled: another writer took ours. The same bytes go up once more and
-// the commit finds out; a second 404 is the store breaking read after write,
-// unless an upload in between got no clear answer and landed too.
-func (w *Writer) segmentRead(f *flush, r core.StoreResult) {
-	switch {
-	case r.Outcome == store.OK && bytes.Equal(r.Body, f.segBody):
-		w.blocksStored(f)
-	case r.Outcome == store.OK:
-		f.segKey = format.SegmentKey(f.createdMs, w.cfg.Agent, w.st.Epoch(), w.ulid(f.createdMs))
+	case packer.Rename:
+		f.seg.Key = w.segmentKey(f)
 		for i := range f.refs {
-			f.refs[i].Segment = f.segKey
+			f.refs[i].Segment = f.seg.Key
 		}
-		w.putSegment(f)
-	case r.Outcome == store.NotFound && !f.segGone:
-		f.segGone = true
-		w.putSegment(f)
-	case r.Outcome.Retryable():
+		w.issue(opSegmentPut, f)
+	case packer.Put:
+		w.issue(opSegmentPut, f)
+	case packer.Read:
+		w.issue(opSegmentRead, f)
+	case packer.PutLater:
+		w.backoff(opSegmentPut, f, &f.segTries)
+	case packer.ReadLater:
 		w.backoff(opSegmentRead, f, &f.segTries)
+	case packer.Refused:
+		w.stop(core.RefusedBy(r.Outcome), fmt.Sprintf("%s: %v", refused, r.Outcome))
+	}
+}
+
+// packed takes the packer's answer about the blocks of f.
+func (w *Writer) packed(f *flush, s packer.Stored) {
+	switch {
+	case s.Outcome == store.OK:
+		f.seg = packer.Upload{Key: s.Key, Body: s.Header}
+		f.place(f.offer.Index, s.At)
+		f.offer = packer.Offer{}
+		w.blocksStored(f)
+	case s.Outcome.Retryable():
+		w.deadlinePassed(f)
 	default:
-		w.stop(core.RefusedBy(r.Outcome), fmt.Sprintf("segment read back after 412: %v", r.Outcome))
+		w.stop(core.RefusedBy(s.Outcome), fmt.Sprintf("segment upload failed: %v", s.Outcome))
 	}
 }
 
@@ -1073,7 +1100,7 @@ func (w *Writer) tryCommit() {
 		return
 	}
 	if err := w.intended(f); err != nil {
-		w.stop(core.AlertImpossible, err.Error(), core.Object{Key: f.segKey, Body: f.segBody})
+		w.stop(core.AlertImpossible, err.Error(), core.Object{Key: f.seg.Key, Body: f.seg.Body})
 		return
 	}
 	c := &format.Commit{
@@ -1082,7 +1109,7 @@ func (w *Writer) tryCommit() {
 		Prev:      &format.PrevLink{Gen: w.st.Head(), SHA256: w.st.HeadHash()},
 		CreatedMs: f.createdMs,
 	}
-	if f.segKey == "" {
+	if f.inline {
 		c.Format = format.InlineCommitFormat
 	}
 	if env.Planted(w.env, env.PlantLinkAtSeal) {
@@ -1425,15 +1452,15 @@ func attempt(f *flush) core.Object { return core.Object{Key: attemptObject, Body
 // intended checks the bytes about to be referenced: a commit at (cg, gen)
 // may name a segment only if that segment's intents list (cg, gen).
 func (w *Writer) intended(f *flush) error {
-	if f.segKey == "" {
+	if f.inline {
 		return nil
 	}
-	hdr, _, err := format.DecodeSegmentHeader(f.segBody)
+	hdr, _, err := format.DecodeSegmentHeader(f.seg.Body)
 	if err != nil {
-		return fmt.Errorf("bug: own segment %s: %w", f.segKey, err)
+		return fmt.Errorf("bug: own segment %s: %w", f.seg.Key, err)
 	}
 	if !slices.Contains(hdr.Intents, format.Intent{CG: w.cfg.CG, Gen: f.gen}) {
-		return fmt.Errorf("bug: segment %s intends %v, not %s at %d", f.segKey, hdr.Intents, w.cfg.CG, f.gen)
+		return fmt.Errorf("bug: segment %s intends %v, not %s at %d", f.seg.Key, hdr.Intents, w.cfg.CG, f.gen)
 	}
 	return nil
 }

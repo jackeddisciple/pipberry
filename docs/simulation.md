@@ -171,7 +171,7 @@ against it that a test requires it to catch.
 | INV-07 | Epochs never go back, appends carry the one in effect | a record lands | `ignores-fence`, `writes-before-epoch` |
 | INV-08 | Generations are contiguous, every link matches and pruning keeps what it must | a record lands, a record or checkpoint is deleted, the run ends | `link-at-seal`, `prunes-takeovers` |
 | INV-09 | A referenced block exists and matches its hash and count | a record lands | `commit-before-upload` |
-| INV-10 | No segment is deleted while a record may name it, no record while it holds live data inline | a delete lands | `gc-skips-slot-check`, `prunes-inline` |
+| INV-10 | No segment is deleted while a record may name it, no record while it holds live data inline | a delete lands | `gc-skips-slot-check`, `collects-for-one`, `prunes-inline` |
 | INV-11 | A recovered writer equals the reference model and is no older than when it began | recovery ends | `recovery-skips-producers`, `trusts-missing` |
 | INV-12 | A checkpoint equals replay up to it | a checkpoint lands | `checkpoint-skips-producers`, `trusts-slot` |
 | INV-13 | No two agents commit at one epoch | a record lands | `serves-unclaimed`, `epoch-from-memory` |

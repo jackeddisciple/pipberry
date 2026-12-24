@@ -16,11 +16,13 @@ var (
 	_ Event  = Request{}
 	_ Event  = StoreResult{}
 	_ Event  = TimerFired{}
+	_ Event  = Answer{}
 	_ Effect = StorePut{}
 	_ Effect = StoreGet{}
 	_ Effect = StoreList{}
 	_ Effect = SetTimer{}
 	_ Effect = Reply{}
+	_ Effect = Ask{}
 )
 
 func TestEffectsMapToStoreRequestsFieldForField(t *testing.T) {
