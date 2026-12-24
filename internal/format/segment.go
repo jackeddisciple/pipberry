@@ -527,7 +527,7 @@ func decodeBlock(b []byte) (Block, error) {
 	if err := ValidateID(blk.Topic); err != nil || blk.Producer == (UUID{}) {
 		return Block{}, r.fail("bad topic or nil producer")
 	}
-	recs, err := decodeRecords(payload)
+	recs, err := decodeRecords(payload, count)
 	if err != nil {
 		return Block{}, err
 	}
@@ -538,8 +538,12 @@ func decodeBlock(b []byte) (Block, error) {
 	return blk, nil
 }
 
-func decodeRecords(p []byte) ([]Record, error) {
-	var recs []Record
+// minRecord is the length of a record with nothing in it.
+const minRecord = 6
+
+// decodeRecords expects count records and takes any number.
+func decodeRecords(p []byte, count uint32) ([]Record, error) {
+	recs := make([]Record, 0, min(int(count), len(p)/minRecord))
 	for len(p) > 0 {
 		n, k, err := readUvarint(p)
 		if err != nil {
@@ -574,7 +578,11 @@ func decodeRecord(body []byte) (Record, error) {
 		r.Key = v.bytes(uint64(keyLen))
 	}
 	r.Value = v.bytes(v.uvarint())
-	for range v.count() {
+	n := v.count()
+	if n > 0 {
+		r.Headers = make([]RecordHeader, 0, min(n, 32))
+	}
+	for range n {
 		k := v.bytes(v.uvarint())
 		r.Headers = append(r.Headers, RecordHeader{Key: string(k), Value: v.bytes(v.uvarint())})
 	}

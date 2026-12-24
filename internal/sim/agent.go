@@ -62,6 +62,8 @@ type Agent struct {
 	eager bool
 	// busy is how many groups have appends in hand.
 	busy int
+	// cache is what the readers of all groups share, as in a real agent.
+	cache reader.Cache
 }
 
 type group struct {
@@ -94,7 +96,7 @@ func (a *Agent) Writer(cg string) *writer.Writer {
 }
 
 func (a *Agent) boot() {
-	a.groups, a.known, a.busy = map[string]*group{}, map[string]*format.TopicRevision{}, 0
+	a.groups, a.known, a.busy, a.cache = map[string]*group{}, map[string]*format.TopicRevision{}, 0, reader.NewLRU(reader.DefaultCacheBytes)
 	if err := a.w.admitted(); err != nil && a.w.cfg.Plant != PlantAdmitsAnyStore {
 		a.p.line("store.unsupported").Q("why", err.Error()).End()
 		a.p.Crash()
@@ -261,7 +263,7 @@ func (a *Agent) reader(cg string) *Hosted {
 		return h
 	}
 	rc := a.w.cfg.Reader
-	rc.Cluster, rc.CG = a.w.cfg.Cluster, cg
+	rc.Cluster, rc.CG, rc.Cache = a.w.cfg.Cluster, cg, a.cache
 	rd, err := reader.New(rc)
 	if err != nil {
 		panic(err)

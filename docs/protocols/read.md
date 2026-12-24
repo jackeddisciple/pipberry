@@ -69,9 +69,13 @@ committed records starting exactly at `offset`.
 5. Records before `offset` in the first block are skipped. Timestamps are the commit's
    `created_ms` plus each record's delta.
 
-Decoded blocks go into an LRU cache charged by encoded size (default 256 MiB). So do the inline
-blocks of every record the reader applies, so a consumer at the end of the log gets them without
-another request.
+Decoded blocks go into an LRU cache that the readers of all groups on an agent share. So do the
+inline blocks of every record a reader applies, so a consumer at the end of the log gets them
+without another request. `read.cache` (256 MiB) limits the memory they take, which for small
+records is several times their size in a segment, and `0` turns the cache off. A key names the
+object, the place in it and the hash of a block, and none of these ever changes, so an entry
+never goes stale and is never asked about the log itself. `/metrics` has
+[hits, misses and size](../cost.md#the-bill-while-it-runs).
 
 ## Freshness
 
@@ -131,7 +135,7 @@ and does not start the refresh timer.
 | Refresh interval | 100 ms |
 | Idle after | 1 s |
 | Maximum long poll | 30 s |
-| Block cache | 256 MiB |
+| Block cache | 256 MiB per agent |
 | Extra reads of a corrupt block | 2 |
 | Retry backoff | 20 ms doubling to 2 s, jittered |
 

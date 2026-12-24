@@ -15,6 +15,8 @@ reviewer needs the few that do.
   and Hildebrandt's delta debugging), drops scenario sections, lowers counts, shortens delays
   and outages, moves a fault to an earlier request, and cuts the run right after the violation.
 - When no single change helps, it tries small random combinations, drawn from the run's seed.
+- If more than a tenth of the run is left then, it starts over and keeps a client of each kind.
+  Without any only the probes at the end can show a bug, and that may take more of everything else.
 - It first writes down every value the seed drew, as a scenario of fixed values. That scenario
   is then edited like any other, and it ends up in the small bundle as a normal file.
 - Changes are tried 16 at a time however many workers there are, so the result does not depend

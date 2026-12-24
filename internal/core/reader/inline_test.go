@@ -95,7 +95,7 @@ func TestFetchesShareTheReadOfARecord(t *testing.T) {
 	w.addCheckpointingWriter(2)
 	w.together(4)
 	w.d.RunUntilIdle(time.Second)
-	r := w.addReaderWith(Config{Cluster: "c1", CacheBytes: -1})
+	r := w.addReaderWith(Config{Cluster: "c1", Cache: NewLRU(0)})
 	w.fetch(r, Fetch{Offset: 1 << 40})
 	before := s.Usage()
 	var refs []core.ClientRef
@@ -168,8 +168,8 @@ func TestAnInlineBlockThatIsNotThere(t *testing.T) {
 			w.produce(4)
 		}
 		w.d.RunUntilIdle(time.Second)
-		trimmed := w.addReaderWith(Config{Cluster: "c1", RefreshInterval: time.Hour, CacheBytes: -1})
-		lost := w.addReaderWith(Config{Cluster: "c1", CacheBytes: -1})
+		trimmed := w.addReaderWith(Config{Cluster: "c1", RefreshInterval: time.Hour, Cache: NewLRU(0)})
+		lost := w.addReaderWith(Config{Cluster: "c1", Cache: NewLRU(0)})
 		w.fetch(trimmed, Fetch{Offset: 1 << 40})
 		w.fetch(lost, Fetch{Offset: 1 << 40})
 		lose(w, s, 3)
@@ -235,7 +235,7 @@ func TestAMixedLogServesTheSameFromCheckpointsAndFromTheLog(t *testing.T) {
 	}
 	replayed := w.addReaderWith(Config{Cluster: "c1", NoCheckpoints: true})
 	loaded := w.addReader("c1")
-	small := w.addReaderWith(Config{Cluster: "c1", CacheBytes: 300})
+	small := w.addReaderWith(Config{Cluster: "c1", Cache: NewLRU(1000)})
 	want := w.readAll(replayed, 0)
 	for _, r := range []string{loaded, small} {
 		if diff := cmp.Diff(want, w.readAll(r, 0)); diff != "" {

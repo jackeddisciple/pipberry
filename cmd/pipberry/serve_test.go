@@ -233,7 +233,7 @@ func TestTheCommitDeadlineReachesWritersAndTheCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ac := agentConfig(serveOptions{cfg: cfg, bucket: inMemory()}, &net.TCPAddr{}, nil)
+	ac := agentConfig(serveOptions{cfg: cfg, bucket: inMemory()}, nil, &net.TCPAddr{}, nil)
 	if ac.Writer.CommitDeadline != 7*time.Second || ac.Catalog.Deadline != 7*time.Second {
 		t.Fatalf("writer %v, catalog %v", ac.Writer.CommitDeadline, ac.Catalog.Deadline)
 	}

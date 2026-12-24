@@ -49,7 +49,8 @@ type AgentConfig struct {
 	// NewEnv gives each actor its environment. Nil means env.NewSystem.
 	NewEnv func(name string) env.Env
 	// Writer and Reader are templates: identity, partitions, limits and
-	// producer rules come from the chain and the topic.
+	// producer rules come from the chain and the topic. The readers of all
+	// groups share the cache.
 	Writer  writer.Config
 	Reader  reader.Config
 	Catalog topics.Config
@@ -141,6 +142,9 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 	}
 	if cfg.OpenTimeout <= 0 {
 		cfg.OpenTimeout = DefaultOpenTimeout
+	}
+	if cfg.Reader.Cache == nil {
+		cfg.Reader.Cache = NewBlockCache(reader.DefaultCacheBytes)
 	}
 	log := cfg.Logger
 	if log == nil {

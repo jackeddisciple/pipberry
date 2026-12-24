@@ -150,7 +150,7 @@ func TestNothingIsAnsweredWhileTheLogIsReadAgain(t *testing.T) {
 				w.produce(1)
 			}
 			cfg := prunable()
-			cfg.CacheBytes = 1
+			cfg.Cache = NewLRU(0)
 			r := w.addReaderWith(cfg)
 			w.fetch(r, Fetch{Offset: 19, Mode: Fresh})
 			now := w.clock.Now()

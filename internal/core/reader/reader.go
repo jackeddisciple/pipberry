@@ -36,9 +36,9 @@ type Config struct {
 	Parallel int
 	// ListPage is the most keys asked of one LIST.
 	ListPage int
-	// CacheBytes bounds decoded blocks kept for repeat reads, charged by
-	// encoded size. Negative disables the cache.
-	CacheBytes          int64
+	// Cache keeps blocks for repeat reads. Nil gives the reader an LRU of
+	// DefaultCacheBytes to itself.
+	Cache               Cache
 	CorruptRetries      int
 	RetryBase, RetryMax time.Duration
 	// RefreshInterval is how often the head is probed while consumers are
@@ -65,8 +65,8 @@ func (c Config) withDefaults() Config {
 	if c.ListPage <= 0 || c.ListPage > store.MaxListKeys {
 		c.ListPage = store.MaxListKeys
 	}
-	if c.CacheBytes == 0 {
-		c.CacheBytes = DefaultCacheBytes
+	if c.Cache == nil {
+		c.Cache = NewLRU(DefaultCacheBytes)
 	}
 	if c.CorruptRetries <= 0 {
 		c.CorruptRetries = DefaultCorruptRetries
@@ -206,8 +206,8 @@ type Reader struct {
 	polls   []*fetch
 	// acked is the next offset local writers acknowledged per partition.
 	acked map[format.PartitionRef]uint64
-	reads map[blockKey]*blockRead
-	cache *blockCache
+	reads map[BlockKey]*blockRead
+	cache Cache
 	ops   map[uint64]op
 	// newest, for a planted bug: how far through seg/ it has looked.
 	newest string
@@ -255,7 +255,7 @@ type op struct {
 	kind  opKind
 	run   uint64
 	gen   uint64
-	block blockKey
+	block BlockKey
 	fetch *fetch
 	timer bool
 }
@@ -269,7 +269,7 @@ func New(cfg Config) (*Reader, error) {
 	}
 	return &Reader{
 		cfg: cfg, st: chain.New(cfg.Producers), index: map[format.PartitionRef]*partIndex{},
-		reads: map[blockKey]*blockRead{}, ops: map[uint64]op{}, cache: newBlockCache(max(cfg.CacheBytes, 0)),
+		reads: map[BlockKey]*blockRead{}, ops: map[uint64]op{}, cache: cfg.Cache,
 		acked: map[format.PartitionRef]uint64{},
 	}, nil
 }
@@ -540,7 +540,7 @@ func (r *Reader) halt(why string) {
 			r.fail(f, why)
 		}
 	}
-	r.reads = map[blockKey]*blockRead{}
+	r.reads = map[BlockKey]*blockRead{}
 }
 
 func (r *Reader) backoff(o op, tries *int) {

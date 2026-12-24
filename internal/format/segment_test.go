@@ -202,7 +202,7 @@ func TestDecodeRejectsWellFramedNonsense(t *testing.T) {
 		"overflowing varint": bytes.Repeat([]byte{0xff}, 11),
 	}
 	for name, p := range records {
-		if _, err := decodeRecords(p); !errors.Is(err, ErrInvalidSegment) {
+		if _, err := decodeRecords(p, 1); !errors.Is(err, ErrInvalidSegment) {
 			t.Errorf("record %s: %v", name, err)
 		}
 	}
@@ -419,7 +419,7 @@ func FuzzDecodeRecords(f *testing.F) {
 		f.Add(p)
 	}
 	f.Fuzz(func(t *testing.T, in []byte) {
-		recs, err := decodeRecords(in)
+		recs, err := decodeRecords(in, uint32(len(in)))
 		if err != nil {
 			return
 		}

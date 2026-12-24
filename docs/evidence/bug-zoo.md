@@ -32,7 +32,7 @@ the ones above.
 | Bug | What it does | Breaks | Scenario | Median | Worst | Fail | Events | Minimized | Faults | Nodes |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|
 | `offsets-at-seal` | offsets are assigned before the commit ahead lands | INV-02 | SC-02 | 1 | 1 | 100% | 29,317 | 44 | 1 | 4 |
-| `cache-by-offset` | the block cache forgets which segment a block came from | INV-04 | SC-01 | 1 | 1 | 100% | 1,712 | 153 | 0 | 6 |
+| `cache-by-offset` | the block cache forgets which segment a block came from | INV-04 | SC-01 | 1 | 1 | 100% | 1,712 | 118 | 0 | 3 |
 | `partial-fetch` | a fetch answers before all its blocks arrived | INV-05 | SC-01 | 1 | 2 | 89% | 1,314 | 74 | 0 | 3 |
 | `skips-dedup` | a retried batch is committed again | INV-06 | SC-04 | 1 | 4 | 71% | 31,709 | 108 | 1 | 4 |
 | `link-at-seal` | a commit links to a head that has moved | INV-08 | SC-02 | 1 | 1 | 100% | 29,317 | 44 | 1 | 4 |

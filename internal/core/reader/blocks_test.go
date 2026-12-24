@@ -70,7 +70,7 @@ func TestDecodeChecksTheBlockAgainstItsCommit(t *testing.T) {
 	raw := body[idx[0].Offset : idx[0].Offset+uint64(idx[0].Length)]
 	rng := format.ByteRange{Offset: idx[0].Offset, Length: idx[0].Length}
 	good := planned{part: p0, ref: format.BlockRef{Segment: "seg/x", Range: rng, SHA256: idx[0].SHA256, Records: 1, Producer: format.ProducerSeq{ID: prodA, Seq: 4}}}
-	if _, err := decode(blockKey{}, good, raw); err != nil {
+	if _, err := decode(BlockKey{}, good, raw); err != nil {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(*planned){
@@ -83,7 +83,7 @@ func TestDecodeChecksTheBlockAgainstItsCommit(t *testing.T) {
 	} {
 		p := good
 		mutate(&p)
-		if _, err := decode(blockKey{}, p, raw); err == nil {
+		if _, err := decode(BlockKey{}, p, raw); err == nil {
 			t.Errorf("a block with the wrong %s decoded", name)
 		}
 	}
@@ -131,7 +131,7 @@ func TestConcurrentFetchesShareOneBlockRead(t *testing.T) {
 	w, s := memWorld(t, memory.Config{})
 	w.addWriter()
 	w.produce(2)
-	rd, err := New(Config{Cluster: "c1", CG: cg, CacheBytes: -1})
+	rd, err := New(Config{Cluster: "c1", CG: cg, Cache: NewLRU(0)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,30 +176,6 @@ func TestConcurrentFetchesShareOneBlockRead(t *testing.T) {
 	}
 }
 
-func TestCacheEvictsLeastRecentlyUsedByBytes(t *testing.T) {
-	c := newBlockCache(100)
-	k := func(i int, n uint32) blockKey { return blockKey{object: "seg/x", offset: uint64(i), length: n} }
-	c.put(k(1, 40), nil)
-	c.put(k(2, 40), nil)
-	c.get(k(1, 40))
-	c.put(k(3, 40), nil)
-	if _, ok := c.get(k(2, 40)); ok {
-		t.Fatal("the least recently used entry survived")
-	}
-	if _, ok := c.get(k(1, 40)); !ok || c.used != 80 || c.len() != 2 {
-		t.Fatalf("used %d, %d entries", c.used, c.len())
-	}
-	c.put(k(4, 101), nil)
-	if c.used != 80 {
-		t.Fatal("an entry larger than the cache was kept")
-	}
-	off := newBlockCache(0)
-	off.put(k(1, 1), nil)
-	if off.len() != 0 {
-		t.Fatal("a disabled cache kept an entry")
-	}
-}
-
 // TestHaltFailsWaitersInAFixedOrder halts a reader while seven fetches wait
 // on six block reads. The replies must come out in the same order every run,
 // one per fetch.
@@ -211,7 +187,7 @@ func TestHaltFailsWaitersInAFixedOrder(t *testing.T) {
 		for range 6 {
 			w.produce(1)
 		}
-		rd, err := New(Config{Cluster: "c1", CG: cg, CacheBytes: -1})
+		rd, err := New(Config{Cluster: "c1", CG: cg, Cache: NewLRU(0)})
 		if err != nil {
 			t.Fatal(err)
 		}

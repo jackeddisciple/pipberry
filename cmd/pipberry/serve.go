@@ -297,7 +297,7 @@ func advertised(configured string, addr net.Addr) string {
 	return "http://" + net.JoinHostPort(host, strconv.Itoa(tcp.Port))
 }
 
-func agentConfig(o serveOptions, addr net.Addr, log *slog.Logger) server.AgentConfig {
+func agentConfig(o serveOptions, cache reader.Cache, addr net.Addr, log *slog.Logger) server.AgentConfig {
 	cfg := o.cfg
 	var stride format.Stride
 	if cfg.GC.PruneChain {
@@ -312,7 +312,7 @@ func agentConfig(o serveOptions, addr net.Addr, log *slog.Logger) server.AgentCo
 			CheckpointEvery: uint64(cfg.Checkpoint.EveryGenerations), CheckpointInterval: cfg.Checkpoint.MaxInterval.D(),
 			HintEvery: server.DefaultHintEvery, HintInterval: server.DefaultHintInterval,
 		},
-		Reader: reader.Config{CacheBytes: int64(cfg.Read.Cache), RefreshInterval: cfg.Read.HeadRefresh.D()},
+		Reader: reader.Config{Cache: cache, RefreshInterval: cfg.Read.HeadRefresh.D()},
 		Liveness: &liveness.Config{
 			Endpoint: advertised(cfg.Server.AdvertiseURL, addr), Heartbeat: cfg.Liveness.HeartbeatInterval.D(), Listing: cfg.Liveness.ListingInterval.D(),
 			Lease: cfg.Liveness.LeaseTimeout.D(), MinDwell: cfg.Liveness.MinDwell.D(),
@@ -343,11 +343,13 @@ func (c *cli) serve(ctx context.Context, o serveOptions) error {
 	if err != nil {
 		return err
 	}
+	cache := server.NewBlockCache(int64(o.cfg.Read.Cache))
+	sources = append(sources, server.CacheUse(cache))
 	ln, err := net.Listen("tcp", o.listen)
 	if err != nil {
 		return err
 	}
-	a, err := server.StartAgent(ctx, agentConfig(o, ln.Addr(), log))
+	a, err := server.StartAgent(ctx, agentConfig(o, cache, ln.Addr(), log))
 	if err != nil {
 		ln.Close()
 		return err

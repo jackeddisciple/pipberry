@@ -246,7 +246,7 @@ func TestEditsAlwaysEnd(t *testing.T) {
 				}
 				changed = false
 				now := &result{input: in}
-				edits := slices.Concat(endings(now), sections(now), amounts(now), delays(now), earlier(now))
+				edits := slices.Concat(endings(now), sections(now), amounts(now, 0), delays(now), earlier(now))
 				for i := len(edits) - 1; i > 0; i-- {
 					j := random.IntN(i + 1)
 					edits[i], edits[j] = edits[j], edits[i]
@@ -276,7 +276,7 @@ func TestACloneSharesNothing(t *testing.T) {
 			in := &input{spec: sc.Spec.Fix(seed)}
 			before := in.spec.YAML()
 			now := &result{input: in}
-			for _, e := range slices.Concat(endings(now), sections(now), amounts(now), delays(now)) {
+			for _, e := range slices.Concat(endings(now), sections(now), amounts(now, 0), delays(now)) {
 				e(in.clone())
 			}
 			if after := in.spec.YAML(); !bytes.Equal(after, before) {

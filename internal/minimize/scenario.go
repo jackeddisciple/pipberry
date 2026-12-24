@@ -112,8 +112,10 @@ func removeFunc[T any](s *[]T, is func(T) bool) bool {
 	return true
 }
 
+func (s *search) amounts(r *result) []edit { return amounts(r, s.clients) }
+
 // amounts lower every count: agents, clients, partitions, records.
-func amounts(r *result) []edit {
+func amounts(r *result, clients int) []edit {
 	var out []edit
 	each := func(floor int, at func(*sim.Spec) *sim.IntRange) {
 		now := at(r.spec)
@@ -167,9 +169,9 @@ func amounts(r *result) []edit {
 		return &s.Cluster.Prune.Stride
 	})
 	each(1, func(s *sim.Spec) *sim.IntRange { return &s.Writer.CheckpointEvery })
-	each(0, func(s *sim.Spec) *sim.IntRange { return &s.Workload.Producers })
-	each(0, func(s *sim.Spec) *sim.IntRange { return &s.Workload.Consumers })
-	each(0, func(s *sim.Spec) *sim.IntRange { return &s.Workload.Groups })
+	each(clients, func(s *sim.Spec) *sim.IntRange { return &s.Workload.Producers })
+	each(clients, func(s *sim.Spec) *sim.IntRange { return &s.Workload.Consumers })
+	each(clients, func(s *sim.Spec) *sim.IntRange { return &s.Workload.Groups })
 	for i := range r.spec.Cluster.Topics {
 		topic := func(s *sim.Spec) *sim.TopicSpec {
 			if i < len(s.Cluster.Topics) {

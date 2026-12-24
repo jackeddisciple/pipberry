@@ -1,0 +1,50 @@
+# The agent keeps the blocks it has read, for all groups together, within the
+# memory it may take.
+localstore PIPBERRY_STORAGE_ENDPOINT
+freeport PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT &agent&
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry topic create orders --partitions 2
+exec pipberry produce orders --partition 0 --file one.jsonl
+exec pipberry produce orders --partition 1 --file one.jsonl
+exec pipberry consume orders --partition 0 --from beginning --fresh
+exec pipberry consume orders --partition 1 --from beginning --fresh
+exec pipberry consume orders --partition 0 --from beginning --fresh
+exec pipberry consume orders --partition 1 --from beginning --fresh
+fetch $PIPBERRY_SERVER/metrics metrics.txt
+grep '^pipberry_cache_hits_total 2$' metrics.txt
+grep '^pipberry_cache_misses_total 2$' metrics.txt
+grep '^pipberry_cache_limit_bytes 65536$' metrics.txt
+grep '^pipberry_cache_bytes [1-9]' metrics.txt
+grep '^pipberry_store_requests_total.op="get",outcome="ok",prefix_class="segment",billing_class="class_b". 2$' metrics.txt
+kill -INT agent
+wait agent
+
+# Without a cache every read goes to the store.
+env PIPBERRY_READ_CACHE=0
+exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT &agent&
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry consume orders --partition 0 --from beginning --fresh
+stdout first
+exec pipberry consume orders --partition 0 --from beginning --fresh
+stdout first
+fetch $PIPBERRY_SERVER/metrics metrics.txt
+grep '^pipberry_cache_hits_total 0$' metrics.txt
+grep '^pipberry_cache_misses_total 2$' metrics.txt
+grep '^pipberry_cache_bytes 0$' metrics.txt
+grep '^pipberry_store_requests_total.op="get",outcome="ok",prefix_class="segment",billing_class="class_b". 2$' metrics.txt
+kill -INT agent
+wait agent
+
+-- one.jsonl --
+{"value": "first"}
+-- pipberry.yaml --
+cluster: test
+storage:
+  bucket: b
+  profile: minio
+read:
+  cache: 64KiB
+server:
+  agent_id: a1

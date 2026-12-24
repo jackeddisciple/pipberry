@@ -78,6 +78,17 @@ func Bundle(ctx context.Context, b *bundle.Bundle, o Options) (*Report, error) {
 	if err := s.shrink(); err != nil {
 		return nil, err
 	}
+	// Without clients only the probes at the end are left to show it, and a
+	// search that got stuck there does better if it keeps one of each kind.
+	if short := s.cur; short.size.Events*10 > before.Events {
+		s.cur, s.clients = s.tighten(first), 1
+		if err := s.shrink(); err != nil {
+			return nil, err
+		}
+		if s.cur.size.Events >= short.size.Events {
+			s.cur = short
+		}
+	}
 
 	small, err := sim.LoadScenario(bundle.ScenarioFile, s.cur.spec.YAML())
 	if err != nil {
@@ -125,6 +136,8 @@ type search struct {
 	workers      int
 	cur          *result
 	random       *sim.Stream
+	// clients is how many of each kind have to stay.
+	clients int
 }
 
 func (s *search) run(in *input) *result {
@@ -260,7 +273,7 @@ const shaken = 12
 func (s *search) shake() bool {
 	for range shaken {
 		var pool []edit
-		for _, ideas := range []func(*result) []edit{endings, sections, amounts, delays, earlier} {
+		for _, ideas := range []func(*result) []edit{endings, sections, s.amounts, delays, earlier} {
 			pool = append(pool, ideas(s.cur)...)
 		}
 		for _, f := range s.cur.faults {
@@ -291,7 +304,7 @@ func (s *search) shrink() error {
 		if s.removeFaults() {
 			helped = true
 		}
-		for _, ideas := range []func(*result) []edit{sections, amounts, delays, earlier} {
+		for _, ideas := range []func(*result) []edit{sections, s.amounts, delays, earlier} {
 			for s.reduce(ideas(s.cur)) {
 				helped = true
 			}
