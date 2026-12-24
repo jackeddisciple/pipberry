@@ -1,0 +1,48 @@
+# What a workload costs, before anything runs.
+exec pipberry bench cost --partitions 64 --cg-size 16 --flush 250ms --layout shared --rate 1MiB --retention 24h
+stdout '^workload    1 agent, 64 busy partitions in 4 groups, a flush every 250ms, shared segments$'
+stdout '^a second    20.9 PUT, 0.2 LIST, 0 GET$'
+stdout '^aws-s3 '
+stdout '^cloudflare-r2 '
+! stdout minio
+
+# Flushes and groups decide the bill: one shared segment per flush at S3 prices.
+exec pipberry bench cost --table --partitions 64 --layout shared --provider aws-s3
+cmp stdout table.golden
+
+exec pipberry bench cost --table --partitions 4 --json
+stdout '"flush": "50ms"'
+stdout '"cg_size": 4'
+
+# An idle agent on R2 is past the free tier with no traffic at all.
+exec pipberry bench cost --partitions 0 --provider cloudflare-r2 --json
+stdout '"put": 1296000'
+stdout '"list": 518400'
+stdout '"total_usd": 3.6'
+
+# The knobs may come from a config.
+exec pipberry bench cost --partitions 1 --config fast.yaml
+stdout 'a flush every 10ms, separate segments$'
+
+! exec pipberry bench cost --provider minio
+stderr 'minio has no prices'
+! exec pipberry bench cost --layout zip
+stderr 'layout "zip" is not separate, shared or inline'
+! exec pipberry bench cost --partitions 6 --cg-size 0
+stderr 'cg-size'
+! exec pipberry bench
+stderr 'Usage: pipberry bench'
+
+-- fast.yaml --
+write:
+  max_batch_delay: 10ms
+-- table.golden --
+a month of commits and shared segments on aws-s3, 64 busy partitions of one agent
+
+flush      64 groups  16 groups   4 groups    1 group
+25ms         $33,696     $8,813     $2,592     $1,037
+50ms         $16,848     $4,406     $1,296       $518
+100ms         $8,424     $2,203       $648       $259
+250ms         $3,370       $881       $259       $104
+500ms         $1,685       $441       $130        $52
+1s              $842       $220        $65        $26

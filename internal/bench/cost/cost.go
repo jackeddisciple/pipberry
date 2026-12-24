@@ -1,0 +1,191 @@
+// Package cost predicts the requests a workload sends to the store, and what
+// a provider bills for them.
+package cost
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/jackeddisciple/pipberry/internal/store"
+)
+
+// Month is the 30 days that monthly figures are for.
+const Month = 30 * 24 * time.Hour
+
+// Layout is how the records of a flush reach the store.
+type Layout string
+
+const (
+	// Separate segments: each group writes its own.
+	Separate Layout = "separate"
+	// Shared segments: an agent writes one for all its groups.
+	Shared Layout = "shared"
+	// Inline records travel in the commit record, without a segment.
+	Inline Layout = "inline"
+)
+
+func Layouts() []Layout { return []Layout{Separate, Shared, Inline} }
+
+// Load is a workload in terms of the knobs. A period of zero means never.
+type Load struct {
+	Agents int
+	// Groups have records in every flush, Idle ones are owned and get none.
+	Groups, Idle int
+	Flush        time.Duration
+	Layout       Layout
+
+	Heartbeat, Listing time.Duration
+	IdleProbe          time.Duration
+	// The hint and the checkpoint of a busy group are written after so many
+	// commits or so much time, whichever comes first.
+	HintEvery, CheckpointEvery       uint64
+	HintInterval, CheckpointInterval time.Duration
+
+	// Readers is how many agents read each group, and look for the end of its
+	// log every Refresh. Pruned logs take a second look.
+	Readers int
+	Refresh time.Duration
+	Pruned  bool
+	// Fetches are the blocks read a second that no cache had.
+	Fetches float64
+	// Lost is the share of creates whose answer never came.
+	Lost float64
+
+	BytesPerSecond float64
+	Retention      time.Duration
+}
+
+func (l Load) Validate() error {
+	switch {
+	case l.Agents < 1:
+		return errors.New("a workload needs at least one agent")
+	case l.Groups < 0 || l.Idle < 0 || l.Readers < 0:
+		return errors.New("groups and readers cannot be negative")
+	case l.Groups > 0 && l.Flush <= 0:
+		return errors.New("busy groups need a flush interval")
+	case !(l.Lost >= 0 && l.Lost < 1):
+		return fmt.Errorf("a share of lost answers is between 0 and 1, not %v", l.Lost)
+	case !(l.Fetches >= 0) || !(l.BytesPerSecond >= 0) || math.IsInf(l.Fetches, 0) || math.IsInf(l.BytesPerSecond, 0):
+		return errors.New("fetches and bytes a second cannot be negative")
+	}
+	for _, d := range []time.Duration{l.Flush, l.Heartbeat, l.Listing, l.IdleProbe, l.HintInterval, l.CheckpointInterval, l.Refresh, l.Retention} {
+		if d < 0 {
+			return fmt.Errorf("a period cannot be negative, like %v", d)
+		}
+	}
+	switch l.Layout {
+	case Separate, Shared, Inline:
+	default:
+		if l.Groups > 0 {
+			return fmt.Errorf("layout %q is not separate, shared or inline", l.Layout)
+		}
+	}
+	return nil
+}
+
+// Rates are requests of each kind, a second or for some amount of data.
+type Rates struct {
+	Put, List, Get float64
+}
+
+func (r Rates) ClassA() float64 { return r.Put + r.List }
+func (r Rates) ClassB() float64 { return r.Get }
+
+func (r Rates) times(f float64) Rates { return Rates{r.Put * f, r.List * f, r.Get * f} }
+
+// CostUSD is the list price, free tier aside.
+func (r Rates) CostUSD(p *store.Profile) (float64, bool) {
+	if p.Prices == nil {
+		return 0, false
+	}
+	return (r.ClassA()*p.Prices.ClassAPerMillionUSD + r.ClassB()*p.Prices.ClassBPerMillionUSD) / 1e6, true
+}
+
+func per(d time.Duration) float64 {
+	if d <= 0 {
+		return 0
+	}
+	return float64(time.Second) / float64(d)
+}
+
+// Commits is how many commit records are created a second.
+func (l Load) Commits() float64 { return float64(l.Groups) * per(l.Flush) }
+
+// Segments is how many segments are written a second.
+func (l Load) Segments() float64 {
+	switch l.Layout {
+	case Separate:
+		return l.Commits()
+	case Shared:
+		return float64(min(l.Agents, l.Groups)) * per(l.Flush)
+	default:
+		return 0
+	}
+}
+
+// upkeep is how often a busy group writes what comes every n commits or
+// every d.
+func (l Load) upkeep(n uint64, d time.Duration) float64 {
+	if l.Groups == 0 {
+		return 0
+	}
+	flushes, byCount := per(l.Flush), 0.0
+	if n > 0 {
+		byCount = flushes / float64(n)
+	}
+	return min(flushes, max(byCount, per(d))) * float64(l.Groups)
+}
+
+// Rates is what the load sends each second.
+func (l Load) Rates() Rates {
+	agents, creates := float64(l.Agents), l.Commits()+l.Segments()
+	again := creates * l.Lost
+	refresh := per(l.Refresh)
+	if l.Pruned {
+		refresh *= 2
+	}
+	reads := float64(l.Readers) * (float64(l.Groups+l.Idle)*refresh + l.Commits())
+	return Rates{
+		Put:  creates + again + agents*per(l.Heartbeat) + l.upkeep(l.HintEvery, l.HintInterval) + l.upkeep(l.CheckpointEvery, l.CheckpointInterval),
+		List: agents * per(l.Listing),
+		Get:  float64(l.Idle)*per(l.IdleProbe) + reads + again + l.Fetches + agents*(agents-1)*per(l.Listing),
+	}
+}
+
+// Over is what the load sends in that time, rounded up.
+func (l Load) Over(d time.Duration) store.Usage {
+	r := l.Rates().times(max(d.Seconds(), 0))
+	up := func(v float64) uint64 { return uint64(math.Ceil(v - 1e-6)) }
+	return store.Usage{Put: up(r.Put), List: up(r.List), Get: up(r.Get)}
+}
+
+// PerGiB is what the load sends for each GiB of records appended.
+func (l Load) PerGiB() Rates {
+	if l.BytesPerSecond <= 0 {
+		return Rates{}
+	}
+	return l.Rates().times((1 << 30) / l.BytesPerSecond)
+}
+
+// Bill is what a month costs once the free tier is used up.
+type Bill struct {
+	Requests    store.Usage `json:"requests"`
+	StoredGB    float64     `json:"stored_gb"`
+	RequestsUSD float64     `json:"requests_usd"`
+	StorageUSD  float64     `json:"storage_usd"`
+	TotalUSD    float64     `json:"total_usd"`
+}
+
+// Bill is not known for a provider without prices.
+func (l Load) Bill(p *store.Profile) (Bill, bool) {
+	b := Bill{Requests: l.Over(Month), StoredGB: l.BytesPerSecond * l.Retention.Seconds() / 1e9}
+	usd, ok := p.CostUSD(b.Requests.ByClass(store.ClassA), b.Requests.ByClass(store.ClassB))
+	if !ok {
+		return Bill{}, false
+	}
+	b.RequestsUSD, b.StorageUSD = usd, p.StorageUSD(b.StoredGB)
+	b.TotalUSD = b.RequestsUSD + b.StorageUSD
+	return b, true
+}

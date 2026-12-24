@@ -1,0 +1,48 @@
+# What it costs
+
+A log on object storage pays per request, so the bill follows from a few knobs.
+`pipberry bench cost` works it out before anything runs, from the model below and the list prices in
+[`profiles/`](../profiles). Benchmarks are held against the same model.
+
+## The model
+
+```
+commits/s    busy groups / flush interval
+segments/s   as many (separate), one per agent and flush (shared), none (inline)
+PUT/s        commits + segments + heartbeats + hints + checkpoints
+LIST/s       one per agent every 5 s, billed like a PUT
+GET/s        an idle owner's probe every 2 s
+             + readers x (one look at the head every 100 ms + every commit record)
+             + blocks no cache had + one per lost answer + the heartbeats of the other agents
+storage      bytes/s x retention
+```
+
+A month is 30 days. One PUT a second costs $12.96 a month on S3 and one GET $1.04.
+
+## Flushes and groups decide it
+
+64 partitions with records in every flush, on S3 Standard in us-east-1:
+
+```
+$ pipberry bench cost --table --partitions 64 --layout shared --provider aws-s3
+a month of commits and shared segments on aws-s3, 64 busy partitions of one agent
+
+flush      64 groups  16 groups   4 groups    1 group
+25ms         $33,696     $8,813     $2,592     $1,037
+50ms         $16,848     $4,406     $1,296       $518
+100ms         $8,424     $2,203       $648       $259
+250ms         $3,370       $881       $259       $104
+500ms         $1,685       $441       $130        $52
+1s              $842       $220        $65        $26
+```
+
+A partition without records costs nothing, so this is the worst case.
+
+- A reader that looks at the head ten times a second costs about $10 a month for each group.
+- An idle group costs its owner $0.52 a month in probes.
+- 10 MiB/s kept for 7 days is about 6 TB, or $140 a month.
+
+## R2 gives away a million writes
+
+That is 0.39 writes or lists a second. One idle agent sends 0.7 with its heartbeats and listings,
+so it is past the free tier before the first record. Agents that run all the time belong on MinIO.

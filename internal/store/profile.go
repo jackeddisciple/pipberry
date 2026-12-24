@@ -49,10 +49,11 @@ type FreeTier struct {
 	Source         string `yaml:"source"`
 }
 
-// Prices are list prices of requests past the free tier.
+// Prices are list prices past the free tier.
 type Prices struct {
 	ClassAPerMillionUSD float64 `yaml:"class_a_per_million_usd"`
 	ClassBPerMillionUSD float64 `yaml:"class_b_per_million_usd"`
+	StorageGBMonthUSD   float64 `yaml:"storage_gb_month_usd"`
 	Source              string  `yaml:"source"`
 }
 
@@ -230,7 +231,7 @@ func (p *Profile) Validate() error {
 	if p.FreeTier != nil && p.FreeTier.Source == "" {
 		return bad("free_tier needs a source and the date it was checked")
 	}
-	if q := p.Prices; q != nil && (q.Source == "" || !(q.ClassAPerMillionUSD >= 0) || !(q.ClassBPerMillionUSD >= 0)) {
+	if q := p.Prices; q != nil && (q.Source == "" || !(q.ClassAPerMillionUSD >= 0) || !(q.ClassBPerMillionUSD >= 0) || !(q.StorageGBMonthUSD >= 0)) {
 		return bad("prices need a source and the date it was checked, and cannot be negative")
 	}
 	o := p.Observed
@@ -268,6 +269,17 @@ func (p *Profile) CostUSD(classA, classB uint64) (usd float64, known bool) {
 		classB -= min(classB, f.ClassBPerMonth)
 	}
 	return (float64(classA)*p.Prices.ClassAPerMillionUSD + float64(classB)*p.Prices.ClassBPerMillionUSD) / 1e6, true
+}
+
+// StorageUSD is what keeping gb for a month costs past the free tier.
+func (p *Profile) StorageUSD(gb float64) float64 {
+	if p.Prices == nil {
+		return 0
+	}
+	if f := p.FreeTier; f != nil {
+		gb -= min(gb, float64(f.StorageGBMonth))
+	}
+	return gb * p.Prices.StorageGBMonthUSD
 }
 
 // Admit decides whether Pipberry may run in authoritative mode against this

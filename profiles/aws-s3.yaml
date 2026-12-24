@@ -15,7 +15,8 @@ documented:
 prices:
   class_a_per_million_usd: 5.00
   class_b_per_million_usd: 0.40
-  source: "S3 Standard list prices for us-east-1 as the verifier has them. The table on aws.amazon.com/s3/pricing could not be read on 2026-12-23: confirm before a run."
+  storage_gb_month_usd: 0.023
+  source: "AWS price list API, AmazonS3 in us-east-1 published 2026-12-14: S3 Standard, storage at the price of the first 50 TB, checked 2026-12-24"
 observed:
   create_if_absent: {trials: 0, writers: 0, multiple_winners: 0}
   read_after_create: {trials: 0, stale_reads: 0}

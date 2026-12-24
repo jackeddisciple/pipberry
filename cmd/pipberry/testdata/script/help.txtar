@@ -12,8 +12,6 @@ stderr 'unknown command "frobnicate"'
 # Commands still to come say so, with exit status 2.
 ! exec pipberry budget
 stderr 'pipberry budget: not yet implemented'
-! exec pipberry bench
-stderr 'pipberry bench: not yet implemented'
 
 -- help.golden --
 An object storage native distributed log
@@ -36,7 +34,7 @@ Data:
   topic       Create, describe, list and alter topics
 
 Operate:
-  bench       Run benchmarks
+  bench       Predict and measure what a workload costs
   budget      Show and manage the request budget
   debug       Inspect chains, segments and checkpoints
   gc          Delete what nobody can read or need any more

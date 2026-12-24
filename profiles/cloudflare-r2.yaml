@@ -20,7 +20,8 @@ free_tier:
 prices:
   class_a_per_million_usd: 4.50
   class_b_per_million_usd: 0.36
-  source: "developers.cloudflare.com/r2/pricing, Standard storage, a refused conditional write is billed too, checked 2026-12-23"
+  storage_gb_month_usd: 0.0185
+  source: "developers.cloudflare.com/r2/pricing, Standard storage, a refused conditional write is billed too, checked 2026-12-24. Storage is 0.015 until 2027-03-15 for subscriptions older than 2027."
 observed:
   create_if_absent: {trials: 2000, writers: 8, multiple_winners: 0}
   read_after_create: {trials: 2400, stale_reads: 0}

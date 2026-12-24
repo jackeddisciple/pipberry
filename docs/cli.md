@@ -13,6 +13,7 @@ pipberry partition describe <topic> <p>               owner, epoch, head, offset
 pipberry partition takeover <topic> <p> [--agent id]  claim the group with an epoch change
 pipberry partition handoff <topic> <p> --to id [--force]  drain and seal for a successor
 pipberry status                                       every agent and every partition
+pipberry bench cost [--partitions n] [--cg-size n] [--flush d] [--table]  what a workload costs a month
 pipberry storage check [--config f | --memory p]      probe C1 to C7 and print a verdict
 pipberry provider suites                              the lab's suites and what each one sends
 pipberry provider test --profile p --bucket b [--dry-run] [--allow-spend usd] [--out f]
@@ -153,6 +154,23 @@ kept      1 (909B) live, 0 (0) open slot, 0 (0) unreadable
 deleted   0 (0) orphans, 2 (1818B) trimmed
 uploads   0 abandoned, 0 younger than a day
 requests  3 lists, 14 gets, 2 deletes
+```
+
+## bench cost
+
+Works out what a workload sends and what a month of it costs, from the [cost model](cost.md) and the
+prices in the provider profiles. It sends nothing. The knobs come from `--config` or the defaults,
+`--provider` picks profiles, and `--table` compares flush intervals with group sizes.
+
+```
+$ pipberry bench cost --partitions 64 --cg-size 16 --flush 250ms --layout shared --rate 1MiB --retention 24h
+workload    1 agent, 64 busy partitions in 4 groups, a flush every 250ms, shared segments
+a second    20.9 PUT, 0.2 LIST, 0 GET
+a month     54,732,672 class A and 0 class B requests, 90.6 GB stored
+
+a month on          requests      storage        total      per GiB
+aws-s3               $273.66        $2.08      $275.75      $0.1081
+cloudflare-r2        $241.80        $1.49      $243.29      $0.0973
 ```
 
 ## sim

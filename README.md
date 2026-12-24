@@ -122,7 +122,7 @@ make zoo          # how fast each planted bug is caught, into docs/evidence
 [Core and runtime](docs/core.md) · [Simulation](docs/simulation.md) ·
 [Verifier](docs/verifier.md) ·
 [Formats](docs/formats.md) · [Storage](docs/storage.md) ·
-[Provider lab](docs/provider-lab.md) · [Decisions](docs/adr) ·
+[Provider lab](docs/provider-lab.md) · [Cost](docs/cost.md) · [Decisions](docs/adr) ·
 [Changelog](CHANGELOG.md)
 
 ## License
