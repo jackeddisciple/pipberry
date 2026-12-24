@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"flag"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,9 +18,11 @@ var update = flag.Bool("update", false, "rewrite golden files")
 
 const (
 	snapshotDir = "../../testdata/formats/snapshot"
+	inlineDir   = "../../testdata/formats/inline"
 	formatsDoc  = "../../docs/formats.md"
 	goldenMs    = int64(1765411200000)
 	goldenCG    = "orders.g0"
+	inlineCG    = "clicks.g0"
 )
 
 // goldenSnapshot is a small valid bucket: one segment, a six-record chain
@@ -173,14 +176,105 @@ func goldenCheckpoints(t testing.TB, files map[string][]byte, chain []*Commit) {
 	files[CheckpointKey(goldenCG, 6)] = b
 }
 
-func TestGoldenSnapshot(t *testing.T) {
-	want := goldenSnapshot(t)
+// goldenInline is a bucket with one group of two partitions: a genesis, an
+// append that holds its batches itself, one that left its batch in a segment,
+// and a checkpoint that names both.
+func goldenInline(t testing.TB) map[string][]byte {
+	t.Helper()
+	files := map[string][]byte{}
+	put := func(key string, b []byte, err error) {
+		if err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		files[key] = b
+	}
+	const cluster = "c-inline"
+	b, err := EncodeClusterInfo(NewClusterInfo(cluster, goldenMs-2000, 0))
+	put(ClusterKey(), b, err)
+	b, err = EncodeTopicRevision(&TopicRevision{
+		Format: TopicFormat, Cluster: cluster, Topic: "clicks", TopicID: NewULID(uint64(goldenMs)-1000, [10]byte{0xdd}), Rev: 1,
+		Agent: "agent-a", CreatedMs: goldenMs - 1000, Partitions: 2, CGSize: 2, MaxRecordBytes: 1 << 20,
+		Producers: ProducerRules{Window: 5, ExpiryMs: 7 * 24 * 3600 * 1000},
+	})
+	put(TopicRevisionKey("clicks", 1), b, err)
+
+	batch := func(p uint32, seq uint64, values ...string) *Block {
+		blk := &Block{Topic: "clicks", Partition: p, Producer: testProducer, Seq: seq}
+		for i, v := range values {
+			blk.Records = append(blk.Records, Record{TimestampDelta: int64(i), Value: []byte(v)})
+		}
+		return blk
+	}
+	held := func(blk *Block) BlockRef {
+		raw, sum, err := EncodeBlock(blk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return BlockRef{Data: raw, SHA256: sum, Records: uint32(len(blk.Records)), Producer: ProducerSeq{ID: blk.Producer, Seq: blk.Seq}}
+	}
+	record := func(gen uint64, format int, kind Kind) *Commit {
+		c := &Commit{Format: format, Cluster: cluster, CG: inlineCG, Gen: gen, Kind: kind, Epoch: 1,
+			Writer: Writer{Agent: "agent-a", Attempt: NewULID(uint64(goldenMs)+gen, [10]byte{byte(gen), 0x1})}, CreatedMs: goldenMs + int64(gen)*1000}
+		if gen > 1 {
+			c.Prev = &PrevLink{Gen: gen - 1, SHA256: SumSHA256(files[LogKey(inlineCG, gen-1)])}
+		}
+		return c
+	}
+	genesis := record(1, CommitFormat, KindGenesis)
+	genesis.Genesis = &Genesis{Owner: "agent-a", Partitions: []PartitionRef{{Topic: "clicks", Partition: 0}, {Topic: "clicks", Partition: 1}}}
+	b, err = EncodeCommit(genesis)
+	put(LogKey(inlineCG, 1), b, err)
+
+	inline := record(2, InlineCommitFormat, KindAppend)
+	inline.Entries = []Entry{
+		{Topic: "clicks", Partition: 0, Offsets: OffsetRange{First: 0, Last: 1}, Blocks: []BlockRef{held(batch(0, 0, "hello", "world"))}},
+		{Topic: "clicks", Partition: 1, Offsets: OffsetRange{First: 0, Last: 0}, Blocks: []BlockRef{held(batch(1, 0, "inline"))}},
+	}
+	b, err = EncodeCommit(inline)
+	put(LogKey(inlineCG, 2), b, err)
+
+	apart := record(3, CommitFormat, KindAppend)
+	segKey := SegmentKey(apart.CreatedMs, "agent-a", 1, NewULID(uint64(apart.CreatedMs), [10]byte{0xfe}))
+	seg, idx, err := EncodeSegment(
+		SegmentHeader{WriterEpoch: 1, CreatedMs: apart.CreatedMs, WriterAgent: "agent-a", Intents: []Intent{{CG: inlineCG, Gen: 3}}},
+		[]Block{*batch(0, 1, "in a segment")},
+	)
+	put(segKey, seg, err)
+	apart.Entries = []Entry{{Topic: "clicks", Partition: 0, Offsets: OffsetRange{First: 2, Last: 2}, Blocks: []BlockRef{{
+		Segment: segKey, Range: ByteRange{Offset: idx[0].Offset, Length: idx[0].Length}, SHA256: idx[0].SHA256, Records: 1, Producer: ProducerSeq{ID: testProducer, Seq: 1},
+	}}}}
+	last, err := EncodeCommit(apart)
+	put(LogKey(inlineCG, 3), last, err)
+
+	ck := &Checkpoint{
+		Cluster: cluster, CG: inlineCG, Gen: 3, SHA256: SumSHA256(last), CreatedMs: apart.CreatedMs, Epoch: 1, Owner: "agent-a",
+		Partitions: []CheckpointPartition{
+			{Topic: "clicks", Partition: 0, Next: 3, Producers: []ProducerState{{ID: testProducer, LastSeq: 1, LastWriteMs: apart.CreatedMs, Recent: []ProducerBatch{{Seq: 0, First: 0, Last: 1}, {Seq: 1, First: 2, Last: 2}}}}},
+			{Topic: "clicks", Partition: 1, Next: 1, Producers: []ProducerState{{ID: testProducer, LastSeq: 0, LastWriteMs: inline.CreatedMs, Recent: []ProducerBatch{{Seq: 0, First: 0, Last: 0}}}}},
+		},
+		Manifest: Manifest{Commits: []ManifestCommit{
+			{Gen: 2, CreatedMs: inline.CreatedMs, Entries: NamedEntries(inline.Entries)},
+			{Gen: 3, CreatedMs: apart.CreatedMs, Entries: apart.Entries},
+		}},
+	}
+	ck.Format = ManifestFormat(ck.Manifest)
+	b, err = EncodeCheckpoint(ck)
+	put(CheckpointKey(inlineCG, 3), b, err)
+	return files
+}
+
+func TestGoldenSnapshots(t *testing.T) {
+	t.Run("snapshot", func(t *testing.T) { checkGolden(t, snapshotDir, goldenSnapshot(t)) })
+	t.Run("inline", func(t *testing.T) { checkGolden(t, inlineDir, goldenInline(t)) })
+}
+
+func checkGolden(t *testing.T, dir string, want map[string][]byte) {
 	if *update {
-		if err := os.RemoveAll(snapshotDir); err != nil {
+		if err := os.RemoveAll(dir); err != nil {
 			t.Fatal(err)
 		}
 		for key, b := range want {
-			path := filepath.Join(snapshotDir, filepath.FromSlash(key))
+			path := filepath.Join(dir, filepath.FromSlash(key))
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -190,11 +284,11 @@ func TestGoldenSnapshot(t *testing.T) {
 		}
 	}
 	got := map[string][]byte{}
-	err := filepath.WalkDir(snapshotDir, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		rel, _ := filepath.Rel(snapshotDir, path)
+		rel, _ := filepath.Rel(dir, path)
 		got[filepath.ToSlash(rel)], err = os.ReadFile(path)
 		return err
 	})
@@ -214,13 +308,12 @@ func TestGoldenSnapshot(t *testing.T) {
 }
 
 func TestGoldenDecodes(t *testing.T) {
-	keys := make([]string, 0)
-	files := goldenSnapshot(t)
-	for k := range files {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	for _, k := range keys {
+	t.Run("snapshot", func(t *testing.T) { decodeGolden(t, goldenSnapshot(t)) })
+	t.Run("inline", func(t *testing.T) { decodeGolden(t, goldenInline(t)) })
+}
+
+func decodeGolden(t *testing.T, files map[string][]byte) {
+	for _, k := range slices.Sorted(maps.Keys(files)) {
 		var err error
 		switch {
 		case strings.HasSuffix(k, ".seg"):
@@ -254,7 +347,7 @@ func TestGoldenMatchesDocs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := goldenSnapshot(t)
+	files, inline := goldenSnapshot(t), goldenInline(t)
 	var segment []byte
 	for k, b := range files {
 		if strings.HasSuffix(k, ".seg") {
@@ -271,6 +364,7 @@ func TestGoldenMatchesDocs(t *testing.T) {
 		"heartbeat":     string(files[AgentKey("agent-c")]) + "\n",
 		"offset":        string(files[OffsetKey("billing", "orders", 0, 2)]) + "\n",
 		"checkpoint":    string(files[CheckpointKey(goldenCG, 6)]) + "\n",
+		"commit-inline": string(inline[LogKey(inlineCG, 2)]) + "\n",
 	}
 	if *update {
 		doc = docBlock.ReplaceAllFunc(doc, func(m []byte) []byte {

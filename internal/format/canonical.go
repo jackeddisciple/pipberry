@@ -2,6 +2,8 @@ package format
 
 import (
 	"bytes"
+	"cmp"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,20 +31,22 @@ func Canonicalize(data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]byte, 0, len(data))
-	return v.appendTo(out), nil
+	return v.appendTo(make([]byte, 0, len(data))), nil
 }
 
 // CheckCanonical returns nil only if data is valid JSON already in canonical form.
 func CheckCanonical(data []byte) error {
-	c, err := Canonicalize(data)
-	if err != nil {
-		return err
+	_, err := parseCanonical(data)
+	return err
+}
+
+func parseCanonical(data []byte) (jsonValue, error) {
+	p := parser{data: data}
+	v, err := p.parseDocument()
+	if err == nil && p.loose {
+		err = ErrNotCanonical
 	}
-	if !bytes.Equal(c, data) {
-		return ErrNotCanonical
-	}
-	return nil
+	return v, err
 }
 
 // MarshalCanonical encodes v with encoding/json and returns the canonical form.
@@ -61,6 +65,11 @@ func UnmarshalCanonical(data []byte, v any) error {
 	if err := CheckCanonical(data); err != nil {
 		return err
 	}
+	return unmarshalStrict(data, v)
+}
+
+// unmarshalStrict is UnmarshalCanonical for data known to be canonical.
+func unmarshalStrict(data []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
@@ -88,10 +97,11 @@ const (
 	jsonObject
 )
 
+// jsonValue shares memory with what it was parsed from.
 type jsonValue struct {
 	kind  jsonKind
-	text  string // integer literal or decoded string
-	keys  []string
+	text  []byte // integer literal or decoded string
+	keys  [][]byte
 	elems []jsonValue
 }
 
@@ -132,16 +142,15 @@ func (v *jsonValue) appendTo(b []byte) []byte {
 
 const hexDigits = "0123456789abcdef"
 
-func appendString(b []byte, s string) []byte {
+func appendString(b, s []byte) []byte {
 	b = append(b, '"')
-	start := 0
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= 0x20 && c != '"' && c != '\\' {
-			continue
+	for {
+		n := plainLen(s)
+		b = append(b, s[:n]...)
+		if n == len(s) {
+			return append(b, '"')
 		}
-		b = append(b, s[start:i]...)
-		switch c {
+		switch c := s[n]; c {
 		case '"', '\\':
 			b = append(b, '\\', c)
 		case '\b':
@@ -157,61 +166,54 @@ func appendString(b []byte, s string) []byte {
 		default:
 			b = append(b, '\\', 'u', '0', '0', hexDigits[c>>4], hexDigits[c&0xf])
 		}
-		start = i + 1
+		s = s[n+1:]
 	}
-	b = append(b, s[start:]...)
-	return append(b, '"')
 }
 
-// compareUTF16 orders strings by their UTF-16 code units, as RFC 8785 requires.
-func compareUTF16(a, b string) int {
-	for len(a) > 0 && len(b) > 0 {
-		ra, na := utf8.DecodeRuneInString(a)
-		rb, nb := utf8.DecodeRuneInString(b)
-		if ra != rb {
-			ua, ub := utf16Units(ra), utf16Units(rb)
-			if ua[0] != ub[0] {
-				return cmpUint16(ua[0], ub[0])
-			}
-			return cmpUint16(ua[1], ub[1])
+// plainLen is how many bytes of s come before the first quote, backslash or
+// control character. It looks at eight at a time, as inline blocks are long.
+func plainLen(s []byte) int {
+	const ones, highs = 0x0101010101010101, 0x8080808080808080
+	n := 0
+	for ; n+8 <= len(s); n += 8 {
+		w := binary.LittleEndian.Uint64(s[n:])
+		quote, slash := w^'"'*ones, w^'\\'*ones
+		if ((w-' '*ones)&^w|(quote-ones)&^quote|(slash-ones)&^slash)&highs != 0 {
+			break
 		}
-		a, b = a[na:], b[nb:]
 	}
-	return cmpInt(len(a), len(b))
+	for n < len(s) && s[n] >= ' ' && s[n] != '"' && s[n] != '\\' {
+		n++
+	}
+	return n
 }
 
-func utf16Units(r rune) [2]uint16 {
-	if r < 0x10000 {
-		return [2]uint16{uint16(r), 0}
+// compareUTF16 orders strings by their UTF-16 code units, as RFC 8785
+// requires. Bytes of UTF-8 give the same order, except that runes past U+FFFF
+// come before those from U+E000 on, being surrogates in UTF-16.
+func compareUTF16(a, b []byte) int {
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
 	}
-	hi, lo := utf16.EncodeRune(r)
-	return [2]uint16{uint16(hi), uint16(lo)}
-}
-
-func cmpUint16(a, b uint16) int {
 	switch {
-	case a < b:
+	case n == len(a) || n == len(b):
+		return cmp.Compare(len(a), len(b))
+	case a[n] >= 0xF0 && b[n]|1 == 0xEF:
 		return -1
-	case a > b:
+	case b[n] >= 0xF0 && a[n]|1 == 0xEF:
 		return 1
+	default:
+		return cmp.Compare(a[n], b[n])
 	}
-	return 0
-}
-
-func cmpInt(a, b int) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
 }
 
 type parser struct {
 	data  []byte
 	pos   int
 	depth int
+	// loose: canonical JSON would write something differently.
+	loose bool
 }
 
 func (p *parser) errorf(format string, args ...any) error {
@@ -239,6 +241,7 @@ func (p *parser) skipSpace() {
 		switch p.data[p.pos] {
 		case ' ', '\t', '\n', '\r':
 			p.pos++
+			p.loose = true
 		default:
 			return
 		}
@@ -333,20 +336,28 @@ func (p *parser) parseObject() (jsonValue, error) {
 		p.pos++
 		break
 	}
-	return v, sortMembers(&v, p)
+	return v, p.sortMembers(&v)
 }
 
-func sortMembers(v *jsonValue, p *parser) error {
+func (p *parser) sortMembers(v *jsonValue) error {
+	sorted := true
+	for i := 1; i < len(v.keys) && sorted; i++ {
+		sorted = compareUTF16(v.keys[i-1], v.keys[i]) < 0
+	}
+	if sorted {
+		return nil
+	}
+	p.loose = true
 	idx := make([]int, len(v.keys))
 	for i := range idx {
 		idx[i] = i
 	}
 	slices.SortFunc(idx, func(a, b int) int { return compareUTF16(v.keys[a], v.keys[b]) })
-	keys := make([]string, len(idx))
+	keys := make([][]byte, len(idx))
 	elems := make([]jsonValue, len(idx))
 	for i, j := range idx {
 		keys[i], elems[i] = v.keys[j], v.elems[j]
-		if i > 0 && keys[i] == keys[i-1] {
+		if i > 0 && bytes.Equal(keys[i], keys[i-1]) {
 			return p.errorf("duplicate key %q", keys[i])
 		}
 	}
@@ -410,51 +421,52 @@ func (p *parser) parseInt() (jsonValue, error) {
 			return jsonValue{}, p.errorf("non-integer number")
 		}
 	}
-	lit := string(p.data[start:p.pos])
-	if lit == "-0" {
-		lit = "0"
+	lit := p.data[start:p.pos]
+	if string(lit) == "-0" {
+		lit, p.loose = lit[1:], true
 	}
 	if lit[0] == '-' {
-		if _, err := strconv.ParseInt(lit, 10, 64); err != nil {
+		if _, err := strconv.ParseInt(string(lit), 10, 64); err != nil {
 			return jsonValue{}, p.errorf("integer %s out of range", lit)
 		}
-	} else if _, err := strconv.ParseUint(lit, 10, 64); err != nil {
+	} else if _, err := strconv.ParseUint(string(lit), 10, 64); err != nil {
 		return jsonValue{}, p.errorf("integer %s out of range", lit)
 	}
 	return jsonValue{kind: jsonInt, text: lit}, nil
 }
 
-func (p *parser) parseString() (string, error) {
+func (p *parser) parseString() ([]byte, error) {
 	p.pos++
 	start := p.pos
-	for p.pos < len(p.data) {
-		c := p.data[p.pos]
-		if c == '"' {
-			s := string(p.data[start:p.pos])
-			p.pos++
-			return s, nil
-		}
-		if c == '\\' {
-			return p.parseEscapedString(start)
-		}
-		if c < 0x20 {
-			return "", p.errorf("control character in string")
-		}
-		p.pos++
+	p.pos += plainLen(p.data[p.pos:])
+	if p.pos == len(p.data) {
+		return nil, p.errorf("unterminated string")
 	}
-	return "", p.errorf("unterminated string")
+	switch p.data[p.pos] {
+	case '"':
+		p.pos++
+		return p.data[start : p.pos-1], nil
+	case '\\':
+		s, err := p.parseEscapedString(start)
+		if err == nil && !bytes.Equal(appendString(nil, s), p.data[start-1:p.pos]) {
+			p.loose = true
+		}
+		return s, err
+	default:
+		return nil, p.errorf("control character in string")
+	}
 }
 
-func (p *parser) parseEscapedString(start int) (string, error) {
+func (p *parser) parseEscapedString(start int) ([]byte, error) {
 	buf := append([]byte(nil), p.data[start:p.pos]...)
 	for p.pos < len(p.data) {
 		c := p.data[p.pos]
 		switch {
 		case c == '"':
 			p.pos++
-			return string(buf), nil
+			return buf, nil
 		case c < 0x20:
-			return "", p.errorf("control character in string")
+			return nil, p.errorf("control character in string")
 		case c != '\\':
 			buf = append(buf, c)
 			p.pos++
@@ -482,14 +494,14 @@ func (p *parser) parseEscapedString(start int) (string, error) {
 		case 'u':
 			r, err := p.parseUnicodeEscape()
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			buf = utf8.AppendRune(buf, r)
 		default:
-			return "", p.errorf("invalid escape \\%c", e)
+			return nil, p.errorf("invalid escape \\%c", e)
 		}
 	}
-	return "", p.errorf("unterminated string")
+	return nil, p.errorf("unterminated string")
 }
 
 func (p *parser) parseUnicodeEscape() (rune, error) {

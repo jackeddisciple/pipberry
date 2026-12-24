@@ -218,12 +218,8 @@ func appendBlock(b []byte, blk *Block) ([]byte, error) {
 	if len(blk.Records) == 0 || len(blk.Records) > math.MaxUint32 {
 		return b, fmt.Errorf("record count %d", len(blk.Records))
 	}
-	payload := 0
-	for i := range blk.Records {
-		n := recordSize(&blk.Records[i])
-		payload += uvarintLen(uint64(n)) + n
-	}
-	total := blockFixedSize + len(blk.Topic) + payload
+	total := blk.EncodedSize()
+	payload := total - blockFixedSize - len(blk.Topic)
 	if total > math.MaxUint32 {
 		return b, fmt.Errorf("block of %d bytes exceeds 4 GiB", total)
 	}
@@ -241,6 +237,25 @@ func appendBlock(b []byte, blk *Block) ([]byte, error) {
 		b = appendRecord(b, &blk.Records[i])
 	}
 	return binary.BigEndian.AppendUint32(b, CRC32C(b[start:])), nil
+}
+
+// EncodedSize is how many bytes the block takes, in a segment or inline.
+func (b *Block) EncodedSize() int {
+	n := blockFixedSize + len(b.Topic)
+	for i := range b.Records {
+		size := recordSize(&b.Records[i])
+		n += uvarintLen(uint64(size)) + size
+	}
+	return n
+}
+
+// EncodeBlock returns the bytes a segment would hold for b, and their hash.
+func EncodeBlock(b *Block) ([]byte, Hash, error) {
+	raw, err := appendBlock(make([]byte, 0, b.EncodedSize()), b)
+	if err != nil {
+		return nil, Hash{}, fmt.Errorf("%w: block: %w", ErrInvalidSegment, err)
+	}
+	return raw, SumSHA256(raw), nil
 }
 
 func recordSize(r *Record) int {

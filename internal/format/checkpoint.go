@@ -7,9 +7,14 @@ import (
 	"fmt"
 )
 
-// CheckpointFormat 2 added created_ms to the commits of a manifest. Format 1
-// is still read.
-const CheckpointFormat = 2
+const (
+	// CheckpointFormat 2 added created_ms to the commits of a manifest. Format
+	// 1 is still read.
+	CheckpointFormat = 2
+	// InlineCheckpointFormat is format 2 with a manifest that names inline
+	// blocks. Any other checkpoint stays in format 2 (ADR-016).
+	InlineCheckpointFormat = 3
+)
 
 var ErrInvalidCheckpoint = errors.New("format: invalid checkpoint")
 
@@ -82,6 +87,16 @@ type ManifestCommit struct {
 	Entries   []Entry `json:"entries"`
 }
 
+// ManifestFormat is the format of a checkpoint with this manifest.
+func ManifestFormat(m Manifest) int {
+	for i := range m.Commits {
+		if m.Commits[i].Entries[0].Blocks[0].IsInline() {
+			return InlineCheckpointFormat
+		}
+	}
+	return CheckpointFormat
+}
+
 // Timed reports whether the manifest says when its commits were made.
 func (c *Checkpoint) Timed() bool { return c.Format > 1 }
 
@@ -103,7 +118,7 @@ func EncodeCheckpoint(c *Checkpoint) ([]byte, error) {
 // matches their bytes.
 func DecodeCheckpoint(b []byte) (*Checkpoint, error) {
 	var c Checkpoint
-	if err := decodeVersioned(b, "checkpoint", CheckpointFormat, &c); err != nil {
+	if err := decodeVersioned(b, "checkpoint", InlineCheckpointFormat, &c); err != nil {
 		return nil, err
 	}
 	if err := c.Validate(); err != nil {
@@ -133,7 +148,7 @@ func (c *Checkpoint) Validate() error {
 	bad := func(format string, args ...any) error {
 		return fmt.Errorf("%w: gen %d: %s", ErrInvalidCheckpoint, c.Gen, fmt.Sprintf(format, args...))
 	}
-	if c.Format < 1 || c.Format > CheckpointFormat {
+	if c.Format < 1 || c.Format > InlineCheckpointFormat {
 		return fmt.Errorf("%w: checkpoint format %d", ErrUnsupportedFormat, c.Format)
 	}
 	for _, f := range []struct{ name, v string }{{"cluster", c.Cluster}, {"cg", c.CG}, {"owner", c.Owner}} {
@@ -215,7 +230,7 @@ func (s *ProducerState) validate(next uint64) error {
 }
 
 func (c *Checkpoint) validateManifest() error {
-	m := &c.Manifest
+	m, held := &c.Manifest, false
 	if m.From >= c.Gen {
 		return fmt.Errorf("manifest.from %d is not below gen %d", m.From, c.Gen)
 	}
@@ -230,9 +245,17 @@ func (c *Checkpoint) validateManifest() error {
 		if c.Timed() != (mc.CreatedMs > 0) {
 			return fmt.Errorf("manifest.commits[%d]: created_ms is %d in format %d", i, mc.CreatedMs, c.Format)
 		}
-		if err := validateEntries(mc.Entries); err != nil {
+		inline, err := validateEntries(mc.Entries, true)
+		if err != nil {
 			return fmt.Errorf("manifest.commits[%d]: %w", i, err)
 		}
+		if inline && c.Format != InlineCheckpointFormat {
+			return fmt.Errorf("manifest.commits[%d]: its blocks are inline and format %d cannot name them", i, c.Format)
+		}
+		held = held || inline
+	}
+	if !held && c.Format == InlineCheckpointFormat {
+		return fmt.Errorf("format %d with nothing inline", c.Format)
 	}
 	if p := c.Prev; p != nil {
 		if p.Gen == 0 || p.Gen != m.From || p.SHA256.IsZero() {

@@ -1,9 +1,9 @@
 package format
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -181,19 +181,21 @@ func (c *ClusterInfo) Validate() error {
 // decodeVersioned accepts only canonical bytes of format 1 to newest that decode
 // strictly into v.
 func decodeVersioned(b []byte, what string, newest int, v any) error {
-	if err := CheckCanonical(b); err != nil {
+	doc, err := parseCanonical(b)
+	if err != nil {
 		return err
 	}
-	var head struct {
-		Format json.Number `json:"format"`
+	if doc.kind != jsonObject {
+		return fmt.Errorf("%w: a %s is an object", ErrInvalidJSON, what)
 	}
-	if err := json.Unmarshal(b, &head); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidJSON, err)
+	var version []byte
+	if i := slices.IndexFunc(doc.keys, func(k []byte) bool { return string(k) == "format" }); i >= 0 && doc.elems[i].kind == jsonInt {
+		version = doc.elems[i].text
 	}
-	if n, err := strconv.Atoi(string(head.Format)); err != nil || n < 1 || n > newest {
-		return fmt.Errorf("%w: %s format %q", ErrUnsupportedFormat, what, head.Format)
+	if n, err := strconv.Atoi(string(version)); err != nil || n < 1 || n > newest {
+		return fmt.Errorf("%w: %s format %q", ErrUnsupportedFormat, what, version)
 	}
-	return UnmarshalCanonical(b, v)
+	return unmarshalStrict(b, v)
 }
 
 // ValidateTopic is ValidateID with room left for the group suffix.

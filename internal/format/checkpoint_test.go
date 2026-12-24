@@ -67,7 +67,7 @@ func TestCheckpointOfFormat1StillDecodes(t *testing.T) {
 
 func TestCheckpointValidation(t *testing.T) {
 	cases := map[string]func(c *Checkpoint){
-		"format":             func(c *Checkpoint) { c.Format = 3 },
+		"format":             func(c *Checkpoint) { c.Format = 4 },
 		"times in format 1":  func(c *Checkpoint) { c.Format = 1 },
 		"bad cluster":        func(c *Checkpoint) { c.Cluster = "a b" },
 		"bad owner":          func(c *Checkpoint) { c.Owner = "" },
@@ -154,7 +154,7 @@ func TestCheckpointDecodeIsStrict(t *testing.T) {
 			t.Errorf("%s: decoded %s", name, in)
 		}
 	}
-	if _, err := DecodeCheckpoint(bytes.Replace(good, []byte(`"format":2`), []byte(`"format":3`), 1)); !errors.Is(err, ErrUnsupportedFormat) {
+	if _, err := DecodeCheckpoint(bytes.Replace(good, []byte(`"format":2`), []byte(`"format":4`), 1)); !errors.Is(err, ErrUnsupportedFormat) {
 		t.Fatalf("future format: %v", err)
 	}
 	if _, err := DecodeCheckpoint(bytes.Replace(good, []byte(`"next":99411`), []byte(`"next":99412`), 1)); !errors.Is(err, ErrInvalidCheckpoint) {
@@ -164,15 +164,19 @@ func TestCheckpointDecodeIsStrict(t *testing.T) {
 
 // Every single-bit flip of a stored checkpoint is rejected.
 func TestCheckpointBitFlipsAreDetected(t *testing.T) {
-	good, err := EncodeCheckpoint(sampleCheckpoint())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range len(good) * 8 {
-		b := bytes.Clone(good)
-		b[i/8] ^= 1 << (i % 8)
-		if _, err := DecodeCheckpoint(b); err == nil {
-			t.Fatalf("flip of bit %d accepted", i)
+	inline := sampleCheckpoint()
+	inline.Format, inline.Manifest.Commits[0].Entries = InlineCheckpointFormat, NamedEntries(sampleInline(t).Entries)
+	for _, c := range []*Checkpoint{sampleCheckpoint(), inline} {
+		good, err := EncodeCheckpoint(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range len(good) * 8 {
+			b := bytes.Clone(good)
+			b[i/8] ^= 1 << (i % 8)
+			if _, err := DecodeCheckpoint(b); err == nil {
+				t.Fatalf("format %d: flip of bit %d accepted", c.Format, i)
+			}
 		}
 	}
 }

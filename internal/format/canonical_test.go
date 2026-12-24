@@ -5,8 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
+
+	"pgregory.net/rapid"
 )
 
 func TestCanonicalize(t *testing.T) {
@@ -108,6 +112,109 @@ func TestCheckCanonical(t *testing.T) {
 	}
 }
 
+// genJSON writes a document in one of the many ways JSON allows, so that some
+// are canonical and most are not quite.
+func genJSON(t *rapid.T, depth int) string {
+	space := func() string { return rapid.SampledFrom([]string{"", "", "", "", "", "", " ", "\n"}).Draw(t, "space") }
+	str := func() string {
+		out := `"`
+		for range rapid.IntRange(0, 12).Draw(t, "length") {
+			out += rapid.SampledFrom([]string{"a", "b", "z", "0", "\u007f", "é", "€", "\ue000", "\uffff", "😀", "\u2028", `\"`, `\\`, `\/`, `\n`, `\u000a`, `\u0001`, `\u001F`, `\u001f`, `\u0041`, `\ud83d\ude00`}).Draw(t, "char")
+		}
+		return out + `"`
+	}
+	kinds := 4
+	if depth > 0 {
+		kinds = 6
+	}
+	switch rapid.IntRange(0, kinds-1).Draw(t, "kind") {
+	case 0:
+		return rapid.SampledFrom([]string{"null", "true", "false", "0", "-0", "-7", "18446744073709551615"}).Draw(t, "literal")
+	case 1, 2, 3:
+		return str()
+	case 4:
+		var parts []string
+		for range rapid.IntRange(0, 3).Draw(t, "elements") {
+			parts = append(parts, space()+genJSON(t, depth-1)+space())
+		}
+		return "[" + strings.Join(parts, ",") + "]"
+	default:
+		var parts []string
+		for range rapid.IntRange(0, 4).Draw(t, "members") {
+			parts = append(parts, space()+str()+space()+":"+space()+genJSON(t, depth-1))
+		}
+		if rapid.Bool().Draw(t, "sort") {
+			slices.Sort(parts)
+		}
+		return "{" + strings.Join(parts, ",") + "}"
+	}
+}
+
+// Canonical means that writing it again gives the same bytes. CheckCanonical
+// knows without writing anything.
+func TestCheckCanonicalAgreesWithCanonicalize(t *testing.T) {
+	canonical, loose := 0, 0
+	rapid.Check(t, func(t *rapid.T) {
+		in := []byte(genJSON(t, 3))
+		out, err := Canonicalize(in)
+		got := CheckCanonical(in)
+		switch {
+		case err != nil:
+			if !errors.Is(got, ErrInvalidJSON) {
+				t.Fatalf("CheckCanonical(%q) = %v, Canonicalize fails with %v", in, got, err)
+			}
+			return
+		case bytes.Equal(in, out):
+			canonical++
+			if got != nil {
+				t.Fatalf("CheckCanonical(%q) = %v, and it is", in, got)
+			}
+		default:
+			loose++
+			if !errors.Is(got, ErrNotCanonical) {
+				t.Fatalf("CheckCanonical(%q) = %v, canonical is %q", in, got, out)
+			}
+		}
+		if err := CheckCanonical(out); err != nil {
+			t.Fatalf("CheckCanonical(%q) = %v after Canonicalize", out, err)
+		}
+		if again, err := Canonicalize(out); err != nil || !bytes.Equal(again, out) {
+			t.Fatalf("Canonicalize(%q) = %q, %v", out, again, err)
+		}
+	})
+	if canonical < 5 || loose < 5 {
+		t.Fatalf("%d canonical and %d other documents say nothing", canonical, loose)
+	}
+}
+
+func TestCompareUTF16AgreesWithTheUnits(t *testing.T) {
+	str := rapid.StringOfN(rapid.RuneFrom([]rune{'a', 'b', 0x7f, 0x80, 0xe9, 0x7ff, 0x800, 0x20ac, 0xd7ff, 0xe000, 0xfb33, 0xffff, 0x10000, 0x1f600, 0x10ffff}), 0, 4, -1)
+	rapid.Check(t, func(t *rapid.T) {
+		a, b := str.Draw(t, "a"), str.Draw(t, "b")
+		want := slices.Compare(utf16.Encode([]rune(a)), utf16.Encode([]rune(b)))
+		if got := compareUTF16([]byte(a), []byte(b)); got != want {
+			t.Fatalf("compareUTF16(%q, %q) = %d, want %d", a, b, got, want)
+		}
+	})
+}
+
+// Every byte value ends a run at every position of a word, or does not.
+func TestPlainLen(t *testing.T) {
+	for at := range 20 {
+		for c := range 256 {
+			b := bytes.Repeat([]byte{'x'}, 20)
+			b[at] = byte(c)
+			want := 20
+			if c < 0x20 || c == '"' || c == '\\' {
+				want = at
+			}
+			if got := plainLen(b); got != want {
+				t.Fatalf("plainLen with %#x at %d = %d, want %d", c, at, got, want)
+			}
+		}
+	}
+}
+
 func TestMarshalCanonical(t *testing.T) {
 	v := struct {
 		Zeta  string `json:"zeta"`
@@ -164,7 +271,7 @@ func TestCompareUTF16(t *testing.T) {
 		{"\u00f6", "\u20ac", -1},
 	}
 	for _, tt := range tests {
-		if got := compareUTF16(tt.a, tt.b); got != tt.want {
+		if got := compareUTF16([]byte(tt.a), []byte(tt.b)); got != tt.want {
 			t.Errorf("compareUTF16(%q, %q) = %d, want %d", tt.a, tt.b, got, tt.want)
 		}
 	}
@@ -179,6 +286,9 @@ func FuzzCanonicalize(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, in []byte) {
 		out, err := Canonicalize(in)
+		if check := CheckCanonical(in); (check == nil) != (err == nil && bytes.Equal(in, out)) {
+			t.Fatalf("CheckCanonical(%q) = %v, Canonicalize gives %q, %v", in, check, out, err)
+		}
 		if err != nil {
 			return
 		}

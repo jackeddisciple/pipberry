@@ -101,7 +101,7 @@ func TestValidateRejects(t *testing.T) {
 		mutate func(c *Commit)
 		want   string
 	}{
-		{"format", KindAppend, func(c *Commit) { c.Format = 2 }, "unsupported"},
+		{"format", KindAppend, func(c *Commit) { c.Format = 3 }, "unsupported"},
 		{"cluster id", KindAppend, func(c *Commit) { c.Cluster = "a/b" }, "cluster"},
 		{"cg id", KindAppend, func(c *Commit) { c.CG = "" }, "cg"},
 		{"writer agent", KindAppend, func(c *Commit) { c.Writer.Agent = "a b" }, "writer.agent"},
@@ -173,8 +173,8 @@ func TestDecodeCommitRejects(t *testing.T) {
 		"whitespace":        {strings.Replace(s, `"cg":`, `"cg": `, 1), ErrNotCanonical},
 		"unsorted keys":     {`{"format":1,"cg":"x"}`, ErrNotCanonical},
 		"unknown field":     {strings.Replace(s, `"writer":`, `"wa":1,"writer":`, 1), ErrInvalidJSON},
-		"future format":     {strings.Replace(s, `"format":1`, `"format":2`, 1), ErrUnsupportedFormat},
-		"future with field": {strings.Replace(strings.Replace(s, `"format":1`, `"format":2`, 1), `"writer":`, `"wa":1,"writer":`, 1), ErrUnsupportedFormat},
+		"future format":     {strings.Replace(s, `"format":1`, `"format":3`, 1), ErrUnsupportedFormat},
+		"future with field": {strings.Replace(strings.Replace(s, `"format":1`, `"format":3`, 1), `"writer":`, `"wa":1,"writer":`, 1), ErrUnsupportedFormat},
 		"no format":         {strings.Replace(s, `"format":1,`, ``, 1), ErrUnsupportedFormat},
 		"null prev":         {`{"cg":"g","cluster":"c","created_ms":0,"epoch":1,"format":1,"gen":2,"kind":"seal","prev":null,"seal":{},"writer":{"agent":"a","attempt":"` + testAttempt + `"}}`, ErrNotCanonical},
 		"upper hash":        {strings.Replace(s, SumSHA256([]byte("1842")).String(), strings.ToUpper(SumSHA256([]byte("1842")).String()), 1), ErrInvalidHash},
@@ -265,6 +265,11 @@ func TestCommitRoundTripProperty(t *testing.T) {
 }
 
 func FuzzDecodeCommit(f *testing.F) {
+	inline, err := EncodeCommit(sampleInline(f))
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(inline)
 	for _, k := range []Kind{KindGenesis, KindAppend, KindEpochChange, KindSeal, KindTrim} {
 		b, err := EncodeCommit(sampleOf(k))
 		if err != nil {

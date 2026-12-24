@@ -50,7 +50,7 @@ lowercase `8-4-4-4-12`.
 
 | Field | Type | Notes |
 |---|---|---|
-| `format` | int | `1` |
+| `format` | int | `1`, or `2` for an append that holds its [blocks inline](#inline-blocks) |
 | `cluster`, `cg` | id | |
 | `gen` | uint64 | starts at 1 |
 | `kind` | string | `genesis`, `append`, `epoch_change`, `seal`, `trim` |
@@ -68,6 +68,23 @@ A block reference is `{segment, range: [offset, length], sha256, records, produc
 `range` and `sha256` must equal the block's footer entry. Exactly one kind field is present.
 Each partition appears at most once per record, and the block record counts of an entry sum to
 `last - first + 1`. Chain rules are in the [commit protocol](protocols/commit.md).
+
+### Inline blocks
+
+An append in format 2 holds its batches itself and names no segment
+([ADR-016](adr/016-inline-commits.md)). Each block is `{data, sha256, records, producer}`, where
+`data` is the base64 (RFC 4648, padded) of a [block](#block) exactly as a segment would hold it,
+and `sha256` is the hash of those bytes. Record times are relative to the record's `created_ms`.
+
+- Every block of the record is inline. Any other record is written as format 1.
+- The blocks of one record take at most 65,536 bytes before base64.
+- A decoder checks each block's hash and CRC, and that its topic, partition, producer, sequence
+  and record count are those of the reference. A record that fails is no valid record.
+
+<!-- golden:commit-inline -->
+```json
+{"cg":"clicks.g0","cluster":"c-inline","created_ms":1765411202000,"entries":[{"blocks":[{"data":"AAAATgABAAAABmNsaWNrcwAAAAABkvOhfC57RJodXwwrjm0xAAAAAAAAAAAAAAACAAAAFgoAAAEFaGVsbG8ACgACAQV3b3JsZAB/pXMG","producer":{"id":"0192f3a1-7c2e-7b44-9a1d-5f0c2b8e6d31","seq":0},"records":2,"sha256":"a79188b290bbfe716b52923586015a7fb376424ad16d65b8c526ce10d61bd396"}],"offsets":{"first":0,"last":1},"partition":0,"topic":"clicks"},{"blocks":[{"data":"AAAARAABAAAABmNsaWNrcwAAAAEBkvOhfC57RJodXwwrjm0xAAAAAAAAAAAAAAABAAAADAsAAAEGaW5saW5lAG1hFnQ=","producer":{"id":"0192f3a1-7c2e-7b44-9a1d-5f0c2b8e6d31","seq":0},"records":1,"sha256":"4b5d53f25a3266685880a6fe93d88374b4d366edd95b064cc824e9e0a89793fc"}],"offsets":{"first":0,"last":0},"partition":1,"topic":"clicks"}],"epoch":1,"format":2,"gen":2,"kind":"append","prev":{"gen":1,"sha256":"e141d972d00d2f34a423898c40236e77a6f87a73ec6f2693520302c94c488131"},"writer":{"agent":"agent-a","attempt":"01KC5BA702080G000000000000"}}
+```
 
 ## Cluster record
 
@@ -143,14 +160,14 @@ previous one write identical bytes ([ADR-012](adr/012-checkpoints-are-derived.md
 
 | Field | Type | Notes |
 |---|---|---|
-| `format` | int | `2`; `1` is still read and lacks `created_ms` in `commits` |
+| `format` | int | `2`, or `3` if `commits` names inline blocks; `1` is still read and lacks `created_ms` in `commits` |
 | `cluster`, `cg` | id | |
 | `gen`, `sha256` | uint64, hash | the record this state follows, and the SHA-256 of its stored bytes |
 | `created_ms` | int64 | record `gen`'s `created_ms` |
 | `epoch`, `owner`, `sealed`, `successor?` | | ownership in effect after `gen`; `successor` only when sealed |
 | `partitions` | `[{topic, partition, next, log_start, producers?}]` | strictly ordered by topic, then partition |
 | `producers` | `[{id, last_seq, last_write_ms, recent: [{seq, first, last}]}]` | ordered by id; `recent` is the dedup window, oldest first, ending at `last_seq` |
-| `manifest` | `{from, commits?: [{gen, created_ms, entries}]}` | every append in `(from, gen]` with its time and entries as in the commit record |
+| `manifest` | `{from, commits?: [{gen, created_ms, entries}]}` | every append in `(from, gen]` with its time and entries as in the commit record, but for [inline blocks](#inline-blocks): `inline`, their length in bytes, takes the place of `data` |
 | `prev` | `{gen, sha256}` | the previous checkpoint and the hash of its stored bytes; present only when `from` is its `gen` |
 | `digest` | hash | SHA-256 of the canonical bytes with `digest` set to 64 zeros |
 
@@ -380,7 +397,9 @@ run was at first. Its `scenario.yaml` holds fixed values where the original had 
 
 `testdata/formats/snapshot` is a small valid bucket: one segment, a six-record chain for
 group `orders.g0` that uses every record kind, the group's hint and its owner's heartbeat.
-Regenerate with `make golden` only together with a version bump and an ADR.
+`testdata/formats/inline` is another, with a group of two partitions, an inline append and a
+checkpoint that names it. Regenerate with `make golden` only together with a version bump and an
+ADR.
 
 The append record at generation 2, as stored:
 
