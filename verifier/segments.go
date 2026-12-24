@@ -16,26 +16,39 @@ func (c *chain) live(r ref) bool {
 	return p == nil || r.last >= p.logStart
 }
 
-// segments checks that everything the live log references is there.
+// home is the object that holds the batch.
+func (r *ref) home() string {
+	if r.Inline() {
+		return wire.CommitName(r.cg, r.gen)
+	}
+	return r.Segment
+}
+
+// segments checks that everything the live log references is there. Of the
+// batches held inline only those are among the references whose record is not.
 func (a *audit) segments(ctx context.Context) error {
 	missing := map[string]ref{}
 	for _, cg := range slices.Sorted(maps.Keys(a.chains)) {
 		c := a.chains[cg]
 		for _, r := range c.refs {
-			if _, ok := a.inv.segments[r.Segment]; ok || !c.live(r) {
+			key := r.home()
+			if _, ok := a.inv.segments[key]; ok || !c.live(r) {
 				continue
 			}
-			if _, ok := missing[r.Segment]; !ok {
-				missing[r.Segment] = r
+			if _, ok := missing[key]; !ok {
+				missing[key] = r
 			}
 		}
 	}
 	return each(ctx, a.opts.Parallel, slices.Values(slices.Sorted(maps.Keys(missing))), func(ctx context.Context, key string) error {
-		// It may have been uploaded after its key was passed.
-		if ok, err := a.exists(ctx, key); ok || err != nil {
-			return err
+		r := missing[key]
+		if !r.Inline() {
+			// It may have been uploaded after its key was passed.
+			if ok, err := a.exists(ctx, key); ok || err != nil {
+				return err
+			}
 		}
-		f, err := a.gone(ctx, key, missing[key])
+		f, err := a.gone(ctx, key, r)
 		if err == nil && f != nil {
 			a.found.add(*f)
 		}
@@ -43,13 +56,17 @@ func (a *audit) segments(ctx context.Context) error {
 	})
 }
 
-// gone judges a segment that is not there and that r needs.
+// gone judges a segment or a record that is not there and that r needs.
 func (a *audit) gone(ctx context.Context, key string, r ref) (*Finding, error) {
 	if trimmed, err := a.trimmedSince(ctx, r); trimmed || err != nil {
 		return nil, err
 	}
-	return &Finding{Code: SegmentMissing, CG: r.cg, Gen: r.gen, Keys: []string{key},
-		Message: fmt.Sprintf("the segment that holds %s up to offset %d is gone", nameOf(r.Partition), r.last)}, nil
+	what := "segment"
+	if r.Inline() {
+		what = "record"
+	}
+	return &Finding{Code: DataMissing, CG: r.cg, Gen: r.gen, Keys: []string{key},
+		Message: fmt.Sprintf("the %s that holds %s up to offset %d is gone", what, nameOf(r.Partition), r.last)}, nil
 }
 
 // trimmedSince follows a chain past where it was listed, for a trim that

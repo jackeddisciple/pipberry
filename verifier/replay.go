@@ -244,7 +244,9 @@ func (r *replay) append(gen uint64, c *wire.Commit) {
 		for _, b := range e.Blocks {
 			last := at + uint64(b.Records) - 1
 			r.sequence(gen, e.Partition, p, b, wire.Batch{Seq: b.Seq, First: at, Last: last}, c.CreatedMs)
-			r.refs = append(r.refs, ref{BlockRef: b, Partition: e.Partition, cg: r.cg, gen: gen, last: last})
+			if !b.Inline() {
+				r.refs = append(r.refs, ref{BlockRef: b, Partition: e.Partition, cg: r.cg, gen: gen, last: last})
+			}
 			at = last + 1
 		}
 		p.next, p.known = e.Last+1, true

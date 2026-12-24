@@ -22,7 +22,7 @@ const (
 	AfterSeal        Code = "V-07"
 	OffsetGap        Code = "V-08"
 	TrimRange        Code = "V-09"
-	SegmentBytes     Code = "V-10"
+	BlockBytes       Code = "V-10"
 	BlockFraming     Code = "V-11"
 	IntentSlot       Code = "V-12"
 	ProducerSequence Code = "V-13"
@@ -32,7 +32,7 @@ const (
 	OrphanSegment    Code = "V-17"
 	ZombieCommit     Code = "V-18"
 	UnknownKey       Code = "V-19"
-	SegmentMissing   Code = "V-20"
+	DataMissing      Code = "V-20"
 	ClockBackwards   Code = "V-21"
 	ObjectFormat     Code = "V-22"
 )
@@ -50,7 +50,8 @@ type Check struct {
 	Code     Code
 	Severity Severity
 	About    string
-	// Deep checks need segment bytes.
+	// Deep checks need segment bytes. Blocks inline in a record are judged
+	// whenever it is read.
 	Deep bool
 	// after is what a finding means for the data, with the group and the
 	// generation filled in.
@@ -67,7 +68,7 @@ var checks = []Check{
 	{AfterSeal, Error, "nothing is committed after a seal at the same epoch", false, "Group %s was written after its owner gave it up at generation %d"},
 	{OffsetGap, Error, "offsets are contiguous in every partition", false, "Readers of group %s see wrong offsets from generation %d onward"},
 	{TrimRange, Error, "trims move forward and stay within what is committed", false, "Where the log of group %s starts is unclear from generation %d onward"},
-	{SegmentBytes, Error, "referenced bytes are in bounds and match their SHA-256", true, "Committed records are damaged"},
+	{BlockBytes, Error, "referenced bytes are in bounds and match their SHA-256", true, "Committed records are damaged"},
 	{BlockFraming, Error, "blocks are well formed and hold the records they claim", true, "Committed records cannot be read"},
 	{IntentSlot, Error, "a segment lists every slot that references it", true, "Garbage collection could delete committed records"},
 	{ProducerSequence, Error, "producer sequences go up by one, with no duplicates", false, "Group %s holds a batch twice or lost one at generation %d"},
@@ -77,7 +78,7 @@ var checks = []Check{
 	{OrphanSegment, Info, "segments nothing references, by whether they can be collected", true, "Takes up space until it is collected"},
 	{ZombieCommit, Warning, "records in slots that pruning had emptied", false, "Harmless, no reader looks there"},
 	{UnknownKey, Warning, "keys Pipberry does not write", false, "Pipberry ignores it"},
-	{SegmentMissing, Error, "segments the live log references are there", false, "Committed records are lost"},
+	{DataMissing, Error, "segments the live log references are there, and records that hold live data", false, "Committed records are lost"},
 	{ClockBackwards, Info, "commit times do not run backwards by more than the skew bound", false, "Retention by time may be early or late"},
 	{ObjectFormat, Error, "every object is well formed and of a known format", false, "The object cannot be read"},
 }

@@ -26,7 +26,9 @@ passes everything else on. On a store that bills, it sets the request caps from 
 | `--deep` | all that and every live segment | everything |
 | `--deep-sample 1%` | like deep, for a share of the segments | most damage, for less |
 
-A sample is chosen by hashing keys: the same `--sample-seed` picks the same segments again.
+Data that is [inline](formats.md#inline-blocks) in a commit record is checked whenever the record is
+read, in any mode. A sample is chosen by hashing keys: the same `--sample-seed` picks the same
+segments again.
 What each mode notices of 65 kinds of damage is in the
 [detection matrix](evidence/detection-matrix.md).
 
@@ -53,7 +55,7 @@ What each mode notices of 65 kinds of damage is in the
 | V-17 | info, deep | segments nothing references, by whether they can be collected |
 | V-18 | warning | records in slots that pruning had emptied |
 | V-19 | warning | keys Pipberry does not write |
-| V-20 | error | segments the live log references are there |
+| V-20 | error | segments the live log references are there, and records that hold live data |
 | V-21 | info | commit times do not run backwards by more than the skew bound |
 | V-22 | error | every object is well formed and of a known format |
 
@@ -73,6 +75,7 @@ what has to stay:
 - genesis, every epoch change and every milestone are there, and their epochs follow each other;
 - the three newest checkpoints lead back, manifest by manifest, to every live offset, and agree
   with the records that are left;
+- a record that holds live data [inline](formats.md#inline-blocks) is still there, or it is V-20;
 - everything else in there is a late create or what a stopped collector left. Nobody reads it, so
   it is only a warning, V-18. The next `pipberry gc run` removes it, except for epoch changes.
 

@@ -1,6 +1,7 @@
 package verifier
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -88,12 +89,19 @@ type pruned struct {
 	ckpts map[uint64]*wire.Checkpoint
 	sums  map[uint64]wire.Hash // of those checkpoints
 	// kept are the hashes of the records left below base, and appends those
-	// of the entries of each append.
+	// of the entries of each append. late are records that do not belong.
 	kept, appends map[uint64]wire.Hash
-	// linked are the batches in the records from whole on, which have no
-	// gap up to base.
+	late          map[uint64]bool
+	// linked are the batches in segments that the records from whole on
+	// name, which have no gap up to base.
 	linked []ref
 	whole  uint64
+}
+
+// holds is whether the record at gen is still there, readable or not.
+func (p *pruned) holds(gen uint64) bool {
+	i, _ := slices.BinarySearchFunc(p.records, gen, func(s span, gen uint64) int { return cmp.Compare(s.last, gen) })
+	return i < len(p.records) && p.records[i].first <= gen && !p.late[gen]
 }
 
 // split returns nil for a chain that has to be whole from genesis, or is.
@@ -105,7 +113,7 @@ func (a *audit) split(cg string, keys *chainKeys, refilled bool) *pruned {
 	at, _ := slices.BinarySearch(keys.checkpoints, floor)
 	return &pruned{
 		cg: cg, base: keys.checkpoints[at], whole: keys.checkpoints[at], floor: floor, records: keys.records, checkpoints: keys.checkpoints,
-		ckpts: map[uint64]*wire.Checkpoint{}, sums: map[uint64]wire.Hash{}, kept: map[uint64]wire.Hash{}, appends: map[uint64]wire.Hash{},
+		ckpts: map[uint64]*wire.Checkpoint{}, sums: map[uint64]wire.Hash{}, kept: map[uint64]wire.Hash{}, appends: map[uint64]wire.Hash{}, late: map[uint64]bool{},
 	}
 }
 
@@ -185,7 +193,7 @@ func (a *audit) below(ctx context.Context, p *pruned, shrink bool) ([]ref, error
 	if !found && !broken {
 		report(CheckpointState, p.checkpoints[len(p.checkpoints)-1], "no checkpoint with a whole log after it leads back to every record")
 	}
-	return slices.DeleteFunc(refs, func(r ref) bool { return r.gen >= p.base }), nil
+	return slices.DeleteFunc(refs, func(r ref) bool { return r.gen >= p.base || r.Inline() && p.holds(r.gen) }), nil
 }
 
 // leftRecords reads the records left below base, newest first. Genesis,
@@ -242,7 +250,7 @@ func (a *audit) leftRecords(ctx context.Context, p *pruned, shrink bool) error {
 			late := s.gen < p.floor && a.milestone(s.gen) != 0
 			if late && !fits && (linked || c.Kind != wire.EpochChange || epoch != 0 && c.Epoch > epoch) {
 				report(ZombieCommit, s.gen, "a record of kind %s by %s where the log was pruned", c.Kind, c.Writer)
-				link = nil
+				link, p.late[s.gen] = nil, true
 				return nil
 			}
 			who := c.Writer
@@ -264,6 +272,7 @@ func (a *audit) leftRecords(ctx context.Context, p *pruned, shrink bool) error {
 			case owner != "" && who != owner:
 				report(EpochRule, s.gen, "%s and %s both wrote at epoch %d", who, owner, epoch)
 			}
+			a.held(s)
 			p.kept[s.gen] = sum
 			if fits && s.gen+1 == p.whole {
 				p.whole = s.gen
@@ -271,7 +280,7 @@ func (a *audit) leftRecords(ctx context.Context, p *pruned, shrink bool) error {
 			if c.Kind == wire.Append {
 				p.appends[s.gen] = wire.Sum(c.EntriesRaw)
 				if s.gen == p.whole {
-					p.linked = append(p.linked, refsOf(p.cg, s.gen, c.Entries)...)
+					p.linked = append(p.linked, slices.DeleteFunc(refsOf(p.cg, s.gen, c.Entries), func(r ref) bool { return r.Inline() })...)
 				}
 			}
 			follow(s.gen, c)

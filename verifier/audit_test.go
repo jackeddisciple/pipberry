@@ -17,10 +17,12 @@ import (
 
 const goldenDir = "../testdata/formats/snapshot"
 
-func golden(t testing.TB) Files {
+func golden(t testing.TB) Files { return bucketIn(t, goldenDir, 15) }
+
+func bucketIn(t testing.TB, dir string, least int) Files {
 	t.Helper()
 	f := Files{}
-	root := os.DirFS(goldenDir)
+	root := os.DirFS(dir)
 	err := fs.WalkDir(root, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -28,7 +30,7 @@ func golden(t testing.TB) Files {
 		f[name], err = fs.ReadFile(root, name)
 		return err
 	})
-	if err != nil || len(f) < 15 {
+	if err != nil || len(f) < least {
 		t.Fatalf("%d golden objects, %v", len(f), err)
 	}
 	return f
@@ -112,7 +114,8 @@ func TestWhatIsWrongWithAGoldenBucket(t *testing.T) {
 		{"head missing", remove(commit(6)), []Code{CheckpointState, HintAhead}, []Code{CheckpointState, HintAhead}, ExitErrors},
 		{"whitespace", func(f Files) { f[commit(3)] = append(f[commit(3)], '\n') }, []Code{HashLink}, []Code{}, ExitErrors},
 		{"head is junk", func(f Files) { f[commit(6)] = f[commit(6)][:50] }, []Code{ObjectFormat}, []Code{ObjectFormat}, ExitErrors},
-		{"record from the future", edit(commit(6), `"format":1`, `"format":2`), []Code{ObjectFormat}, []Code{ObjectFormat}, ExitIncomplete},
+		{"record from the future", edit(commit(6), `"format":1`, `"format":3`), []Code{ObjectFormat}, []Code{ObjectFormat}, ExitIncomplete},
+		{"record in the wrong format", edit(commit(6), `"format":1`, `"format":2`), []Code{ObjectFormat}, []Code{ObjectFormat}, ExitErrors},
 		{"checkpoint changed", edit(ck6, `"next":2`, `"next":3`), []Code{CheckpointState}, []Code{CheckpointState}, ExitErrors},
 		{"checkpoint of another group", func(f Files) { f["cg/orders.g1/ckpt/99999999999999999993.json"] = f[ck6] }, []Code{CheckpointState}, []Code{ChainGap}, ExitErrors},
 		{"hint ahead", edit(hint, `"head_at_least":6`, `"head_at_least":7`), []Code{HintAhead}, []Code{HintAhead}, ExitOK},
@@ -129,7 +132,7 @@ func TestWhatIsWrongWithAGoldenBucket(t *testing.T) {
 					delete(f, key)
 				}
 			}
-		}, []Code{SegmentMissing}, nil, ExitErrors},
+		}, []Code{DataMissing}, nil, ExitErrors},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := golden(t)

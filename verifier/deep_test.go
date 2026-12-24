@@ -39,11 +39,11 @@ func TestDeepFindsWhatIsWrongWithASegment(t *testing.T) {
 	}{
 		"nothing":        {func(b []byte) []byte { return b }, nil},
 		"flip in header": {flip(20), []Code{BlockFraming}},
-		"flip in block":  {flip(120), []Code{SegmentBytes}},
+		"flip in block":  {flip(120), []Code{BlockBytes}},
 		"flip in footer": {flip(170), []Code{BlockFraming}},
 		"footer cut off": {func(b []byte) []byte { return b[:180] }, []Code{BlockFraming}},
-		"block cut off":  {func(b []byte) []byte { return b[:100] }, []Code{SegmentBytes, BlockFraming}},
-		"empty":          {func([]byte) []byte { return nil }, []Code{SegmentBytes, BlockFraming}},
+		"block cut off":  {func(b []byte) []byte { return b[:100] }, []Code{BlockBytes, BlockFraming}},
+		"empty":          {func([]byte) []byte { return nil }, []Code{BlockBytes, BlockFraming}},
 		"another slot":   {func(b []byte) []byte { return withSlot(b, 3) }, []Code{IntentSlot}},
 		"newer format":   {func(b []byte) []byte { b[9] = 2; return b }, []Code{ObjectFormat}},
 	} {
@@ -118,7 +118,7 @@ func TestSampling(t *testing.T) {
 		t.Errorf("a tenth is %d, %d and %d", a, again, b)
 	}
 	delete(f, goldenSegment)
-	if got := codes(deep(t, f, Options{Sample: 0.0001})); !slices.Equal(got, []Code{SegmentMissing}) {
+	if got := codes(deep(t, f, Options{Sample: 0.0001})); !slices.Equal(got, []Code{DataMissing}) {
 		t.Errorf("a missing segment is found without reading any: %v", got)
 	}
 }
@@ -149,7 +149,7 @@ func TestSmallSegmentsCostOneRead(t *testing.T) {
 func TestASegmentThatVanishesDuringTheAuditIsMissing(t *testing.T) {
 	for _, whole := range []int64{0, 1} {
 		r := deep(t, failing{golden(t), goldenSegment, ErrNotFound}, Options{whole: whole})
-		if !slices.Equal(codes(r), []Code{SegmentMissing}) || !r.Complete {
+		if !slices.Equal(codes(r), []Code{DataMissing}) || !r.Complete {
 			t.Errorf("whole up to %d: %+v", whole, r)
 		}
 	}

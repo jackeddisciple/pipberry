@@ -59,8 +59,10 @@ type step struct {
 	missing      bool
 	commit       *wire.Commit
 	err          error
-	ckpt         *wire.Checkpoint
-	ckptErr      error
+	// bad is what is wrong with the blocks the record holds itself.
+	bad     []Finding
+	ckpt    *wire.Checkpoint
+	ckptErr error
 }
 
 // steps orders a group's keys for replay. checkpoints are ascending.
@@ -97,7 +99,9 @@ func (a *audit) load(ctx context.Context, cg string, s step) (step, error) {
 			return s, err
 		}
 		if !s.missing {
-			s.commit, s.err = wire.DecodeCommit(s.raw)
+			if s.commit, s.err = wire.DecodeCommit(s.raw); s.err == nil {
+				s.bad = held(cg, s.gen, s.commit)
+			}
 			a.records.Add(1)
 		}
 	}
@@ -346,6 +350,7 @@ func (a *audit) replay(r *replay, s step) {
 		case a.foreign(f, "cluster", s.commit.Cluster, a.cluster) || a.foreign(f, "group", s.commit.CG, r.cg):
 			r.lose(s.gen, &sum)
 		default:
+			a.held(s)
 			r.apply(s.gen, sum, s.commit)
 		}
 	}

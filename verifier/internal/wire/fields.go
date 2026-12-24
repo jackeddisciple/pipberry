@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"math"
@@ -163,6 +164,16 @@ func (f fields) uuid(name string) UUID {
 		f.d.fail("%s %q is not a producer ID", f.at(name), v.str)
 	}
 	return u
+}
+
+// base64 returns at least one byte, written the only way there is.
+func (f fields) base64(name string) []byte {
+	v, found := f.want(name, text)
+	b, err := base64.StdEncoding.DecodeString(v.str)
+	if found && (err != nil || len(b) == 0 || base64.StdEncoding.EncodeToString(b) != v.str) {
+		f.d.fail("%s is not base64", f.at(name))
+	}
+	return b
 }
 
 // each calls fn for every element of a list with at least one.

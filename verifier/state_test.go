@@ -128,8 +128,8 @@ func TestBrokenGroupsAreNotSaved(t *testing.T) {
 		want   Code
 	}{
 		"record":          {func(f Files) { f[wire.CommitName("orders.g0", 4)] = []byte("{}") }, Standard, ObjectFormat},
-		"missing segment": {func(f Files) { delete(f, goldenSegment) }, Standard, SegmentMissing},
-		"damaged segment": {func(f Files) { f[goldenSegment][120] ^= 1 }, Deep, SegmentBytes},
+		"missing segment": {func(f Files) { delete(f, goldenSegment) }, Standard, DataMissing},
+		"damaged segment": {func(f Files) { f[goldenSegment][120] ^= 1 }, Deep, BlockBytes},
 	} {
 		path := filepath.Join(t.TempDir(), "state.json")
 		f := golden(t)

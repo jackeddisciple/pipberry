@@ -46,7 +46,7 @@ func (a *audit) deep(ctx context.Context) error {
 	for _, cg := range slices.Sorted(maps.Keys(a.chains)) {
 		c := a.chains[cg]
 		for _, r := range c.refs {
-			if c.live(r) {
+			if c.live(r) && !r.Inline() {
 				refs[r.Segment] = append(refs[r.Segment], r)
 			}
 		}
@@ -209,14 +209,39 @@ func (a *audit) look(ctx context.Context, key string, refs []ref) (inspected, er
 	return out, nil
 }
 
+// held judges the blocks a record holds itself. They were hashed along with
+// the record, so any that are wrong were written that way and count even
+// below the log start.
+func held(cg string, gen uint64, c *wire.Commit) []Finding {
+	var out []Finding
+	for _, r := range refsOf(cg, gen, c.Entries) {
+		if !r.Inline() {
+			continue
+		}
+		if code, wrong := judge(r, r.Data, nil, nil); wrong != "" {
+			out = append(out, Finding{Code: code, CG: cg, Gen: gen, Keys: []string{wire.CommitName(cg, gen)}, Message: fmt.Sprintf("%s: %s", nameOf(r.Partition), wrong)})
+		}
+	}
+	return out
+}
+
+func (a *audit) held(s step) {
+	for _, f := range s.bad {
+		if f.Code == ObjectFormat {
+			a.unjudged.Add(1)
+		}
+		a.found.add(f)
+	}
+}
+
 // judge compares a reference to the bytes it points at. spans is nil if the
 // footer could not be read.
 func judge(r ref, b []byte, header *wire.Header, spans []wire.Span) (Code, string) {
 	switch {
 	case len(b) < int(r.Length):
-		return SegmentBytes, fmt.Sprintf("the range [%d,%d] runs past the end of the segment", r.Offset, r.Length)
+		return BlockBytes, fmt.Sprintf("the range [%d,%d] runs past the end of the segment", r.Offset, r.Length)
 	case wire.Sum(b) != r.SHA256:
-		return SegmentBytes, "the bytes do not match their SHA-256"
+		return BlockBytes, "the bytes do not match their SHA-256"
 	}
 	block, err := wire.DecodeBlock(b)
 	switch {

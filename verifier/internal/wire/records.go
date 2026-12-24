@@ -1,9 +1,11 @@
 package wire
 
 import (
+	"bytes"
 	"math"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -96,7 +98,7 @@ type Commit struct {
 	Owner      string
 	Partitions []Partition // genesis
 	Entries    []Entry     // append
-	// EntriesRaw is the entries as stored, to compare with a manifest.
+	// EntriesRaw is the entries as a manifest repeats them.
 	EntriesRaw []byte
 	From       uint64 // epoch change
 	Successor  string // seal
@@ -109,16 +111,21 @@ type Entry struct {
 	Blocks      []BlockRef
 }
 
-// BlockRef is a producer batch inside a segment.
+// BlockRef is a producer batch inside a segment or, if that is empty, inside
+// the commit record itself. Data is then its bytes, which a manifest leaves
+// out.
 type BlockRef struct {
 	Segment  string
 	Offset   uint64
 	Length   uint32
+	Data     []byte
 	SHA256   Hash
 	Records  uint32
 	Producer UUID
 	Seq      uint64
 }
+
+func (b *BlockRef) Inline() bool { return b.Segment == "" }
 
 type TrimTo struct {
 	Partition
@@ -133,14 +140,18 @@ var (
 	entrySchema     = schema{required: []string{"blocks", "offsets", "partition", "topic"}}
 	offsetsSchema   = schema{required: []string{"first", "last"}}
 	blockSchema     = schema{required: []string{"producer", "range", "records", "segment", "sha256"}}
+	heldSchema      = schema{required: []string{"data", "producer", "records", "sha256"}}
+	namedSchema     = schema{required: []string{"inline", "producer", "records", "sha256"}}
 	producerSchema  = schema{required: []string{"id", "seq"}}
 	changeSchema    = schema{required: []string{"from", "owner", "reason"}}
 	sealSchema      = schema{optional: []string{"successor"}}
 	trimSchema      = schema{required: []string{"log_start", "partition", "topic"}}
 )
 
+// A commit of format 2 is an append that holds its blocks, and nothing else
+// is written that way.
 func DecodeCommit(b []byte) (*Commit, error) {
-	d, f, err := openStored(b, "commit", commitSchema)
+	d, f, version, err := openVersions(b, "commit", commitSchema, 2)
 	if err != nil {
 		return nil, err
 	}
@@ -154,6 +165,12 @@ func DecodeCommit(b []byte) (*Commit, error) {
 			d.fail("a record of kind %s must have its own body and no other", c.Kind)
 		}
 	}
+	blocks := blockSchema
+	if version > 1 {
+		if blocks = heldSchema; c.Kind != Append {
+			d.fail("a record of kind %s in format %d", c.Kind, version)
+		}
+	}
 	if d.err != nil {
 		return nil, d.err
 	}
@@ -163,7 +180,10 @@ func DecodeCommit(b []byte) (*Commit, error) {
 		c.Owner = g.id("owner")
 		g.each("partitions", partitionSchema, func(f fields) { c.Partitions = append(c.Partitions, f.partition()) })
 	case Append:
-		c.Entries, c.EntriesRaw = f.entries()
+		c.Entries, c.EntriesRaw = f.entries(blocks)
+		if version > 1 {
+			c.EntriesRaw = named(c.EntriesRaw, c.Entries)
+		}
 	case EpochChange:
 		ch := f.object("change", changeSchema)
 		c.From, c.Owner = ch.gen("from"), ch.id("owner")
@@ -178,16 +198,53 @@ func DecodeCommit(b []byte) (*Commit, error) {
 	return done(d, c)
 }
 
-func (f fields) entries() ([]Entry, []byte) {
+// maxHeld is how many bytes of blocks one record may hold.
+const maxHeld = 64 << 10
+
+func (f fields) entries(blocks schema) ([]Entry, []byte) {
 	var out []Entry
+	held := uint64(0)
 	f.each("entries", entrySchema, func(f fields) {
 		o := f.object("offsets", offsetsSchema)
 		e := Entry{Partition: f.partition(), First: o.offset("first"), Last: o.offset("last")}
-		f.each("blocks", blockSchema, func(f fields) { e.Blocks = append(e.Blocks, f.block()) })
+		f.each("blocks", blocks, func(f fields) {
+			b := f.block()
+			if b.Inline() {
+				held += uint64(b.Length)
+			}
+			e.Blocks = append(e.Blocks, b)
+		})
 		out = append(out, e)
 	})
+	if held > maxHeld {
+		f.d.fail("%s: %d bytes of blocks in one record", f.at("entries"), held)
+	}
 	raw, _ := f.get("entries")
 	return out, raw.raw
+}
+
+// named is raw with the length of each block in place of its bytes.
+func named(raw []byte, entries []Entry) []byte {
+	var out []byte
+	for _, e := range entries {
+		for _, b := range e.Blocks {
+			before, rest, _ := bytes.Cut(raw, []byte(`"data":"`))
+			_, after, _ := bytes.Cut(rest, []byte(`"`))
+			out = strconv.AppendUint(append(append(out, before...), `"inline":`...), uint64(b.Length), 10)
+			raw = after
+		}
+	}
+	return append(out, raw...)
+}
+
+// manifestEntries reads entries as a manifest repeats them. The blocks of one
+// record are all in segments or all in the record.
+func (f fields) manifestEntries() ([]Entry, []byte) {
+	blocks := blockSchema
+	if raw, _ := f.get("entries"); bytes.Contains(raw.raw, []byte(`"inline":`)) {
+		blocks = namedSchema
+	}
+	return f.entries(blocks)
 }
 
 // DecodeEntries parses the entries of a commit as a manifest repeats them.
@@ -196,7 +253,7 @@ func DecodeEntries(raw []byte) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, _ := f.entries()
+	entries, _ := f.manifestEntries()
 	if d.err != nil {
 		return nil, d.err
 	}
@@ -205,11 +262,17 @@ func DecodeEntries(raw []byte) ([]Entry, error) {
 
 func (f fields) block() BlockRef {
 	p := f.object("producer", producerSchema)
-	b := BlockRef{
-		Segment: f.text("segment", func(s string) bool { return ParseKey(s).Kind == SegmentKey }),
-		SHA256:  f.hash("sha256"), Records: uint32(f.uint("records", 1, math.MaxUint32)),
-		Producer: p.uuid("id"), Seq: p.offset("seq"),
+	b := BlockRef{SHA256: f.hash("sha256"), Records: uint32(f.uint("records", 1, math.MaxUint32)), Producer: p.uuid("id"), Seq: p.offset("seq")}
+	switch {
+	case f.has("data"):
+		b.Data = f.base64("data")
+		b.Length = uint32(len(b.Data))
+		return b
+	case f.has("inline"):
+		b.Length = uint32(f.uint("inline", 1, maxHeld))
+		return b
 	}
+	b.Segment = f.text("segment", func(s string) bool { return ParseKey(s).Kind == SegmentKey })
 	r, _ := f.want("range", list)
 	if len(r.items) != 2 || r.items[0].kind != integer || r.items[1].kind != integer || r.items[0].neg || r.items[1].neg || r.items[1].num == 0 || r.items[1].num > math.MaxUint32 || r.items[0].num > math.MaxInt64 {
 		f.d.fail("%s is not an offset and a length", f.at("range"))
@@ -274,7 +337,7 @@ var (
 )
 
 func DecodeCheckpoint(b []byte) (*Checkpoint, error) {
-	d, f, version, err := openVersions(b, "checkpoint", checkpointSchema, 2)
+	d, f, version, err := openVersions(b, "checkpoint", checkpointSchema, 3)
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +362,7 @@ func DecodeCheckpoint(b []byte) (*Checkpoint, error) {
 		}
 		c.Partitions = append(c.Partitions, p)
 	})
-	m := f.object("manifest", manifestSchema)
+	m, inline := f.object("manifest", manifestSchema), false
 	c.From = m.offset("from")
 	if m.has("commits") {
 		s := manifestCommit1
@@ -307,13 +370,20 @@ func DecodeCheckpoint(b []byte) (*Checkpoint, error) {
 			s = manifestCommit2
 		}
 		m.each("commits", s, func(f fields) {
-			_, raw := f.entries()
+			entries, raw := f.manifestEntries()
+			inline = inline || len(entries) > 0 && len(entries[0].Blocks) > 0 && entries[0].Blocks[0].Inline()
 			mc := ManifestCommit{Gen: f.gen("gen"), EntriesRaw: raw}
 			if c.Timed {
 				mc.CreatedMs = f.millis("created_ms")
 			}
 			c.Commits = append(c.Commits, mc)
 		})
+	}
+	switch {
+	case inline && version < 3:
+		d.fail("manifest: inline blocks in format %d", version)
+	case !inline && version > 2:
+		d.fail("manifest: no inline blocks in format %d", version)
 	}
 	digest := f.hash("digest")
 	if d.err != nil {

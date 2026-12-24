@@ -1,9 +1,11 @@
 package wire
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -113,6 +115,87 @@ func TestCheckpointsOfBothFormatsDecode(t *testing.T) {
 	}
 }
 
+func inlined(t testing.TB, key string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("../../../testdata/formats/inline", filepath.FromSlash(key)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestInlineBlocksDecode(t *testing.T) {
+	c, err := DecodeCommit(inlined(t, CommitName("clicks.g0", 2)))
+	if err != nil || len(c.Entries) != 2 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	for i, records := range []uint32{2, 1} {
+		b := c.Entries[i].Blocks[0]
+		if !b.Inline() || int(b.Length) != len(b.Data) || Sum(b.Data) != b.SHA256 || b.Records != records {
+			t.Errorf("entry %d: %+v", i, b)
+		}
+		if block, err := DecodeBlock(b.Data); err != nil || block.Partition != c.Entries[i].Partition || block.Records != records {
+			t.Errorf("entry %d holds %+v %v", i, block, err)
+		}
+	}
+	ck, err := DecodeCheckpoint(inlined(t, Key{Kind: CheckpointKey, CG: "clicks.g0", Gen: 3}.String()))
+	if err != nil || !ck.DigestOK || !ck.Timed || len(ck.Commits) != 2 {
+		t.Fatalf("%+v %v", ck, err)
+	}
+	if !bytes.Equal(ck.Commits[0].EntriesRaw, c.EntriesRaw) {
+		t.Errorf("the manifest says %s, the record %s", ck.Commits[0].EntriesRaw, c.EntriesRaw)
+	}
+	named, err := DecodeEntries(ck.Commits[0].EntriesRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, e := range named {
+		if want := c.Entries[i].Blocks[0]; !e.Blocks[0].Inline() || e.Blocks[0].Data != nil || e.Blocks[0].Length != want.Length || e.Blocks[0].SHA256 != want.SHA256 {
+			t.Errorf("entry %d is named as %+v", i, e.Blocks[0])
+		}
+	}
+}
+
+func TestDamagedInlineBlocksAreRejected(t *testing.T) {
+	held, plain := string(inlined(t, CommitName("clicks.g0", 2))), string(inlined(t, CommitName("clicks.g0", 3)))
+	ckpt := string(inlined(t, Key{Kind: CheckpointKey, CG: "clicks.g0", Gen: 3}.String()))
+	segment := `"range":[66,74],"records":1,"segment":"seg/2025/12/11/00/agent-a-1-01KC5BA9XRZR00000000000000.seg"`
+	commit := func(b []byte) error { _, err := DecodeCommit(b); return err }
+	manifest := func(b []byte) error { _, err := DecodeCheckpoint(b); return err }
+	for _, c := range []struct {
+		name, in, from, to, want string
+		decode                   func([]byte) error
+	}{
+		{"no base64", held, `AAAATg`, `AAAA*g`, "base64", commit},
+		{"loose bits at the end", held, `AG1hFnQ=`, `AG1hFnR=`, "base64", commit},
+		{"no padding", held, `AG1hFnQ=`, `AG1hFnQ`, "base64", commit},
+		{"a line break", held, `AAAATg`, `AAAA\nTg`, "base64", commit},
+		{"nothing in it", held, held[strings.Index(held, `"data":"`) : strings.Index(held, `","producer"`)+1], `"data":""`, "base64", commit},
+		{"a length and no bytes", held, held[strings.Index(held, `"data":"`) : strings.Index(held, `","producer"`)+1], `"inline":78`, "data is missing", commit},
+		{"in a segment too", held, `"records":2,`, strings.Replace(segment, `"records":1`, `"records":2`, 1) + ",", "unknown field", commit},
+		{"too much", held, held[strings.Index(held, `"data":"`) : strings.Index(held, `","producer"`)+1], `"data":"` + strings.Repeat("AAAA", 64<<10/3+1) + `"`, "bytes of blocks", commit},
+		{"format 1", held, `"format":2`, `"format":1`, "range is missing", commit},
+		{"format 2 without inline blocks", plain, `"format":1`, `"format":2`, "data is missing", commit},
+		{"another kind in format 2", string(inlined(t, CommitName("clicks.g0", 1))), `"format":1`, `"format":2`, "genesis in format 2", commit},
+		{"format 3", held, `"format":2`, `"format":3`, "format 3", commit},
+		{"a manifest with the bytes", ckpt, `"inline":78`, `"data":"AAAA"`, "inline is missing", manifest},
+		{"a manifest with no length", ckpt, `"inline":78`, `"inline":0`, "inline", manifest},
+		{"a manifest with too much", ckpt, `"inline":78`, `"inline":65537`, "inline", manifest},
+		{"a manifest of format 2", ckpt, `"format":3`, `"format":2`, "inline blocks in format 2", manifest},
+		{"a manifest of format 3 for nothing", string(stored(t, Key{Kind: CheckpointKey, CG: group, Gen: 2}.String())), `"format":2`, `"format":3`, "no inline blocks", manifest},
+		{"a manifest of format 4", ckpt, `"format":3`, `"format":4`, "format 4", manifest},
+	} {
+		bad := strings.Replace(c.in, c.from, c.to, 1)
+		if bad == c.in {
+			t.Errorf("%s: nothing to change in %s", c.name, c.in)
+			continue
+		}
+		if err := c.decode([]byte(bad)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want it to mention %q", c.name, err, c.want)
+		}
+	}
+}
+
 // The spec's own examples are the other source these decoders are held to.
 func TestTheVectorsInTheDocDecode(t *testing.T) {
 	doc, err := os.ReadFile("../../../docs/formats.md")
@@ -170,7 +253,7 @@ func TestDamagedRecordsAreRejected(t *testing.T) {
 		{"no partitions", genesis, `[{"partition":0,"topic":"orders"}]`, `[]`, "partitions", commit},
 		{"unknown reason", change, `"reason":"`, `"reason":"x`, "reason", commit},
 		{"empty successor", seal, `"seal":{`, `"seal":{"successo":"",`, "unknown field", commit},
-		{"newer format", appendRec, `"format":1`, `"format":2`, "format 2", commit},
+		{"newer format", appendRec, `"format":1`, `"format":3`, "format 3", commit},
 		{"no partition count", topic, `"partitions":1`, `"partitions":0`, "partitions", decodeTopic},
 		{"no window", topic, `"window":5`, `"window":0`, "window", decodeTopic},
 		{"no group size", topic, `"cg_size":1`, `"cg_size":0`, "cg_size", decodeTopic},
@@ -203,10 +286,26 @@ func FuzzDecodeCommit(f *testing.F) {
 	for gen := uint64(1); gen <= 6; gen++ {
 		f.Add(stored(f, CommitName(group, gen)))
 	}
+	f.Add(inlined(f, CommitName("clicks.g0", 2)))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		c, err := DecodeCommit(b)
 		if (c == nil) == (err == nil) {
 			t.Fatalf("%v and %v", c, err)
+		}
+		if err != nil || c.Kind != Append {
+			return
+		}
+		named, err := DecodeEntries(c.EntriesRaw)
+		if err != nil {
+			t.Fatalf("a manifest cannot repeat %s: %v", c.EntriesRaw, err)
+		}
+		for _, e := range c.Entries {
+			for i := range e.Blocks {
+				e.Blocks[i].Data = nil
+			}
+		}
+		if !reflect.DeepEqual(named, c.Entries) {
+			t.Fatalf("a manifest repeats %+v as %+v", c.Entries, named)
 		}
 	})
 }
@@ -214,6 +313,7 @@ func FuzzDecodeCommit(f *testing.F) {
 func FuzzDecodeCheckpoint(f *testing.F) {
 	f.Add(stored(f, Key{Kind: CheckpointKey, CG: group, Gen: 2}.String()))
 	f.Add(stored(f, Key{Kind: CheckpointKey, CG: group, Gen: 6}.String()))
+	f.Add(inlined(f, Key{Kind: CheckpointKey, CG: "clicks.g0", Gen: 3}.String()))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		c, err := DecodeCheckpoint(b)
 		if (c == nil) == (err == nil) {
