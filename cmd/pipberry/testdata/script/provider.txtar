@@ -32,7 +32,7 @@ stdout '^dry run, nothing sent$'
 ! exec pipberry provider test --profile cloudflare-r2 --bucket lab
 stderr 'may be billed, pass --allow-spend'
 ! exec pipberry provider test --profile aws-s3 --bucket lab --allow-spend 0
-stderr 'the run may cost up to \$0\.[0-9]+ and --allow-spend is \$0$'
+stderr 'the run may cost up to \$0\.[0-9]+ and at most \$0 is allowed$'
 ! exec pipberry provider test --profile cloudflare-r2 --bucket lab --allow-spend 0 --max-class-a 100
 stderr 'more than its caps of 100 and'
 ! exec pipberry provider test --profile cloudflare-r2 --bucket lab --create-bucket

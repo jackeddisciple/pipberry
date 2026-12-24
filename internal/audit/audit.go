@@ -92,6 +92,19 @@ type Report struct {
 	Findings []Finding `json:"findings"`
 }
 
+// ReadReport reads what the verifier wrote with --report.
+func ReadReport(path string) (*Report, []byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	var r Report
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &r, raw, nil
+}
+
 // Bad are the findings that are more than information.
 func (r *Report) Bad() []Finding {
 	var out []Finding

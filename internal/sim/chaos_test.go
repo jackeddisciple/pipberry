@@ -50,7 +50,7 @@ func TestBurstWindowsThrottleEachPrefix(t *testing.T) {
 func TestQuietLiftsTheBudgetAndRestartsWhatItStopped(t *testing.T) {
 	refused := 0
 	for seed := range seeds(t, 20) {
-		cfg := Config{Seed: seed, Writer: SimWriter(), Producers: 4, Batches: [2]int{20, 30}, Budget: store.Budget{ClassA: 40, ClassB: 80, Reserve: 4}, Keep: true}
+		cfg := Config{Seed: seed, Writer: SimWriter(), Producers: 4, Batches: [2]int{20, 30}, Budget: store.Budget{ClassA: 40, ClassB: 80, Reserve: 4}, Overcommit: true, Keep: true}
 		r := NewWorld(cfg).Run()
 		if !r.OK() {
 			t.Fatalf("seed %d: %v", seed, r.Violations)

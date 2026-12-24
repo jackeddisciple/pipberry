@@ -9,13 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/jackeddisciple/pipberry/internal/budget"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
 
@@ -174,45 +174,21 @@ const (
 	DefaultClassB = 1_000_000
 )
 
-// Plan is what a run may send, and what that costs at worst.
-type Plan struct {
-	Caps store.Budget
-	// CostUSD is the price of everything Caps allows, less what the
-	// provider gives away each month.
-	CostUSD float64
-	Priced  bool
-}
-
-var ErrRefused = errors.New("refused")
-
-// Agree decides whether a run may start. On a store that is not local
-// someone has to say how much it may cost, and the caps are set so that it
-// cannot cost more, whatever has to be sent again.
-func Agree(p *store.Profile, local bool, projected store.Usage, caps store.Budget, allowed *float64) (Plan, error) {
-	a, b := projected.ByClass(store.ClassA), projected.ByClass(store.ClassB)
+// Agree decides whether a run may start. Where someone bills for it the caps
+// are what it needs with room for retries, for listing what to clean up, and
+// little else, and it is refused rather than cut short.
+func Agree(ask budget.Ask, local bool) (budget.Plan, error) {
 	if !local {
-		// Room for retries, listing what to clean up, and little else.
-		caps.ClassA = min(limitOr(caps.ClassA, DefaultClassA), a+a/4+200)
-		caps.ClassB = min(limitOr(caps.ClassB, DefaultClassB), b+b/4+1000)
+		a, b := ask.Projected.ClassA, ask.Projected.ClassB
+		ask.Caps = budget.Spent{ClassA: min(limitOr(ask.Caps.ClassA, DefaultClassA), a+a/4+200), ClassB: min(limitOr(ask.Caps.ClassB, DefaultClassB), b+b/4+1000)}
+		ask.Exact = true
+		plan, err := ask.Agree()
+		plan.Caps.Reserve = 0
+		return plan, err
 	}
-	plan := Plan{Caps: caps}
-	if !local {
-		plan.CostUSD, plan.Priced = p.CostUSD(caps.ClassA, caps.ClassB)
-	}
-	refuse := func(format string, args ...any) (Plan, error) {
-		return plan, fmt.Errorf("%w: "+format, append([]any{ErrRefused}, args...)...)
-	}
-	if caps.ClassA != 0 && a > caps.ClassA || caps.ClassB != 0 && b > caps.ClassB {
-		return refuse("the run would send about %d class A and %d class B requests, more than its caps of %d and %d", a, b, caps.ClassA, caps.ClassB)
-	}
-	switch {
-	case local:
-	case !plan.Priced:
-		return refuse("the profile of %s has no prices, so nobody knows what a run costs", p.Provider)
-	case allowed == nil:
-		return refuse("requests to %s may be billed, pass --allow-spend with the most US dollars the run may cost, here %s", p.Provider, dollars(plan.CostUSD))
-	case *allowed < plan.CostUSD:
-		return refuse("the run may cost up to $%s and --allow-spend is $%s", dollars(plan.CostUSD), dollars(*allowed))
+	plan := budget.Plan{Caps: store.Budget{ClassA: ask.Caps.ClassA, ClassB: ask.Caps.ClassB}}
+	if ask.Caps.ClassA != 0 && ask.Projected.ClassA > ask.Caps.ClassA || ask.Caps.ClassB != 0 && ask.Projected.ClassB > ask.Caps.ClassB {
+		return plan, budget.PastCaps(ask.Projected, ask.Caps)
 	}
 	return plan, nil
 }
@@ -222,16 +198,4 @@ func limitOr(n, def uint64) uint64 {
 		return def
 	}
 	return n
-}
-
-// dollars rounds up to a cent, so what it prints is always enough.
-func dollars(v float64) string {
-	return strings.TrimSuffix(fmt.Sprintf("%.2f", max(0, math.Ceil(v*100-1e-9)/100)), ".00")
-}
-
-func (p Plan) String() string {
-	if !p.Priced {
-		return fmt.Sprintf("at most %d class A and %d class B requests", p.Caps.ClassA, p.Caps.ClassB)
-	}
-	return fmt.Sprintf("at most %d class A and %d class B requests, $%s after what is free each month", p.Caps.ClassA, p.Caps.ClassB, dollars(p.CostUSD))
 }

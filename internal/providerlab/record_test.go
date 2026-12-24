@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackeddisciple/pipberry/internal/budget"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/profiles"
 )
@@ -44,26 +45,18 @@ func TestNothingIsSentThatMightCostMoreThanAllowed(t *testing.T) {
 		{name: "inside the free tier", profile: r2, send: run, allowed: usd(0), want: store.Budget{ClassA: 25_200, ClassB: 13_500}},
 		{name: "past the default cap", profile: r2, send: store.Usage{Put: 100_001}, allowed: usd(100), refused: "more than its caps"},
 		{name: "past the free tier", profile: r2, send: store.Usage{Put: 2_000_000}, caps: store.Budget{ClassA: 3_000_000}, allowed: usd(1), refused: "may cost up to $6.76"},
-		{name: "paid and not enough", profile: aws, send: run, allowed: usd(0.13), refused: "--allow-spend is $0.13"},
+		{name: "paid and not enough", profile: aws, send: run, allowed: usd(0.13), refused: "may cost up to $0.14 and at most $0.13 is allowed"},
 		{name: "paid and enough", profile: aws, send: run, allowed: usd(0.14), want: store.Budget{ClassA: 25_200, ClassB: 13_500}},
 		{name: "no price", profile: unpriced, send: run, allowed: usd(100), refused: "no prices"},
 	} {
-		plan, err := Agree(c.profile, c.local, c.send, c.caps, c.allowed)
+		plan, err := Agree(budget.Ask{Profile: c.profile, Projected: budget.SpentOf(c.send), Caps: budget.Spent{ClassA: c.caps.ClassA, ClassB: c.caps.ClassB}, AllowedUSD: c.allowed}, c.local)
 		switch {
 		case c.refused != "":
-			if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), c.refused) {
+			if !errors.Is(err, budget.ErrRefused) || !strings.Contains(err.Error(), c.refused) {
 				t.Errorf("%s: %v, want a refusal with %q", c.name, err, c.refused)
 			}
-		case err != nil || plan.Caps != c.want:
+		case err != nil || plan.Caps.ClassA != c.want.ClassA || plan.Caps.ClassB != c.want.ClassB:
 			t.Errorf("%s: %+v %v, want caps %+v", c.name, plan, err, c.want)
-		}
-	}
-}
-
-func TestDollarsNeverRoundDown(t *testing.T) {
-	for v, want := range map[float64]string{0: "0", 0.001: "0.01", 0.14: "0.14", 0.141: "0.15", 2: "2", 1.5: "1.50"} {
-		if got := dollars(v); got != want {
-			t.Errorf("%v is printed as %s, want %s", v, got, want)
 		}
 	}
 }

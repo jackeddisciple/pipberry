@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jackeddisciple/pipberry/internal/budget"
 	"github.com/jackeddisciple/pipberry/internal/config"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
@@ -99,14 +100,18 @@ func (c *cli) storageCheck(cmd *cobra.Command, f checkFlags) error {
 			return err
 		}
 	}
-	tgt, notes, code := resolveTarget(f)
+	cfg, err := config.Load(f.config, c.environ)
+	if err != nil {
+		return usageError{err}
+	}
+	tgt, notes, code := resolveTarget(f, cfg.Budget)
 	if code != 0 {
 		return exitError{code: code, msg: "pipberry storage check: " + strings.Join(notes, "; ")}
 	}
 	ctx := cmd.Context()
 	stdout, stderr := c.stdout, c.stderr
 
-	projected, _ := probe(ctx, shadow(tgt))
+	projected, _ := probe(ctx, shadow(tgt), nil)
 	res := checkResult{Target: tgt.name, Projected: projected.usage, Notes: notes}
 	if f.dryRun {
 		res.Verdict = "dry run, nothing sent"
@@ -116,7 +121,17 @@ func (c *cli) storageCheck(cmd *cobra.Command, f checkFlags) error {
 	if !f.json {
 		fmt.Fprintf(stdout, "checking %s\nprojected requests: %v\n", tgt.name, projected.usage)
 	}
-	got, rep := probe(ctx, tgt)
+	var meter *store.Meter
+	if tgt.billed != nil {
+		tgt.billed.needs = budget.SpentOf(projected.usage)
+		m, done, err := c.allowance(*tgt.billed)
+		if err != nil {
+			return err
+		}
+		defer done()
+		meter = m
+	}
+	got, rep := probe(ctx, tgt, meter)
 	res.fill(got, rep)
 	if ctx.Err() != nil {
 		res.OK, res.Verdict = false, "interrupted"
@@ -142,12 +157,15 @@ func memoryProfiles() []string {
 // target is what gets checked: a factory for fresh, empty fixtures.
 type target struct {
 	name    string
-	fixture func(n int) (storetest.Fixture, error)
+	fixture func(n int, m *store.Meter) (storetest.Fixture, error)
 	remote  bool
+	// billed is set for a store somebody bills for.
+	billed *errand
 }
 
-func resolveTarget(f checkFlags) (target, []string, int) {
+func resolveTarget(f checkFlags, limits config.Budget) (target, []string, int) {
 	var notes []string
+	var prof *store.Profile
 	if f.memory != "" {
 		if f.profile != "" || f.endpoint != "" || f.bucket != "" {
 			return target{}, []string{"--memory cannot be combined with --profile, --endpoint or --bucket"}, 2
@@ -160,8 +178,8 @@ func resolveTarget(f checkFlags) (target, []string, int) {
 	}
 	endpoint := f.endpoint
 	if f.profile != "" {
-		prof, err := profiles.Load(f.profile)
-		if err != nil {
+		var err error
+		if prof, err = profiles.Load(f.profile); err != nil {
 			return target{}, []string{err.Error()}, 2
 		}
 		unsafe, err := prof.Admit(f.allowUnsafe)
@@ -178,21 +196,28 @@ func resolveTarget(f checkFlags) (target, []string, int) {
 	if f.bucket == "" {
 		return target{}, []string{"--bucket is required (or --memory <profile>)"}, 2
 	}
-	if !s3.Local(endpoint) && !f.allowSpend && !f.dryRun {
-		where := endpoint
-		if where == "" {
-			where = "the AWS default endpoint"
+	tgt := s3Target(f, endpoint)
+	switch {
+	case s3.Local(endpoint) || f.dryRun:
+	case !f.allowSpend:
+		return target{}, []string{refuseRemote(endpoint).Error()}, 2
+	case limits.Enabled.For(false):
+		if prof == nil {
+			prof, _ = profiles.At(endpoint)
 		}
-		return target{}, []string{fmt.Sprintf("refusing %s: requests to a non-local endpoint may be billed, pass --allow-spend", where)}, 2
+		if prof == nil {
+			return target{}, []string{fmt.Sprintf("nobody knows what %s bills: name the provider with --profile, built in or a file", endpoint)}, 2
+		}
+		tgt.billed = &errand{profile: prof, bucket: f.bucket, limits: limits, about: "the check"}
 	}
-	return s3Target(f, endpoint), notes, 0
+	return tgt, notes, 0
 }
 
 func memoryTarget(p memory.Profile, seed uint64) target {
 	factory := storetest.MemoryFactory(p, seed)
 	return target{
 		name:    "memory store, profile " + p.String(),
-		fixture: func(int) (storetest.Fixture, error) { return factory(nil), nil },
+		fixture: func(int, *store.Meter) (storetest.Fixture, error) { return factory(nil), nil },
 	}
 }
 
@@ -204,8 +229,8 @@ func shadow(tgt target) target {
 	if tgt.remote {
 		inner := m.fixture
 		m.remote = true
-		m.fixture = func(n int) (storetest.Fixture, error) {
-			fx, err := inner(n)
+		m.fixture = func(n int, _ *store.Meter) (storetest.Fixture, error) {
+			fx, err := inner(n, nil)
 			fx.Degrade = nil
 			return fx, err
 		}
@@ -224,8 +249,9 @@ func s3Target(f checkFlags, endpoint string) target {
 	return target{
 		name:   name,
 		remote: true,
-		fixture: func(n int) (storetest.Fixture, error) {
+		fixture: func(n int, m *store.Meter) (storetest.Fixture, error) {
 			s, err := s3.New(context.Background(), s3.Config{
+				Meter:     m,
 				Endpoint:  endpoint,
 				Region:    f.region,
 				Bucket:    f.bucket,
@@ -246,10 +272,10 @@ type probed struct {
 
 // probe runs the suite with a fresh fixture per case, removes what each case
 // wrote, and sums the requests every fixture sent.
-func probe(ctx context.Context, tgt target) (probed, storetest.Report) {
+func probe(ctx context.Context, tgt target, m *store.Meter) (probed, storetest.Report) {
 	var stores []store.Store
 	rep := storetest.Suite{New: func(t storetest.T) storetest.Fixture {
-		fx, err := tgt.fixture(len(stores) + 1)
+		fx, err := tgt.fixture(len(stores)+1, m)
 		if err != nil {
 			t.Fatalf("%v", err)
 		}

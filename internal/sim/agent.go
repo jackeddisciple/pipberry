@@ -11,6 +11,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/liveness"
 	"github.com/jackeddisciple/pipberry/internal/runtime"
+	"github.com/jackeddisciple/pipberry/internal/store"
 )
 
 // Topic is laid out as the topic catalog would: partitions grouped into
@@ -58,6 +59,8 @@ type Agent struct {
 	known map[string]*format.TopicRevision
 	// eager opens every group at boot, as the agent that created the topic.
 	eager bool
+	// busy is how many groups have appends in hand.
+	busy int
 }
 
 type group struct {
@@ -67,6 +70,7 @@ type group struct {
 	opening bool
 	waiting []func(*group)
 	bytes   int64
+	appends int
 }
 
 func newAgent(w *World, name string, eager bool) *Agent {
@@ -89,7 +93,7 @@ func (a *Agent) Writer(cg string) *writer.Writer {
 }
 
 func (a *Agent) boot() {
-	a.groups, a.known = map[string]*group{}, map[string]*format.TopicRevision{}
+	a.groups, a.known, a.busy = map[string]*group{}, map[string]*format.TopicRevision{}, 0
 	if err := a.w.admitted(); err != nil && a.w.cfg.Plant != PlantAdmitsAnyStore {
 		a.p.line("store.unsupported").Q("why", err.Error()).End()
 		a.p.Crash()
@@ -356,7 +360,15 @@ func (a *Agent) produceTo(t Topic, req writer.Produce, reply func(any)) {
 	})
 }
 
-func (a *Agent) append(t Topic, req writer.Produce, reply func(any)) {
+func (a *Agent) append(t Topic, req writer.Produce, done func(any)) {
+	reply := func(res writer.Result) {
+		a.w.appended(res)
+		done(res)
+	}
+	if !a.canSettle(1) {
+		reply(writer.Result{Code: core.Unavailable, Reason: store.ReasonBudget})
+		return
+	}
 	a.withGroup(t, req.Partition, func(g *group) {
 		if g.writer == nil {
 			reply(writer.Result{Code: core.Unavailable, Reason: "group did not open"})
@@ -371,9 +383,22 @@ func (a *Agent) append(t Topic, req writer.Produce, reply func(any)) {
 			reply(writer.Result{Code: core.Unavailable, Reason: "write buffer full"})
 			return
 		}
+		busy := a.busy
+		if g.appends == 0 {
+			busy++
+		}
+		if !a.canSettle(busy) {
+			reply(writer.Result{Code: core.Unavailable, Reason: store.ReasonBudget})
+			return
+		}
+		a.busy = busy
+		g.appends++
 		g.bytes += size
 		g.writer.Call(req, func(b any) {
 			g.bytes -= size
+			if g.appends--; g.appends == 0 {
+				a.busy--
+			}
 			res := b.(writer.Result)
 			if res.Code == core.Committed || res.Code == core.Duplicate && !res.OutOfWindow {
 				g.reader.Call(reader.Acked{Ref: req.Ref(), Next: res.Offsets.Last + 1}, func(any) { reply(res) })
@@ -382,6 +407,12 @@ func (a *Agent) append(t Topic, req writer.Produce, reply func(any)) {
 			reply(res)
 		})
 	})
+}
+
+// canSettle is the server's rule: appends are refused while what is left
+// of the budget still settles those in hand, in this many groups.
+func (a *Agent) canSettle(groups int) bool {
+	return a.w.cfg.Overcommit || a.p.CanSettle(groups)
 }
 
 func (a *Agent) groupBytes() int64 {

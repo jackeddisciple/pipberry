@@ -164,7 +164,7 @@ func TestTheReserveIsForReadBacks(t *testing.T) {
 	l := ledger(t)
 	r := start(t, l, r2, &Spent{ClassA: 3, ClassB: 10}, 4)
 	take(t, r, store.ClassB, 6)
-	if a, b := r.Left(); a != 3 || b != 0 {
+	if a, b := r.Open(); a != 3 || b != 0 {
 		t.Fatalf("left %d and %d", a, b)
 	}
 	if err := r.Take(store.ClassB, false); !errors.Is(err, ErrMonth) {
@@ -190,6 +190,27 @@ func TestTheReserveIsForReadBacks(t *testing.T) {
 	}
 	if _, err := l.Start(r2, &Spent{ClassA: 3, ClassB: 10}, 1); !errors.Is(err, ErrMonth) {
 		t.Fatalf("no reserve left, and it started: %v", err)
+	}
+}
+
+func TestLendingBooksEverythingUntilItIsSettled(t *testing.T) {
+	l := ledger(t)
+	limit := &Spent{ClassA: 100, ClassB: 1000}
+	settle, err := l.Lend(r2, limit, Spent{ClassA: 60, ClassB: 900})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := used(t, l, r2); got != (Spent{60, 900}) {
+		t.Fatalf("booked %+v before it is settled", got)
+	}
+	if _, err := l.Lend(other, limit, Spent{ClassA: 41}); !errors.Is(err, ErrMonth) {
+		t.Fatalf("lent what is not there: %v", err)
+	}
+	if err := settle(Spent{ClassA: 7, ClassB: 950}); err != nil {
+		t.Fatal(err)
+	}
+	if got := used(t, l, r2); got != (Spent{7, 950}) {
+		t.Fatalf("settled at %+v", got)
 	}
 }
 

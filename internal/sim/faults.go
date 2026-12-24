@@ -345,6 +345,9 @@ func (g *Guard) Admit(eff core.Effect) store.Result {
 
 func (g *Guard) Spent() (classA, classB uint64) { return g.l.Spent() }
 
+// Open is what is left for new work.
+func (g *Guard) Open() (classA, classB uint64) { return g.l.Open() }
+
 // admit stands in for the store behind a guard: whatever passes is sent.
 type admit struct{}
 

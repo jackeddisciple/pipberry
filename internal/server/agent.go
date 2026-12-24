@@ -55,7 +55,10 @@ type AgentConfig struct {
 	Workers runtime.Workers
 	// MaxGroupBytes and MaxAgentBytes cap unanswered request bytes.
 	MaxGroupBytes, MaxAgentBytes int64
-	OpenTimeout                  time.Duration
+	// Budget says what Store may still be sent for new work, nil for as much
+	// as anyone likes. When it cannot settle more, appends are refused.
+	Budget      func() (classA, classB uint64)
+	OpenTimeout time.Duration
 	// RetentionInterval is how often the agent trims the groups it owns by
 	// their topics' retention. Zero never does.
 	RetentionInterval time.Duration
@@ -82,6 +85,8 @@ type Agent struct {
 	groups  map[string]*group
 	readers map[string]*runtime.Actor
 	live    *runtime.Actor
+	// busy is how many groups have appends in hand, if there is a budget.
+	busy int
 
 	// work is retention and the orders of the liveness layer being carried
 	// out, at most as many of those at once as moving has room for.
@@ -99,6 +104,7 @@ type group struct {
 	reader *runtime.Actor
 	// limitsRev is the newest topic revision whose limits the writer has.
 	limitsRev uint64
+	appends   int
 }
 
 // PartitionInfo answers DescribePartition from the writer's committed state.
@@ -463,6 +469,7 @@ func (a *Agent) Produce(ctx context.Context, p writer.Produce) (writer.Result, e
 func (a *Agent) route(ctx context.Context, p writer.Produce) (writer.Result, string, error) {
 	res, err := a.produce(ctx, p)
 	if err != nil || res.Code != core.NotOwner {
+		res.Reason = a.explain(res.Code, res.Reason)
 		return res, "", err
 	}
 	at := a.redirect(ctx, p.Topic, p.Partition, res.Owner)
@@ -486,6 +493,9 @@ func (a *Agent) route(ctx context.Context, p writer.Produce) (writer.Result, str
 }
 
 func (a *Agent) produce(ctx context.Context, p writer.Produce) (writer.Result, error) {
+	if !a.canSettle(1) {
+		return writer.Result{Code: core.Unavailable, Reason: outOfBudget}, nil
+	}
 	g, err := a.group(ctx, p.Topic, p.Partition)
 	if r, ok := asRefusal(err); ok {
 		return writer.Result{Code: r.Code, Reason: r.Reason}, nil
@@ -499,6 +509,11 @@ func (a *Agent) produce(ctx context.Context, p writer.Produce) (writer.Result, e
 		}
 		return writer.Result{}, err
 	}
+	done, ok := a.admit(g)
+	if !ok {
+		return writer.Result{Code: core.Unavailable, Reason: outOfBudget}, nil
+	}
+	defer done()
 	out, err := g.writer.Call(ctx, p)
 	switch {
 	case errors.Is(err, runtime.ErrUnavailable):
@@ -538,6 +553,12 @@ func (a *Agent) syncLimits(ctx context.Context, g *group, topic string) error {
 }
 
 func (a *Agent) Fetch(ctx context.Context, f reader.Fetch) (reader.Result, error) {
+	res, err := a.fetch(ctx, f)
+	res.Reason = a.explain(res.Code, res.Reason)
+	return res, err
+}
+
+func (a *Agent) fetch(ctx context.Context, f reader.Fetch) (reader.Result, error) {
 	g, err := a.group(ctx, f.Topic, f.Partition)
 	if r, ok := asRefusal(err); ok {
 		return reader.Result{Code: r.Code, Reason: r.Reason}, nil

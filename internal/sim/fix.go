@@ -159,6 +159,12 @@ func (st *StoreSpec) fix(s *Stream, active time.Duration) {
 	if st.Budget = drawn(s, st.Budget, func(b *BudgetSpec) **Pct { return &b.On }); st.Budget != nil {
 		b := st.Budget
 		b.ClassA, b.ClassB, b.Reserve = b.ClassA.fix(s), b.ClassB.fix(s), b.Reserve.fix(s)
+		var never Pct
+		if settles := on(s, b.Settle); settles {
+			b.Settle = nil
+		} else {
+			b.Settle = &never
+		}
 	}
 }
 

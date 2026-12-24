@@ -87,6 +87,9 @@ Segment uploads for later batches may overlap it.
 | Budget refuses the first attempt | Nothing was sent | Halt the group, alert `budget_exhausted` | `UNAVAILABLE` |
 | Budget refuses a retry after an ambiguous attempt | Must not spend | Halt, alert, read back from the reserve until decided or the deadline | `COMMITTED`, `NOT_OWNER` or `UNKNOWN_RESULT` |
 
+The budget rows are a last resort. An agent stops accepting appends while what is left of its
+budget still pays for the commits in flight and their retries ([ADR-027](../adr/027-zero-cost-plan.md)).
+
 Never treat a timeout as a failure, and never retry an ambiguous commit with different bytes or
 at a different generation. Retrying the identical record at the same slot is what makes every
 outcome decidable by a single read-back. See [ADR-009](../adr/009-ambiguity-by-identical-retry.md). Each row

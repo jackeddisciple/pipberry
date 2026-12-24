@@ -69,8 +69,8 @@ and that all suites of a run together stayed within the projection. Cleaning up 
 and as many free deletes as there are objects.
 
 - A store that is not local is refused without `--allow-spend <usd>`, the most the run may cost.
-  `--allow-spend 0` is fine where the free tier covers the run, as on R2. The projection cannot
-  know what else used the free tier this month.
+  `--allow-spend 0` is fine where the free tier covers the run, as on R2. What else used it
+  this month is in the [ledger](cli.md#budget), as far as this machine sent it.
 - The request caps are set so that even the worst case fits that amount, and are hard: past them
   every request is refused. `--max-class-a` and `--max-class-b` lower or raise them.
 - The verifier's requests in PL-15 count too. PL-15 reads more than in proportion to

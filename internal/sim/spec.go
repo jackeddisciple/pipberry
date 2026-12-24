@@ -176,7 +176,10 @@ type BudgetSpec struct {
 	ClassA  IntRange `yaml:"class_a,omitempty"`
 	ClassB  IntRange `yaml:"class_b,omitempty"`
 	Reserve IntRange `yaml:"reserve,omitempty"`
-	On      *Pct     `yaml:"on,omitempty"`
+	// Settle is the chance that agents stop accepting appends in time to
+	// settle those they have, as the server always does.
+	Settle *Pct `yaml:"settle,omitempty"`
+	On     *Pct `yaml:"on,omitempty"`
 }
 
 // NetworkSpec is how every link misbehaves.
@@ -773,6 +776,7 @@ func (sp *Spec) Build(seed uint64) Config {
 	}
 	if b := st.Budget; b != nil {
 		cfg.Budget = store.Budget{ClassA: uint64(b.ClassA[0]), ClassB: uint64(b.ClassB[0]), Reserve: uint64(b.Reserve[0])}
+		cfg.Overcommit = b.Settle != nil && *b.Settle == 0
 	}
 	if st.Measured != nil {
 		st.Measured.apply(&cfg.Store)

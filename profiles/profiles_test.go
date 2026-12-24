@@ -28,3 +28,15 @@ func TestEveryBuiltInProfileLoads(t *testing.T) {
 		t.Fatal("loaded a missing file")
 	}
 }
+
+func TestTheEndpointGivesTheProviderAway(t *testing.T) {
+	for endpoint, want := range map[string]string{
+		"": "aws-s3", "https://s3.eu-west-1.amazonaws.com": "aws-s3", "https://acct.r2.cloudflarestorage.com": "cloudflare-r2", "https://acct.eu.r2.cloudflarestorage.com:443/x": "cloudflare-r2",
+		"http://10.1.2.3:9000": "", "https://r2.cloudflarestorage.com.example.com": "", "https://amazonaws.com.evil.example": "",
+	} {
+		p, ok := At(endpoint)
+		if ok != (want != "") || ok && p.Provider != want {
+			t.Errorf("%q is taken for %+v", endpoint, p)
+		}
+	}
+}

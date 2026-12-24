@@ -87,6 +87,25 @@ func TestAMeterStopsClientsBeforeTheySend(t *testing.T) {
 	}
 }
 
+// A refusal is final, so the SDK must not wait and ask again.
+func TestARefusedReadIsNotRetried(t *testing.T) {
+	f := newFake(t, object("x", `"e1"`))
+	m := store.NewMeter(store.Budget{ClassB: 1})
+	s := f.store(t, func(c *Config) { c.Meter, c.RequestTimeout = m, 5*time.Second })
+	if r := s.Get(ctx, store.GetRequest{Key: "k"}); r.Outcome != store.OK {
+		t.Fatalf("get: %v", r)
+	}
+	start := time.Now()
+	for range 20 {
+		if r := s.Get(ctx, store.GetRequest{Key: "k"}); r.Outcome != store.Exhausted {
+			t.Fatalf("past the cap: %v", r)
+		}
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("20 refusals took %v", took)
+	}
+}
+
 func TestAMeterCountsSDKRetries(t *testing.T) {
 	f := newFake(t, s3Error(500, "InternalError"), s3Error(500, "InternalError"), object("x", `"e1"`))
 	m := store.NewMeter(store.Budget{ClassB: 2})

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jackeddisciple/pipberry/internal/budget"
 	"github.com/jackeddisciple/pipberry/internal/config"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/topics"
@@ -39,12 +41,27 @@ const (
 const leaveTimeout = 10 * time.Second
 
 type serveOptions struct {
-	cfg      config.Config
-	store    store.Store
-	storeTag string
-	agent    string
-	listen   string
-	tokens   []string
+	cfg    config.Config
+	bucket *bucket
+	agent  string
+	listen string
+	tokens []string
+}
+
+// bucket is a store a command opened.
+type bucket struct {
+	store store.Store
+	tag   string
+	// meter is nil without a budget.
+	meter *store.Meter
+	close func()
+}
+
+// access is how a command gets at the bucket of a config.
+type access struct {
+	allowSpend, allowUnsafe bool
+	needs                   budget.Spent
+	about                   string
 }
 
 func (c *cli) serverCmd() *cobra.Command {
@@ -77,12 +94,10 @@ func (c *cli) serverCmd() *cobra.Command {
 			if opts.tokens, err = c.tokens(cfg.Server.TokensFile); err != nil {
 				return err
 			}
-			if opts.store, opts.storeTag, err = c.openStore(cmd.Context(), cfg.Storage, allowSpend, allowUnsafe); err != nil {
+			if opts.bucket, err = c.openStore(cmd.Context(), cfg, access{allowSpend: allowSpend, allowUnsafe: allowUnsafe, needs: idleHour(cfg), about: "an hour of an idle agent"}); err != nil {
 				return err
 			}
-			if b, ok := budgetOf(cfg); ok {
-				opts.store = store.Limit(opts.store, b)
-			}
+			defer opts.bucket.close()
 			return c.serve(cmd.Context(), opts)
 		},
 	}
@@ -105,13 +120,12 @@ func (c *cli) devCmd() *cobra.Command {
 			cfg := config.Defaults()
 			cfg.Cluster = "dev"
 			cfg.Write.MaxBatchDelay = config.Duration(5 * time.Millisecond)
-			opts := serveOptions{cfg: cfg, agent: "dev", listen: listen, store: memory.New(memory.Config{}), storeTag: "in-memory store, gone on exit"}
+			opts := serveOptions{cfg: cfg, agent: "dev", listen: listen, bucket: inMemory()}
 			if useMinIO {
-				s, tag, err := c.devMinIO(cmd.Context())
-				if err != nil {
+				var err error
+				if opts.bucket, err = c.devMinIO(cmd.Context()); err != nil {
 					return err
 				}
-				opts.store, opts.storeTag = s, tag
 			}
 			return c.serve(cmd.Context(), opts)
 		},
@@ -121,10 +135,14 @@ func (c *cli) devCmd() *cobra.Command {
 	return cmd
 }
 
-func (c *cli) devMinIO(ctx context.Context) (store.Store, string, error) {
+func inMemory() *bucket {
+	return &bucket{store: memory.New(memory.Config{}), tag: "in-memory store, gone on exit", close: func() {}}
+}
+
+func (c *cli) devMinIO(ctx context.Context) (*bucket, error) {
 	endpoint := c.getenv("PIPBERRY_S3_ENDPOINT", devMinIO)
 	if !s3.Local(endpoint) {
-		return nil, "", usagef("dev --minio only uses a local endpoint, not %s", endpoint)
+		return nil, usagef("dev --minio only uses a local endpoint, not %s", endpoint)
 	}
 	s, err := s3.New(ctx, s3.Config{
 		Endpoint: endpoint, Bucket: "pipberry-dev", Prefix: "dev", PathStyle: true,
@@ -134,58 +152,54 @@ func (c *cli) devMinIO(ctx context.Context) (store.Store, string, error) {
 		err = s.EnsureBucket(ctx)
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("MinIO at %s: %w (start it with make minio-up)", endpoint, err)
+		return nil, fmt.Errorf("MinIO at %s: %w (start it with make minio-up)", endpoint, err)
 	}
-	return s, "MinIO at " + endpoint + ", bucket pipberry-dev under dev/", nil
+	return &bucket{store: s, tag: "MinIO at " + endpoint + ", bucket pipberry-dev under dev/", close: func() {}}, nil
 }
 
-// openStore refuses anything that could be billed unless allowSpend is set.
-func (c *cli) openStore(ctx context.Context, sc config.Storage, allowSpend, allowUnsafe bool) (store.Store, string, error) {
+// openStore opens the bucket of a config. One that somebody bills for needs
+// allowSpend, and gets no more than the budget allows.
+func (c *cli) openStore(ctx context.Context, cfg config.Config, a access) (*bucket, error) {
+	sc := cfg.Storage
 	if sc.Provider == "memory" {
-		return memory.New(memory.Config{}), "in-memory store, gone on exit", nil
+		return inMemory(), nil
 	}
 	prof, err := profiles.Load(sc.Profile)
 	if err != nil {
-		return nil, "", usageError{err}
+		return nil, usageError{err}
 	}
-	unsafe, err := prof.Admit(allowUnsafe)
+	unsafe, err := prof.Admit(a.allowUnsafe)
 	if err != nil {
-		return nil, "", fmt.Errorf("%w (pass --allow-unsafe to run anyway)", err)
+		return nil, fmt.Errorf("%w (pass --allow-unsafe to run anyway)", err)
 	}
 	if unsafe {
 		fmt.Fprintf(c.stderr, "warning: %s is marked unsupported for authoritative mode\n", prof.Provider)
 	}
-	endpoint := sc.Endpoint
-	if endpoint == "" {
-		endpoint = prof.Endpoint
+	endpoint := cmp.Or(sc.Endpoint, prof.Endpoint)
+	local := s3.Local(endpoint)
+	if !local && !a.allowSpend {
+		return nil, refuseRemote(endpoint)
 	}
-	if !s3.Local(endpoint) && !allowSpend {
-		where := endpoint
-		if where == "" {
-			where = "the AWS default endpoint"
+	b := &bucket{tag: fmt.Sprintf("%s bucket %s under %s/ at %s", prof.Provider, sc.Bucket, strings.Trim(sc.Prefix, "/"), endpoint), close: func() {}}
+	switch caps, on := perRun(cfg.Budget, local); {
+	case !on:
+	case local:
+		b.meter = store.NewMeter(store.Budget{ClassA: caps.ClassA, ClassB: caps.ClassB, Reserve: budget.ReserveOf(caps.ClassB)})
+	default:
+		if b.meter, b.close, err = c.allowance(errand{profile: prof, bucket: sc.Bucket, limits: cfg.Budget, needs: a.needs, about: a.about}); err != nil {
+			return nil, err
 		}
-		return nil, "", usagef("refusing %s: requests to a non-local endpoint may be billed, pass --allow-spend", where)
 	}
-	s, err := s3.New(ctx, s3.Config{
+	b.store, err = s3.New(ctx, s3.Config{
 		Endpoint: endpoint, Region: sc.Region, Bucket: sc.Bucket, Prefix: sc.Prefix, PathStyle: sc.PathStyle,
-		RequestTimeout: sc.RequestTimeout.D(),
-		AccessKey:      c.getenv("PIPBERRY_S3_ACCESS_KEY", ""), SecretKey: c.getenv("PIPBERRY_S3_SECRET_KEY", ""),
+		RequestTimeout: sc.RequestTimeout.D(), Meter: b.meter,
+		AccessKey: c.getenv("PIPBERRY_S3_ACCESS_KEY", ""), SecretKey: c.getenv("PIPBERRY_S3_SECRET_KEY", ""),
 	})
 	if err != nil {
-		return nil, "", err
+		b.close()
+		return nil, err
 	}
-	return s, fmt.Sprintf("%s bucket %s under %s/ at %s", prof.Provider, sc.Bucket, strings.Trim(sc.Prefix, "/"), endpoint), nil
-}
-
-// budgetOf caps what one run may send to a real store. A refusal is an
-// ambiguous outcome the engine already handles, never a failure.
-func budgetOf(cfg config.Config) (store.Budget, bool) {
-	b := cfg.Budget
-	if !b.Enabled || cfg.Storage.Provider == "memory" {
-		return store.Budget{}, false
-	}
-	classB := uint64(max(b.PerRunClassB, 0))
-	return store.Budget{ClassA: uint64(max(b.PerRunClassA, 0)), ClassB: classB, Reserve: classB / 100}, true
+	return b, nil
 }
 
 // tokens come from PIPBERRY_SERVER_TOKENS (comma separated) and the tokens
@@ -259,8 +273,8 @@ func agentConfig(o serveOptions, addr net.Addr, log *slog.Logger) server.AgentCo
 	if cfg.GC.PruneChain {
 		stride = format.DefaultPruneStride
 	}
-	return server.AgentConfig{
-		Cluster: cfg.Cluster, Agent: o.agent, Store: o.store, Version: version, Logger: log,
+	ac := server.AgentConfig{
+		Cluster: cfg.Cluster, Agent: o.agent, Store: o.bucket.store, Version: version, Logger: log,
 		Writer: writer.Config{
 			MaxBatchBytes: int(cfg.Write.MaxBatchBytes), MaxBatchDelay: cfg.Write.MaxBatchDelay.D(), CommitDeadline: cfg.Storage.CommitDeadline.D(),
 			IdleProbe: server.DefaultIdleProbe, MinDwell: cfg.Liveness.MinDwell.D(),
@@ -276,6 +290,10 @@ func agentConfig(o serveOptions, addr net.Addr, log *slog.Logger) server.AgentCo
 		MaxGroupBytes: int64(cfg.Write.GroupBuffer), MaxAgentBytes: int64(cfg.Write.AgentBuffer),
 		RetentionInterval: cfg.Retention.CheckInterval.D(),
 	}
+	if m := o.bucket.meter; m != nil {
+		ac.Budget = m.Open
+	}
+	return ac
 }
 
 type serving struct {
@@ -304,7 +322,7 @@ func (c *cli) serve(ctx context.Context, o serveOptions) error {
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 
-	info := serving{Agent: a.ID(), Cluster: a.Cluster(), URL: "http://" + ln.Addr().String(), Store: o.storeTag, Auth: len(o.tokens) > 0}
+	info := serving{Agent: a.ID(), Cluster: a.Cluster(), URL: "http://" + ln.Addr().String(), Store: o.bucket.tag, Auth: len(o.tokens) > 0}
 	if c.json {
 		_ = c.printJSON(info)
 	} else {

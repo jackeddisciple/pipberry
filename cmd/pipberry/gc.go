@@ -48,7 +48,7 @@ func (c *cli) gcCmd() *cobra.Command {
 			return usagef("Usage: pipberry gc run [--dry-run]")
 		},
 	}
-	var bucket bucketFlags
+	var from bucketFlags
 	var dryRun bool
 	var grace time.Duration
 	var parallel int
@@ -72,15 +72,21 @@ agents. Exit status is 1 when the run ended early or a delete failed.`,
 				return usagef("--grace and --parallel must not be negative")
 			}
 			opts := collect.Options{Grace: grace, DryRun: dryRun, Parallel: parallel}
-			s, uploads, err := c.collectorStore(cmd, bucket, &opts, cmd.Flags().Changed("grace"))
+			b, cluster, err := c.collectorBucket(cmd, from, &opts, cmd.Flags().Changed("grace"))
 			if err != nil {
 				return err
 			}
-			return c.collect(cmd, s, uploads, opts)
+			defer b.close()
+			if err := c.collectorCluster(cmd.Context(), b.store, cluster, &opts); err != nil {
+				return err
+			}
+			// The uploads are nil if the store cannot tell.
+			uploads, _ := b.store.(store.Uploads)
+			return c.collect(cmd, b.store, uploads, opts)
 		},
 	}
 	f := run.Flags()
-	bucket.add(run)
+	from.add(run)
 	f.BoolVar(&dryRun, "dry-run", false, "report what would go and delete nothing")
 	f.DurationVar(&grace, "grace", 0, "spare segments younger than this (default gc.grace, 24h)")
 	f.IntVar(&parallel, "parallel", gc.DefaultParallel, "requests at once")
@@ -88,69 +94,58 @@ agents. Exit status is 1 when the run ended early or a delete failed.`,
 	return root
 }
 
-// collectorStore opens the bucket with the collector's credentials and
-// fills in what the config and the cluster's record say. The uploads are
-// nil if the store cannot tell.
-func (c *cli) collectorStore(cmd *cobra.Command, b bucketFlags, opts *collect.Options, graceSet bool) (store.Store, store.Uploads, error) {
-	s, cluster, budget, err := c.collectorBucket(cmd, b, opts, graceSet)
-	if err != nil {
-		return nil, nil, err
-	}
-	uploads, _ := s.(store.Uploads)
-	if budget != nil {
-		s = store.Limit(s, *budget)
-	}
-	ctx, cancel := context.WithTimeout(cmd.Context(), gc.DefaultStall)
+// collectorCluster fills in what the cluster's record says.
+func (c *cli) collectorCluster(ctx context.Context, s store.Store, cluster string, opts *collect.Options) error {
+	ctx, cancel := context.WithTimeout(ctx, gc.DefaultStall)
 	defer cancel()
 	info, err := clusterInfo(ctx, s)
 	switch {
 	case err != nil:
-		return nil, nil, err
+		return err
 	case info == nil:
-		return nil, nil, fmt.Errorf("there is no %s, so no cluster to collect in", format.ClusterKey())
+		return fmt.Errorf("there is no %s, so no cluster to collect in", format.ClusterKey())
 	case cluster != "" && cluster != info.Cluster:
-		return nil, nil, fmt.Errorf("the bucket holds cluster %s and the config is for %s", info.Cluster, cluster)
+		return fmt.Errorf("the bucket holds cluster %s and the config is for %s", info.Cluster, cluster)
 	}
 	opts.Cluster, opts.Stride = info.Cluster, info.PruneStride
-	return s, uploads, nil
+	return nil
 }
 
-func (c *cli) collectorBucket(cmd *cobra.Command, b bucketFlags, opts *collect.Options, graceSet bool) (s store.Store, cluster string, budget *store.Budget, err error) {
-	if b.root != "" {
-		if b.path != "" {
-			return nil, "", nil, usagef("--dir and --config are exclusive")
+// collectorBucket opens the bucket with the collector's credentials and
+// fills in what the config says.
+func (c *cli) collectorBucket(cmd *cobra.Command, f bucketFlags, opts *collect.Options, graceSet bool) (b *bucket, cluster string, err error) {
+	if f.root != "" {
+		if f.path != "" {
+			return nil, "", usagef("--dir and --config are exclusive")
 		}
 		if !opts.DryRun {
-			return nil, "", nil, usagef("a snapshot directory is read only: pass --dry-run")
+			return nil, "", usagef("a snapshot directory is read only: pass --dry-run")
 		}
 		if !graceSet {
 			opts.Grace = gc.DefaultGrace
 		}
-		s, err = dir.New(b.root)
-		return s, "", nil, err
+		s, err := dir.New(f.root)
+		return &bucket{store: s, close: func() {}}, "", err
 	}
-	cfg, err := config.Load(b.path, c.environ)
+	cfg, err := config.Load(f.path, c.environ)
 	if err != nil {
-		return nil, "", nil, usageError{err}
+		return nil, "", usageError{err}
 	}
 	if cfg.Storage.Provider == "memory" {
-		return nil, "", nil, usagef("an in-memory store lives inside its agent; use --dir or an s3 config")
+		return nil, "", usagef("an in-memory store lives inside its agent; use --dir or an s3 config")
 	}
-	access, secret := c.getenv("PIPBERRY_GC_ACCESS_KEY", ""), c.getenv("PIPBERRY_GC_SECRET_KEY", "")
+	key, secret := c.getenv("PIPBERRY_GC_ACCESS_KEY", ""), c.getenv("PIPBERRY_GC_SECRET_KEY", "")
 	switch {
-	case (access == "") != (secret == ""):
-		return nil, "", nil, usagef("set both PIPBERRY_GC_ACCESS_KEY and PIPBERRY_GC_SECRET_KEY, or neither")
-	case access != "":
-		c.environ = append([]string{"PIPBERRY_S3_ACCESS_KEY=" + access, "PIPBERRY_S3_SECRET_KEY=" + secret}, c.environ...)
+	case (key == "") != (secret == ""):
+		return nil, "", usagef("set both PIPBERRY_GC_ACCESS_KEY and PIPBERRY_GC_SECRET_KEY, or neither")
+	case key != "":
+		c.environ = append([]string{"PIPBERRY_S3_ACCESS_KEY=" + key, "PIPBERRY_S3_SECRET_KEY=" + secret}, c.environ...)
 	}
 	if !graceSet {
 		opts.Grace = cfg.GC.Grace.D()
 	}
-	if b, ok := budgetOf(cfg); ok {
-		budget = &b
-	}
-	s, _, err = c.openStore(cmd.Context(), cfg.Storage, b.allowSpend, b.allowUnsafe)
-	return s, cfg.Cluster, budget, err
+	b, err = c.openStore(cmd.Context(), cfg, access{allowSpend: f.allowSpend, allowUnsafe: f.allowUnsafe, needs: looking})
+	return b, cfg.Cluster, err
 }
 
 func (c *cli) collect(cmd *cobra.Command, s store.Store, uploads store.Uploads, opts collect.Options) error {

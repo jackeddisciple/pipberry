@@ -75,8 +75,7 @@ its groups over before it exits, for up to 10 s. One that is killed is replaced 
 heartbeat has not changed for `liveness.lease_timeout`.
 
 Heartbeats and listings are requests too: about 60,000 class A a day for each agent with the
-defaults. Raise `budget.per_run_class_a`, or set it to 0, for an agent on MinIO that should run
-for longer than a day.
+defaults. On a store that bills, an agent stops once it has sent `budget.per_run_class_a`.
 
 ## Moving ownership
 
@@ -95,8 +94,9 @@ durations `50ms`. Any key can be overridden as `PIPBERRY_<SECTION>_<KEY>`, for e
 `PIPBERRY_WRITE_MAX_BATCH_DELAY=10ms`. Credentials come from `PIPBERRY_S3_ACCESS_KEY` and
 `PIPBERRY_S3_SECRET_KEY` or the AWS credential chain, never the file.
 
-`server start` and `debug chain` refuse a non-local endpoint unless `--allow-spend` is given,
-and a provider whose capability profile says unsupported unless `--allow-unsafe` is given.
+Everything that sends requests refuses a non-local endpoint unless `--allow-spend` is given, and
+then keeps to the [budget](#budget). `server start` and `debug` also refuse a provider whose
+capability profile says unsupported unless `--allow-unsafe` is given.
 `storage.profile` names a built-in profile (`minio`, `cloudflare-r2`, `aws-s3`) or a file.
 
 ## debug chain
@@ -187,6 +187,18 @@ bucket in `~/.pipberry/budget.json` (`PIPBERRY_BUDGET_FILE` names another file).
   bucket was sent. Do this for requests the ledger cannot know of: another machine, another
   program, or a version before this one.
 - `budget reset --provider p [--bucket b]` forgets this month, `--all` starts the file over.
+
+Every run on such a store prints its caps first, the least of these:
+
+- `budget.per_run_class_a` and `budget.per_run_class_b`, 0 for no cap,
+- what is left of the month,
+- what `budget.max_spend_usd` pays for beyond the free tier. The default of 0 stays inside it.
+
+`server start`, `storage check` and `provider test` also print what they expect to send, and refuse
+to start if that does not fit. Local stores are not counted. `budget.enabled: true` gives them the
+per-run caps, `false` turns the budget off everywhere. An agent that runs out accepts no more
+appends, settles those it has and answers `UNAVAILABLE` with a reason that starts with
+`BUDGET_EXHAUSTED`.
 
 Requests are written down in blocks before they are sent, and what was not used is given
 back at the end. A process that is killed leaves up to 100 class A and 1,000 class B

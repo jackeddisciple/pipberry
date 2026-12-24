@@ -254,6 +254,16 @@ func (p *Process) LiftBudget() bool {
 	return refused
 }
 
+// CanSettle reports whether the budget covers appends in hand in this many
+// groups.
+func (p *Process) CanSettle(groups int) bool {
+	if p.guard == nil {
+		return true
+	}
+	classA, classB := p.guard.Open()
+	return store.Settles(classA, classB, groups)
+}
+
 // Hosted is a core machine running in a process.
 type Hosted struct {
 	p     *Process

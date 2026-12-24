@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -108,6 +109,7 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 				o.MaxAttempts = cfg.ReadAttempts
 				o.MaxBackoff = time.Second
 				o.RateLimiter = ratelimit.None
+				o.Retryables = slices.Insert(o.Retryables, 0, retry.IsErrorRetryable(retry.IsErrorRetryableFunc(refusalIsFinal)))
 			})
 		}),
 	}
@@ -127,6 +129,13 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 	})
 	return st, nil
+}
+
+func refusalIsFinal(err error) aws.Ternary {
+	if errors.Is(err, store.ErrBudget) {
+		return aws.FalseTernary
+	}
+	return aws.UnknownTernary
 }
 
 func httpClient(cfg Config) (aws.HTTPClient, error) {

@@ -235,6 +235,7 @@ func TestEveryScenarioDoesWhatItSays(t *testing.T) {
 		"SC-10": func(r scenarioRun, n tally) {
 			n["outages"] += r.count("kind=outage_fail") + r.count("kind=outage_hang")
 			n["budget refusals"] += r.count(" store.refused ")
+			n["declined appends"] += r.w.declined
 			n["acked"] += r.Acked
 		},
 		"SC-11": func(r scenarioRun, n tally) {

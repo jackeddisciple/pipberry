@@ -13,8 +13,9 @@ pipberry-verify checks                             # every code and what it mean
 ```
 
 `pipberry verify` runs `pipberry-verify`, looked for in `PIPBERRY_VERIFY`, next to `pipberry`, then
-on `PATH`. It replaces `--config` with the target, endpoint, region, GC grace and request budget in
-that file and passes everything else on.
+on `PATH`. It replaces `--config` with the target, endpoint, region and GC grace in that file and
+passes everything else on. On a store that bills, it sets the request caps from the
+[budget](cli.md#budget) and books what the report says was sent.
 
 ## Modes
 

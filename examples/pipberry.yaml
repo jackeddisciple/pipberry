@@ -14,12 +14,11 @@ storage:
   request_timeout: 5s
   commit_deadline: 60s
 budget:
-  enabled: true
-  per_month: from_profile
-  per_run_class_a: 100000          # puts and lists this process may send; 0 is no cap,
-                                   # which a long running agent on MinIO needs
-  per_run_class_b: 1000000         # gets, with 1% kept for reading back commits in flight
-  max_spend_usd: 0                 # any run that would cost money refuses to start
+  enabled: auto                    # auto: stores that are not local; true: local ones too; false
+  per_month: from_profile          # the free tier, or what pipberry budget set says
+  per_run_class_a: 100000          # puts and lists one process may send; 0 is no cap
+  per_run_class_b: 1000000         # gets, some kept for reading back commits in flight
+  max_spend_usd: 0                 # a run that would cost more refuses to start
 server:
   listen: 0.0.0.0:9090
   agent_id: ""                     # the host name if empty; keep it stable across restarts

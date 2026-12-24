@@ -50,7 +50,9 @@ type Storage struct {
 }
 
 type Budget struct {
-	Enabled      bool    `yaml:"enabled"`
+	Enabled Switch `yaml:"enabled"`
+	// PerMonth is from_profile: the provider's free tier, unless pipberry
+	// budget set says otherwise.
 	PerMonth     string  `yaml:"per_month"`
 	PerRunClassA int64   `yaml:"per_run_class_a"`
 	PerRunClassB int64   `yaml:"per_run_class_b"`
@@ -116,7 +118,7 @@ func Defaults() Config {
 			Prefix: "pipberry/cluster-a", Profile: "minio", PathStyle: true,
 			RequestTimeout: Duration(5 * time.Second), CommitDeadline: Duration(time.Minute),
 		},
-		Budget: Budget{Enabled: true, PerMonth: "from_profile", PerRunClassA: 100_000, PerRunClassB: 1_000_000},
+		Budget: Budget{Enabled: Auto, PerMonth: "from_profile", PerRunClassA: 100_000, PerRunClassB: 1_000_000},
 		Server: Server{Listen: "0.0.0.0:9090"},
 		Write: Write{
 			MaxBatchBytes: 4 << 20, MaxBatchDelay: Duration(50 * time.Millisecond),
@@ -197,6 +199,8 @@ func (c *Config) Validate() error {
 		return bad("server.listen", "required")
 	case c.Budget.MaxSpendUSD < 0 || c.Budget.PerRunClassA < 0 || c.Budget.PerRunClassB < 0:
 		return bad("budget", "limits cannot be negative")
+	case c.Budget.PerMonth != "from_profile":
+		return bad("budget.per_month", "%q is not from_profile; pipberry budget set changes the limit", c.Budget.PerMonth)
 	case w.MaxBatchBytes < 1<<10 || w.MaxBatchBytes > 64<<20:
 		return bad("write.max_batch_bytes", "%v is not between 1KiB and 64MiB", w.MaxBatchBytes)
 	case w.InlineThreshold != 0:
@@ -340,6 +344,35 @@ func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 		return fmt.Errorf("line %d: a duration such as 50ms is expected", n.Line)
 	}
 	if err := d.UnmarshalText([]byte(n.Value)); err != nil {
+		return fmt.Errorf("line %d: %w", n.Line, err)
+	}
+	return nil
+}
+
+// Switch is true, false or auto.
+type Switch string
+
+// Auto turns a budget on for stores that are not local.
+const Auto Switch = "auto"
+
+// For reports whether it is on for a store that is local or not.
+func (s Switch) For(local bool) bool { return s == "true" || s == Auto && !local }
+
+func (s *Switch) UnmarshalText(b []byte) error {
+	switch v := strings.TrimSpace(string(b)); v {
+	case "auto", "true", "false":
+		*s = Switch(v)
+		return nil
+	default:
+		return fmt.Errorf("%q is not auto, true or false", v)
+	}
+}
+
+func (s *Switch) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.ScalarNode {
+		return fmt.Errorf("line %d: auto, true or false is expected", n.Line)
+	}
+	if err := s.UnmarshalText([]byte(n.Value)); err != nil {
 		return fmt.Errorf("line %d: %w", n.Line, err)
 	}
 	return nil

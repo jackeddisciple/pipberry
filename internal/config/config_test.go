@@ -70,6 +70,9 @@ func TestFileErrors(t *testing.T) {
 		"zero delay":        "write:\n  max_batch_delay: 0s\n",
 		"spend":             "budget:\n  max_spend_usd: -1\n",
 		"negative class b":  "budget:\n  per_run_class_b: -1\n",
+		"odd budget switch": "budget:\n  enabled: sometimes\n",
+		"budget list":       "budget:\n  enabled: [auto]\n",
+		"unknown month":     "budget:\n  per_month: plenty\n",
 		"bad agent id":      "server:\n  agent_id: \"a b\"\n",
 		"bad advertise url": "server:\n  advertise_url: agent-a:9090\n",
 		"short lease":       "liveness:\n  lease_timeout: 3s\n",
@@ -87,6 +90,28 @@ func TestFileErrors(t *testing.T) {
 	_, err := Load(write(t, "write:\n  max_batch_bites: 1MiB\n"), nil)
 	if !strings.Contains(err.Error(), "line 2") || !strings.Contains(err.Error(), "max_batch_bites") {
 		t.Fatalf("error does not point at the key: %v", err)
+	}
+}
+
+func TestTheBudgetSwitch(t *testing.T) {
+	for _, c := range []struct {
+		body, env     string
+		remote, local bool
+	}{
+		{"", "", true, false},
+		{"budget:\n  enabled: auto\n", "", true, false},
+		{"budget:\n  enabled: true\n", "", true, true},
+		{"budget:\n  enabled: false\n", "", false, false},
+		{"budget:\n  enabled: false\n", "PIPBERRY_BUDGET_ENABLED=true", true, true},
+		{"budget:\n  enabled: true\n", "PIPBERRY_BUDGET_ENABLED=auto", true, false},
+	} {
+		got, err := Load(write(t, c.body), []string{c.env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if on := got.Budget.Enabled; on.For(false) != c.remote || on.For(true) != c.local {
+			t.Errorf("%q %q: %q", c.body, c.env, on)
+		}
 	}
 }
 

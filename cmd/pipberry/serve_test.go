@@ -17,6 +17,7 @@ import (
 
 	pipberryv1 "github.com/jackeddisciple/pipberry/api/gen/pipberry/v1"
 	"github.com/jackeddisciple/pipberry/api/gen/pipberry/v1/pipberryv1connect"
+	"github.com/jackeddisciple/pipberry/internal/budget"
 	"github.com/jackeddisciple/pipberry/internal/config"
 	"github.com/jackeddisciple/pipberry/internal/format"
 )
@@ -232,7 +233,7 @@ func TestTheCommitDeadlineReachesWritersAndTheCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ac := agentConfig(serveOptions{cfg: cfg}, &net.TCPAddr{}, nil)
+	ac := agentConfig(serveOptions{cfg: cfg, bucket: inMemory()}, &net.TCPAddr{}, nil)
 	if ac.Writer.CommitDeadline != 7*time.Second || ac.Catalog.Deadline != 7*time.Second {
 		t.Fatalf("writer %v, catalog %v", ac.Writer.CommitDeadline, ac.Catalog.Deadline)
 	}
@@ -265,19 +266,31 @@ func TestTheAdvertisedURLIsOneOthersCanReach(t *testing.T) {
 	}
 }
 
-func TestTheBudgetCapsRealStoresOnly(t *testing.T) {
+func TestWhereTheBudgetIsOn(t *testing.T) {
+	cfg := config.Defaults().Budget
+	if caps, on := perRun(cfg, false); !on || caps.ClassA != 100_000 || caps.ClassB != 1_000_000 {
+		t.Fatalf("a store that bills: %+v %v", caps, on)
+	}
+	if caps, on := perRun(cfg, true); on || caps != (budget.Spent{}) {
+		t.Fatalf("a local store: %+v %v", caps, on)
+	}
+	cfg.Enabled = "true"
+	if caps, on := perRun(cfg, true); !on || caps.ClassA != 100_000 {
+		t.Fatalf("a local store that is capped on purpose: %+v %v", caps, on)
+	}
+	cfg.Enabled = "false"
+	if _, on := perRun(cfg, false); on {
+		t.Fatal("a budget that is off")
+	}
+}
+
+func TestAnIdleHour(t *testing.T) {
 	cfg := config.Defaults()
-	b, ok := budgetOf(cfg)
-	if !ok || b.ClassA != 100_000 || b.ClassB != 1_000_000 || b.Reserve != 10_000 {
-		t.Fatalf("default budget %+v %v", b, ok)
+	if got := idleHour(cfg); got != (budget.Spent{ClassA: 1800 + 720}) {
+		t.Fatalf("%+v", got)
 	}
-	cfg.Storage.Provider = "memory"
-	if _, ok := budgetOf(cfg); ok {
-		t.Fatal("an in-memory store costs nothing")
-	}
-	cfg = config.Defaults()
-	cfg.Budget.Enabled = false
-	if _, ok := budgetOf(cfg); ok {
-		t.Fatal("a disabled budget caps nothing")
+	cfg.Liveness.HeartbeatInterval, cfg.Liveness.ListingInterval = config.Duration(10*time.Second), config.Duration(20*time.Second)
+	if got := idleHour(cfg); got != (budget.Spent{ClassA: 360 + 180}) {
+		t.Fatalf("a quieter agent: %+v", got)
 	}
 }

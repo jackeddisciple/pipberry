@@ -41,10 +41,13 @@ overwrites and deletes only `agents/` and `cg/<cg>/hint.json`. The collector wri
 deletes only segments, commit records and checkpoints. `server start` and `gc run` always go
 through it.
 
-**Budget.** `Limit(store, Budget{ClassA, ClassB, Reserve})` refuses requests past a per-run cap
-with `budget_exhausted`. `Reserve` is held back from class B for reads marked `Reserved`: the
-read-back of a commit in flight and the recovery that follows it. `server start` applies
-`budget.per_run_class_a` and `per_run_class_b` to real stores, keeping 1% of class B in reserve.
+**Budget.** A `Meter` caps the HTTP requests of a run, SDK retries included, and refuses those past
+`Budget{ClassA, ClassB, Reserve}` with `budget_exhausted`. `Reserve` is held back from class B for
+reads marked `Reserved`: the read-back of a commit in flight and the recovery that follows it. With a
+ledger behind it every request is booked for the month before it is sent. `Settles` says whether
+what is left still covers the appends in hand; past that agents accept no more.
+`Limit(store, budget)` does the same around any store, as in the simulator. Who gets which caps
+is in [ADR-027](adr/027-zero-cost-plan.md).
 
 ## In-memory store
 

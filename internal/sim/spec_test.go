@@ -251,6 +251,9 @@ chaos:
 		if c.Budget.ClassA < 10 || c.Budget.ClassA > 20 || c.Budget.ClassB != 30 || c.Budget.Reserve != 2 {
 			t.Fatalf("seed %d: budget %+v", seed, c.Budget)
 		}
+		if c.Overcommit {
+			t.Fatalf("seed %d: agents overcommit unasked", seed)
+		}
 		if c.Links.Drop < Percent(1) || c.Links.Drop > Percent(2) || c.Links.Dup != Percent(3) || c.Links.Delay == (Latency{}) {
 			t.Fatalf("seed %d: links %+v", seed, c.Links)
 		}

@@ -108,8 +108,8 @@ them ([results](evidence/sim-real.md)).
 Store: lost replies, delayed apply (up to 120 s past the caller's timeout), 500s and 503s
 applied or not, 409s applied or not, hangs, bit flips on reads, throttling, outage windows
 that fail or hang, quorum loss, latency spikes up to 50 times, 503 bursts, and request
-budgets that run out (lifted when the world goes quiet, with the agents they stopped
-restarted). Network: delay, drop, duplicate, reorder. Chaos: owner crashes, takeovers and
+budgets that run out, under agents that stop accepting appends in time or, with `settle` below
+100, some that do not (lifted when the world goes quiet, with the agents they stopped restarted). Network: delay, drop, duplicate, reorder. Chaos: owner crashes, takeovers and
 handoffs; split brain, with clients cut to one side and an operator taking groups over on
 each; owners paused right after sending a commit create; clock skew up to ±10 minutes, drift
 up to ±10% and jumps; slow agents; agents that die for good, though never the last one.

@@ -253,6 +253,29 @@ func (l *Ledger) write(b *Book) error {
 	return nil
 }
 
+// Lend books at once all that a program may send which counts its requests
+// itself. settle books what it did send instead; without that all of it
+// counts.
+func (l *Ledger) Lend(k Key, limit *Spent, caps Spent) (settle func(used Spent) error, err error) {
+	month := l.Month()
+	err = l.Update(func(b *Book) error {
+		if limit != nil {
+			if left := limit.Minus(b.Total(month, k.Provider)); caps.ClassA > left.ClassA || caps.ClassB > left.ClassB {
+				return fmt.Errorf("%w for %s: %d class A and %d class B requests are left and the run may need %d and %d", ErrMonth, k.Provider, left.ClassA, left.ClassB, caps.ClassA, caps.ClassB)
+			}
+		}
+		b.add(month, k, caps)
+		return nil
+	})
+	return func(used Spent) error {
+		return l.Update(func(b *Book) error {
+			b.Set(month, k, b.Of(month, k).Minus(caps))
+			b.add(month, k, used)
+			return nil
+		})
+	}, err
+}
+
 // Run books what one process sends to a bucket, before it is sent. After a
 // crash the ledger says up to a block too much, never too little.
 type Run struct {
@@ -367,23 +390,9 @@ func (r *Run) refill(c store.Class) error {
 	return err
 }
 
-// Charge books requests that another program has sent.
-func (r *Run) Charge(s Spent) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	free, err := r.update(r.month, func(b *Book, _ Spent) error {
-		b.add(r.month, r.key, s)
-		return nil
-	})
-	if err == nil {
-		r.free = free
-	}
-	return err
-}
-
-// Left is what this month still allows, the reserve aside. Other processes
+// Open is what this month still allows, the reserve aside. Other processes
 // may have used some of it since the last block.
-func (r *Run) Left() (classA, classB uint64) {
+func (r *Run) Open() (classA, classB uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return addUp(r.free.ClassA, r.open.ClassA), addUp(r.free.ClassB, r.open.ClassB)

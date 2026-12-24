@@ -32,9 +32,11 @@ type Config struct {
 	AllowUnsafe bool
 	Links       LinkConfig
 	// Writer and Reader are templates, as in the agent's config.
-	Writer        writer.Config
-	Reader        reader.Config
-	Budget        store.Budget
+	Writer writer.Config
+	Reader reader.Config
+	Budget store.Budget
+	// Overcommit lets agents accept appends that Budget may not settle.
+	Overcommit    bool
 	MaxGroupBytes int64
 	Buggify       Buggify
 	// Tolerate lists alert codes this run may raise besides Tolerated.
@@ -207,6 +209,11 @@ type World struct {
 	replies map[uint64]func(uint64, string, any)
 	pauses  map[string]pauseTrigger
 
+	// answers counts what appends were answered before the world went
+	// quiet, and declined those of them the budget had no room for.
+	answers  map[core.Code]int
+	declined int
+
 	acks       []Ack
 	unknowns   int
 	obs        []Observation
@@ -245,7 +252,7 @@ func NewWorld(cfg Config) *World {
 	}
 	s := NewScheduler(e.Stream("sched/ties"))
 	tr := NewTrace(s, cfg.Keep)
-	w := &World{cfg: cfg, e: e, s: s, tr: tr, byName: map[string]*Agent{}, fired: map[string]int{}, replies: map[uint64]func(uint64, string, any){}, pauses: map[string]pauseTrigger{}, handed: map[string]string{}}
+	w := &World{cfg: cfg, e: e, s: s, tr: tr, byName: map[string]*Agent{}, fired: map[string]int{}, replies: map[uint64]func(uint64, string, any){}, pauses: map[string]pauseTrigger{}, handed: map[string]string{}, answers: map[core.Code]int{}}
 	w.st = NewStore(s, e, tr, cfg.Store)
 	if cfg.Stride != 0 {
 		w.allowPruning()
@@ -446,6 +453,16 @@ func (w *World) acked(a Ack) {
 }
 
 func (w *World) unknown() { w.unknowns++ }
+
+func (w *World) appended(res writer.Result) {
+	if w.quiet {
+		return
+	}
+	w.answers[res.Code]++
+	if res.Reason == store.ReasonBudget {
+		w.declined++
+	}
+}
 
 func (w *World) observe(o Observation) { w.obs = append(w.obs, o) }
 

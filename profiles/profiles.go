@@ -5,6 +5,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"strings"
 
@@ -46,6 +47,22 @@ func Calibration(ref string) ([]byte, error) {
 		return nil, fmt.Errorf("no measured latency of %q: there is %s, or give a path", ref, strings.Join(Calibrations(), ", "))
 	}
 	return b, nil
+}
+
+// At is the provider behind an S3 endpoint, if its name gives that away.
+// Empty is the AWS default.
+func At(endpoint string) (*store.Profile, bool) {
+	host := endpoint
+	if u, err := url.Parse(endpoint); err == nil && u.Host != "" {
+		host = u.Hostname()
+	}
+	for suffix, name := range map[string]string{".r2.cloudflarestorage.com": "cloudflare-r2", ".amazonaws.com": "aws-s3"} {
+		if strings.HasSuffix(host, suffix) || endpoint == "" && name == "aws-s3" {
+			p, err := Load(name)
+			return p, err == nil
+		}
+	}
+	return nil, false
 }
 
 func isPath(ref string) bool {

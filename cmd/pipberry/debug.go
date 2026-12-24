@@ -39,23 +39,23 @@ func (b *bucketFlags) add(cmd *cobra.Command) {
 
 // openBucket returns the bucket, and the cluster that owns it when the
 // config names one; a snapshot directory names it only in cluster.json.
-func (c *cli) openBucket(cmd *cobra.Command, b bucketFlags) (store.Store, string, error) {
-	if b.root == "" {
-		cfg, err := config.Load(b.path, c.environ)
+func (c *cli) openBucket(cmd *cobra.Command, f bucketFlags) (*bucket, string, error) {
+	if f.root == "" {
+		cfg, err := config.Load(f.path, c.environ)
 		if err != nil {
 			return nil, "", usageError{err}
 		}
 		if cfg.Storage.Provider == "memory" {
 			return nil, "", usagef("an in-memory store lives inside its agent; use --dir or an s3 config")
 		}
-		s, _, err := c.openStore(cmd.Context(), cfg.Storage, b.allowSpend, b.allowUnsafe)
-		return s, cfg.Cluster, err
+		b, err := c.openStore(cmd.Context(), cfg, access{allowSpend: f.allowSpend, allowUnsafe: f.allowUnsafe, needs: looking})
+		return b, cfg.Cluster, err
 	}
-	if b.path != "" {
+	if f.path != "" {
 		return nil, "", usagef("--dir and --config are exclusive")
 	}
-	d, err := dir.New(b.root)
-	return d, "", err
+	d, err := dir.New(f.root)
+	return &bucket{store: d, close: func() {}}, "", err
 }
 
 // clusterOf reads the cluster ID from the bucket's cluster record.
@@ -131,11 +131,12 @@ from --config (or PIPBERRY_* overrides), or --dir reads a snapshot directory.`,
 			if err := format.ValidateID(cg); err != nil {
 				return usageError{err}
 			}
-			s, _, err := c.openBucket(cmd, chainBucket)
+			b, _, err := c.openBucket(cmd, chainBucket)
 			if err != nil {
 				return err
 			}
-			return c.printChain(cmd, s, cg, max(from, 1))
+			defer b.close()
+			return c.printChain(cmd, b.store, cg, max(from, 1))
 		},
 	}
 	chainCmd.Flags().Uint64Var(&from, "from", 1, "first generation to print")
@@ -162,14 +163,17 @@ compare. Recovery retries a failing store for as long as it takes, so
 			if err := format.ValidateID(cg); err != nil {
 				return usageError{err}
 			}
-			s, cluster, err := c.openBucket(cmd, recoverBucket)
-			if err == nil && cluster == "" {
-				cluster, err = clusterOf(cmd, s)
-			}
+			b, cluster, err := c.openBucket(cmd, recoverBucket)
 			if err != nil {
 				return err
 			}
-			return c.recoverGroup(cmd, s, recovery.Config{Cluster: cluster, CG: cg, Parallel: parallel, NoCheckpoints: genesis}, timeout)
+			defer b.close()
+			if cluster == "" {
+				if cluster, err = clusterOf(cmd, b.store); err != nil {
+					return err
+				}
+			}
+			return c.recoverGroup(cmd, b.store, recovery.Config{Cluster: cluster, CG: cg, Parallel: parallel, NoCheckpoints: genesis}, timeout)
 		},
 	}
 	recoverCmd.Flags().IntVar(&parallel, "parallel", recovery.DefaultParallel, "record GETs in flight at once")

@@ -56,7 +56,7 @@ Guarantees hold per partition (offsets and order) and per commit group (ownershi
 | `DUPLICATE` | Same producer ID and sequence already committed within the window | Yes, once | Treat as success |
 | `NOT_OWNER` | This agent does not own the group, or stepped down after losing its slot | Not by this attempt | Retry at the hinted owner, same ID and sequence |
 | `UNKNOWN_RESULT` | Ambiguity not resolved before the deadline | Maybe | Retry with the same ID and sequence |
-| `UNAVAILABLE` | Store unavailable, buffer full, or request budget exhausted | No | Back off and retry |
+| `UNAVAILABLE` | Store unavailable, buffer full, or request budget exhausted (the reason starts with `BUDGET_EXHAUSTED`) | No | Back off and retry |
 | `OUT_OF_ORDER_SEQUENCE`, `UNKNOWN_PRODUCER` | Producer session inconsistent or expired | No | Start a new producer |
 | `INVALID_REQUEST`, `TOPIC_NOT_FOUND` | Request cannot be served | No | Fix the request |
 

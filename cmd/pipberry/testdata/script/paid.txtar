@@ -1,0 +1,135 @@
+# A store that somebody bills for. Every command says what it may send, keeps
+# to that, and the ledger ends up with exactly what arrived.
+paidstore
+freeport PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+
+! exec pipberry server start --config pipberry.yaml
+stderr 'refusing http://paid.example.com: .* pass --allow-spend'
+
+# An hour of an idle agent has to fit into what is left of the month.
+exec pipberry budget set --provider paid.yaml --bucket other --used-class-a 17500
+! exec pipberry server start --config pipberry.yaml --allow-spend
+stderr '^an hour of an idle agent sends about 2520 class A and 0 class B requests to paid$'
+stderr '2500 of 20000 class A requests are left for paid this month and the run needs about 2520'
+exec pipberry budget reset --provider paid
+stdout '^forgot 17,500 class A'
+
+# So does the money: a store with prices and nothing for free.
+! exec pipberry server start --config dear.yaml --allow-spend
+stderr 'the run would cost about \$0.02 and at most \$0 is allowed'
+env PIPBERRY_BUDGET_MAX_SPEND_USD=0.05
+! exec pipberry server start --config dear.yaml --allow-spend --listen nowhere
+stderr '^caps of this run: at most [0-9]+ class A and [0-9]+ class B requests, \$0.05 after'
+env PIPBERRY_BUDGET_MAX_SPEND_USD=0
+booked paid
+
+exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT --allow-spend &agent&
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry topic create orders --partitions 2
+exec pipberry produce orders --file examples/orders.jsonl
+exec pipberry consume orders --partition 0 --from beginning --fresh
+stdout .
+kill -INT agent
+wait agent
+stderr '^caps of this run: at most 10000 class A and 150000 class B requests, \$0 after what is free each month$'
+stderr '^sent to paid: put=[0-9]+ get='
+booked paid
+
+# The tools that read the same bucket share the ledger.
+exec pipberry debug chain orders.g0 --config pipberry.yaml --allow-spend
+stderr '^sent to paid: put=0 get=[1-9]'
+exec pipberry debug recover orders.g0 --config pipberry.yaml --allow-spend
+exec pipberry gc run --config pipberry.yaml --allow-spend
+booked paid
+exec pipberry verify --config pipberry.yaml --deep --allow-spend --report report.json
+stdout 'result +ok'
+stderr '^sent to paid: [0-9]+ class A and [0-9]+ class B requests$'
+grep '"mode": "deep"' report.json
+! exec pipberry verify --config pipberry.yaml --allow-spend --nope
+booked paid
+exec pipberry storage check --config pipberry.yaml --allow-spend
+stderr '^the check sends about [0-9]+ class A and [0-9]+ class B requests to paid$'
+booked paid
+exec pipberry provider test --profile paid.yaml --bucket lab --suites PL-03 --trials 50 --allow-spend 0
+stdout 'result: '
+booked paid
+
+# A verifier that is told to stop early keeps to it.
+! exec pipberry verify --config pipberry.yaml --deep --allow-spend --max-class-b 3
+stdout 'incomplete: the audit needs at least [0-9]+ more GETs and the request budget leaves 2'
+booked paid
+
+# A process that is killed leaves a little too much behind, never too little.
+! exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT --allow-spend &agent&
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry produce orders --file examples/orders.jsonl
+kill -KILL agent
+wait agent
+! booked paid
+
+# A ledger nobody can read stops everything.
+cp paid.yaml budget.json
+! exec pipberry gc run --config pipberry.yaml --allow-spend
+stderr 'nobody knows what was sent'
+! exec pipberry verify --config pipberry.yaml --allow-spend
+stderr 'nobody knows what was sent'
+! exec pipberry provider test --profile paid.yaml --bucket lab --suites PL-03 --trials 50 --allow-spend 0
+stderr 'nobody knows what was sent'
+
+-- pipberry.yaml --
+cluster: test
+storage:
+  endpoint: ""
+  bucket: logs
+  prefix: a
+  profile: paid.yaml
+budget:
+  per_run_class_a: 10000
+  per_run_class_b: 150000
+server:
+  agent_id: a1
+-- dear.yaml --
+cluster: test
+storage:
+  endpoint: http://dear.example.com
+  bucket: logs
+  profile: dear-profile.yaml
+-- paid.yaml --
+provider: paid
+endpoint: http://paid.example.com
+measured: TBD
+documented:
+  create_if_absent: true
+  strong_read_after_write: true
+  strong_list: true
+  if_match: true
+  checksum_sha256: true
+  ranged_get: true
+free_tier:
+  class_a_per_month: 20000
+  class_b_per_month: 200000
+  source: this script
+prices:
+  class_a_per_million_usd: 5
+  class_b_per_million_usd: 0.5
+  source: this script
+verdict:
+  authoritative_mode: not_tested
+-- dear-profile.yaml --
+provider: dear
+endpoint: http://dear.example.com
+measured: TBD
+documented:
+  create_if_absent: true
+  strong_read_after_write: true
+  strong_list: true
+  if_match: true
+  checksum_sha256: true
+  ranged_get: true
+prices:
+  class_a_per_million_usd: 5
+  class_b_per_million_usd: 0.4
+  source: this script
+verdict:
+  authoritative_mode: not_tested

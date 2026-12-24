@@ -17,7 +17,9 @@ import (
 	"github.com/rogpeppe/go-internal/testscript"
 
 	"github.com/jackeddisciple/pipberry/internal/audit/audittest"
+	"github.com/jackeddisciple/pipberry/internal/budget"
 	"github.com/jackeddisciple/pipberry/internal/faultproxy"
+	"github.com/jackeddisciple/pipberry/internal/store/s3/s3test"
 	pipberry "github.com/jackeddisciple/pipberry/sdk/go"
 )
 
@@ -38,6 +40,7 @@ func scripts(t *testing.T, dir string) {
 		RequireExplicitExec: true,
 		UpdateScripts:       os.Getenv("UPDATE_GOLDEN") != "",
 		Setup: func(e *testscript.Env) error {
+			e.Values[paidKey{}] = new(*s3test.Server)
 			e.Setenv("REPO", root)
 			e.Setenv("PIPBERRY_VERIFY", verify)
 			e.Setenv("PIPBERRY_BUDGET_FILE", filepath.Join(e.WorkDir, "budget.json"))
@@ -62,6 +65,8 @@ func scripts(t *testing.T, dir string) {
 			"waitfor":    waitfor,
 			"runid":      runid,
 			"commits":    commits,
+			"paidstore":  paidstore,
+			"booked":     booked,
 			"minio-role": func(ts *testscript.TestScript, neg bool, args []string) { minioRole(ts, root, neg, args) },
 		},
 	})
@@ -111,6 +116,40 @@ func minioRole(ts *testscript.TestScript, root string, neg bool, args []string) 
 	out, err := exec.Command("bash", filepath.Join(root, "scripts", "minio-role.sh"), args[0], args[1], args[1], "pipberry-test", args[2]).CombinedOutput()
 	if err != nil {
 		ts.Fatalf("minio-role: %v\n%s", err, out)
+	}
+}
+
+type paidKey struct{}
+
+// paidstore starts an empty store that commands reach under any plain HTTP
+// endpoint that is not on this machine, such as http://paid.example.com.
+func paidstore(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) > 0 {
+		ts.Fatalf("usage: paidstore")
+	}
+	srv := s3test.New()
+	ts.Defer(srv.Close)
+	*ts.Value(paidKey{}).(**s3test.Server) = srv
+	ts.Setenv("HTTP_PROXY", srv.URL)
+	// It speaks no TLS, but what goes astray must not leave this machine.
+	ts.Setenv("HTTPS_PROXY", srv.URL)
+	ts.Setenv("PIPBERRY_S3_ACCESS_KEY", "key")
+	ts.Setenv("PIPBERRY_S3_SECRET_KEY", "secret")
+}
+
+// booked compares the ledger with what arrived at the paidstore: they have
+// to be equal, or for ! booked the ledger says more.
+func booked(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) != 1 {
+		ts.Fatalf("usage: [!] booked PROVIDER")
+	}
+	l := budget.Open(ts.Getenv("PIPBERRY_BUDGET_FILE"))
+	b, err := l.Read()
+	ts.Check(err)
+	got, sent := b.Total(l.Month(), args[0]), budget.SpentOf((*ts.Value(paidKey{}).(**s3test.Server)).Usage())
+	ts.Logf("booked %+v, sent %+v", got, sent)
+	if got.ClassA < sent.ClassA || got.ClassB < sent.ClassB || (got == sent) == neg {
+		ts.Fatalf("the ledger says %+v and %+v arrived", got, sent)
 	}
 }
 

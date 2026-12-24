@@ -22,4 +22,4 @@ store:
   windows:
     - {kind: outage_fail, count: [1, 2], for: [2s, 30s], on: 60}
     - {kind: outage_hang, count: [1, 2], for: [2s, 60s], on: 60}
-  budget: {class_a: [50, 400], class_b: [100, 800], reserve: [4, 16], on: 30}
+  budget: {class_a: [50, 400], class_b: [100, 800], reserve: [4, 16], settle: 50, on: 50}

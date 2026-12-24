@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jackeddisciple/pipberry/internal/audit"
+	"github.com/jackeddisciple/pipberry/internal/budget"
 	"github.com/jackeddisciple/pipberry/internal/faultproxy"
 	"github.com/jackeddisciple/pipberry/internal/providerlab"
 	"github.com/jackeddisciple/pipberry/internal/store"
@@ -154,7 +155,19 @@ func (c *cli) providerTest(cmd *cobra.Command, f labFlags) error {
 	}
 
 	projected := providerlab.Project(l.target, f.params, suites)
-	plan, refused := providerlab.Agree(l.profile, l.target.Local, projected, f.caps, f.spend)
+	ask := budget.Ask{Profile: l.profile, Projected: budget.SpentOf(projected), Caps: budget.Spent{ClassA: f.caps.ClassA, ClassB: f.caps.ClassB}, AllowedUSD: f.spend}
+	ledger, err := c.ledger()
+	if err != nil {
+		return err
+	}
+	if !l.target.Local {
+		book, err := ledger.Read()
+		if err != nil {
+			return err
+		}
+		ask.Used, ask.Month = book.Total(ledger.Month(), l.profile.Provider), book.Limit(l.profile)
+	}
+	plan, refused := providerlab.Agree(ask, l.target.Local)
 	out := c.stdout
 	if c.json {
 		out = c.stderr
@@ -169,6 +182,18 @@ func (c *cli) providerTest(cmd *cobra.Command, f labFlags) error {
 		return nil
 	case refused != nil:
 		return exitError{code: 2, msg: "pipberry provider test: " + refused.Error()}
+	}
+	if !l.target.Local {
+		// The lab counts for itself, so all it may send is booked up front.
+		settle, err := ledger.Lend(budget.Key{Provider: l.profile.Provider, Bucket: f.bucket}, plan.Month, budget.Spent{ClassA: plan.Caps.ClassA, ClassB: plan.Caps.ClassB})
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if err := settle(budget.SpentOf(l.target.Meter.Usage())); err != nil {
+				fmt.Fprintf(c.stderr, "warning: %v\n", err)
+			}
+		}()
 	}
 	if l.open != nil {
 		if l.target, err = l.open(ctx, plan.Caps); err != nil {
