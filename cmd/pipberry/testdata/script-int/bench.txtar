@@ -4,8 +4,8 @@
 env PIPBERRY_STORAGE_ENDPOINT=$PIPBERRY_S3_ENDPOINT
 env PIPBERRY_STORAGE_BUCKET=pipberry-test
 exec pipberry bench run plan.yaml --out results
-stdout '^\| shared_segments=false \| 100\.00% +\| (-[0-9]|[0-4])\.[0-9]% +\|$'
-stdout '^\| shared_segments=true +\| 100\.00% +\| (-[0-9]|[0-4])\.[0-9]% +\|$'
+stdout '^\| false +\| 100\.00% +\| (-[0-9]|[0-4])\.[0-9]% +\|$'
+stdout '^\| true +\| 100\.00% +\| (-[0-9]|[0-4])\.[0-9]% +\|$'
 ! grep '"failed"' results/plan-minio.json
 
 -- plan.yaml --

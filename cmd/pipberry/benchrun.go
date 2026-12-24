@@ -1,16 +1,15 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"math"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -24,10 +23,9 @@ import (
 )
 
 type benchFlags struct {
-	config, out, only, where string
-	runs                     int
-	warmup, measure          time.Duration
-	allowSpend, keep         bool
+	bench.Cut
+	config, out, where string
+	allowSpend, keep   bool
 }
 
 func (c *cli) benchRunCmd() *cobra.Command {
@@ -35,10 +33,11 @@ func (c *cli) benchRunCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run <plan.yaml>...",
 		Short: "Measure the points of a plan",
-		Long: `Start agents as processes of their own, append on a schedule that does not
-wait for them, and write latency, throughput and every request to a file for
-bench report. Each run gets an empty log below bench/ in the prefix of the
-config, which is deleted afterwards.`,
+		Long: `Start agents as processes of their own, append and fetch on a schedule that
+does not wait for them, and write latency, throughput and every request to a
+file for bench report. Each run gets an empty log below bench/ in the prefix
+of the config, which is deleted afterwards. Points that kill agents or lose
+replies of the store run on a local one only.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				return usagef("name at least one plan, such as bench/plans/b01.yaml")
@@ -49,35 +48,14 @@ config, which is deleted afterwards.`,
 	flags := cmd.Flags()
 	flags.StringVar(&f.config, "config", "", "pipberry.yaml of the agents, with the bucket (default local MinIO)")
 	flags.StringVar(&f.out, "out", f.out, "write a file for each plan into this `directory`")
-	flags.StringVar(&f.only, "only", "", "measure only the points whose name contains this `text`")
+	flags.StringVar(&f.Only, "only", "", "measure only the points whose name contains this `text`")
 	flags.StringVar(&f.where, "where", "", "what else is known about the store, for the report")
-	flags.IntVar(&f.runs, "runs", 0, "measure each point so often (default as planned)")
-	flags.DurationVar(&f.warmup, "warmup", 0, "run so long before anything counts (default as planned)")
-	flags.DurationVar(&f.measure, "measure", 0, "measure so long (default as planned)")
+	flags.IntVar(&f.Runs, "runs", 0, "measure each point so often (default as planned)")
+	flags.DurationVar(&f.Warmup, "warmup", 0, "run so long before anything counts (default as planned)")
+	flags.DurationVar(&f.Measure, "measure", 0, "measure so long (default as planned)")
 	flags.BoolVar(&f.keep, "keep", false, "leave the logs in the bucket")
 	flags.BoolVar(&f.allowSpend, "allow-spend", false, "allow a non-local endpoint, which the provider may bill")
 	return cmd
-}
-
-func (f benchFlags) plan(path string) (*bench.Plan, error) {
-	p, err := bench.ReadPlan(path)
-	if err != nil {
-		return nil, err
-	}
-	if f.runs > 0 {
-		p.Runs = f.runs
-	}
-	if f.warmup > 0 {
-		p.Warmup = f.warmup
-	}
-	if f.measure > 0 {
-		p.Measure = f.measure
-	}
-	p.Points = slices.DeleteFunc(p.Points, func(at bench.Point) bool { return !strings.Contains(at.Name, f.only) })
-	if len(p.Points) == 0 {
-		return nil, fmt.Errorf("%s has no point with %q in its name", path, f.only)
-	}
-	return p, nil
 }
 
 func (c *cli) benchRun(ctx context.Context, paths []string, f benchFlags) error {
@@ -101,8 +79,9 @@ func (c *cli) benchRun(ctx context.Context, paths []string, f benchFlags) error 
 	var plans []*bench.Plan
 	var total budget.Spent
 	var about []string
+	var onlyLocal error
 	for _, path := range paths {
-		p, err := f.plan(path)
+		p, err := bench.ReadPlan(path, f.Cut)
 		if err != nil {
 			return usageError{err}
 		}
@@ -111,24 +90,31 @@ func (c *cli) benchRun(ctx context.Context, paths []string, f benchFlags) error 
 			if err != nil {
 				return usageError{fmt.Errorf("%s, %s: %w", path, p.Points[i].Name, err)}
 			}
-			need := perPoint(l, p)
-			total.ClassA += need.ClassA * uint64(p.Runs)
-			total.ClassB += need.ClassB * uint64(p.Runs)
+			need := p.Needs(&p.Points[i], l)
+			total.ClassA += need.ByClass(store.ClassA) * uint64(p.Runs) * 11 / 10
+			total.ClassB += need.ByClass(store.ClassB) * uint64(p.Runs) * 11 / 10
+			if why := p.Points[i].OnlyLocal(); why != "" {
+				onlyLocal = fmt.Errorf("%s, %s runs on a local store only: %s", path, p.Points[i].Name, why)
+			}
 		}
 		plans, about = append(plans, p), append(about, p.ID)
+	}
+	local := s3.Local(cfg.Storage.Endpoint)
+	if !local && onlyLocal != nil {
+		return usageError{onlyLocal}
 	}
 	b, err := c.openStore(ctx, cfg, access{allowSpend: f.allowSpend, needs: total, about: strings.Join(about, " and ")})
 	if err != nil {
 		return err
 	}
 	defer b.close()
-	s, local := b.store.(*s3.Store), s3.Local(cfg.Storage.Endpoint)
+	s := b.store.(*s3.Store)
 	if local {
 		if err := s.EnsureBucket(ctx); err != nil {
 			return err
 		}
 	}
-	env := bench.Here(version)
+	env := bench.Here("pipberry " + version)
 	env.Store, env.Where = b.provider, f.where
 	if env.RoundTrip, err = latencyTo(ctx, s); err != nil {
 		return err
@@ -140,21 +126,20 @@ func (c *cli) benchRun(ctx context.Context, paths []string, f benchFlags) error 
 	r := &bench.Runner{
 		Agents: bench.Agents{Program: program, Env: withoutSettings(c.environ)},
 		Config: load,
+		Store:  func(prefix string) store.Store { return s.Below(prefix) },
+		Keep:   f.keep,
 		Say:    func(format string, args ...any) { fmt.Fprintf(c.stderr, format+"\n", args...) },
 	}
 	if !local {
 		r.Agents.Args = []string{"--allow-spend"}
-	}
-	if !f.keep {
-		r.Clean = func(ctx context.Context, prefix string) error { return removeAll(ctx, s, prefix) }
 	}
 	priced, err := pricedProfiles(nil)
 	if err != nil {
 		return err
 	}
 	var files []string
-	for i, p := range plans {
-		res, err := bench.Start(p, env, cfg, model)
+	for _, p := range plans {
+		res, err := bench.Start(p, env, cfg.Settings("write", "read", "liveness", "checkpoint", "retention", "gc"), model)
 		if err != nil {
 			return err
 		}
@@ -166,8 +151,7 @@ func (c *cli) benchRun(ctx context.Context, paths []string, f benchFlags) error 
 				return cfg, err
 			}
 		}
-		name := strings.TrimSuffix(filepath.Base(paths[i]), filepath.Ext(paths[i])) + "-" + b.provider + ".json"
-		file := filepath.Join(f.out, name)
+		file := filepath.Join(f.out, p.Name+"-"+b.provider+".json")
 		if err := r.Measure(ctx, p, func(point, _ int, run *bench.Run) error {
 			res.Points[point].Runs = append(res.Points[point].Runs, run)
 			return res.Write(file)
@@ -189,18 +173,6 @@ func (c *cli) benchRun(ctx context.Context, paths []string, f benchFlags) error 
 		}{files})
 	}
 	return nil
-}
-
-// perPoint is what a run sends, give or take: its load, what it takes to
-// start and stop, and the listing before it is deleted.
-func perPoint(l cost.Load, p *bench.Plan) budget.Spent {
-	const setup = 15 * time.Second
-	u := l.Over(p.Warmup + p.Measure + setup)
-	u.Put += uint64(10*l.Agents + 5*l.Groups)
-	u.List += u.Put/1000 + 5
-	u.Get += uint64(10*l.Agents + 10*l.Groups)
-	up := func(n uint64) uint64 { return uint64(math.Ceil(1.1 * float64(n))) }
-	return budget.Spent{ClassA: up(u.ByClass(store.ClassA)), ClassB: up(u.ByClass(store.ClassB))}
 }
 
 // withoutSettings leaves an agent only what its config file says.
@@ -226,49 +198,8 @@ func latencyTo(ctx context.Context, s store.Store) (config.Duration, error) {
 	return config.Duration(took[len(took)/2].Round(time.Microsecond)), nil
 }
 
-// removeAll deletes what a run wrote below its prefix.
-func removeAll(ctx context.Context, s store.Store, prefix string) error {
-	if !strings.HasPrefix(prefix, "bench/") || !strings.HasSuffix(prefix, "/") {
-		return fmt.Errorf("%s is not the prefix of a benchmark", prefix)
-	}
-	keys := make(chan string, 1000)
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var failed error
-	for range 32 {
-		wg.Go(func() {
-			for key := range keys {
-				if r := s.Delete(ctx, key); r.Outcome != store.OK && r.Outcome != store.NotFound {
-					mu.Lock()
-					failed = fmt.Errorf("delete %s: %v", key, r)
-					mu.Unlock()
-				}
-			}
-		})
-	}
-	list := func() error {
-		defer close(keys)
-		for after := ""; ; {
-			r := s.List(ctx, store.ListRequest{Prefix: prefix, StartAfter: after})
-			if r.Outcome != store.OK {
-				return fmt.Errorf("list %s: %v", prefix, r)
-			}
-			for _, o := range r.Objects {
-				keys <- o.Key
-				after = o.Key
-			}
-			if !r.Truncated {
-				return nil
-			}
-		}
-	}
-	err := list()
-	wg.Wait()
-	return errors.Join(err, failed)
-}
-
 func (c *cli) benchReportCmd() *cobra.Command {
-	var doc string
+	var doc, plans string
 	var check bool
 	cmd := &cobra.Command{
 		Use:   "report [results.json | dir]...",
@@ -277,20 +208,30 @@ func (c *cli) benchReportCmd() *cobra.Command {
 			if len(args) == 0 {
 				args = []string{filepath.Join("bench", "results")}
 			}
-			return c.benchReport(args, doc, check)
+			return c.benchReport(args, plans, doc, check)
 		},
 	}
-	cmd.Flags().StringVar(&doc, "doc", "", "write the report to this `file` and not to stdout")
+	cmd.Flags().StringVar(&plans, "plans", filepath.Join("bench", "plans"), "take titles, columns and charts from the plans in this `directory`, if they are there")
+	cmd.Flags().StringVar(&doc, "doc", "", "write the report to this `file` and not to stdout, and its charts next to it")
 	cmd.Flags().BoolVar(&check, "check", false, "write nothing and fail if --doc is out of date")
 	return cmd
 }
 
 const benchReportIntro = "Generated from the raw results in `bench/results/` by `make bench-report`. Do not edit by hand."
 
-func (c *cli) benchReport(args []string, doc string, check bool) error {
+func (c *cli) benchReport(args []string, plans, doc string, check bool) error {
 	results, err := bench.ReadResults(args...)
 	if err != nil {
 		return err
+	}
+	for _, r := range results {
+		p, err := bench.ReadPlan(filepath.Join(plans, r.Plan+".yaml"), bench.Cut{})
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if p != nil && slices.Equal(p.Axes, r.Axes) {
+			r.Look = p.Look
+		}
 	}
 	if c.json {
 		return c.printJSON(results)
@@ -299,20 +240,46 @@ func (c *cli) benchReport(args []string, doc string, check bool) error {
 	if err != nil {
 		return err
 	}
-	text, err := bench.Report(results, priced, benchReportIntro)
+	charts := strings.TrimSuffix(doc, filepath.Ext(doc))
+	rep, err := bench.NewReport(results, priced, benchReportIntro, filepath.Base(charts))
 	if err != nil {
 		return err
 	}
 	if doc == "" {
-		_, err := fmt.Fprint(c.stdout, text)
+		_, err := fmt.Fprint(c.stdout, rep.Text)
 		return err
 	}
-	was, err := os.ReadFile(doc)
-	if err == nil && bytes.Equal(was, []byte(text)) {
-		return nil
+	files := map[string]string{doc: rep.Text}
+	for name, svg := range rep.Charts {
+		files[filepath.Join(charts, name)] = svg
 	}
-	if check {
-		return fmt.Errorf("%s is out of date, run make bench-report", doc)
+	old, err := filepath.Glob(filepath.Join(charts, "*.svg"))
+	if err != nil {
+		return err
 	}
-	return os.WriteFile(doc, []byte(text), 0o644)
+	for _, name := range old {
+		if _, ok := files[name]; !ok && check {
+			return fmt.Errorf("%s belongs to no result, run make bench-report", name)
+		} else if !ok {
+			if err := os.Remove(name); err != nil {
+				return err
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		was, err := os.ReadFile(name)
+		if err == nil && string(was) == files[name] {
+			continue
+		}
+		if check {
+			return fmt.Errorf("%s is out of date, run make bench-report", name)
+		}
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(name, []byte(files[name]), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }

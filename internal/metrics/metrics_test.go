@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"reflect"
 	"runtime"
 	"strconv"
@@ -94,6 +96,36 @@ func TestAProcessKnowsWhatItUsed(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" && len(got) != 2 {
 		t.Errorf("%+v", got)
+	}
+}
+
+// What getrusage says on Linux starts with what the process before exec had.
+func TestThePeakIsOurOwn(t *testing.T) {
+	if os.Getenv("METRICS_CHILD") != "" {
+		w := NewWriter(os.Stdout)
+		Process(w)
+		_ = w.Flush()
+		os.Exit(0)
+	}
+	ballast := make([]byte, 512<<20)
+	for i := 0; i < len(ballast); i += 4 << 10 {
+		ballast[i] = 1
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestThePeakIsOurOwn$")
+	cmd.Env = append(os.Environ(), "METRICS_CHILD=1")
+	out, err := cmd.Output()
+	runtime.KeepAlive(ballast)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Read(strings.NewReader(string(out)))
+	if err != nil || runtime.GOOS != "windows" && len(got) != 2 {
+		t.Fatalf("%q %v", out, err)
+	}
+	for _, s := range got {
+		if s.Name == "process_max_resident_memory_bytes" && s.Value > 256<<20 {
+			t.Fatalf("a small process says it had %.0f MiB", s.Value/(1<<20))
+		}
 	}
 }
 

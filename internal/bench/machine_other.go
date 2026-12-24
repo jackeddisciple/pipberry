@@ -3,6 +3,7 @@
 package bench
 
 import (
+	"cmp"
 	"os"
 	"strconv"
 	"strings"
@@ -19,5 +20,7 @@ func hardware() (machine string, memory uint64) {
 		return ""
 	}
 	kb, _ := strconv.ParseUint(strings.TrimSuffix(field("/proc/meminfo", "MemTotal"), " kB"), 10, 64)
-	return field("/proc/cpuinfo", "model name"), kb << 10
+	// ARM does not name the processor.
+	product, _ := os.ReadFile("/sys/class/dmi/id/product_name")
+	return cmp.Or(field("/proc/cpuinfo", "model name"), strings.TrimSpace(string(product))), kb << 10
 }

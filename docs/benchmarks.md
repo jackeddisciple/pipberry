@@ -1,44 +1,78 @@
 # Benchmarks
 
 `make bench` measures the plans in [`bench/plans`](../bench/plans) on a local MinIO and writes raw
-results to `bench/results`; `make bench-report` turns those into `docs/evidence/benchmarks.md`.
+results to `bench/results`; `make bench-report` turns those into tables and charts in
+`docs/evidence/benchmarks.md`.
 
 ## How it measures
 
-- **Open loop.** Appends arrive at random times at a fixed mean rate, as from many clients that know
-  nothing of each other. None waits for the one before it, and each is timed from when it was due.
-  A log that stands still for a second makes everyone who arrives in it wait.
+- **Open loop.** Appends and fetches arrive at random times at a fixed mean rate, as from many
+  clients that know nothing of each other. None waits for the one before it, and each is timed from
+  when it was due. A log that stands still for a second makes everyone who arrives in it wait.
 - **Real processes.** Each run starts agents of its own on an empty log below `bench/` in the bucket
   and deletes it afterwards.
+- **Next to the store.** Load and agents run in a container on MinIO's own network. On a Mac the way
+  into Docker's VM would be what is measured: it brought 340 MiB/s of reads, MinIO ten times that.
 - **Counted requests.** They come from `/metrics` of the agents, between the end of the warmup and
   the end of the run, and are held against the [cost model](cost.md). At default settings they have
   to agree within 5%, or `make test-int` fails.
 - **Several runs** of each point with the same arrivals. Tables show the median and the range.
+- **Groups where they belong.** A new topic's groups all start on the agent that created it, so
+  before the load comes each is handed to the agent that would get it in the long run.
 - **Conditions in every file:** machine, versions, round trip to the store, all settings.
 
 Records are random bytes, which do not compress. On a laptop the load, the agents and MinIO share
-the same cores, so throughput here says how much one laptop does, not how much an agent can.
+the same cores, so throughput here says how much one laptop does, not how much an agent can. Runs
+are 15 seconds after 5 seconds of warmup unless a plan says otherwise;
+`make bench BENCH_ARGS='--warmup 1m --measure 5m'` takes its time.
 
 ## A plan
 
 ```yaml
 id: B-01
 title: Append latency
+pause: 10s                  # before each run, if a load leaves the store busy
 warmup: 5s                  # before anything counts
-measure: 30s
+measure: 15s
 runs: 3
 show: [p50, p99, off]       # columns of the table, bench run names them all if one is wrong
 base: {partitions: 4, rate: 1000, bytes: 1KiB}
 vary:                       # every combination is a point
   write.max_batch_delay: [50ms, 250ms, 1s]
+  segments:                 # or names for settings that go together
+    one per group: {}
+    one per agent: {write.shared_segments: true}
 ```
 
-A point has `agents`, `partitions`, `cg_size`, `rate` in appends a second or `mib_per_second`, and
-`records` of `bytes` for each append. A key with a dot is a setting from `pipberry.yaml`.
+A point has `agents`, `partitions` and `cg_size`. A key with a dot is a setting from
+`pipberry.yaml`. What happens is up to `do`:
+
+| `do` | What is timed | Keys |
+|---|---|---|
+| `append` | appends that arrive at a rate | `rate` a second or `mib_per_second`, `records` of `bytes` each |
+| `fetch` | fetches that arrive at a rate, from anywhere in a log | `rate`, `fill` bytes of log, `fetch_bytes`, `at_end`, `fresh` |
+| `read` | consumers that go through such a log once, as fast as they can | `fill`, `fetch_bytes`, `readers` |
+| `recover` | an agent from the start of its process to its first commit, over and over | `commits` in the log before it starts |
+
+Appends can be disturbed: `crash_every` kills the agent with the most groups that often and
+`back_after` starts it again, and `lose_replies` has a proxy drop a share of what the store answers.
+
+## Against Kafka
+
+`make bench-kafka` puts the appends of [`b13.yaml`](../bench/plans/b13.yaml) on three Kafka brokers in
+Docker, from the same load generator with the same arrivals. It is a [module of its
+own](../bench/kafka), so the client library stays out of the engine.
+
+The two promise different things when they acknowledge an append. With `acks=all` Kafka has it in the
+memory of at least two brokers and writes it to disk later: one machine can fail, but a power cut
+that hits all of them can take it. Pipberry has it in the object store, where S3 and R2 answer once
+it is stored with redundancy, and no agent has to survive. That is what the longer wait pays for, so
+neither latency says much without the other half.
 
 ## On a provider that bills
 
-`pipberry bench run bench/plans/b01.yaml --config r2.yaml --allow-spend` first says how many
+`pipberry bench run bench/plans/b10.yaml --config r2.yaml --allow-spend` first says how many
 requests it is going to send. It does not start if they are more than what is left of the month, or
 more than `budget.per_run_class_a` and `budget.per_run_class_b`. Its agents book what they send in
-the same [ledger](cli.md#budget).
+the same [ledger](cli.md#budget). Plans that kill agents, lose replies or write a long history run on
+a local store only.

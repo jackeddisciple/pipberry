@@ -1,0 +1,8 @@
+id: B-06
+title: Recovery by checkpoint interval
+about: |
+  From the start of the process to the first commit of an agent that owns a log of 20,000 commits,
+  killed right before the next checkpoint: it has as many records to read as there ever are.
+show: [p50, max, each]
+base: {do: recover, commits: 20000, gc.prune_chain: true}
+vary: {checkpoint.every_generations: [100, 1000, 10000]}

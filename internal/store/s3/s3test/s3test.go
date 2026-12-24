@@ -87,6 +87,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		if res.Status == http.StatusPartialContent {
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, first+int64(len(res.Body))-1, res.Size))
 		}
+		if res.Outcome == store.OK {
+			w.Header().Set("Content-Length", strconv.Itoa(len(res.Body)))
+		}
 		answer(w, res)
 	}
 }

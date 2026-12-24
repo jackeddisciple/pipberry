@@ -1,0 +1,18 @@
+id: B-13
+title: The same load on Kafka
+about: |
+  Appends of 1 KiB records to eight partitions, on three pipberry agents with MinIO behind them and
+  on three Kafka brokers with three copies of every partition and `acks=all`. A Kafka append is
+  acknowledged once at least two brokers have it in memory; they write it to disk later. Pipberry
+  acknowledges once the object store has the commit, and MinIO here has one drive. Neither says
+  what a cluster on real machines does: all of it runs on one laptop.
+show: [mib, acked, p50, p99, p999, max]
+charts:
+  - {title: Median append latency under the same load, x: load, y: [p50], by: system}
+  - {title: Slowest 1% of appends under the same load, x: load, y: [p99], by: system}
+base: {agents: 3, partitions: 8}
+vary:
+  load:
+    1,000 appends/s of 1 KiB: {rate: 1000}
+    10 MiB/s, 64 KiB each: {records: 64, mib_per_second: 10}
+    40 MiB/s, 256 KiB each: {records: 256, mib_per_second: 40}

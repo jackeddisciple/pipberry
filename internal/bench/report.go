@@ -1,10 +1,10 @@
 package bench
 
 import (
-	"cmp"
 	"fmt"
 	"maps"
 	"math"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,7 +28,7 @@ func Columns() []string { return append(slices.Sorted(maps.Keys(columns)), "cost
 var columns = map[string]column{
 	"mib":     {"MiB/s", func(p *PointResult, r *Run) float64 { return r.gib(p) * 1024 / r.Seconds }, figure},
 	"core":    {"MiB/s per core", func(p *PointResult, r *Run) float64 { return r.gib(p) * 1024 / r.CPUSeconds }, figure},
-	"acked":   {"committed", func(_ *PointResult, r *Run) float64 { return 100 * float64(r.Acked) / float64(r.Due) }, percent},
+	"acked":   {"committed", func(_ *PointResult, r *Run) float64 { return share(float64(r.Acked), float64(r.Due)) }, percent},
 	"p50":     quantile("p50", 0.5),
 	"p95":     quantile("p95", 0.95),
 	"p99":     quantile("p99", 0.99),
@@ -36,17 +36,32 @@ var columns = map[string]column{
 	"max":     {"slowest", func(_ *PointResult, r *Run) float64 { return ms(r.Latency.Max()) }, milliseconds},
 	"commits": {"commits/s per group", func(p *PointResult, r *Run) float64 { return r.Sent["put commit"] / r.Seconds / float64(p.Groups()) }, figure},
 	"counted": {"requests/s", func(_ *PointResult, r *Run) float64 { return r.requests() / r.Seconds }, figure},
-	"model":   {"model", func(p *PointResult, _ *Run) float64 { return p.Model.ClassA() + p.Model.ClassB() }, figure},
+	"model":   {"model", func(p *PointResult, _ *Run) float64 { return p.model() }, figure},
 	"off":     {"counted against model", func(p *PointResult, r *Run) float64 { return 100 * p.Off(r) }, signed},
 	"puts":    {"PUT per GiB", func(p *PointResult, r *Run) float64 { return r.op("put") / r.gib(p) }, figure},
 	"gets":    {"GET per GiB", func(p *PointResult, r *Run) float64 { return r.op("get") / r.gib(p) }, figure},
+	"each":    {"GETs each", func(_ *PointResult, r *Run) float64 { return r.op("get") / float64(r.Acked) }, figure},
+	"hits":    {"cache hits", func(_ *PointResult, r *Run) float64 { return share(r.Hits, r.Hits+r.Misses) }, percent},
+	"read":    {"bytes read per byte asked for", func(_ *PointResult, r *Run) float64 { return r.read() / float64(r.Delivered) }, figure},
+	"lost":    {"commits without an answer", func(_ *PointResult, r *Run) float64 { return share(r.Unclear["put commit"], r.Sent["put commit"]) }, percent},
+	"settled": {"commits read back", func(_ *PointResult, r *Run) float64 { return share(r.Sent["get commit"], r.Sent["put commit"]) }, percent},
+	"crashes": {"crashes", func(_ *PointResult, r *Run) float64 { return float64(r.Crashes) }, figure},
+	"gap":     {"no commits for", func(_ *PointResult, r *Run) float64 { return r.gap(0.5) }, milliseconds},
+	"longest": {"at most for", func(_ *PointResult, r *Run) float64 { return r.gap(1) }, milliseconds},
 	"cores":   {"cores used", func(_ *PointResult, r *Run) float64 { return r.CPUSeconds / r.Seconds }, figure},
 	"memory":  {"memory of an agent", func(_ *PointResult, r *Run) float64 { return r.MaxMemory / (1 << 20) }, func(v float64) string { return figure(v) + " MiB" }},
 }
 
 func quantile(name string, q float64) column {
-	return column{name, func(_ *PointResult, r *Run) float64 { return ms(r.Latency.Quantile(q)) }, milliseconds}
+	return column{name, func(_ *PointResult, r *Run) float64 {
+		if r.Latency.Count() == 0 {
+			return math.NaN()
+		}
+		return ms(r.Latency.Quantile(q))
+	}, milliseconds}
 }
+
+func share(part, all float64) float64 { return 100 * part / all }
 
 func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
 
@@ -59,14 +74,39 @@ func signed(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) + "%" 
 // figure writes three significant digits, and whole numbers from 100 on.
 func figure(v float64) string {
 	if v == 0 || math.Abs(v) >= 100 {
-		return strconv.FormatFloat(v, 'f', 0, 64)
+		s := strconv.FormatFloat(v, 'f', 0, 64)
+		for i := len(s) - 3; i > 0 && math.Abs(v) >= 10_000 && s[i-1] != '-'; i -= 3 {
+			s = s[:i] + "," + s[i:]
+		}
+		return s
 	}
 	return strconv.FormatFloat(v, 'f', max(0, 2-int(math.Floor(math.Log10(math.Abs(v))))), 64)
 }
 
-// gib is how much was committed.
+// gib is how much was committed while requests were counted, or delivered.
 func (r *Run) gib(p *PointResult) float64 {
-	return float64(r.Acked) * float64(p.Records) * float64(p.Bytes) / (1 << 30)
+	if p.Do != Append {
+		return float64(r.Delivered) / (1 << 30)
+	}
+	return float64(r.Done) * float64(p.Records) * float64(p.Bytes) / (1 << 30)
+}
+
+// read is how many bytes the agents got from the store.
+func (r *Run) read() float64 {
+	var n float64
+	for what, bytes := range r.Bytes {
+		if strings.HasPrefix(what, "get ") {
+			n += bytes
+		}
+	}
+	return n
+}
+
+func (r *Run) gap(q float64) float64 {
+	if r.Gaps == nil {
+		return math.NaN()
+	}
+	return ms(r.Gaps.Quantile(q))
 }
 
 func (r *Run) op(name string) float64 { return Totals{Sent: r.Sent}.Op(name) }
@@ -75,9 +115,15 @@ func (r *Run) requests() float64 { return r.op("put") + r.op("list") + r.op("get
 
 // Off is how far what was counted is from the model, as a share of it.
 // Deletes cost nothing and are left out.
-func (p *PointResult) Off(r *Run) float64 {
-	model := (p.Model.ClassA() + p.Model.ClassB()) * r.Seconds
-	return r.requests()/model - 1
+func (p *PointResult) Off(r *Run) float64 { return r.requests()/(p.model()*r.Seconds) - 1 }
+
+// model is in requests a second. There is none for anything but appends to
+// pipberry.
+func (p *PointResult) model() float64 {
+	if r := p.Model.ClassA() + p.Model.ClassB(); r > 0 && p.Do == Append {
+		return r
+	}
+	return math.NaN()
 }
 
 // usd is what the requests for a GiB cost at the list price.
@@ -110,22 +156,28 @@ func shown(names []string, prices []*store.Profile) ([]column, error) {
 
 // cell is the median over the runs, with the range unless all are the same.
 func (c column) cell(p *PointResult) string {
-	var v []float64
-	for _, r := range p.Runs {
-		if x := c.of(p, r); !math.IsNaN(x) && !math.IsInf(x, 0) {
-			v = append(v, x)
-		}
-	}
+	v := c.values(p)
 	if len(v) == 0 {
 		return "-"
 	}
-	slices.Sort(v)
 	low, high := c.text(v[0]), c.text(v[len(v)-1])
 	if low == high {
 		return low
 	}
 	unit := func(s string) string { return strings.TrimSuffix(strings.TrimSuffix(s, " ms"), " MiB") }
 	return fmt.Sprintf("%s (%s to %s)", c.text(median(v)), unit(low), unit(high))
+}
+
+// values has the number of each run that has one, in order of size.
+func (c column) values(p *PointResult) []float64 {
+	var v []float64
+	for _, r := range p.Runs {
+		if x := c.of(p, r); !math.IsNaN(x) && !math.IsInf(x, 0) {
+			v = append(v, x)
+		}
+	}
+	slices.Sort(v)
+	return v
 }
 
 func median(sorted []float64) float64 {
@@ -140,7 +192,7 @@ func (r *Result) Table(prices []*store.Profile) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	rows := [][]string{{"point"}}
+	rows := [][]string{slices.Clone(r.Axes)}
 	for _, c := range cols {
 		rows[0] = append(rows[0], c.head)
 	}
@@ -149,7 +201,7 @@ func (r *Result) Table(prices []*store.Profile) (string, error) {
 		if len(p.Runs) == 0 {
 			continue
 		}
-		row := []string{cmp.Or(p.Name, "-")}
+		row := slices.Clone(p.Values)
 		for _, c := range cols {
 			row = append(row, c.cell(p))
 		}
@@ -203,30 +255,52 @@ func (r *Result) Conditions() string {
 	if runs == 1 {
 		times = "1 run"
 	}
-	return fmt.Sprintf("%s on %s. Agents and load on %s, %s. Pipberry %s, %s of %v a point after %v of warmup, %s.",
-		r.Started.Format(time.DateOnly), where, machine, "round trip "+short(e.RoundTrip.D()), e.Engine, times, r.Measure, r.Warmup, "the median and the range")
+	return fmt.Sprintf("%s, %s on %s. Load on %s, round trip %s. %s of %v a point after %v of warmup, the median and the range.",
+		r.Started.Format(time.DateOnly), e.Engine, where, machine, short(e.RoundTrip.D()), times, r.Measure, r.Warmup)
 }
 
 func short(d time.Duration) string { return milliseconds(ms(d)) }
 
-// Report is the document of all results.
-func Report(results []*Result, prices []*store.Profile, how string) (string, error) {
+// Report is a document and the charts it shows, by the name of their files.
+type Report struct {
+	Text   string
+	Charts map[string]string
+}
+
+// NewReport describes all results. Its charts are below dir.
+func NewReport(results []*Result, prices []*store.Profile, how, dir string) (*Report, error) {
+	rep := &Report{Charts: map[string]string{}}
 	var b strings.Builder
 	b.WriteString("# Benchmarks\n\n" + how + "\n")
-	last := ""
-	for _, r := range results {
-		if r.ID != last {
-			fmt.Fprintf(&b, "\n## %s %s\n", r.ID, r.Title)
-			if r.About != "" {
-				b.WriteString("\n" + r.About + "\n")
+	for len(results) > 0 {
+		first := results[0]
+		n := 1
+		for n < len(results) && results[n].ID == first.ID && results[n].Plan == first.Plan {
+			n++
+		}
+		same := results[:n]
+		results = results[n:]
+		fmt.Fprintf(&b, "\n## %s %s\n", first.ID, first.Title)
+		if first.About != "" {
+			b.WriteString("\n" + first.About + "\n")
+		}
+		for i, c := range first.Charts {
+			svg, err := c.SVG(same, prices)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", first.ID, err)
 			}
-			last = r.ID
+			name := fmt.Sprintf("%s-%d.svg", first.Plan, i+1)
+			rep.Charts[name] = svg
+			fmt.Fprintf(&b, "\n![%s](%s)\n", c.Title, path.Join(dir, name))
 		}
-		t, err := r.Table(prices)
-		if err != nil {
-			return "", fmt.Errorf("%s: %w", r.ID, err)
+		for _, r := range same {
+			t, err := r.Table(prices)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", r.ID, err)
+			}
+			fmt.Fprintf(&b, "\n%s\n\n%s", r.Conditions(), t)
 		}
-		fmt.Fprintf(&b, "\n%s\n\n%s", r.Conditions(), t)
 	}
-	return b.String(), nil
+	rep.Text = b.String()
+	return rep, nil
 }

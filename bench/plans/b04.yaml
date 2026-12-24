@@ -1,0 +1,9 @@
+id: B-04
+title: Appends while agents crash
+about: |
+  Every so often the agent with the most groups is killed, and starts again two seconds later. Its
+  groups go without a commit until it is back and has recovered them.
+measure: 60s
+show: [acked, p50, p99, p999, max, crashes, gap, longest]
+base: {agents: 3, partitions: 12, rate: 600, back_after: 2s}
+vary: {crash_every: [0s, 30s, 10s]}

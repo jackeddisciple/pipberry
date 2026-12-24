@@ -54,6 +54,31 @@ arrive a second when that is too few to fill every flush.
 - An idle group costs its owner $0.52 a month in probes.
 - 10 MiB/s kept for 7 days is about 6 TB, or $140 a month.
 
+## Next to Kafka
+
+`--kafka` adds what else a log needs, for pipberry on S3 and for Kafka with three copies. Both run on
+the same machines in three zones of us-east-1, at the on-demand prices of December 2026: $0.0816 an
+hour for an m7g.large, $0.08 a month for a GB on a gp3 disk, and $0.02 for a GB from one zone to
+another.
+
+```
+$ pipberry bench cost --kafka --agents 3 --partitions 64 --cg-size 16 --layout shared --flush 250ms --rate 10MiB --retention 24h
+...
+a month in 3 zones    m7g.large     storage     network    requests       total
+pipberry on aws-s3      $176.26      $20.84     $362.39     $396.73     $956.21
+Kafka                   $176.26     $310.62      $1,450       $0.00      $1,936
+```
+
+- Kafka keeps three copies on disks that are 70% full, and sends two of them to other zones. S3 has
+  copies in three zones in its price.
+- In both, two of three appends go to an owner or leader in another zone, and consumers read in their
+  own.
+- A request costs the same however little is in it. At 1 MiB/s Kafka is the cheaper one, $352 against
+  $611, unless flushes may be a second apart: then it is $339.
+
+What an append has when it is acknowledged differs too: the [benchmarks](benchmarks.md#against-kafka)
+say how.
+
 ## The bill while it runs
 
 `/metrics` of an agent has the running bill for the Prometheus text format:

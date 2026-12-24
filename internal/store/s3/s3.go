@@ -168,6 +168,13 @@ func httpClient(cfg Config) (aws.HTTPClient, error) {
 // Usage counts every HTTP request sent, SDK retries included.
 func (s *Store) Usage() store.Usage { return s.usage.Usage() }
 
+// Below is the part of the store with keys that begin with a prefix.
+func (s *Store) Below(prefix string) *Store {
+	part := *s
+	part.prefix += strings.Trim(prefix, "/") + "/"
+	return &part
+}
+
 // EnsureBucket creates the bucket unless we already own it. It is for local
 // development and tests: production buckets are provisioned by their owner.
 func (s *Store) EnsureBucket(ctx context.Context) error {

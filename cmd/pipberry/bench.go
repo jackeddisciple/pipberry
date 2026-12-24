@@ -36,7 +36,7 @@ type costFlags struct {
 	rate                                      config.Size
 	appends                                   float64
 	providers                                 []string
-	table                                     bool
+	table, kafka                              bool
 }
 
 func (c *cli) benchCostCmd() *cobra.Command {
@@ -65,6 +65,7 @@ records in every flush.`,
 	flags.IntVar(&f.readers, "readers", 0, "agents that read each group")
 	flags.StringSliceVar(&f.providers, "provider", nil, "profiles to price it with (default all that have prices)")
 	flags.BoolVar(&f.table, "table", false, "compare flush intervals and group sizes, by what flushes alone cost")
+	flags.BoolVar(&f.kafka, "kafka", false, "add the machines, disks and network on AWS, next to what Kafka needs for the same data")
 	return cmd
 }
 
@@ -107,20 +108,34 @@ func (c *cli) benchCost(cmd *cobra.Command, f costFlags) error {
 		perGiB, _ := load.PerGiB().CostUSD(p)
 		rows = append(rows, priceRow{p.Provider, b, perGiB})
 	}
+	type runningRow struct {
+		System string `json:"system"`
+		cost.Running
+	}
+	var next []runningRow
+	if f.kafka {
+		s3, err := profiles.Load("aws-s3")
+		if err != nil {
+			return err
+		}
+		ours, _ := load.Running(s3, cost.AWS)
+		next = []runningRow{{"pipberry on aws-s3", ours}, {"Kafka", load.Kafka(cost.AWS)}}
+	}
 	r := load.Rates()
 	if c.json {
 		return c.printJSON(struct {
-			Agents    int         `json:"agents"`
-			Groups    int         `json:"groups"`
-			Idle      int         `json:"idle_groups"`
-			Flush     string      `json:"flush"`
-			Layout    cost.Layout `json:"layout"`
-			PutPerS   float64     `json:"put_per_second"`
-			ListPerS  float64     `json:"list_per_second"`
-			GetPerS   float64     `json:"get_per_second"`
-			Month     store.Usage `json:"month"`
-			Providers []priceRow  `json:"providers"`
-		}{load.Agents, load.Groups, load.Idle, load.Flush.String(), load.Layout, r.Put, r.List, r.Get, load.Over(cost.Month), rows})
+			Agents    int          `json:"agents"`
+			Groups    int          `json:"groups"`
+			Idle      int          `json:"idle_groups"`
+			Flush     string       `json:"flush"`
+			Layout    cost.Layout  `json:"layout"`
+			PutPerS   float64      `json:"put_per_second"`
+			ListPerS  float64      `json:"list_per_second"`
+			GetPerS   float64      `json:"get_per_second"`
+			Month     store.Usage  `json:"month"`
+			Providers []priceRow   `json:"providers"`
+			Kafka     []runningRow `json:"next_to_kafka,omitempty"`
+		}{load.Agents, load.Groups, load.Idle, load.Flush.String(), load.Layout, r.Put, r.List, r.Get, load.Over(cost.Month), rows, next})
 	}
 	fmt.Fprintf(c.stdout, "workload    %s, %s in %s, a flush every %v, %s\n", count(f.agents, "agent"), count(f.partitions, "busy partition"), count(load.Groups, "group"), load.Flush, layoutName(load.Layout))
 	fmt.Fprintf(c.stdout, "a second    %s PUT, %s LIST, %s GET\n", figure(r.Put), figure(r.List), figure(r.Get))
@@ -133,6 +148,12 @@ func (c *cli) benchCost(cmd *cobra.Command, f costFlags) error {
 			perGiB = fmt.Sprintf("$%.4f", row.PerGiBUSD)
 		}
 		fmt.Fprintf(c.stdout, "%-15s %12s %12s %12s %12s\n", row.Provider, usd(row.RequestsUSD), usd(row.StorageUSD), usd(row.TotalUSD), perGiB)
+	}
+	if f.kafka {
+		fmt.Fprintf(c.stdout, "\n%-19s %11s %11s %11s %11s %11s\n", "a month in 3 zones", cost.AWS.Name, "storage", "network", "requests", "total")
+	}
+	for _, row := range next {
+		fmt.Fprintf(c.stdout, "%-19s %11s %11s %11s %11s %11s\n", row.System, usd(row.MachinesUSD), usd(row.StorageUSD), usd(row.ZonesUSD), usd(row.RequestsUSD), usd(row.TotalUSD))
 	}
 	return nil
 }

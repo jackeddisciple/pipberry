@@ -1,0 +1,9 @@
+id: B-08
+title: Appends when the store's replies get lost
+about: |
+  A proxy lets every request through to the store and drops a share of the replies, so the agent
+  cannot know what became of them. It sends the same bytes again, and reads the record back when
+  something is there already.
+show: [acked, lost, settled, p50, p99, p999]
+base: {partitions: 4, rate: 400}
+vary: {lose_replies: [0, 0.01, 0.05, 0.2]}

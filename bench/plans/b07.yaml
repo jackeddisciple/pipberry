@@ -1,0 +1,14 @@
+id: B-07
+title: Takeover by lease timeout
+about: |
+  The agent with the most groups is killed and stays away. Others take its groups over once it has
+  not been heard of for the lease timeout, and the first append that arrives after the crash and is
+  committed ends the gap, as a client sees it.
+measure: 70s
+show: [acked, crashes, gap, longest, p99]
+base: {agents: 3, partitions: 12, rate: 600, crash_every: 35s, back_after: 30s}
+vary:
+  lease timeout:
+    5s: {liveness.lease_timeout: 5s, liveness.listing_interval: 2500ms, liveness.heartbeat_interval: 1s}
+    10s: {}
+    20s: {liveness.lease_timeout: 20s}

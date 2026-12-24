@@ -1,6 +1,7 @@
 package bench
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,23 +21,25 @@ const Schema = 1
 
 // Result is a plan and everything that was measured for it.
 type Result struct {
-	Schema      int             `json:"schema"`
-	ID          string          `json:"id"`
-	Title       string          `json:"title"`
-	About       string          `json:"about,omitempty"`
+	Schema int `json:"schema"`
+	// Plan is the name of the plan's file. How it looks may be changed there
+	// after it was measured.
+	Plan string `json:"plan"`
+	ID   string `json:"id"`
+	Look
 	Started     time.Time       `json:"started"`
 	Warmup      config.Duration `json:"warmup"`
 	Measure     config.Duration `json:"measure"`
 	Environment Environment     `json:"environment"`
 	// Settings are those of the agents, unless a point has its own.
 	Settings map[string]string `json:"settings"`
-	Show     []string          `json:"show"`
+	Axes     []string          `json:"axes,omitempty"`
 	Points   []PointResult     `json:"points"`
 }
 
 type PointResult struct {
 	Point
-	// Model is what the cost model expects, in requests a second.
+	// Model is what the cost model expects of appends, in requests a second.
 	Model cost.Rates `json:"model"`
 	Runs  []*Run     `json:"runs"`
 }
@@ -63,16 +66,20 @@ func Here(engine string) Environment {
 	return Environment{Engine: engine, Go: runtime.Version(), System: runtime.GOOS + "/" + runtime.GOARCH, Machine: machine, Cores: runtime.NumCPU(), Memory: float64(memory>>20) / 1024}
 }
 
-// Start is the result of a plan before anything was measured. cfg is what
-// agents run with that no point changes.
-func Start(p *Plan, env Environment, cfg config.Config, load func(*Point) (cost.Load, error)) (*Result, error) {
-	r := &Result{Schema: Schema, ID: p.ID, Title: p.Title, About: p.About, Show: p.Show, Started: time.Now().UTC().Truncate(time.Second), Warmup: config.Duration(p.Warmup), Measure: config.Duration(p.Measure), Environment: env, Settings: cfg.Settings("write", "read", "liveness", "checkpoint", "retention", "gc")}
+// Start is the result of a plan before anything was measured. The settings are
+// those that no point changes. Without load there is no model to compare with.
+func Start(p *Plan, env Environment, settings map[string]string, load func(*Point) (cost.Load, error)) (*Result, error) {
+	r := &Result{Schema: Schema, Plan: p.Name, ID: p.ID, Look: p.Look, Axes: p.Axes, Started: time.Now().UTC().Truncate(time.Second), Warmup: config.Duration(p.Warmup), Measure: config.Duration(p.Measure), Environment: env, Settings: settings}
 	for i := range p.Points {
-		l, err := load(&p.Points[i])
-		if err != nil {
-			return nil, err
+		at := PointResult{Point: p.Points[i], Runs: []*Run{}}
+		if load != nil {
+			l, err := load(&p.Points[i])
+			if err != nil {
+				return nil, err
+			}
+			at.Model = l.Rates()
 		}
-		r.Points = append(r.Points, PointResult{Point: p.Points[i], Model: l.Rates(), Runs: []*Run{}})
+		r.Points = append(r.Points, at)
 	}
 	return r, nil
 }
@@ -126,6 +133,14 @@ func ReadResults(paths ...string) ([]*Result, error) {
 	if len(out) == 0 {
 		return nil, errors.New("no results there")
 	}
-	slices.SortStableFunc(out, func(a, b *Result) int { return strings.Compare(a.ID, b.ID) })
+	theirs := func(r *Result) int {
+		if strings.HasPrefix(r.Environment.Engine, "pipberry") {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(out, func(a, b *Result) int {
+		return cmp.Or(cmp.Compare(a.ID, b.ID), cmp.Compare(a.Plan, b.Plan), theirs(a)-theirs(b))
+	})
 	return out, nil
 }

@@ -1,0 +1,15 @@
+id: B-05
+title: Fetch latency by what is cached
+about: |
+  400 fetches a second, each for one block of 64 records of 1 KiB from a log of 64 MiB. They start
+  anywhere in it, or at the last append. In fresh mode an agent first looks for a newer commit.
+warmup: 10s
+show: [p50, p95, p99, hits, read, each, memory]
+base: {do: fetch, partitions: 4, rate: 400, records: 64, fill: 64MiB, fetch_bytes: 1KiB}
+vary:
+  fetches:
+    nothing cached: {read.cache: 0}
+    half of it cached: {read.cache: 38MiB}
+    all of it cached: {}
+    the end, cached mode: {at_end: true}
+    the end, fresh mode: {at_end: true, fresh: true}

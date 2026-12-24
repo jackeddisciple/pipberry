@@ -1,0 +1,34 @@
+# Three brokers that also vote, each with a copy of everything, for B-13.
+name: pipberry-kafka
+x-broker: &broker
+  image: apache/kafka:4.4.0
+x-settings: &settings
+  CLUSTER_ID: cGlwYmVycnktYmVuY2gtMQ
+  KAFKA_PROCESS_ROLES: broker,controller
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka1:9093,2@kafka2:9093,3@kafka3:9093
+  KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+  # What a deleted topic held is gone soon after, or the disk fills up.
+  KAFKA_LOG_SEGMENT_DELETE_DELAY_MS: 1000
+  KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+services:
+  kafka1:
+    <<: *broker
+    environment:
+      <<: *settings
+      KAFKA_NODE_ID: 1
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka1:9092
+  kafka2:
+    <<: *broker
+    environment:
+      <<: *settings
+      KAFKA_NODE_ID: 2
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka2:9092
+  kafka3:
+    <<: *broker
+    environment:
+      <<: *settings
+      KAFKA_NODE_ID: 3
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka3:9092

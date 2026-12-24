@@ -1,0 +1,14 @@
+id: B-02
+title: Throughput by agents and offered load
+about: |
+  Load arrives at a fixed rate whether the log keeps up or not. Where MiB/s falls behind the
+  offered rate, and latency goes to seconds, the laptop is full: agents, load and MinIO share it.
+  MiB/s per core counts the agents alone.
+pause: 10s
+show: [mib, p50, p99, core, cores, memory]
+charts:
+  - {title: MiB/s committed by agents and offered load, x: agents, y: [mib], by: mib_per_second}
+base: {partitions: 24, records: 256}
+vary:
+  agents: [1, 2, 4, 8]
+  mib_per_second: [50, 100, 200]

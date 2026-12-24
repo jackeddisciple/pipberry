@@ -1,0 +1,10 @@
+id: B-02
+title: Commits per group
+about: |
+  A group commits one record after the other, so how long a PUT takes bounds its rate. More
+  groups commit more, until the store is busy.
+show: [commits, p50, p99, off]
+base: {rate: 2000, bytes: 100}
+vary:
+  partitions: [1, 8]
+  write.max_batch_delay: [1ms, 5ms, 20ms]

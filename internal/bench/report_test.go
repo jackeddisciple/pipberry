@@ -18,14 +18,14 @@ func result(t *testing.T) *Result {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := Start(p, Environment{Engine: "v1", Cores: 8, Machine: "M", Store: "minio", RoundTrip: config.Duration(1500 * time.Microsecond)}, config.Defaults(), func(at *Point) (cost.Load, error) { return at.Load(config.Defaults()) })
+	r, err := Start(p, Environment{Engine: "pipberry v1", Cores: 8, Machine: "M", Store: "minio", RoundTrip: config.Duration(1500 * time.Microsecond)}, nil, func(at *Point) (cost.Load, error) { return at.Load(config.Defaults()) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.Started = time.Date(2026, 12, 24, 1, 2, 3, 0, time.UTC)
 	r.Points[0].Model = cost.Rates{Put: 40}
 	for _, slower := range []time.Duration{0, 20, 10} {
-		run := &Run{Seconds: 10, Tally: Tally{Due: 10240, Acked: 10240}, Sent: map[string]float64{"put commit": 200, "put segment": 200 + float64(slower), "delete segment": 99}, CPUSeconds: 5}
+		run := &Run{Seconds: 10, Tally: Tally{Due: 10240, Acked: 10240, Done: 10240}, Sent: map[string]float64{"put commit": 200, "put segment": 200 + float64(slower), "delete segment": 99}, CPUSeconds: 5}
 		run.Latency.Record((100 + slower) * time.Millisecond)
 		r.Points[0].Runs = append(r.Points[0].Runs, run)
 	}
@@ -43,10 +43,11 @@ func TestAReportHasMediansAndRanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	prices := []*store.Profile{{Provider: "free"}, {Provider: "s3", Prices: &store.Prices{ClassAPerMillionUSD: 5}}}
-	got, err := Report(back, prices, "How.")
+	rep, err := NewReport(back, prices, "How.", "charts")
 	if err != nil {
 		t.Fatal(err)
 	}
+	got := rep.Text
 	const want = `# Benchmarks
 
 How.
@@ -55,15 +56,37 @@ How.
 
 They matter.
 
-2026-12-24 on minio. Agents and load on M, 8 cores, round trip 1.50 ms. Pipberry v1, 3 runs of 30s a point after 10s of warmup, the median and the range.
+2026-12-24, pipberry v1 on minio. Load on M, 8 cores, round trip 1.50 ms. 3 runs of 15s a point after 5s of warmup, the median and the range.
 
-| point                 | MiB/s | p99                 | commits/s per group | requests/s          | counted against model | PUT per GiB            | $ per GiB on s3              |
-| --------------------- | ----- | ------------------- | ------------------- | ------------------- | --------------------- | ---------------------- | ---------------------------- |
-| max_batch_delay=100ms | 1.00  | 110 ms (100 to 120) | 10.0                | 41.0 (40.0 to 42.0) | 2.5% (0.0% to 5.0%)   | 41984 (40960 to 43008) | $0.210 ($0.205 to $0.215) |
+| max_batch_delay | MiB/s | p99                 | commits/s per group | requests/s          | counted against model | PUT per GiB            | $ per GiB on s3              |
+| --------------- | ----- | ------------------- | ------------------- | ------------------- | --------------------- | ---------------------- | ---------------------------- |
+| 100ms | 1.00  | 110 ms (100 to 120) | 10.0                | 41.0 (40.0 to 42.0) | 2.5% (0.0% to 5.0%)   | 41,984 (40,960 to 43,008) | $0.210 ($0.205 to $0.215) |
 `
 	// The last column is as wide as its widest cell, whatever that is.
 	if squeeze(got) != squeeze(want) {
 		t.Fatalf("%s\nwant\n%s", got, want)
+	}
+}
+
+func TestColumnsOfReadsAndFaults(t *testing.T) {
+	r := Result{Axes: []string{"what"}, Points: []PointResult{
+		{Point: Point{Do: Fetch, Values: []string{"fetch"}}, Runs: []*Run{{Seconds: 2, Delivered: 4 << 20, Hits: 3, Misses: 1, Tally: Tally{Due: 10, Acked: 10}, Sent: map[string]float64{"get segment": 20}, Bytes: map[string]float64{"get segment": 6 << 20, "get commit": 2 << 20, "put segment": 9}}}},
+		{Point: Point{Do: Append, Values: []string{"append"}}, Runs: []*Run{{Seconds: 1, Crashes: 2, Gaps: &Histogram{}, Tally: Tally{Due: 4, Acked: 3}, Sent: map[string]float64{"put commit": 200, "get commit": 3}, Unclear: map[string]float64{"put commit": 2}}}},
+	}}
+	r.Points[1].Runs[0].Gaps.Record(3 * time.Second)
+	r.Points[1].Runs[0].Gaps.Record(5 * time.Second)
+	r.Show = []string{"mib", "hits", "read", "each", "acked", "lost", "settled", "crashes", "gap", "longest", "p50", "off", "model"}
+	got, err := r.Table(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `| what | MiB/s | cache hits | bytes read per byte asked for | GETs each | committed | commits without an answer | commits read back | crashes | no commits for | at most for | p50 | counted against model | model |
+| - | - | - | - | - | - | - | - | - | - | - | - | - | - |
+| fetch | 2.00 | 75.00% | 2.00 | 2.00 | 100.00% | - | - | 0 | - | - | - | - | - |
+| append | 0 | - | - | 1.00 | 75.00% | 1.00% | 1.50% | 2.00 | 3015 ms | 5000 ms | - | - | - |
+`
+	if squeeze(got) != want {
+		t.Fatalf("%s\nwant\n%s", squeeze(got), want)
 	}
 }
 
@@ -75,7 +98,7 @@ func squeeze(s string) string {
 }
 
 func TestFigures(t *testing.T) {
-	for v, want := range map[float64]string{0: "0", 0.0123456: "0.0123", 0.5: "0.500", 1.234: "1.23", 12.34: "12.3", 123.4: "123", 98765.4: "98765", -3.21: "-3.21"} {
+	for v, want := range map[float64]string{0: "0", 0.0123456: "0.0123", 0.5: "0.500", 1.234: "1.23", 12.34: "12.3", 123.4: "123", 9999: "9999", 98765.4: "98,765", -123456: "-123,456", 1234567: "1,234,567", -3.21: "-3.21"} {
 		if got := figure(v); got != want {
 			t.Errorf("%v is written %s, want %s", v, got, want)
 		}

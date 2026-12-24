@@ -1,0 +1,37 @@
+# Agents that crash, replies that get lost and logs that are recovered cost
+# time but no commit.
+localstore PIPBERRY_STORAGE_ENDPOINT
+exec pipberry bench run crash.yaml lossy.yaml recover.yaml --out results
+stdout '^\| 1500ms +\| 100\.00% +\| [12]\.00 +\| [1-9][0-9.]+ ms +\|$'
+stdout '^\| 0 +\| 100\.00% +\| 0\.00% +\| 0\.00% +\|$'
+stdout '^\| 0\.2 +\| 100\.00% +\| [123]?[0-9]\.[0-9]+% +\| [1-9][0-9.]*% +\|$'
+stdout '^\| 100 +\| [1-9][0-9.]+ ms +\| 1[0-2][0-9] +\|$'
+empty
+
+-- crash.yaml --
+id: B-03
+title: Crashes
+runs: 1
+warmup: 500ms
+measure: 3s
+show: [acked, crashes, gap]
+base: {agents: 2, partitions: 4, rate: 200, back_after: 500ms}
+vary: {crash_every: [1500ms]}
+-- lossy.yaml --
+id: B-04
+title: Lost replies
+runs: 1
+warmup: 500ms
+measure: 3s
+show: [acked, lost, settled]
+base: {partitions: 2, rate: 200, write.max_batch_delay: 20ms}
+vary: {lose_replies: [0, 0.2]}
+-- recover.yaml --
+id: B-05
+title: Recoveries
+runs: 1
+warmup: 0s
+measure: 1s
+show: [p50, each]
+base: {do: recover, checkpoint.every_generations: 100}
+vary: {commits: [100]}

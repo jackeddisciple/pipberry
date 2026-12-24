@@ -1,0 +1,14 @@
+id: B-01
+title: Append latency with small batches in the commit record
+about: |
+  A batch of up to `write.inline_threshold` travels in the commit record itself, so an append
+  waits for one PUT instead of two. The same thin load with and without.
+show: [p50, p95, p99, p999, puts, off]
+charts:
+  - {title: Median append latency by where small batches go, x: max_batch_delay, y: [p50], by: records go to}
+base: {partitions: 4, rate: 200}
+vary:
+  write.max_batch_delay: [50ms, 250ms, 1s]
+  records go to:
+    a segment: {}
+    the commit: {write.inline_threshold: 64KiB}

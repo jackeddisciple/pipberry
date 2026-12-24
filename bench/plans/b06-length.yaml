@@ -1,0 +1,7 @@
+id: B-06
+title: Recovery by length of the log
+about: |
+  The same with a checkpoint every 1,000 commits, on logs of any length.
+show: [p50, max, each]
+base: {do: recover, gc.prune_chain: true}
+vary: {commits: [10000, 100000, 1000000]}

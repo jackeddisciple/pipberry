@@ -38,20 +38,26 @@ func TestPublishedRunsStayedWithinTheirProjection(t *testing.T) {
 }
 
 func TestCostDocIsCurrent(t *testing.T) {
-	for doc, args := range map[string][]string{
-		"../../docs/cost.md": {"bench", "cost", "--table", "--partitions", "64", "--layout", "shared", "--provider", "aws-s3"},
-		"../../docs/cli.md":  {"bench", "cost", "--partitions", "64", "--cg-size", "16", "--flush", "250ms", "--layout", "shared", "--rate", "1MiB", "--retention", "24h"},
+	// A page may leave out what comes before the line that starts with from.
+	for _, tc := range []struct{ doc, args, from string }{
+		{"cost.md", "--table --partitions 64 --layout shared --provider aws-s3", ""},
+		{"cost.md", "--kafka --agents 3 --partitions 64 --cg-size 16 --layout shared --flush 250ms --rate 10MiB --retention 24h", "a month in 3 zones"},
+		{"cli.md", "--partitions 64 --cg-size 16 --flush 250ms --layout shared --rate 1MiB --retention 24h", ""},
 	} {
-		page, err := os.ReadFile(doc)
+		page, err := os.ReadFile("../../docs/" + tc.doc)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var out, errs bytes.Buffer
-		if code := run(args, &out, &errs); code != 0 {
+		if code := run(strings.Fields("bench cost "+tc.args), &out, &errs); code != 0 {
 			t.Fatalf("exit %d: %s", code, &errs)
 		}
-		if want := "$ pipberry " + strings.Join(args, " ") + "\n" + out.String(); !strings.Contains(string(page), want) {
-			t.Errorf("%s does not hold this:\n%s", doc, want)
+		text, skipped := out.String(), ""
+		if tc.from != "" {
+			text, skipped = text[max(0, strings.Index(text, tc.from)):], "...\n"
+		}
+		if want := "$ pipberry bench cost " + tc.args + "\n" + skipped + text; !strings.Contains(string(page), want) {
+			t.Errorf("%s does not hold this:\n%s", tc.doc, want)
 		}
 	}
 }

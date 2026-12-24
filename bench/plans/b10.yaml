@@ -1,0 +1,7 @@
+id: B-10
+title: The same load on every provider
+about: |
+  400 appends of 1 KiB a second on a group of four partitions.
+show: [acked, p50, p99, p999, off, cost]
+base: {partitions: 4, cg_size: 4, rate: 400}
+vary: {write.max_batch_delay: [250ms, 500ms, 1s]}

@@ -1,0 +1,27 @@
+# Fetches come at a rate, and readers go through a log once.
+localstore PIPBERRY_STORAGE_ENDPOINT
+exec pipberry bench run fetch.yaml read.yaml --out results
+stdout '^\| nothing cached +\| 100\.00% +\| [0-9.]+ ms +\| 0\.00% +\| [1-3]\.[0-9]+ +\|$'
+stdout '^\| the end +\| 100\.00% +\| [0-9.]+ ms +\| (100\.00|9[0-9]\.[0-9]+)% +\| 0'
+stdout '^\| 2 +\| [1-9][0-9.]* +\| 1\.0[0-9] +\|$'
+empty
+
+-- fetch.yaml --
+id: B-01
+title: Fetches
+runs: 1
+warmup: 500ms
+measure: 2s
+show: [acked, p50, hits, read]
+base: {do: fetch, partitions: 2, rate: 50, records: 16, fill: 1MiB, fetch_bytes: 1KiB}
+vary:
+  what:
+    nothing cached: {read.cache: 0}
+    the end: {at_end: true}
+-- read.yaml --
+id: B-02
+title: Reads
+runs: 1
+show: [mib, read]
+base: {do: read, partitions: 4, records: 64, fill: 8MiB}
+vary: {readers: [2]}

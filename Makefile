@@ -12,7 +12,7 @@ PROTOC_GEN_GO := v1.36.12
 PROTOC_GEN_CONNECT_GO := v1.21.1
 TOXIPROXY     := v2.13.0
 BASE          ?= main
-MODULES       := . verifier
+MODULES       := . verifier bench/kafka
 FUZZTIME      ?= 1m
 MINIO_PORT    ?= 19000
 QUORUM_PORT   ?= 19100
@@ -150,13 +150,32 @@ test-int: minio-up bin/toxiproxy-server ## Store conformance, faults on the wire
 
 BENCH_PLANS ?= $(sort $(wildcard bench/plans/*.yaml))
 BENCH_ARGS  ?=
-BENCH_WHERE := $(shell sed -n 's/.*image: *//p' deploy/docker-compose.yml | head -1), same machine in a VM
+BENCH_WHERE ?= same machine
+
+# Load and agents run in a container next to the store: on a Mac, the way into Docker's VM is slower
+# than what runs in there. They need nothing from an image, so that of the store will do.
+BENCH_BUILD := CGO_ENABLED=0 GOOS=linux $(GO) build -trimpath
+BENCH_RUN   := docker run --rm --init --user $$(id -u):$$(id -g) -v $(CURDIR):$(CURDIR) -w $(CURDIR)
+MINIO_IMAGE := $(shell sed -n 's/.*image: *//p' deploy/docker-compose.yml | head -1)
+KAFKA       := docker compose -f bench/kafka/docker-compose.yml
+KAFKA_IMAGE := $(shell sed -n 's/.*image: *//p' bench/kafka/docker-compose.yml)
 
 # R2 takes a human and bench run --allow-spend.
 .PHONY: bench
-bench: build minio-up ## Measure the plans in bench/plans on MinIO, BENCH_PLANS=... for some of them, and write bench/results
-	@PIPBERRY_S3_ACCESS_KEY=pipberry PIPBERRY_S3_SECRET_KEY=pipberry-local-only PIPBERRY_STORAGE_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) \
-		bin/pipberry bench run $(BENCH_PLANS) --out bench/results --where '$(BENCH_WHERE)' $(BENCH_ARGS)
+bench: minio-up ## Measure the plans in bench/plans on MinIO, BENCH_PLANS=... for some of them, and write bench/results
+	@$(BENCH_BUILD) -ldflags '$(LDFLAGS)' -o bin/linux/pipberry ./cmd/pipberry
+	@$(BENCH_RUN) --network container:$$($(COMPOSE) ps -q minio) --entrypoint $(CURDIR)/bin/linux/pipberry \
+		-e PIPBERRY_S3_ACCESS_KEY=pipberry -e PIPBERRY_S3_SECRET_KEY=pipberry-local-only -e PIPBERRY_STORAGE_ENDPOINT=http://127.0.0.1:9000 \
+		$(MINIO_IMAGE) bench run $(BENCH_PLANS) --out bench/results --where '$(MINIO_IMAGE), $(BENCH_WHERE)' $(BENCH_ARGS)
+
+# The same plan on pipberry is make bench BENCH_PLANS=bench/plans/b13.yaml.
+.PHONY: bench-kafka
+bench-kafka: ## B-13: the same load on three Kafka brokers in Docker, which go again afterwards
+	@cd bench/kafka && $(BENCH_BUILD) -o ../../bin/linux/bench-kafka .
+	@$(KAFKA) up -d
+	@$(BENCH_RUN) --network pipberry-kafka_default --entrypoint $(CURDIR)/bin/linux/bench-kafka $(KAFKA_IMAGE) \
+		-engine '$(subst apache/kafka:,Kafka ,$(KAFKA_IMAGE))' -where 'three copies, acks=all, $(BENCH_WHERE)' -out bench/results $(BENCH_ARGS) bench/plans/b13.yaml; \
+		failed=$$?; $(KAFKA) down -v; exit $$failed
 
 .PHONY: bench-report
 bench-report: bin/pipberry ## Rewrite docs/evidence/benchmarks.md from bench/results

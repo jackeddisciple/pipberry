@@ -1,0 +1,8 @@
+id: B-02
+title: Throughput by size of an append
+about: |
+  The same 16 MiB/s of 1 KiB records in appends of one record and of many. What costs an agent
+  is the request, not the byte.
+show: [mib, p50, p99, core, cores]
+base: {partitions: 8, mib_per_second: 16}
+vary: {records: [1, 16, 256, 1024]}

@@ -1,10 +1,10 @@
 # A plan runs on agents of its own, and what it measured becomes a report.
 localstore PIPBERRY_STORAGE_ENDPOINT
 exec pipberry bench run plan.yaml --out results --where 'in memory'
-stderr '^B-00 max_batch_delay=20ms, run 1 of 2: [0-9]+ of [0-9]+ appends, p50 '
+stderr '^B-00 max_batch_delay=20ms, run 1 of 2: [0-9]+ of [0-9]+, p50 '
 stderr '^B-00 max_batch_delay=40ms, run 2 of 2: '
-stdout '^\| point +\| MiB/s +\| p50 '
-stdout '^\| max_batch_delay=40ms +\| 0\.[0-9]+ .* \| [0-9.]+ ms .*%'
+stdout '^\| max_batch_delay +\| MiB/s +\| p50 '
+stdout '^\| 40ms +\| 0\.[0-9]+ .* \| [0-9.]+ ms .*%'
 stdout '^wrote results/plan-minio.json$'
 grep '"cores": [1-9]' results/plan-minio.json
 grep '"put commit": [1-9]' results/plan-minio.json
@@ -15,8 +15,23 @@ empty
 exec pipberry bench report results --doc report.md
 grep '^## B-00 A plan to try things with$' report.md
 grep '^It says nothing about anything\.$' report.md
-grep '^20[0-9-]+ on minio \(in memory\)\. .* 2 runs of 1s a point after 300ms of warmup' report.md
+grep '^20[0-9-]+, pipberry .* on minio \(in memory\)\. .* 2 runs of 1s a point after 300ms of warmup' report.md
+grep '^!\[How long it takes\]\(report/plan-1\.svg\)$' report.md
+grep '<svg .*aria-label="How long it takes"' report/plan-1.svg
 exec pipberry bench report results --doc report.md --check
+cp plan.yaml report/plan-2.svg
+! exec pipberry bench report results --doc report.md --check
+stderr 'report/plan-2.svg belongs to no result'
+exec pipberry bench report results --doc report.md
+! exists report/plan-2.svg
+
+# The plan says how a report looks, also after it was measured.
+mkdir plans
+cp renamed.yaml plans/plan.yaml
+exec pipberry bench report results --plans plans
+stdout '^## B-00 Another title$'
+stdout '^\| max_batch_delay \| slowest +\|$'
+! stdout 'report/plan-1'
 cp plan.yaml report.md
 ! exec pipberry bench report results --doc report.md --check
 stderr 'report.md is out of date, run make bench-report'
@@ -44,6 +59,8 @@ env PIPBERRY_STORAGE_ENDPOINT=http://paid.example.com
 env PIPBERRY_STORAGE_PROFILE=paid.yaml
 ! exec pipberry bench run plan.yaml
 stderr 'refusing http://paid.example.com: .* pass --allow-spend'
+! exec pipberry bench run crash.yaml --allow-spend
+stderr 'crash.yaml, crash_every=5s runs on a local store only: it kills agents'
 empty
 exec pipberry bench run plan.yaml --out results --allow-spend --only 40ms --runs 1
 stderr '^B-00 sends about [0-9]+ class A and [0-9]+ class B requests to paid$'
@@ -61,9 +78,22 @@ runs: 2
 warmup: 300ms
 measure: 1s
 show: [mib, p50, p99, counted, off]
+charts:
+  - {title: How long it takes, x: max_batch_delay, y: [p50, p99]}
 base: {partitions: 2, rate: 300, records: 2, bytes: 1KiB}
 vary:
   write.max_batch_delay: [20ms, 40ms]
+-- renamed.yaml --
+id: B-00
+title: Another title
+show: [max]
+vary:
+  write.max_batch_delay: [20ms, 40ms]
+-- crash.yaml --
+id: B-00
+title: Not for money
+base: {agents: 2, partitions: 2}
+vary: {crash_every: [5s]}
 -- bad.yaml --
 id: B-00
 title: Asks for too much
