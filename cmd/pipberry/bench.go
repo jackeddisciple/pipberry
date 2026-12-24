@@ -9,24 +9,24 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jackeddisciple/pipberry/internal/bench"
 	"github.com/jackeddisciple/pipberry/internal/bench/cost"
 	"github.com/jackeddisciple/pipberry/internal/config"
-	"github.com/jackeddisciple/pipberry/internal/server"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/profiles"
 )
 
 func (c *cli) benchCmd() *cobra.Command {
-	bench := &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "bench",
 		Short: "Predict and measure what a workload costs",
 		Args:  noArgs,
 		RunE: func(*cobra.Command, []string) error {
-			return usagef("Usage: pipberry bench cost [flags]")
+			return usagef("Usage: pipberry bench cost|run|report")
 		},
 	}
-	bench.AddCommand(c.benchCostCmd())
-	return bench
+	cmd.AddCommand(c.benchCostCmd(), c.benchRunCmd(), c.benchReportCmd())
+	return cmd
 }
 
 type costFlags struct {
@@ -34,6 +34,7 @@ type costFlags struct {
 	agents, partitions, idle, cgSize, readers int
 	flush, retention                          time.Duration
 	rate                                      config.Size
+	appends                                   float64
 	providers                                 []string
 	table                                     bool
 }
@@ -45,7 +46,8 @@ func (c *cli) benchCostCmd() *cobra.Command {
 		Short: "Predict the requests of a workload and what they cost a month",
 		Long: `Work out the requests a workload sends and what a month of them costs, from
 the cost model and the list prices in the provider profiles. Nothing is sent.
-It assumes the worst: every busy partition has records in every flush.`,
+Unless --appends says otherwise it assumes the worst: every busy partition has
+records in every flush.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return c.benchCost(cmd, f) },
 	}
@@ -56,6 +58,7 @@ It assumes the worst: every busy partition has records in every flush.`,
 	flags.IntVar(&f.idle, "idle", 0, "partitions without traffic")
 	flags.IntVar(&f.cgSize, "cg-size", f.cgSize, "partitions in a commit group")
 	flags.DurationVar(&f.flush, "flush", 0, "flush interval (default write.max_batch_delay, 50ms)")
+	flags.Float64Var(&f.appends, "appends", 0, "appends a second over all partitions, if there are too few for every flush")
 	flags.StringVar(&f.layout, "layout", f.layout, "separate segments for each group, one shared segment per agent, or inline records")
 	flags.TextVar(&f.rate, "rate", config.Size(0), "bytes appended a second, such as 10MiB")
 	flags.DurationVar(&f.retention, "retention", f.retention, "how long records are kept")
@@ -82,10 +85,10 @@ func (c *cli) benchCost(cmd *cobra.Command, f costFlags) error {
 	if err != nil {
 		return usageError{err}
 	}
-	load := loadOf(cfg)
+	load := bench.Upkeep(cfg)
 	load.Agents, load.Groups, load.Idle = f.agents, groupsOf(f.partitions, f.cgSize), groupsOf(f.idle, f.cgSize)
 	load.Flush, load.Layout, load.Readers = f.flush, cost.Layout(f.layout), f.readers
-	load.BytesPerSecond, load.Retention = float64(f.rate), f.retention
+	load.BytesPerSecond, load.Appends, load.Retention = float64(f.rate), f.appends, f.retention
 	if err := load.Validate(); err != nil {
 		return usageError{err}
 	}
@@ -167,7 +170,7 @@ func (c *cli) costTable(load cost.Load, f costFlags, priced []*store.Profile) er
 				fmt.Fprintf(c.stdout, "%-9v", flush)
 			}
 			for _, size := range sizes {
-				l := cost.Load{Agents: load.Agents, Groups: groupsOf(f.partitions, size), Flush: flush, Layout: load.Layout}
+				l := cost.Load{Agents: load.Agents, Groups: groupsOf(f.partitions, size), Flush: flush, Appends: load.Appends, Layout: load.Layout}
 				v, _ := l.Rates().CostUSD(p)
 				v *= cost.Month.Seconds()
 				cells = append(cells, cell{p.Provider, flush.String(), size, l.Groups, v})
@@ -184,17 +187,6 @@ func (c *cli) costTable(load cost.Load, f costFlags, priced []*store.Profile) er
 		return c.printJSON(cells)
 	}
 	return nil
-}
-
-// loadOf is the housekeeping of agents that run with cfg.
-func loadOf(cfg config.Config) cost.Load {
-	return cost.Load{
-		Agents: 1, Flush: cfg.Write.MaxBatchDelay.D(), Layout: cost.Separate,
-		Heartbeat: cfg.Liveness.HeartbeatInterval.D(), Listing: cfg.Liveness.ListingInterval.D(), IdleProbe: server.DefaultIdleProbe,
-		HintEvery: server.DefaultHintEvery, HintInterval: server.DefaultHintInterval,
-		CheckpointEvery: uint64(cfg.Checkpoint.EveryGenerations), CheckpointInterval: cfg.Checkpoint.MaxInterval.D(),
-		Refresh: cfg.Read.HeadRefresh.D(), Pruned: cfg.GC.PruneChain,
-	}
 }
 
 func groupsOf(partitions, size int) int { return (partitions + size - 1) / size }

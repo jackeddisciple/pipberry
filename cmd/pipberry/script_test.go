@@ -67,6 +67,8 @@ func scripts(t *testing.T, dir string) {
 			"runid":      runid,
 			"commits":    commits,
 			"paidstore":  paidstore,
+			"localstore": localstore,
+			"empty":      empty,
 			"fetch":      fetch,
 			"booked":     booked,
 			"minio-role": func(ts *testscript.TestScript, neg bool, args []string) { minioRole(ts, root, neg, args) },
@@ -122,6 +124,28 @@ func minioRole(ts *testscript.TestScript, root string, neg bool, args []string) 
 }
 
 type paidKey struct{}
+
+// localstore VAR starts an empty store and sets VAR to its endpoint.
+func localstore(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) != 1 {
+		ts.Fatalf("usage: localstore VAR")
+	}
+	srv := s3test.New()
+	ts.Defer(srv.Close)
+	*ts.Value(paidKey{}).(**s3test.Server) = srv
+	ts.Setenv(args[0], srv.URL)
+}
+
+// empty fails unless the last store of localstore or paidstore has no
+// object left.
+func empty(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) > 0 {
+		ts.Fatalf("usage: [!] empty")
+	}
+	if n := len((*ts.Value(paidKey{}).(**s3test.Server)).Store.Snapshot()); (n == 0) == neg {
+		ts.Fatalf("the store has %d objects", n)
+	}
+}
 
 // paidstore starts an empty store that commands reach under any plain HTTP
 // endpoint that is not on this machine, such as http://paid.example.com.

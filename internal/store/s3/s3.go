@@ -392,10 +392,16 @@ func (c countingClient) Do(req *http.Request) (*http.Response, error) {
 		}
 	}
 	c.usage.Add(op)
+	if op == store.OpPut {
+		c.tally.AddBytes(op, p.kind, req.ContentLength)
+	}
 	res, err := c.inner.Do(req)
 	status := 0
 	if err == nil {
 		status = res.StatusCode
+		if op == store.OpGet && status < 300 {
+			c.tally.AddBytes(op, p.kind, res.ContentLength)
+		}
 	}
 	c.tally.Add(op, p.kind, store.Classify(status, ""))
 	return res, err

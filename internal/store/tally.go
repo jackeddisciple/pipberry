@@ -63,12 +63,34 @@ func KindOf(key string) Kind {
 // Tally counts requests by what they asked for and how they ended. The zero
 // value is ready, a nil Tally counts nothing.
 type Tally struct {
-	n [OpDelete + 1][KindCluster + 1][Exhausted + 1]atomic.Uint64
+	n     [OpDelete + 1][KindCluster + 1][Exhausted + 1]atomic.Uint64
+	bytes [OpDelete + 1][KindCluster + 1]atomic.Uint64
 }
 
 func (t *Tally) Add(op Op, k Kind, o Outcome) {
 	if t != nil && op.Valid() && o.Valid() {
 		t.n[op][k][o].Add(1)
+	}
+}
+
+// AddBytes counts the size of a body that was sent or received.
+func (t *Tally) AddBytes(op Op, k Kind, n int64) {
+	if t != nil && op.Valid() && n > 0 {
+		t.bytes[op][k].Add(uint64(n))
+	}
+}
+
+// EachBytes visits every size that is not zero, in a fixed order.
+func (t *Tally) EachBytes(visit func(op Op, k Kind, n uint64)) {
+	if t == nil {
+		return
+	}
+	for _, op := range Ops() {
+		for k := range t.bytes[op] {
+			if n := t.bytes[op][k].Load(); n > 0 {
+				visit(op, Kind(k), n)
+			}
+		}
 	}
 }
 
@@ -109,11 +131,14 @@ func (c counted) count(op Op, key string, r Result) Result {
 }
 
 func (c counted) Put(ctx context.Context, req PutRequest) Result {
+	c.t.AddBytes(OpPut, KindOf(req.Key), int64(len(req.Body)))
 	return c.count(OpPut, req.Key, c.inner.Put(ctx, req))
 }
 
 func (c counted) Get(ctx context.Context, req GetRequest) Result {
-	return c.count(OpGet, req.Key, c.inner.Get(ctx, req))
+	r := c.inner.Get(ctx, req)
+	c.t.AddBytes(OpGet, KindOf(req.Key), int64(len(r.Body)))
+	return c.count(OpGet, req.Key, r)
 }
 
 func (c counted) Head(ctx context.Context, key string) Result {

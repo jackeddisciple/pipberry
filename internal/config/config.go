@@ -234,9 +234,11 @@ func (c *Config) Validate() error {
 // ---- environment -----------------------------------------------------------
 
 type leaf struct {
-	env   string
+	path  []string
 	value reflect.Value
 }
+
+func (l leaf) env() string { return EnvPrefix + strings.ToUpper(strings.Join(l.path, "_")) }
 
 func leaves(v reflect.Value, path []string, out []leaf) []leaf {
 	t := v.Type()
@@ -248,7 +250,7 @@ func leaves(v reflect.Value, path []string, out []leaf) []leaf {
 			out = leaves(f, p, out)
 			continue
 		}
-		out = append(out, leaf{env: EnvPrefix + strings.ToUpper(strings.Join(p, "_")), value: f})
+		out = append(out, leaf{path: p, value: f})
 	}
 	return out
 }
@@ -258,9 +260,21 @@ func EnvKeys() []string {
 	var cfg Config
 	var keys []string
 	for _, l := range leaves(reflect.ValueOf(&cfg).Elem(), nil, nil) {
-		keys = append(keys, l.env)
+		keys = append(keys, l.env())
 	}
 	return keys
+}
+
+// Settings are the values in the given sections by their name in the file,
+// such as write.max_batch_delay.
+func (c Config) Settings(sections ...string) map[string]string {
+	out := map[string]string{}
+	for _, l := range leaves(reflect.ValueOf(c), nil, nil) {
+		if slices.Contains(sections, l.path[0]) {
+			out[strings.Join(l.path, ".")] = fmt.Sprint(l.value.Interface())
+		}
+	}
+	return out
 }
 
 func applyEnv(cfg *Config, environ []string) error {
@@ -271,12 +285,12 @@ func applyEnv(cfg *Config, environ []string) error {
 		}
 	}
 	for _, l := range leaves(reflect.ValueOf(cfg).Elem(), nil, nil) {
-		raw, ok := set[l.env]
+		raw, ok := set[l.env()]
 		if !ok {
 			continue
 		}
 		if err := setFromString(l.value, raw); err != nil {
-			return fmt.Errorf("config: %s=%q: %w", l.env, raw, err)
+			return fmt.Errorf("config: %s=%q: %w", l.env(), raw, err)
 		}
 	}
 	return nil

@@ -1,0 +1,105 @@
+package bench
+
+import (
+	"math"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackeddisciple/pipberry/internal/bench/cost"
+	"github.com/jackeddisciple/pipberry/internal/config"
+)
+
+const plan = `id: B-01
+title: Append latency
+about: |
+  How long it takes.
+measure: 20s
+base: {partitions: 8, cg_size: 4, rate: 400, bytes: 1KiB, write.group_buffer: 32MiB}
+vary:
+  write.max_batch_delay: [50ms, 250ms]
+  bytes: [100, 10KiB]
+`
+
+func TestAPlanIsEveryCombination(t *testing.T) {
+	p, err := ParsePlan([]byte(plan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ID != "B-01" || p.About != "How long it takes." || p.Runs != 3 || p.Warmup != 10*time.Second || p.Measure != 20*time.Second {
+		t.Fatalf("%+v", p)
+	}
+	var names []string
+	for _, at := range p.Points {
+		names = append(names, at.Name)
+	}
+	if want := []string{"max_batch_delay=50ms bytes=100", "max_batch_delay=50ms bytes=10KiB", "max_batch_delay=250ms bytes=100", "max_batch_delay=250ms bytes=10KiB"}; !slices.Equal(names, want) {
+		t.Fatalf("%q", names)
+	}
+	last := p.Points[3]
+	if last.Partitions != 8 || last.Bytes != 10<<10 || last.Records != 1 || last.Groups() != 2 || p.Points[0].Set["write.max_batch_delay"] != "50ms" {
+		t.Fatalf("%+v", p.Points)
+	}
+	cfg, err := config.Load("", last.Overrides())
+	if err != nil || cfg.Write.MaxBatchDelay.D() != 250*time.Millisecond || cfg.Write.GroupBuffer != 32<<20 {
+		t.Fatalf("%+v %v", cfg.Write, err)
+	}
+	l, err := last.Load(cfg)
+	if err != nil || l.Groups != 2 || l.Flush != 250*time.Millisecond || l.BytesPerSecond != 400*10240 || l.Layout != cost.Separate {
+		t.Fatalf("%+v %v", l, err)
+	}
+}
+
+func TestARateByItsData(t *testing.T) {
+	p, err := ParsePlan([]byte("id: x\ntitle: y\nbase: {mib_per_second: 50, records: 64, bytes: 1KiB}\n"))
+	if err != nil || len(p.Points) != 1 || p.Points[0].Rate != 800 || p.Points[0].Data() != 50<<20 {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+func TestWhatIsNoPlan(t *testing.T) {
+	const head = "id: x\ntitle: y\n"
+	for in, want := range map[string]string{
+		"title: y\n":                                       "needs an id",
+		"id: a/b\ntitle: y\n":                              "needs an id",
+		head + "speed: 1\n":                                "speed",
+		head + "runs: 0\n":                                 "at least one run",
+		head + "measure: 0s\n":                             "time to measure",
+		head + "base: {partition: 3}\n":                    "partition",
+		head + "base: {write.max_batch: 3}\n":              "no setting is called write.max_batch",
+		head + "base: {write.max_batch_delay: soon}\n":     "max_batch_delay",
+		head + "base: {write.max_batch_delay: [1s, 2s]}\n": "plain value",
+		head + "base: {agents: 0}\n":                       "at least 1",
+		head + "base: {rate: 0}\n":                         "above 0",
+		head + "base: {records: 1000, bytes: 1MiB}\n":      "too large",
+		head + "vary: {rate: 5}\n":                         "needs a list",
+		head + "vary: {rate: []}\n":                        "needs a list",
+		head + "---\nid: z\n":                              "one YAML document",
+	} {
+		if _, err := ParsePlan([]byte(in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", in, err, want)
+		}
+	}
+}
+
+func TestBigBatchesFlushEarly(t *testing.T) {
+	l := cost.Load{Agents: 1, Groups: 2, Flush: time.Second, Layout: cost.Separate, BytesPerSecond: 64 << 20, BatchBytes: 4 << 20}
+	if got := l.Commits(); math.Abs(got-16) > 1e-9 {
+		t.Fatalf("%v commits a second, want 8 for each group", got)
+	}
+	l.BatchBytes = 1 << 30
+	if got := l.Commits(); got != 2 {
+		t.Fatalf("%v commits a second, want a flush a second", got)
+	}
+}
+
+func TestThinTrafficFlushesByTheAppend(t *testing.T) {
+	l := cost.Load{Agents: 1, Groups: 10, Flush: 250 * time.Millisecond, Layout: cost.Separate}
+	for appends, want := range map[float64]float64{0: 4, 10_000: 1 / 0.251, 10: 0.8, 0.1: 1 / 100.25} {
+		l.Appends = appends
+		if got := l.Commits() / 10; math.Abs(got-want) > 1e-9 {
+			t.Errorf("%v appends a second make %v flushes for each group, want %v", appends, got, want)
+		}
+	}
+}

@@ -1,2 +1,4 @@
-// Package bench holds the load generator, request counters and cost model.
+// Package bench measures a log under load: arrivals on a schedule, agents
+// as processes of their own, requests as the store saw them, held against the
+// cost model.
 package bench

@@ -4,8 +4,13 @@ import (
 	"errors"
 	"math"
 	"net/http/httptest"
+	"reflect"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
 func TestTheTextFormat(t *testing.T) {
@@ -31,6 +36,64 @@ used +Inf
 `
 	if b.String() != want {
 		t.Fatalf("got\n%s\nwant\n%s", b.String(), want)
+	}
+}
+
+// What the writer writes the reader reads, whatever the labels say.
+func TestSamplesReadBack(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		var b strings.Builder
+		w := NewWriter(&b)
+		text := rapid.StringN(0, 20, -1)
+		var want []Sample
+		for i := range rapid.IntRange(0, 5).Draw(t, "n") {
+			s := Sample{Name: "m" + strconv.Itoa(i), Value: rapid.Float64().Draw(t, "v"), Labels: map[string]string{}}
+			w.Gauge(s.Name, text.Draw(t, "help"))
+			var labels []string
+			for j := range rapid.IntRange(0, 3).Draw(t, "labels") {
+				k, v := "l"+strconv.Itoa(j), text.Draw(t, "label")
+				labels, s.Labels[k] = append(labels, k, v), v
+			}
+			w.Sample(s.Name, s.Value, labels...)
+			want = append(want, s)
+		}
+		if err := w.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Read(strings.NewReader(b.String()))
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s\nreads as %+v, %v\nwant %+v", b.String(), got, err, want)
+		}
+	})
+}
+
+func TestWhatIsNoSample(t *testing.T) {
+	for _, bad := range []string{"a", "a{", `a{b="c} 1`, `a{b="c"}`, `a{b="c"} x`, `a{b=c} 1`, `a{b="\x"} 1`} {
+		if got, err := Read(strings.NewReader(bad + "\n")); err == nil {
+			t.Errorf("%q reads as %+v", bad, got)
+		}
+	}
+}
+
+func TestAProcessKnowsWhatItUsed(t *testing.T) {
+	var b strings.Builder
+	w := NewWriter(&b)
+	Process(w)
+	_ = w.Flush()
+	got, err := Read(strings.NewReader(b.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range got {
+		if s.Value <= 0 {
+			t.Errorf("%s is %v", s.Name, s.Value)
+		}
+		if s.Name == "process_max_resident_memory_bytes" && (s.Value < 1<<20 || s.Value > 1<<36) {
+			t.Errorf("%v bytes of memory", s.Value)
+		}
+	}
+	if runtime.GOOS != "windows" && len(got) != 2 {
+		t.Errorf("%+v", got)
 	}
 }
 

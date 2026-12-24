@@ -9,10 +9,14 @@ import (
 // and what they cost at the list prices of each provider, whoever got them.
 func Requests(t *store.Tally, lists ...*store.Profile) metrics.Source {
 	return func(w *metrics.Writer) {
-		const requests, usd = "pipberry_store_requests_total", "pipberry_estimated_cost_usd_total"
+		const requests, size, usd = "pipberry_store_requests_total", "pipberry_store_bytes_total", "pipberry_estimated_cost_usd_total"
 		w.Counter(requests, "Requests sent to the store, retries included.")
 		t.Each(func(op store.Op, k store.Kind, o store.Outcome, n uint64) {
 			w.Sample(requests, float64(n), "op", op.String(), "outcome", o.String(), "prefix_class", k.String(), "billing_class", op.Class().String())
+		})
+		w.Counter(size, "Object bytes sent to the store and received from it.")
+		t.EachBytes(func(op store.Op, k store.Kind, n uint64) {
+			w.Sample(size, float64(n), "op", op.String(), "prefix_class", k.String())
 		})
 		w.Counter(usd, "What those requests cost at list prices, before any free tier.")
 		used := t.Usage()

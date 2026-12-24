@@ -7,7 +7,8 @@ A log on object storage pays per request, so the bill follows from a few knobs.
 ## The model
 
 ```
-commits/s    busy groups / flush interval
+commits/s    busy groups / (flush interval + mean gap between the appends of a group),
+             or more if write.max_batch_bytes fills up first
 segments/s   as many (separate), one per agent and flush (shared), none (inline)
 PUT/s        commits + segments + heartbeats + hints + checkpoints
 LIST/s       one per agent every 5 s, billed like a PUT
@@ -36,7 +37,8 @@ flush      64 groups  16 groups   4 groups    1 group
 1s              $842       $220        $65        $26
 ```
 
-A partition without records costs nothing, so this is the worst case.
+A partition without records costs nothing, so this is the worst case. `--appends` says how many
+arrive a second when that is too few to fill every flush.
 
 - A reader that looks at the head ten times a second costs about $10 a month for each group.
 - An idle group costs its owner $0.52 a month in probes.
@@ -50,6 +52,7 @@ A partition without records costs nothing, so this is the worst case.
 |---|---|---|
 | `pipberry_estimated_cost_usd_total` | `op`, `provider` | what the requests so far cost at the list prices of each provider, before any free tier |
 | `pipberry_store_requests_total` | `op`, `outcome`, `prefix_class`, `billing_class` | what was sent, SDK retries included |
+| `pipberry_store_bytes_total` | `op`, `prefix_class` | the size of the objects sent and received |
 | `pipberry_budget_used_ratio` | `provider`, `billing_class`, `window` | how much of the caps of the run and the limit of the month is gone, if there are any |
 
 An agent on MinIO shows what it would cost elsewhere. `prefix_class` says what a request was for:

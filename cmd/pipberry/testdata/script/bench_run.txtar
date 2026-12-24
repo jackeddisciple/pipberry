@@ -1,0 +1,91 @@
+# A plan runs on agents of its own, and what it measured becomes a report.
+localstore PIPBERRY_STORAGE_ENDPOINT
+exec pipberry bench run plan.yaml --out results --where 'in memory'
+stderr '^B-00 max_batch_delay=20ms, run 1 of 2: [0-9]+ of [0-9]+ appends, p50 '
+stderr '^B-00 max_batch_delay=40ms, run 2 of 2: '
+stdout '^\| point +\| MiB/s +\| p50 '
+stdout '^\| max_batch_delay=40ms +\| 0\.[0-9]+ .* \| [0-9.]+ ms .*%'
+stdout '^wrote results/plan-minio.json$'
+grep '"cores": [1-9]' results/plan-minio.json
+grep '"put commit": [1-9]' results/plan-minio.json
+grep '"write.max_batch_delay": "40ms"' results/plan-minio.json
+! grep 'late": "[0-9.]*[1-9]s"' results/plan-minio.json
+empty
+
+exec pipberry bench report results --doc report.md
+grep '^## B-00 A plan to try things with$' report.md
+grep '^It says nothing about anything\.$' report.md
+grep '^20[0-9-]+ on minio \(in memory\)\. .* 2 runs of 1s a point after 300ms of warmup' report.md
+exec pipberry bench report results --doc report.md --check
+cp plan.yaml report.md
+! exec pipberry bench report results --doc report.md --check
+stderr 'report.md is out of date, run make bench-report'
+
+exec pipberry bench run plan.yaml --out results --only 20ms --runs 1 --keep --json
+stdout '"results/plan-minio.json"'
+! empty
+
+# What cannot work is said before anything starts.
+! exec pipberry bench run
+stderr 'name at least one plan'
+! exec pipberry bench run plan.yaml --only nothing
+stderr 'plan.yaml has no point with "nothing" in its name'
+! exec pipberry bench run bad.yaml
+stderr 'bad.yaml: show: nothing to show is called speed, only acked, '
+env PIPBERRY_STORAGE_PROVIDER=memory
+! exec pipberry bench run plan.yaml
+stderr 'storage.provider memory has none'
+env PIPBERRY_STORAGE_PROVIDER=s3
+
+# A provider that bills is asked nothing without leave, and first told how
+# much it would be.
+paidstore
+env PIPBERRY_STORAGE_ENDPOINT=http://paid.example.com
+env PIPBERRY_STORAGE_PROFILE=paid.yaml
+! exec pipberry bench run plan.yaml
+stderr 'refusing http://paid.example.com: .* pass --allow-spend'
+empty
+exec pipberry bench run plan.yaml --out results --allow-spend --only 40ms --runs 1
+stderr '^B-00 sends about [0-9]+ class A and [0-9]+ class B requests to paid$'
+booked paid
+env PIPBERRY_BUDGET_PER_RUN_CLASS_A=100
+! exec pipberry bench run plan.yaml --allow-spend
+stderr 'more than its caps of 100 and'
+booked paid
+
+-- plan.yaml --
+id: B-00
+title: A plan to try things with
+about: It says nothing about anything.
+runs: 2
+warmup: 300ms
+measure: 1s
+show: [mib, p50, p99, counted, off]
+base: {partitions: 2, rate: 300, records: 2, bytes: 1KiB}
+vary:
+  write.max_batch_delay: [20ms, 40ms]
+-- bad.yaml --
+id: B-00
+title: Asks for too much
+show: [speed]
+-- paid.yaml --
+provider: paid
+endpoint: http://paid.example.com
+measured: TBD
+documented:
+  create_if_absent: true
+  strong_read_after_write: true
+  strong_list: true
+  if_match: true
+  checksum_sha256: true
+  ranged_get: true
+free_tier:
+  class_a_per_month: 20000
+  class_b_per_month: 200000
+  source: this script
+prices:
+  class_a_per_million_usd: 5
+  class_b_per_million_usd: 0.5
+  source: this script
+verdict:
+  authoritative_mode: not_tested

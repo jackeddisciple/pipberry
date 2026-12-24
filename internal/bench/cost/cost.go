@@ -34,7 +34,13 @@ type Load struct {
 	// Groups have records in every flush, Idle ones are owned and get none.
 	Groups, Idle int
 	Flush        time.Duration
-	Layout       Layout
+	// A group whose records reach BatchBytes sooner flushes sooner. Zero is
+	// no limit.
+	BatchBytes int64
+	// Appends arrive so often a second, over all groups. A flush waits for
+	// the first of them, so groups with few flush less often. Zero is plenty.
+	Appends float64
+	Layout  Layout
 
 	Heartbeat, Listing time.Duration
 	IdleProbe          time.Duration
@@ -67,8 +73,8 @@ func (l Load) Validate() error {
 		return errors.New("busy groups need a flush interval")
 	case !(l.Lost >= 0 && l.Lost < 1):
 		return fmt.Errorf("a share of lost answers is between 0 and 1, not %v", l.Lost)
-	case !(l.Fetches >= 0) || !(l.BytesPerSecond >= 0) || math.IsInf(l.Fetches, 0) || math.IsInf(l.BytesPerSecond, 0):
-		return errors.New("fetches and bytes a second cannot be negative")
+	case !(l.Fetches >= 0) || !(l.BytesPerSecond >= 0) || !(l.Appends >= 0) || math.IsInf(l.Fetches+l.BytesPerSecond+l.Appends, 0):
+		return errors.New("fetches, appends and bytes a second cannot be negative")
 	}
 	for _, d := range []time.Duration{l.Flush, l.Heartbeat, l.Listing, l.IdleProbe, l.HintInterval, l.CheckpointInterval, l.Refresh, l.Retention} {
 		if d < 0 {
@@ -110,8 +116,23 @@ func per(d time.Duration) float64 {
 	return float64(time.Second) / float64(d)
 }
 
+// flushes is how often a busy group flushes a second.
+func (l Load) flushes() float64 {
+	n := per(l.Flush)
+	if l.Groups == 0 || n == 0 {
+		return n
+	}
+	if l.Appends > 0 {
+		n = 1 / (l.Flush.Seconds() + float64(l.Groups)/l.Appends)
+	}
+	if l.BatchBytes > 0 {
+		n = max(n, l.BytesPerSecond/float64(l.Groups)/float64(l.BatchBytes))
+	}
+	return n
+}
+
 // Commits is how many commit records are created a second.
-func (l Load) Commits() float64 { return float64(l.Groups) * per(l.Flush) }
+func (l Load) Commits() float64 { return float64(l.Groups) * l.flushes() }
 
 // Segments is how many segments are written a second.
 func (l Load) Segments() float64 {
@@ -119,7 +140,7 @@ func (l Load) Segments() float64 {
 	case Separate:
 		return l.Commits()
 	case Shared:
-		return float64(min(l.Agents, l.Groups)) * per(l.Flush)
+		return float64(min(l.Agents, l.Groups)) * l.flushes()
 	default:
 		return 0
 	}
@@ -131,7 +152,7 @@ func (l Load) upkeep(n uint64, d time.Duration) float64 {
 	if l.Groups == 0 {
 		return 0
 	}
-	flushes, byCount := per(l.Flush), 0.0
+	flushes, byCount := l.flushes(), 0.0
 	if n > 0 {
 		byCount = flushes / float64(n)
 	}

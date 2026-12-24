@@ -142,6 +142,22 @@ bin/toxiproxy-server:
 test-int: minio-up bin/toxiproxy-server ## Store conformance, faults on the wire, end to end, the API, the SDK and CLI scripts against MinIO
 	@PIPBERRY_S3_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) $(GO) test -tags integration -count=1 -run Integration ./internal/faultproxy/ ./internal/providerlab/ ./internal/simreal/ ./internal/store/s3/ ./internal/collect/ ./internal/e2e/ ./internal/server/ ./sdk/go/ ./cmd/pipberry/
 
+## ---- benchmarks -------------------------------------------------------------
+
+BENCH_PLANS ?= $(sort $(wildcard bench/plans/*.yaml))
+BENCH_ARGS  ?=
+BENCH_WHERE := $(shell sed -n 's/.*image: *//p' deploy/docker-compose.yml | head -1), same machine in a VM
+
+# R2 takes a human and bench run --allow-spend.
+.PHONY: bench
+bench: build minio-up ## Measure the plans in bench/plans on MinIO, BENCH_PLANS=... for some of them, and write bench/results
+	@PIPBERRY_S3_ACCESS_KEY=pipberry PIPBERRY_S3_SECRET_KEY=pipberry-local-only PIPBERRY_STORAGE_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) \
+		bin/pipberry bench run $(BENCH_PLANS) --out bench/results --where '$(BENCH_WHERE)' $(BENCH_ARGS)
+
+.PHONY: bench-report
+bench-report: bin/pipberry ## Rewrite docs/evidence/benchmarks.md from bench/results
+	@bin/pipberry bench report bench/results --doc docs/evidence/benchmarks.md
+
 ## ---- provider lab -----------------------------------------------------------
 
 LAB_OUT   ?= lab-out
@@ -257,7 +273,7 @@ gc-bench: minio-up bin/pipberry-verify ## B-16: what a collection on MinIO frees
 
 ## ---- not built yet: these succeed so CI wiring can land first ------------------
 
-NOT_YET := bench ts-check web
+NOT_YET := ts-check web
 .PHONY: $(NOT_YET)
 $(NOT_YET): ## Placeholder until the subsystem exists
 	@echo "make $@: not yet implemented"

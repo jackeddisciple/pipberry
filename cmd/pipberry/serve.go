@@ -72,7 +72,7 @@ func (b *bucket) metrics() ([]metrics.Source, error) {
 		}
 		lists = append(lists, p)
 	}
-	out := []metrics.Source{server.Requests(b.tally, lists...)}
+	out := []metrics.Source{server.Requests(b.tally, lists...), metrics.Process}
 	if b.meter != nil {
 		var month server.Capped
 		if b.month != nil {

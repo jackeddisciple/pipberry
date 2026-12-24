@@ -1,0 +1,17 @@
+# On a real store, agents with default settings send what the cost model says,
+# within 5%, run after run.
+env PIPBERRY_STORAGE_ENDPOINT=$PIPBERRY_S3_ENDPOINT
+env PIPBERRY_STORAGE_BUCKET=pipberry-test
+exec pipberry bench run plan.yaml --out results
+stdout '^\| cg_size=1 \| 100\.00% +\| -?[0-4]\.[0-9]%( \(-?[0-4]\.[0-9]% to -?[0-4]\.[0-9]%\))? +\|$'
+! grep '"failed"' results/plan-minio.json
+
+-- plan.yaml --
+id: B-00
+title: Counted against the model
+runs: 2
+warmup: 3s
+measure: 12s
+show: [acked, off]
+base: {partitions: 4, rate: 1600}
+vary: {cg_size: [1]}

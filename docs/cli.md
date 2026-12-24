@@ -14,6 +14,8 @@ pipberry partition takeover <topic> <p> [--agent id]  claim the group with an ep
 pipberry partition handoff <topic> <p> --to id [--force]  drain and seal for a successor
 pipberry status                                       every agent and every partition
 pipberry bench cost [--partitions n] [--cg-size n] [--flush d] [--table]  what a workload costs a month
+pipberry bench run <plan>... [--config f] [--out d] [--runs n] [--measure d] [--allow-spend]
+pipberry bench report [<results>...] [--doc f] [--check]
 pipberry budget show|set|reset [--provider p] [--bucket b]  what paid stores were sent this month
 pipberry storage check [--config f | --memory p]      probe C1 to C7 and print a verdict
 pipberry provider suites                              the lab's suites and what each one sends
