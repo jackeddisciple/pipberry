@@ -32,12 +32,14 @@ type world struct {
 	seq   uint64
 	sent  map[uint64][]format.Record
 	nodes int
+	// readers are the machines behind the names of nodes.
+	readers map[string]*Reader
 	// inline is the writer's threshold.
 	inline int
 }
 
 func newWorld(t testing.TB, s store.Store, clock *env.Manual) *world {
-	return &world{t: t, d: coretest.New(s, clock, 1), store: s, clock: clock, sent: map[uint64][]format.Record{}}
+	return &world{t: t, d: coretest.New(s, clock, 1), store: s, clock: clock, sent: map[uint64][]format.Record{}, readers: map[string]*Reader{}}
 }
 
 func memWorld(t testing.TB, cfg memory.Config) (*world, *memory.Store) {
@@ -70,6 +72,7 @@ func (w *world) addReaderWith(cfg Config) string {
 	if err != nil {
 		w.t.Fatal(err)
 	}
+	w.readers[name] = r
 	w.d.Add(name, r, uint64(w.nodes)+10)
 	w.d.Start(name)
 	return name

@@ -18,6 +18,8 @@ const (
 	SiteCkptNow = "ckpt.now"
 	// SiteIdleProbe probes the slot past the head now, racing takeovers.
 	SiteIdleProbe = "owner.idle_probe"
+	// SiteReaderRest has a reader forget the log right before it is asked.
+	SiteReaderRest = "reader.rest"
 	// SiteSmallMailbox shrinks a group's request buffer to force backpressure.
 	SiteSmallMailbox = "runtime.small_mailbox"
 	// SiteGCEager runs GC at once with the least grace simulation allows.
@@ -29,5 +31,5 @@ const SmallMailbox = 4 << 10
 
 // Sites lists every buggify site, sorted.
 func Sites() []string {
-	return []string{SiteCkptNow, SiteGCEager, SiteHintFail, SiteIdleProbe, SiteSmallMailbox, SiteDelayCommit, SiteSlowTakeover, SiteTinyBatches}
+	return []string{SiteCkptNow, SiteGCEager, SiteHintFail, SiteIdleProbe, SiteReaderRest, SiteSmallMailbox, SiteDelayCommit, SiteSlowTakeover, SiteTinyBatches}
 }

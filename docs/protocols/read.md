@@ -104,6 +104,10 @@ issued earlier may have run before an ack the client already saw.
 While fetches keep arriving or waiting, the reader refreshes the head every 100 ms. After one
 idle second with nothing waiting, it stops sending requests.
 
+The offset index is most of what a reader keeps in memory, 328 bytes for each block that is not
+trimmed yet. An agent needs it for retention in the groups it serves. The log of any other group it
+forgets once nobody has asked about it for five minutes, and whoever asks next causes a cold start.
+
 ## Long poll
 
 A fetch at or past the head with `max_wait > 0` waits instead of answering empty. It is

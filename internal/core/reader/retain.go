@@ -19,8 +19,7 @@ func (r *Reader) retain(from core.ClientRef, p Retain) {
 		r.reply(from, Result{Code: core.InvalidRequest, Reason: "negative retention"})
 		return
 	}
-	r.clock++
-	r.evaluate(&fetch{from: from, arrived: r.clock, retain: &p})
+	r.evaluate(&fetch{from: from, arrived: r.arrival(), retain: &p})
 }
 
 func (r *Reader) evaluateRetain(f *fetch) {

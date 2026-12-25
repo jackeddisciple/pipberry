@@ -138,6 +138,14 @@ func (t *telemetry) told(body any) (before writer.Standing) {
 	return before
 }
 
+// serves tells whether the agent has the group, by what its writer said last.
+func (t *telemetry) serves(cg string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	g := t.groups[cg]
+	return g != nil && g.held.Serving
+}
+
 func (t *telemetry) stepped(now ownership.Holding, epoch uint64) string {
 	switch {
 	case now.Epoch != epoch || now.Owner != t.self:

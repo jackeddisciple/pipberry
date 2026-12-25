@@ -80,17 +80,7 @@ func TestAReaderOfAPrunedLogFallsBackToAnOlderCheckpoint(t *testing.T) {
 	}
 	coretest.Prune(t, s, cg, stride, 32)
 	for _, gen := range []uint64{48, 64} {
-		key := format.CheckpointKey(cg, gen)
-		ck, err := format.DecodeCheckpoint(get(t, s, key))
-		if err != nil {
-			t.Fatal(err)
-		}
-		ck.Partitions[0].Producers = nil
-		raw, err := format.EncodeCheckpoint(ck)
-		if err != nil {
-			t.Fatal(err)
-		}
-		overwrite(t, s, key, raw)
+		spoilCheckpoint(t, s, gen)
 	}
 	r := w.addReaderWith(prunable())
 	if got := w.readAll(r, 0); len(got) != 68 {

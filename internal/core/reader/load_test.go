@@ -9,6 +9,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
 
@@ -82,15 +83,11 @@ func TestALoadedReaderKnowsTheLogStart(t *testing.T) {
 	}
 }
 
-// A checkpoint the log does not continue costs the reader a replay, not the
-// group.
-func TestAReaderDropsACheckpointTheLogDoesNotContinue(t *testing.T) {
-	w, s := memWorld(t, memory.Config{})
-	w.addCheckpointingWriter(8)
-	for range 14 {
-		w.produce(1)
-	}
-	key := format.CheckpointKey(cg, 8)
+// spoilCheckpoint has the one at gen know no producers, so that the record
+// after it does not continue it.
+func spoilCheckpoint(t *testing.T, s store.Store, gen uint64) {
+	t.Helper()
+	key := format.CheckpointKey(cg, gen)
 	ck, err := format.DecodeCheckpoint(get(t, s, key))
 	if err != nil {
 		t.Fatal(err)
@@ -101,6 +98,17 @@ func TestAReaderDropsACheckpointTheLogDoesNotContinue(t *testing.T) {
 		t.Fatal(err)
 	}
 	overwrite(t, s, key, raw)
+}
+
+// A checkpoint the log does not continue costs the reader a replay, not the
+// group.
+func TestAReaderDropsACheckpointTheLogDoesNotContinue(t *testing.T) {
+	w, s := memWorld(t, memory.Config{})
+	w.addCheckpointingWriter(8)
+	for range 14 {
+		w.produce(1)
+	}
+	spoilCheckpoint(t, s, 8)
 	r := w.addReader("c1")
 	if got := w.readAll(r, 0); len(got) != 14 {
 		t.Fatalf("read %d records", len(got))

@@ -28,7 +28,7 @@ func minio(t *testing.T, mod func(*BucketConfig)) Target {
 		t.Fatalf("refusing non-local endpoint %q", endpoint)
 	}
 	c := BucketConfig{Provider: "minio", S3: s3.Config{
-		Endpoint: endpoint, Bucket: "pipberry-lab", PathStyle: true, Prefix: "test/" + time.Now().UTC().Format("20060102T150405.000000000"),
+		Endpoint: endpoint, Bucket: "pipberry-lab", PathStyle: true, Prefix: "test/" + t.Name() + "/" + time.Now().UTC().Format("20060102T150405.000000000"),
 		AccessKey: getenv("PIPBERRY_S3_ACCESS_KEY", "pipberry"), SecretKey: getenv("PIPBERRY_S3_SECRET_KEY", "pipberry-local-only"),
 	}}
 	upstream, err := faultproxy.UpstreamOf(endpoint)

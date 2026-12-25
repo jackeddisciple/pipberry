@@ -41,8 +41,8 @@ func (r *Result) Report(source, charts string) (text string, files map[string]st
 	say("# B-15: %s of load and trouble\n", hours(r.Ran.D()))
 	say("Do records survive a day in which something goes wrong every few minutes, and does anything pile up?\n")
 	say("%d agents and a collector shared a bucket for %s, all processes of their own. Writers appended %s records a", p.Agents, hours(r.Ran.D()), figure(rate))
-	say("second to %d partitions, a consumer group read them as they came, and every %v another reader started", partitions, p.Cold.D())
-	say("over from the beginning of a partition. Every %v something went wrong, %d times in all. Each record says", p.Every.D(), len(r.Troubles))
+	say("second to %d partitions, a consumer group read them as they came, and every %v another reader started", partitions, short(p.Cold.D()))
+	say("over from the beginning of a partition. Every %v something went wrong, %d times in all. Each record says", short(p.Every.D()), len(r.Troubles))
 	say("who wrote it and which it is, so every reader can tell if one that was acknowledged is missing, there")
 	say("twice, changed, somewhere else or in another order.\n")
 	say("Generated from `%s` by `make soak-report`. Do not edit by hand. What is allowed was", source)
@@ -64,9 +64,13 @@ func (r *Result) Report(source, charts string) (text string, files map[string]st
 		say("| %s | %d | %d | %d | %s | %s to %s |", s.Topic, s.Partitions, s.CGSize, s.Writers, figure(s.Rate), count(uint64(s.Min)), count(uint64(s.Max)))
 	}
 	say("\n%s records were sent and %s acknowledged. Half of them took %v, 99%% at most %v, and the slowest", count(r.Sent), count(r.Acked), short(r.Latency.Quantile(0.5)), short(r.Latency.Quantile(0.99)))
-	say("%v, from when they were due and with all retries. Of %s nobody could tell the writer, and %s of them", short(r.Latency.Max()), count(r.Unclear), count(r.Landed))
-	say("turned out to be in the log, once. The group read %s records with %s changes of its members, and those", count(r.Read), count(uint64(r.Members)))
-	say("who started over %s in %s goes.", count(r.Reread), count(uint64(r.Rereads)))
+	say("%v, from when they were due and with all retries.", short(r.Latency.Max()))
+	if r.Unclear == 0 {
+		say("The writers learned what became of every one.")
+	} else {
+		say("What became of %s of them the writers never learned, and %s of those turned out to be in the log, once.", count(r.Unclear), count(r.Landed))
+	}
+	say("The group read %s records with %s changes of its members, and those who started over %s in %s goes.", count(r.Read), count(uint64(r.Members)), count(r.Reread), count(uint64(r.Rereads)))
 
 	say("\n## Trouble\n")
 	say("The slowest append is that of all that were due from one trouble to the next.\n")
@@ -131,7 +135,7 @@ func (r *Result) Report(source, charts string) (text string, files map[string]st
 	}
 
 	say("## Bucket\n")
-	say("Records older than %v are trimmed and collected every %v, and with them the commits that nothing", p.Retention.D(), p.Collect.D())
+	say("Records older than %v are trimmed and collected every %v, and with them the commits that nothing", short(p.Retention.D()), short(p.Collect.D()))
 	say("needs any more. The offsets a consumer group commits are a chain that nothing prunes yet.\n")
 	objects := func(kind string) func(*Sample) float64 {
 		return func(s *Sample) float64 {
@@ -198,19 +202,31 @@ func where(s string) string {
 
 func hours(d time.Duration) string {
 	if d < time.Hour {
-		return d.Round(time.Second).String()
+		return short(d.Round(time.Second))
 	}
-	return figure(d.Hours()) + " hours"
+	n := figure(d.Hours())
+	if n == "1" {
+		return "1 hour"
+	}
+	return n + " hours"
 }
 
-func short(d time.Duration) time.Duration {
+func short(d time.Duration) string {
+	to := 100 * time.Microsecond
 	switch {
 	case d >= 10*time.Second:
-		return d.Round(100 * time.Millisecond)
+		to = 100 * time.Millisecond
 	case d >= time.Second:
-		return d.Round(10 * time.Millisecond)
+		to = 10 * time.Millisecond
 	}
-	return d.Round(100 * time.Microsecond)
+	s := d.Round(to).String()
+	if strings.HasSuffix(s, "m0s") {
+		s = s[:len(s)-2]
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = s[:len(s)-2]
+	}
+	return s
 }
 
 func unit(name string) func(float64) string {

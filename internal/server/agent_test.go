@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -484,22 +485,28 @@ func (l *lockedBuffer) Write(p []byte) (int, error) {
 	return l.b.Write(p)
 }
 
-// alerts returns the error lines the agent logged as alerts.
-func (l *lockedBuffer) alerts(t *testing.T) []map[string]any {
+// lines returns what the agent logged with this message.
+func (l *lockedBuffer) lines(t *testing.T, msg string) []map[string]any {
 	t.Helper()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var out []map[string]any
-	for line := range strings.SplitSeq(strings.TrimSpace(l.b.String()), "\n") {
+	for line := range strings.Lines(l.b.String()) {
 		var m map[string]any
 		if err := json.Unmarshal([]byte(line), &m); err != nil {
 			t.Fatalf("log line %q: %v", line, err)
 		}
-		if m["msg"] == "alert" && m["level"] == "ERROR" {
+		if m["msg"] == msg {
 			out = append(out, m)
 		}
 	}
 	return out
+}
+
+// alerts returns the error lines the agent logged as alerts.
+func (l *lockedBuffer) alerts(t *testing.T) []map[string]any {
+	t.Helper()
+	return slices.DeleteFunc(l.lines(t, "alert"), func(m map[string]any) bool { return m["level"] != "ERROR" })
 }
 
 func startLoggedAgent(t *testing.T, s store.Store, wc writer.Config) (*Agent, *lockedBuffer) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -134,12 +136,15 @@ func certificates(ts *testscript.TestScript, neg bool, args []string) {
 	}
 }
 
-// runid VAR sets VAR to a token unique to this run, for bucket prefixes.
+var runs atomic.Uint64
+
+// runid VAR sets VAR to what no other script and no other run gets, for
+// prefixes and users. Scripts that start together may read the same time.
 func runid(ts *testscript.TestScript, neg bool, args []string) {
 	if neg || len(args) != 1 {
 		ts.Fatalf("usage: runid VAR")
 	}
-	ts.Setenv(args[0], time.Now().UTC().Format("20060102T150405.000000000"))
+	ts.Setenv(args[0], fmt.Sprintf("%s-%d", time.Now().UTC().Format("20060102T150405.000000000"), runs.Add(1)))
 }
 
 // minio-role agent|collector USER PREFIX makes a user on the local MinIO

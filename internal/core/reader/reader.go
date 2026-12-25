@@ -172,6 +172,13 @@ type Acked struct {
 
 type AckedResult struct{}
 
+// Rest has the reader let go of the log if nobody asked about it for Idle.
+// Whoever asks next has it read again, as after a start.
+type Rest struct{ Idle time.Duration }
+
+// Rested says how many appends the reader let go of, none if it could not.
+type Rested struct{ Appends int }
+
 // Reader serves one commit group's committed records.
 type Reader struct {
 	cfg    Config
@@ -203,6 +210,8 @@ type Reader struct {
 
 	lastFetch  time.Duration
 	refreshing bool
+	// asked is when the last request came that needed the log.
+	asked time.Duration
 
 	waiting []*fetch
 	polls   []*fetch
@@ -296,8 +305,10 @@ func (r *Reader) Handle(ev core.Event, e env.Env) []core.Effect {
 		case Acked:
 			r.acked[b.Ref] = max(r.acked[b.Ref], b.Next)
 			r.emit(core.Reply{To: ev.From, Body: AckedResult{}})
+		case Rest:
+			r.emit(core.Reply{To: ev.From, Body: Rested{Appends: r.rest(b.Idle)}})
 		default:
-			r.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("reader takes Fetch, Reach, Retain or Acked, not %T", ev.Body)})
+			r.reply(ev.From, Result{Code: core.InvalidRequest, Reason: fmt.Sprintf("reader takes Fetch, Reach, Retain, Acked or Rest, not %T", ev.Body)})
 		}
 	case core.StoreResult:
 		if o, ok := r.ops[ev.ID]; ok && !o.timer {
@@ -362,10 +373,19 @@ func (r *Reader) fetch(from core.ClientRef, req Fetch) {
 	}
 	req.MaxWait = min(req.MaxWait, r.cfg.MaxWait)
 	now := r.env.Now()
-	r.clock++
 	r.lastFetch = now
-	r.evaluate(&fetch{from: from, req: req, arrived: r.clock, deadline: now + req.MaxWait})
+	r.evaluate(&fetch{from: from, req: req, arrived: r.arrival(), deadline: now + req.MaxWait})
 	r.armRefresh()
+}
+
+// arrival is the clock's count for a request that needs the log.
+func (r *Reader) arrival() uint64 {
+	if r.env.Buggify(env.SiteReaderRest) {
+		r.letGo()
+	}
+	r.clock++
+	r.asked = r.env.Now()
+	return r.clock
 }
 
 // reach leaves the refresh timer alone: nobody is reading.
@@ -374,8 +394,7 @@ func (r *Reader) reach(from core.ClientRef, b Reach) {
 		r.reply(from, Result{Code: core.InvalidRequest, Reason: "bad topic"})
 		return
 	}
-	r.clock++
-	r.evaluate(&fetch{from: from, req: Fetch{Topic: b.Ref.Topic, Partition: b.Ref.Partition, Offset: b.Offset, Mode: Fresh}, arrived: r.clock, reach: true})
+	r.evaluate(&fetch{from: from, req: Fetch{Topic: b.Ref.Topic, Partition: b.Ref.Partition, Offset: b.Offset, Mode: Fresh}, arrived: r.arrival(), reach: true})
 }
 
 // current reports whether the known head may answer f. Committed records

@@ -115,7 +115,7 @@ func TestTheReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"# B-15: 5 hours of load and trouble",
+		"# B-15: 5 hours of load and trouble", "| 25m | 50 MiB |",
 		"| Appends that fail for good | 0.1% | 0.05% (100 of 200000) | ✓ |",
 		"| Records lost, doubled, changed or out of order, and everything else that must not happen | 0 | 7 | **failed** |",
 		"the first 1 of 7:", "- `orders/1: record 3 of writer 0 was acknowledged",
@@ -142,6 +142,38 @@ func TestTheReport(t *testing.T) {
 	// There is no agent b in it, which is no line and not one at zero.
 	if !strings.Contains(charts["memory.svg"], `<path class="l l1" d=""/>`) {
 		t.Error("an agent that was down has a line")
+	}
+}
+
+func TestTheReportSaysWhatWritersNeverLearned(t *testing.T) {
+	for unclear, want := range map[uint64]string{
+		0:    "The writers learned what became of every one. The group",
+		1234: "What became of 1,234 of them the writers never learned, and 56 of those turned out to be in the log, once. The group",
+	} {
+		r := made(5 * time.Hour)
+		r.Unclear, r.Landed = unclear, min(unclear, 56)
+		page, _, err := r.Report("x.json", "x")
+		if err != nil || !strings.Contains(strings.ReplaceAll(page, "\n", " "), want) {
+			t.Errorf("%d unclear: %v, the page does not say %q:\n%s", unclear, err, want, page)
+		}
+	}
+}
+
+func TestDurationsAreWrittenAsPeopleDo(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		time.Hour: "1h", 90 * time.Minute: "1h30m", 10 * time.Minute: "10m", 62*time.Second + 520*time.Millisecond: "1m2.5s",
+		30 * time.Second: "30s", 1234 * time.Millisecond: "1.23s", 360_444 * time.Microsecond: "360.4ms", 0: "0s",
+	} {
+		if got := short(d); got != want {
+			t.Errorf("%v is %q, not %q", d, got, want)
+		}
+	}
+	for d, want := range map[time.Duration]string{
+		20 * time.Minute: "20m", 59*time.Minute + 59*time.Second: "59m59s", time.Hour + 27*time.Second: "1 hour", 90 * time.Minute: "1.5 hours", 24 * time.Hour: "24 hours",
+	} {
+		if got := hours(d); got != want {
+			t.Errorf("%v is %q, not %q", d, got, want)
+		}
 	}
 }
 

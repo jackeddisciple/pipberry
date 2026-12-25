@@ -290,9 +290,9 @@ sim-campaign: build ## 1,000 seeds per scenario, or its SHARD=i/n, a tenth audit
 	@bin/pipberry sim campaign --scenario all --seeds 15000 --shard $(SHARD) --verify 10 --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/campaign.json
 
 .PHONY: sim-nightly
-sim-nightly: build ## SEEDS (100,000) swarm seeds from today's date, or its SHARD=i/n, every 19th audited, changed by SIM_ARGS
+sim-nightly: build ## SEEDS (100,000) swarm seeds of today's own, or their SHARD=i/n, every 19th audited, changed by SIM_ARGS
 	@mkdir -p $(SIM_OUT)
-	@bin/pipberry sim campaign --scenario swarm --seeds $(SEEDS) --from $$(date -u +%Y%m%d)00000 --shard $(SHARD) --verify 19 --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/nightly.json $(SIM_ARGS)
+	@bin/pipberry sim campaign --scenario swarm --seeds $(SEEDS) --from $$(date -u +%Y%m%d)0000000 --shard $(SHARD) --verify 19 --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/nightly.json $(SIM_ARGS)
 
 .PHONY: sim-double
 sim-double: bin/pipberry ## DOUBLE_SEEDS (1,000) seeds twice in one process and in two, GOMAXPROCS 1 then more: traces must agree

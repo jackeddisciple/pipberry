@@ -128,9 +128,38 @@ func (r *Reader) outrun(why string) {
 
 // reset forgets the chain and reads it again.
 func (r *Reader) reset() {
+	r.unlearn()
+	r.startSync()
+}
+
+func (r *Reader) unlearn() {
 	r.st, r.index, r.base = chain.New(r.cfg.Producers), map[format.PartitionRef]*partIndex{}, 0
 	r.sync, r.synced = nil, false
-	r.startSync()
+}
+
+func (r *Reader) rest(idle time.Duration) int {
+	if r.refreshing || r.env.Now()-r.asked < idle {
+		return 0
+	}
+	return r.letGo()
+}
+
+// letGo forgets the chain, which is most of what a reader keeps, unless it is
+// being read. It returns how many appends that were.
+func (r *Reader) letGo() int {
+	if r.sync != nil || len(r.reads) > 0 || r.halted != "" {
+		return 0
+	}
+	n := 0
+	//pipberry:orderless a sum
+	for _, pi := range r.index {
+		for i := range pi.extents {
+			n += len(pi.extents[i].blocks)
+		}
+	}
+	r.unlearn()
+	r.below, r.genesis, r.outruns, r.passed = 0, false, 0, 0
+	return n
 }
 
 func (r *Reader) list() {

@@ -29,8 +29,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: "**/go.mod"
-      - name: swarm seeds from today's date, every 19th audited, shard ${{ matrix.shard }} of 4
-        run: make sim-nightly SEEDS=${{ inputs.seeds || '100000' }} SHARD=${{ matrix.shard }}/4
+      - name: today's swarm seeds, every 19th audited, shard ${{ matrix.shard }} of 4
+        env:
+          SEEDS: ${{ inputs.seeds || '100000' }}
+        run: make sim-nightly SEEDS="$SEEDS" SHARD=${{ matrix.shard }}/4
       - name: minimize what failed
         if: failure()
         run: |
@@ -92,7 +94,9 @@ jobs:
           key: fuzz-${{ matrix.shard }}-${{ github.run_id }}
           restore-keys: fuzz-${{ matrix.shard }}-
       - name: every parser and the whole API, shard ${{ matrix.shard }} of 4
-        run: make fuzz FUZZTIME=${{ inputs.fuzztime || '5m' }} SHARD=${{ matrix.shard }}/4
+        env:
+          FUZZTIME: ${{ inputs.fuzztime || '5m' }}
+        run: make fuzz FUZZTIME="$FUZZTIME" SHARD=${{ matrix.shard }}/4
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

@@ -67,6 +67,10 @@ type AgentConfig struct {
 	// RetentionInterval is how often the agent trims the groups it owns by
 	// their topics' retention. Zero never does.
 	RetentionInterval time.Duration
+	// ReaderIdle is how long the agent remembers the log of a group that
+	// another one serves once nobody reads it here. Zero means
+	// DefaultReaderIdle.
+	ReaderIdle time.Duration
 	// Liveness makes the agent part of a cluster that moves groups by
 	// itself. Nil means groups move only when a client or operator asks.
 	Liveness *liveness.Config
@@ -217,6 +221,7 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 		return nil, err
 	}
 	a.startRetention()
+	a.startResting()
 	log.Info("agent ready", "cluster", cfg.Cluster, "mode", Mode, "version", cfg.Version)
 	return a, nil
 }

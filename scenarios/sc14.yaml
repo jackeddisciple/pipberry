@@ -57,6 +57,7 @@ buggify:
   hint.fail: {on: 50, p: 100}
   ckpt.now: {on: 50, p: [1, 25]}
   owner.idle_probe: {on: 50, p: [1, 25]}
+  reader.rest: {on: 50, p: [1, 25]}
   runtime.small_mailbox: {on: 50, p: [1, 25]}
   gc.eager: {on: 50, p: [1, 25]}
 
