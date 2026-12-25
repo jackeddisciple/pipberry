@@ -188,6 +188,10 @@ pipberry_alerts_total{code="corrupt_chain"} 0
 pipberry_alerts_total{code="uncertain"} 1
 pipberry_alerts_total{code="budget_exhausted"} 0
 pipberry_alerts_total{code="corrupt_checkpoint"} 0
+# HELP pipberry_refused_calls_total Requests turned away for their token.
+# TYPE pipberry_refused_calls_total counter
+pipberry_refused_calls_total{reason="unauthenticated"} 0
+pipberry_refused_calls_total{reason="permission_denied"} 0
 # HELP pipberry_group_state What the agent does with a group: 1 for the state it is in.
 # TYPE pipberry_group_state gauge
 pipberry_group_state{cg="orders.g0",state="serving"} 1

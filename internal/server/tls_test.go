@@ -212,7 +212,7 @@ func TestForwardingOverTLS(t *testing.T) {
 		}
 		t.Cleanup(a.Close)
 		secure := secured(t, files)
-		serveOn(t, ln, NewHandler(a, HTTPConfig{Tokens: []string{token}, ForwardToOwner: true, TLS: secure}), secure)
+		serveOn(t, ln, NewHandler(a, HTTPConfig{Tokens: everything(t, token), ForwardToOwner: true, TLS: secure}), secure)
 		return a, "https://" + ln.Addr().String()
 	}
 	produce := func(url, topic string) *pipberryv1.ProduceResponse {

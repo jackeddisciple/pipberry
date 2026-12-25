@@ -24,7 +24,7 @@ server:
   agent_id: ""                     # the host name if empty; keep it stable across restarts
   advertise_url: ""                # where others reach this agent; from listen if empty
   forward_to_owner: false
-  tokens_file: ""                  # one bearer token per line; empty means no auth
+  tokens_file: ""                  # lines of pipberry token new; empty means no auth
   tls_cert_file: ""                # PEM, the whole chain; the agent speaks nothing but TLS then
   tls_key_file: ""
   tls_client_ca_file: ""           # clients need a certificate signed by this CA

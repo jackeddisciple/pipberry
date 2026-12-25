@@ -2,6 +2,9 @@ package pipberry
 
 import (
 	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -9,6 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/jackeddisciple/pipberry/internal/server"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
 
@@ -98,6 +102,34 @@ func TestTokens(t *testing.T) {
 	c := dial(t, a.url, WithToken("s3cret"))
 	createTopic(t, c, "orders", TopicSpec{Partitions: 1})
 	if _, err := c.Producer("orders", ProducerOptions{}).Send(testCtx(t), Record{Value: []byte("x")}).Wait(testCtx(t)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A token that is good for less is refused at once. Nothing was written, so
+// the producer is as good as before.
+func TestATokenThatIsNotGoodForIt(t *testing.T) {
+	token, grant, err := server.NewToken("app", []server.Scope{server.ScopeConsume})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "tokens")
+	if err := os.WriteFile(file, []byte(grant.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tokens, err := server.ReadTokens(file, nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := startLive(t, memory.New(memory.Config{}), "agent-a", server.HTTPConfig{Tokens: tokens})
+	c := dial(t, a.url, WithToken(token))
+	p := c.Producer("orders", ProducerOptions{})
+	for range 2 {
+		if _, err := p.SendTo(testCtx(t), 0, Record{Value: []byte("x")}).Wait(testCtx(t)); connect.CodeOf(err) != connect.CodePermissionDenied || errors.Is(err, ErrUnknownResult) || errors.Is(err, ErrNotSent) {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := c.CreateTopic(testCtx(t), "orders", TopicSpec{Partitions: 1}); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatal(err)
 	}
 }

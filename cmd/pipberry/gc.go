@@ -17,7 +17,6 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/gc"
 	"github.com/jackeddisciple/pipberry/internal/format"
-	"github.com/jackeddisciple/pipberry/internal/metrics"
 	"github.com/jackeddisciple/pipberry/internal/server"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/dir"
@@ -68,7 +67,7 @@ multipart uploads older than a day. The bucket comes from --config (or
 PIPBERRY_* overrides); --dir plans over a snapshot directory. --dry-run only
 reports. Any number of runs may overlap, so run it from as many schedules as
 you like, about once a day. With --every it stays up, runs that often and serves
-/metrics on --listen, over TLS if the config has a certificate for the server.
+/metrics on --listen, with the certificate and the tokens of the server section.
 
 Only this command deletes, so it takes credentials of its own from
 PIPBERRY_GC_ACCESS_KEY and PIPBERRY_GC_SECRET_KEY, or else those of the
@@ -123,7 +122,7 @@ func (c *cli) collectEvery(ctx context.Context, every time.Duration, listen stri
 			return err
 		}
 		log := server.NewLogger(c.stderr, cmp.Or(cfg.Telemetry.LogFormat, server.LogText), cfg.Telemetry.LogLevel)
-		secure, err := secured(cfg.Server, log)
+		tokens, secure, err := c.guarded(cfg.Server, log)
 		if err != nil {
 			return err
 		}
@@ -132,7 +131,7 @@ func (c *cli) collectEvery(ctx context.Context, every time.Duration, listen stri
 			return err
 		}
 		mux := http.NewServeMux()
-		mux.Handle("GET /metrics", metrics.Handler(append(sources, meters.Metrics)...))
+		mux.Handle("GET /metrics", tokens.Scrape(nil, append(sources, meters.Metrics)...))
 		mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 		srv := server.NewHTTPServer(listen, mux, secure, log)
 		go func() { _ = server.Serve(srv, ln) }()

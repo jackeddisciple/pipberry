@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"connectrpc.com/connect"
+
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/ownership"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
@@ -50,6 +52,7 @@ var (
 	takeoverReasons = []format.ChangeReason{format.ReasonTakeover, format.ReasonHandoff}
 	stepdownReasons = []string{steppedFenced, steppedHandoff, steppedHalted}
 	readModes       = []reader.Mode{reader.Cached, reader.Fresh}
+	refusals        = []connect.Code{connect.CodeUnauthenticated, connect.CodePermissionDenied}
 	appendCodes     = []core.Code{core.Committed, core.Duplicate, core.NotOwner, core.UnknownResult, core.Unavailable, core.OutOfOrderSequence, core.UnknownProducer, core.InvalidRequest, core.TopicNotFound}
 )
 
@@ -62,6 +65,7 @@ type telemetry struct {
 	fetches  map[reader.Mode]*metrics.Histogram
 	outcomes map[writer.Outcome]*atomic.Uint64
 	alerts   map[core.AlertCode]*atomic.Uint64
+	refused  map[connect.Code]*atomic.Uint64
 
 	mu     sync.Mutex
 	groups map[string]*groupMeters
@@ -75,7 +79,7 @@ type groupMeters struct {
 }
 
 func newTelemetry(self string) *telemetry {
-	t := &telemetry{self: self, results: map[core.Code]*atomic.Uint64{}, fetches: map[reader.Mode]*metrics.Histogram{}, outcomes: map[writer.Outcome]*atomic.Uint64{}, alerts: map[core.AlertCode]*atomic.Uint64{}, groups: map[string]*groupMeters{}}
+	t := &telemetry{self: self, results: map[core.Code]*atomic.Uint64{}, fetches: map[reader.Mode]*metrics.Histogram{}, outcomes: map[writer.Outcome]*atomic.Uint64{}, alerts: map[core.AlertCode]*atomic.Uint64{}, refused: map[connect.Code]*atomic.Uint64{}, groups: map[string]*groupMeters{}}
 	for i := range t.appends {
 		t.appends[i] = metrics.NewHistogram(metrics.Latencies...)
 	}
@@ -91,8 +95,14 @@ func newTelemetry(self string) *telemetry {
 	for _, c := range core.AlertCodes() {
 		t.alerts[c] = new(atomic.Uint64)
 	}
+	for _, c := range refusals {
+		t.refused[c] = new(atomic.Uint64)
+	}
 	return t
 }
+
+// refuse counts a request turned away for its token.
+func (t *telemetry) refuse(c connect.Code) { t.refused[c].Add(1) }
 
 func (t *telemetry) group(cg string) *groupMeters {
 	g := t.groups[cg]
@@ -220,6 +230,11 @@ func (t *telemetry) write(w *metrics.Writer) {
 	w.Counter(alerts, "What an operator has to look at. The log says more.")
 	for _, c := range core.AlertCodes() {
 		w.Sample(alerts, float64(t.alerts[c].Load()), "code", string(c))
+	}
+	const refused = "pipberry_refused_calls_total"
+	w.Counter(refused, "Requests turned away for their token.")
+	for _, c := range refusals {
+		w.Sample(refused, float64(t.refused[c].Load()), "reason", c.String())
 	}
 
 	t.mu.Lock()

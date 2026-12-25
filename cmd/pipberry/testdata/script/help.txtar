@@ -37,6 +37,7 @@ Operate:
   provider    Run the provider lab
   sim         Run deterministic simulations
   storage     Check that a bucket gives Pipberry the guarantees it needs
+  token       Make tokens for the API
   verify      Audit a bucket or snapshot from storage alone
 
 Additional Commands:

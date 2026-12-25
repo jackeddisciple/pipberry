@@ -10,6 +10,7 @@ logged, at any level and in any encoding.
 | `store request` | debug, or warn if the store failed | One HTTP request | `op`, `key`, `outcome`, `status`, `ms`, `attempt`, `request_id`, `err` |
 | `group state` | info | A group changed its [state](metrics.md#groups) | `cg`, `state`, `was`, `epoch`, `head`, `reason` |
 | `ownership` | info | A takeover or handoff was asked for | `cg`, `request`, `code`, `owner`, `epoch`, `reason` |
+| `admin call` | info | Somebody created or altered a topic or moved a partition | `call`, `by` (the name of the token), `code`, `request` |
 | `retention` | info | Records were trimmed | `topic`, `partition`, `before`, `log_start` |
 | `alert` | error | What an operator has to look at | `code`, `actor`, `reason`, and the objects it is about without the blocks in them |
 

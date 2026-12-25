@@ -2,10 +2,8 @@ package server
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"net/http"
-	"strings"
 
 	"connectrpc.com/connect"
 
@@ -20,17 +18,14 @@ const AgentHeader = "Pipberry-Agent"
 const DefaultMaxRequestBytes = 16 << 20
 
 type HTTPConfig struct {
-	// Tokens are the accepted bearer tokens. None means no authentication,
-	// which suits local development only.
-	Tokens          []string
+	Tokens          *Tokens
 	MaxRequestBytes int
 	// ForwardToOwner passes produces for groups of another agent on to it
 	// instead of sending the client there.
 	ForwardToOwner bool
 	// TLS is how this agent serves and talks to others. Nil is without.
 	TLS *TLS
-	// Metrics are served at /metrics next to those of the agent, to who has a
-	// token if there are any.
+	// Metrics are served at /metrics next to those of the agent.
 	Metrics []metrics.Source
 }
 
@@ -46,7 +41,7 @@ func NewHandler(a *Agent, cfg HTTPConfig) http.Handler {
 		s.fwd = newForwarder(a.ID(), cfg.TLS)
 	}
 	path, h := pipberryv1connect.NewLogServiceHandler(s,
-		connect.WithInterceptors(agentHeader(a.ID()), bearer(cfg.Tokens)),
+		connect.WithInterceptors(agentHeader(a.ID()), a.guard(cfg.Tokens)),
 		connect.WithReadMaxBytes(cfg.MaxRequestBytes),
 	)
 	mux.Handle(path, h)
@@ -54,14 +49,7 @@ func NewHandler(a *Agent, cfg HTTPConfig) http.Handler {
 		w.Header().Set(AgentHeader, a.ID())
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	scrape := metrics.Handler(a.scraped(cfg.Metrics)...)
-	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
-		if !authorized(cfg.Tokens, r.Header) {
-			http.Error(w, needsToken, http.StatusUnauthorized)
-			return
-		}
-		scrape.ServeHTTP(w, r)
-	})
+	mux.Handle("GET /metrics", cfg.Tokens.Scrape(a.meters.refuse, a.scraped(cfg.Metrics)...))
 	return mux
 }
 
@@ -81,34 +69,4 @@ func agentHeader(id string) connect.UnaryInterceptorFunc {
 			return res, nil
 		}
 	}
-}
-
-// bearer is the authentication stub: static tokens compared in constant time.
-func bearer(tokens []string) connect.UnaryInterceptorFunc {
-	return func(next connect.UnaryFunc) connect.UnaryFunc {
-		if len(tokens) == 0 {
-			return next
-		}
-		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-			if !authorized(tokens, req.Header()) {
-				return nil, connect.NewError(connect.CodeUnauthenticated, errors.New(needsToken))
-			}
-			return next(ctx, req)
-		}
-	}
-}
-
-const needsToken = "a valid bearer token is required"
-
-func authorized(tokens []string, h http.Header) bool {
-	got, ok := strings.CutPrefix(h.Get("Authorization"), "Bearer ")
-	return len(tokens) == 0 || ok && accepted(tokens, got)
-}
-
-func accepted(tokens []string, got string) bool {
-	match := 0
-	for _, t := range tokens {
-		match |= subtle.ConstantTimeCompare([]byte(t), []byte(got))
-	}
-	return match == 1
 }

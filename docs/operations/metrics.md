@@ -1,7 +1,7 @@
 # Metrics
 
-Every agent serves `GET /metrics` in the Prometheus text format, to who has a token if the API needs
-one. A scrape asks nothing of the object store. The collector serves its own with
+Every agent serves `GET /metrics` in the Prometheus text format, to who has a token with the
+[scope](security.md#tokens) `metrics` if the API needs any. A scrape asks nothing of the object store. The collector serves its own with
 `pipberry gc run --every 1h --listen :9091`.
 
 ## Appends
@@ -53,6 +53,7 @@ An append goes through these stages, and `all` is the whole way from request to 
 | `pipberry_cluster_groups` | gauge | `owned` | Groups by whether an agent that is up owns them. One that died has no metrics, so every agent counts all |
 | `pipberry_cluster_agents` | gauge | `state` | Agents that are `live`, `leaving` or `dead` |
 | `pipberry_alerts_total` | counter | `code` | What an operator has to look at. The [log](runbooks.md) has the details |
+| `pipberry_refused_calls_total` | counter | `reason` | Requests turned away because they had no good token (`unauthenticated`) or one for something else (`permission_denied`) |
 
 | `state` | |
 |---|---|

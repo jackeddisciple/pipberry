@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -133,19 +134,25 @@ type reread[T any] struct {
 	log   *slog.Logger
 	// every is how often the files are looked at, at most.
 	every time.Duration
+	began time.Time
+	// next is when to look again, counted from began.
+	next atomic.Int64
+	now  atomic.Pointer[T]
 
+	// mu is held by the one that looks. The others go on with what there is.
 	mu   sync.Mutex
-	now  T
 	seen []fs.FileInfo
-	next time.Time
 }
 
 func newReread[T any](log *slog.Logger, make func() (T, error), files ...string) (*reread[T], error) {
-	r := &reread[T]{files: slices.DeleteFunc(files, func(f string) bool { return f == "" }), make: make, log: log, every: time.Second}
+	r := &reread[T]{files: slices.DeleteFunc(files, func(f string) bool { return f == "" }), make: make, log: log, every: time.Second, began: time.Now()}
 	r.seen = r.look()
-	var err error
-	r.now, err = make()
-	return r, err
+	made, err := make()
+	if err != nil {
+		return nil, err
+	}
+	r.now.Store(&made)
+	return r, nil
 }
 
 func (r *reread[T]) look() []fs.FileInfo {
@@ -164,24 +171,25 @@ func unchanged(a, b fs.FileInfo) bool {
 }
 
 func (r *reread[T]) get() T {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	at := time.Now()
-	if at.Before(r.next) {
-		return r.now
+	if at := time.Since(r.began); int64(at) >= r.next.Load() && r.mu.TryLock() {
+		defer r.mu.Unlock()
+		r.next.Store(int64(at + r.every))
+		r.again()
 	}
-	r.next = at.Add(r.every)
+	return *r.now.Load()
+}
+
+func (r *reread[T]) again() {
 	seen := r.look()
 	if slices.EqualFunc(seen, r.seen, unchanged) {
-		return r.now
+		return
 	}
 	r.seen = seen
 	made, err := r.make()
 	if err != nil {
 		r.log.Warn("changed files are no good, the old ones stay in use", "files", r.files, "err", err)
-		return r.now
+		return
 	}
 	r.log.Info("files changed and are in use", "files", r.files)
-	r.now = made
-	return made
+	r.now.Store(&made)
 }

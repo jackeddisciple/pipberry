@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"errors"
@@ -47,7 +46,8 @@ type serveOptions struct {
 	bucket *bucket
 	agent  string
 	listen string
-	tokens []string
+	tokens *server.Tokens
+	secure *server.TLS
 }
 
 // bucket is a store a command opened.
@@ -132,7 +132,8 @@ func (c *cli) serverCmd() *cobra.Command {
 			if opts.agent == "" {
 				opts.agent = hostAgentID()
 			}
-			if opts.tokens, err = c.tokens(cfg.Server.TokensFile); err != nil {
+			log := server.NewLogger(c.stderr, cfg.Telemetry.LogFormat, cfg.Telemetry.LogLevel).With("agent", opts.agent)
+			if opts.tokens, opts.secure, err = c.guarded(cfg.Server, log); err != nil {
 				return err
 			}
 			if opts.bucket, err = c.openStore(cmd.Context(), cfg, access{allowSpend: allowSpend, allowUnsafe: allowUnsafe, needs: idleHour(cfg), about: "an hour of an idle agent"}); err != nil {
@@ -255,36 +256,25 @@ func (c *cli) openStore(ctx context.Context, cfg config.Config, a access) (*buck
 	return b, nil
 }
 
-// tokens come from PIPBERRY_SERVER_TOKENS (comma separated) and the tokens
-// file (one per line, # comments).
-func (c *cli) tokens(file string) ([]string, error) {
-	var out []string
+// guarded reads who may connect and how. Tokens come from
+// PIPBERRY_SERVER_TOKENS (comma separated, each good for everything) and
+// server.tokens_file.
+func (c *cli) guarded(s config.Server, log *slog.Logger) (*server.Tokens, *server.TLS, error) {
+	var bare []string
 	for t := range strings.SplitSeq(c.getenv("PIPBERRY_SERVER_TOKENS", ""), ",") {
 		if t = strings.TrimSpace(t); t != "" {
-			out = append(out, t)
+			bare = append(bare, t)
 		}
 	}
-	if file == "" {
-		return out, nil
-	}
-	f, err := os.Open(file)
+	tokens, err := server.ReadTokens(s.TokensFile, bare, log)
 	if err != nil {
-		return nil, fmt.Errorf("server.tokens_file: %w", err)
+		return nil, nil, fmt.Errorf("server.tokens_file: %w", err)
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if t := strings.TrimSpace(sc.Text()); t != "" && !strings.HasPrefix(t, "#") {
-			out = append(out, t)
-		}
+	secure, err := server.NewTLS(server.TLSFiles{Cert: s.TLSCertFile, Key: s.TLSKeyFile, ClientCA: s.TLSClientCAFile, CA: s.TLSCAFile}, log)
+	if err != nil {
+		return nil, nil, fmt.Errorf("server.tls: %w", err)
 	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("server.tokens_file: %w", err)
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("server.tokens_file %s holds no tokens", file)
-	}
-	return out, nil
+	return tokens, secure, nil
 }
 
 // hostAgentID derives a stable agent ID from the host name.
@@ -374,10 +364,6 @@ func (c *cli) serve(ctx context.Context, o serveOptions) error {
 	if err != nil {
 		return err
 	}
-	secure, err := secured(o.cfg.Server, log)
-	if err != nil {
-		return err
-	}
 	cache := server.NewBlockCache(int64(o.cfg.Read.Cache))
 	sources = append(sources, server.CacheUse(cache))
 	ln, err := net.Listen("tcp", o.listen)
@@ -405,11 +391,11 @@ func (c *cli) serve(ctx context.Context, o serveOptions) error {
 		return err
 	}
 	defer a.Close()
-	srv := server.NewHTTPServer(o.listen, server.NewHandler(a, server.HTTPConfig{Tokens: o.tokens, ForwardToOwner: o.cfg.Server.ForwardToOwner, TLS: secure, Metrics: sources}), secure, log)
+	srv := server.NewHTTPServer(o.listen, server.NewHandler(a, server.HTTPConfig{Tokens: o.tokens, ForwardToOwner: o.cfg.Server.ForwardToOwner, TLS: o.secure, Metrics: sources}), o.secure, log)
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(srv, ln) }()
 
-	info := serving{Agent: a.ID(), Cluster: a.Cluster(), URL: scheme(o.cfg.Server) + ln.Addr().String(), Store: o.bucket.tag, Auth: len(o.tokens) > 0}
+	info := serving{Agent: a.ID(), Cluster: a.Cluster(), URL: scheme(o.cfg.Server) + ln.Addr().String(), Store: o.bucket.tag, Auth: o.tokens != nil}
 	if c.json {
 		_ = c.printJSON(info)
 	} else {
@@ -439,15 +425,6 @@ func (c *cli) serve(ctx context.Context, o serveOptions) error {
 		return err
 	}
 	return nil
-}
-
-// secured reads the TLS files of a config.
-func secured(s config.Server, log *slog.Logger) (*server.TLS, error) {
-	t, err := server.NewTLS(server.TLSFiles{Cert: s.TLSCertFile, Key: s.TLSKeyFile, ClientCA: s.TLSClientCAFile, CA: s.TLSCAFile}, log)
-	if err != nil {
-		return nil, fmt.Errorf("server.tls: %w", err)
-	}
-	return t, nil
 }
 
 func loopback(addr net.Addr) bool {

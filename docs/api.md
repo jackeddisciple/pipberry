@@ -19,7 +19,7 @@ so the same endpoint speaks the Connect protocol, gRPC and gRPC-Web, in binary p
 | `HandOffPartition` | The owner commits what it accepted and seals the group for a successor |
 
 `GET /healthz` answers `ok` without authentication. `GET /metrics` has the
-[metrics](operations/metrics.md) for Prometheus and takes the same tokens as the API.
+[metrics](operations/metrics.md) for Prometheus and takes a token with the scope `metrics`.
 
 ## Results
 
@@ -55,9 +55,9 @@ Every response, errors included, carries `Pipberry-Agent: <agent id>`, so a clie
 
 ## Authentication
 
-A stub: static bearer tokens from `server.tokens_file` (one per line) or
-`PIPBERRY_SERVER_TOKENS` (comma separated), compared in constant time. With no tokens the API
-is open, and the agent warns if it listens beyond loopback.
+Bearer tokens, each good for some of `produce`, `consume`, `admin` and `metrics`: see
+[tokens](operations/security.md#tokens). Without any the API is open. Over TLS agents can also ask
+clients for a certificate.
 
 ## Plain JSON
 

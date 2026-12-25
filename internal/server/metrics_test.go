@@ -109,7 +109,7 @@ func TestTheRunningBillIsOfWhatArrived(t *testing.T) {
 }
 
 func TestMetricsNeedATokenIfTheAPIDoes(t *testing.T) {
-	s := serve(t, memory.New(memory.Config{}), HTTPConfig{Tokens: []string{"secret"}, Metrics: []metrics.Source{Requests(&store.Tally{})}})
+	s := serve(t, memory.New(memory.Config{}), HTTPConfig{Tokens: everything(t, "secret"), Metrics: []metrics.Source{Requests(&store.Tally{})}})
 	res, err := http.Get(s.url + "/metrics")
 	if err != nil {
 		t.Fatal(err)

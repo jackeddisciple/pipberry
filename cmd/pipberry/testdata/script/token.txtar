@@ -1,0 +1,53 @@
+# Every token is good for what its line says, from the moment it is there.
+exec pipberry token new ops --allow admin
+cp stdout tokens
+cp stderr ops
+stdout '^ops admin sha256:[0-9a-f]+$'
+stderr '^pipberry_[A-Za-z0-9_-]+$'
+! grep pipberry_ tokens
+
+freeport PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT &agent&
+waitfor $PIPBERRY_SERVER/healthz
+! exec pipberry topic list
+stderr 'unauthenticated: a valid bearer token is required'
+readenv PIPBERRY_TOKEN ops
+exec pipberry topic create orders --partitions 1
+! exec pipberry produce orders --file examples/orders.jsonl
+stderr 'permission_denied: the token of ops is good for admin, and this takes produce'
+
+# One more, while the agent runs.
+exec pipberry token new app --allow produce,consume
+cp stderr app
+append tokens stdout
+readenv PIPBERRY_TOKEN app
+eventually '^api-1 +live' pipberry status
+exec pipberry produce orders --file examples/orders.jsonl
+exec pipberry consume orders --partition 0 --from beginning
+stdout order-1
+! exec pipberry topic create more --partitions 1
+stderr 'permission_denied'
+
+# Who changed what can be found out later. No token can.
+kill -INT agent
+wait agent
+stderr '"msg":"admin call","agent":"api-1","call":"CreateTopic","by":"ops","code":"ok"'
+! stderr 'pipberry_[A-Za-z0-9_-]{43}'
+
+! exec pipberry token new app --allow write
+stderr 'scope "write" is none of'
+! exec pipberry token new app
+stderr 'good for nothing'
+! exec pipberry token new a/b --allow admin
+stderr 'name'
+exec pipberry token new app --allow metrics --json
+stdout '"line": "app metrics sha256:'
+
+-- pipberry.yaml --
+cluster: test
+storage:
+  provider: memory
+server:
+  agent_id: api-1
+  tokens_file: tokens

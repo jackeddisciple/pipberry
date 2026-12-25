@@ -70,8 +70,8 @@ func (f *forwarder) produce(ctx context.Context, owner, endpoint string, in *con
 	switch {
 	case err == nil:
 		return connect.NewResponse(res.Msg), nil
-	case connect.CodeOf(err) == connect.CodeUnauthenticated:
-		return nil, connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("owner %s does not accept this token", owner))
+	case connect.CodeOf(err) == connect.CodeUnauthenticated || connect.CodeOf(err) == connect.CodePermissionDenied:
+		return nil, connect.NewError(connect.CodeOf(err), fmt.Errorf("owner %s does not accept this token", owner))
 	default:
 		return connect.NewResponse(&pipberryv1.ProduceResponse{Result: ResultOf(core.UnknownResult), Reason: fmt.Sprintf("forwarded to owner %s: %v", owner, err)}), nil
 	}

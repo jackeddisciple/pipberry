@@ -1,5 +1,34 @@
 # Security
 
+## Tokens
+
+```sh
+pipberry token new orders-app --allow produce >> tokens   # the token itself goes to standard error
+```
+
+`server.tokens_file` has a line for each token: a name, what it is good for and a hash, so the file
+gives nothing away. Agents look at it at most once a second. A new line lets a token in and a deleted
+one takes it back, without a restart. A file with a mistake in it changes nothing: the agent logs
+`changed files are no good` and goes on with the old lines.
+
+| Scope | Calls |
+|---|---|
+| `produce` | `Produce` |
+| `consume` | `Fetch`, `FetchOffset`, `CommitOffset` |
+| `admin` | `CreateTopic`, `AlterTopic`, `TakeOverPartition`, `HandOffPartition` |
+| `metrics` | `GET /metrics`, of agents and of `gc run --listen` |
+| any but `metrics` | `ListTopics` and everything that starts with `Describe` |
+
+- A token of another scope gets `permission_denied`, and one nobody knows `unauthenticated`.
+  `pipberry_refused_calls_total` counts both.
+- Every admin call is in the [log](logs.md) with the name of its token.
+- A line with nothing but a token in it is good for everything, and so are the tokens in
+  `PIPBERRY_SERVER_TOKENS`. They are there for tests and for what was set up before scopes.
+- Without tokens the API is open, and the agent warns if it listens beyond loopback.
+- Give all agents the same file. One that forwards a produce sends the client's token along.
+
+The scopes are for the whole cluster. There are none for single topics yet.
+
 ## TLS
 
 ```yaml

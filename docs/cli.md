@@ -35,6 +35,7 @@ pipberry sim zoo [--bugs zoo|all|id,...] [--trials n] [--out d] [--doc f]
 pipberry sim inspect <bundle> [--html] [--all] [--lane a,b]
 pipberry sim diff <bundle> [<bundle or trace>]
 pipberry gc run [--dry-run] [--grace d] [--parallel n] [--every d [--listen a]] [--config f | --dir d]
+pipberry token new <name> --allow produce,consume,admin,metrics
 pipberry verify <target> | --config f [--quick|--deep|--deep-sample 1%] [--json]
 pipberry version
 ```

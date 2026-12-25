@@ -117,7 +117,11 @@ func (r *Runner) once(ctx context.Context, p *Plan, at *Point, name string, seed
 		return nil, err
 	}
 	prefix := path.Join("bench", name)
-	cfg.Cluster, cfg.Storage.Prefix, cfg.Server.TokensFile = cluster, path.Join(cfg.Storage.Prefix, prefix), ""
+	cfg.Cluster, cfg.Storage.Prefix = cluster, path.Join(cfg.Storage.Prefix, prefix)
+	// Nobody but the bench talks to its agents: no tokens and no certificates.
+	forward := cfg.Server.ForwardToOwner
+	cfg.Server = config.Defaults().Server
+	cfg.Server.ForwardToOwner = forward
 	s := r.Store(prefix)
 	defer func() {
 		if !r.Keep {

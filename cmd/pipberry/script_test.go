@@ -73,6 +73,8 @@ func scripts(t *testing.T, dir string) {
 			"fetch":        fetch,
 			"booked":       booked,
 			"certificates": certificates,
+			"readenv":      readenv,
+			"append":       appendTo,
 			"minio-role":   func(ts *testscript.TestScript, neg bool, args []string) { minioRole(ts, root, neg, args) },
 		},
 	})
@@ -100,6 +102,22 @@ func cmpOr(v, def string) string {
 		return def
 	}
 	return v
+}
+
+// readenv VAR FILE sets VAR to what is in FILE, or stdout or stderr.
+func readenv(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) != 2 {
+		ts.Fatalf("usage: readenv VAR FILE")
+	}
+	ts.Setenv(args[0], strings.TrimSpace(ts.ReadFile(args[1])))
+}
+
+// append FILE FROM adds what is in FROM, or stdout or stderr, to FILE.
+func appendTo(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) != 2 {
+		ts.Fatalf("usage: append FILE FROM")
+	}
+	ts.Check(os.WriteFile(ts.MkAbs(args[0]), []byte(ts.ReadFile(args[0])+ts.ReadFile(args[1])), 0o600))
 }
 
 // certificates NAME... writes ca.pem, and NAME.pem and NAME.key signed by it.

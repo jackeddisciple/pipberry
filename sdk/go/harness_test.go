@@ -3,6 +3,7 @@ package pipberry
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -43,6 +44,15 @@ type agent struct {
 	srv   *httptest.Server
 }
 
+func accept(t testing.TB, tokens ...string) *server.Tokens {
+	t.Helper()
+	out, err := server.ReadTokens("", tokens, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 func startAgent(t testing.TB, s store.Store, id string, tokens ...string) *agent {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -56,7 +66,7 @@ func startAgent(t testing.TB, s store.Store, id string, tokens ...string) *agent
 		t.Fatal(err)
 	}
 	t.Cleanup(a.Close)
-	srv := h2cServer(t, server.NewHandler(a, server.HTTPConfig{Tokens: tokens}))
+	srv := h2cServer(t, server.NewHandler(a, server.HTTPConfig{Tokens: accept(t, tokens...)}))
 	return &agent{Agent: a, url: srv.URL, store: s, srv: srv}
 }
 

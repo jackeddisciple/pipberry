@@ -132,7 +132,7 @@ func TestClientOutlivesTheOnlyAgentItWasGiven(t *testing.T) {
 
 func TestForwardingAgentHidesTheOwnerFromTheClient(t *testing.T) {
 	s := memory.New(memory.Config{})
-	cfg := server.HTTPConfig{Tokens: []string{"secret"}, ForwardToOwner: true}
+	cfg := server.HTTPConfig{Tokens: accept(t, "secret"), ForwardToOwner: true}
 	a, b := startLive(t, s, "agent-a", cfg), startLive(t, s, "agent-b", cfg)
 	createTopic(t, dial(t, b.url, WithToken("secret")), "orders", TopicSpec{Partitions: 1})
 	c := dial(t, a.url, WithToken("secret"))

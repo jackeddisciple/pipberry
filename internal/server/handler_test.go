@@ -184,7 +184,7 @@ func TestAdminErrorsUseConnectCodes(t *testing.T) {
 }
 
 func TestBearerTokens(t *testing.T) {
-	sv := serve(t, memory.New(memory.Config{}), HTTPConfig{Tokens: []string{"t0ken", "other"}})
+	sv := serve(t, memory.New(memory.Config{}), HTTPConfig{Tokens: everything(t, "t0ken", "other")})
 	ctx := testCtx(t)
 	call := func(token string) error {
 		req := connect.NewRequest(&pipberryv1.ListTopicsRequest{})
