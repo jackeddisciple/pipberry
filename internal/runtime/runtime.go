@@ -163,6 +163,9 @@ func (r *Runtime) Stop(name string) {
 // Buffered is the request bytes held unanswered across all actors.
 func (r *Runtime) Buffered() int64 { return r.bytes.Load() }
 
+// Caps are the most bytes one actor and all of them may hold.
+func (r *Runtime) Caps() (actor, all int64) { return r.cfg.MaxGroupBytes, r.cfg.MaxAgentBytes }
+
 // Close stops every actor and pool and waits for them. In-flight store calls
 // are canceled; their outcomes are never reported as failures to anyone.
 func (r *Runtime) Close() {

@@ -163,11 +163,11 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Agent{cfg: cfg, log: log, meters: newTelemetry(), topics: map[string]*format.TopicRevision{}, groups: map[string]*group{}, readers: map[string]*runtime.Actor{}, moving: make(chan struct{}, DefaultOpenParallel)}
+	a := &Agent{cfg: cfg, log: log, meters: newTelemetry(cfg.Agent), topics: map[string]*format.TopicRevision{}, groups: map[string]*group{}, readers: map[string]*runtime.Actor{}, moving: make(chan struct{}, DefaultOpenParallel)}
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.rt = runtime.New(runtime.Config{
 		Store: store.Protect(cfg.Store, store.RoleAgent), NewEnv: cfg.NewEnv, Workers: cfg.Workers, MaxGroupBytes: cfg.MaxGroupBytes, MaxAgentBytes: cfg.MaxAgentBytes,
-		OnAlert: func(actor string, al core.Alert) { logAlert(log, actor, al) }, OnTell: a.told,
+		OnAlert: a.alerted, OnTell: a.told,
 		// Only writers ask anything, and only the packer.
 		Route: func(any) string { return packerName },
 	})
@@ -689,6 +689,11 @@ func runtimeRefusal(err error) (core.Code, string, bool) {
 		return core.Unavailable, "agent is shutting down", true
 	}
 	return 0, "", false
+}
+
+func (a *Agent) alerted(actor string, al core.Alert) {
+	a.meters.alerts[al.Code].Add(1)
+	logAlert(a.log, actor, al)
 }
 
 // logAlert reports what an operator must look at, with the objects

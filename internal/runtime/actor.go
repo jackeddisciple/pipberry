@@ -44,6 +44,13 @@ type pending struct {
 
 func (a *Actor) Name() string { return a.name }
 
+// Buffered is the request bytes this actor holds unanswered.
+func (a *Actor) Buffered() int64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.bytes
+}
+
 // Call sends body as a request and waits for the machine's reply. It fails
 // fast with ErrUnavailable when the group or agent byte cap would be passed.
 // If ctx ends first the request stays with the machine, and its bytes stay

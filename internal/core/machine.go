@@ -158,6 +158,11 @@ const (
 	AlertCorruptCheckpoint AlertCode = "corrupt_checkpoint"
 )
 
+// AlertCodes lists them all.
+func AlertCodes() []AlertCode {
+	return []AlertCode{AlertImpossible, AlertReadAfterWrite, AlertStoreRefused, AlertCorruptChain, AlertUncertain, AlertBudget, AlertCorruptCheckpoint}
+}
+
 func (StorePut) isEffect()    {}
 func (StoreGet) isEffect()    {}
 func (StoreList) isEffect()   {}
