@@ -34,7 +34,7 @@ func (c *cli) storageCmd() *cobra.Command {
 		Short: "Check a bucket, and who may do what in it",
 		Args:  noArgs,
 		RunE: func(*cobra.Command, []string) error {
-			return usagef("Usage: pipberry storage check|policy|rights [flags]")
+			return usagef("Usage: pipberry storage check|policy|credentials|rights [flags]")
 		},
 	}
 	var f checkFlags

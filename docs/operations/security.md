@@ -87,13 +87,13 @@ most of it as well, so that neither a bug nor a stolen key can do more. How far 
 
 | Held to it by the store | MinIO | Cloudflare R2 | AWS S3 |
 |---|---|---|---|
-| An agent never deletes | yes | no | yes |
+| An agent never deletes | yes | yes | yes |
 | An agent overwrites nothing but hints and heartbeats | no | no | yes |
-| A collector never writes | yes | no | yes |
+| A collector never writes | yes | yes | yes |
 | A collector deletes only what it collects | yes | no | yes |
 | A verifier only reads | yes | yes | yes |
-| Nobody reads, writes or deletes outside the prefix | yes | no | yes |
-| Nobody lists outside the prefix | yes | no | no |
+| Nobody reads, writes or deletes outside the prefix | yes | yes | yes |
+| Nobody lists outside the prefix | yes | not known | no |
 
 For MinIO that is tried by `make test-int`. For R2 and AWS it is what their documentation says. On AWS
 every role can see the names of all keys in a bucket, so give a cluster a bucket to itself there.
@@ -130,4 +130,39 @@ pipberry storage policy bucket --config pipberry.yaml --collector arn:aws:iam::1
 ```
 
 **Cloudflare R2.** API tokens only tell reading from writing, so one that lets an agent write lets it
-delete as well. Give the verifier a token of its own that only reads.
+delete as well. Temporary credentials are finer, and can be signed without asking Cloudflare. Keep a
+token that may read and write the bucket on one trusted machine, and sign there:
+
+```sh
+umask 077
+export PIPBERRY_S3_ACCESS_KEY=... PIPBERRY_S3_SECRET_KEY=...
+pipberry storage credentials agent --config pipberry.yaml --ttl 48h > r2-agent.json
+```
+
+The agent takes them from `~/.aws/config`, with its own `PIPBERRY_S3_` variables unset:
+
+```ini
+[default]
+credential_process = cat /etc/pipberry/r2-agent.json
+```
+
+It reads the file again when the credentials run out, so replace it once a day. Taking the token back
+ends everything signed with it. A verifier can also have a token of its own that only reads.
+
+## Checklist
+
+Before a cluster holds anything that matters:
+
+| | How to see it |
+|---|---|
+| Agents and the collector's `--listen` speak TLS | `curl http://<agent>:9090/healthz` gets no answer that makes sense |
+| Everybody who calls has a token with no more scopes than it needs | no bare tokens in the file, `PIPBERRY_SERVER_TOKENS` is unset, no warning about an open API at startup |
+| Agents, the collector and the verifier have credentials of their own | `pipberry storage rights` ends with 0 for each of them |
+| The keys of the bucket's administrator are on none of these machines | the same |
+| The bucket is not public, and `storage.endpoint` is `https` | the provider's console |
+| No lifecycle rule expires objects | the provider's console; one that aborts old uploads is fine |
+| Versioning is off | otherwise what the collector deletes stays, and is paid for |
+
+What the code promises is tested on every push: that no token gets past its scopes, that nothing
+that came in over TLS goes on without, that MinIO holds each role to its policy, and that no record
+gets into a log, metric or trace.

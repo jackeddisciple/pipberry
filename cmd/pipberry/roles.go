@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -20,30 +22,32 @@ import (
 // roleCmds are about who may do what in the bucket of a config.
 func (c *cli) roleCmds() []*cobra.Command {
 	var path, collector string
+	var ttl time.Duration
 	var allowSpend bool
-	load := func() (config.Config, *store.Profile, error) {
+	load := func() (config.Config, *store.Profile, string, error) {
 		cfg, err := config.Load(path, c.environ)
 		if err != nil {
-			return cfg, nil, usageError{err}
+			return cfg, nil, "", usageError{err}
 		}
 		if cfg.Storage.Provider == "memory" {
-			return cfg, nil, usagef("an in-memory store has no roles; use an s3 config")
+			return cfg, nil, "", usagef("an in-memory store has no roles; use an s3 config")
 		}
 		prof, err := profiles.Load(cfg.Storage.Profile)
 		if err != nil {
-			return cfg, nil, usageError{err}
+			return cfg, nil, "", usageError{err}
 		}
-		return cfg, prof, nil
+		return cfg, prof, cmp.Or(cfg.Storage.Endpoint, prof.Endpoint), nil
 	}
 	policy := &cobra.Command{
 		Use:   "policy <agent|collector|verifier|lab|bucket>",
 		Short: "Print the policy that gives a role what it needs and no more",
 		Long: `Print the policy for a role on MinIO or AWS S3, with the bucket and prefix of
 the config filled in. On AWS, bucket is the policy of the bucket itself, which
-holds whatever other policies allow. Cloudflare R2 has no policies.`,
+holds whatever other policies allow. Cloudflare R2 has no policies: see
+pipberry storage credentials.`,
 		Args: args(cobra.ExactArgs(1)),
 		RunE: func(_ *cobra.Command, a []string) error {
-			cfg, prof, err := load()
+			cfg, prof, _, err := load()
 			if err != nil {
 				return err
 			}
@@ -56,6 +60,28 @@ holds whatever other policies allow. Cloudflare R2 has no policies.`,
 		},
 	}
 	policy.Flags().StringVar(&collector, "collector", "", "ARN of the collector, the only one the policy of a bucket lets delete")
+	credentials := &cobra.Command{
+		Use:   "credentials <agent|collector|verifier>",
+		Short: "Sign temporary Cloudflare R2 credentials for a role",
+		Long: `Sign credentials that can do what a role needs below the prefix of the config
+and nothing else. They are signed here, with PIPBERRY_S3_ACCESS_KEY and
+PIPBERRY_S3_SECRET_KEY of an R2 API token that may read and write the bucket.
+That token stays where you run this. The output is what AWS tools take from a
+credential_process.`,
+		Args: args(cobra.ExactArgs(1)),
+		RunE: func(_ *cobra.Command, a []string) error {
+			cfg, _, endpoint, err := load()
+			if err != nil {
+				return err
+			}
+			got, err := roles.SignR2(a[0], c.getenv("PIPBERRY_S3_ACCESS_KEY", ""), c.getenv("PIPBERRY_S3_SECRET_KEY", ""), endpoint, cfg.Storage.Bucket, cfg.Storage.Prefix, time.Now(), ttl)
+			if err != nil {
+				return usageError{err}
+			}
+			return c.printJSON(got)
+		},
+	}
+	credentials.Flags().DurationVar(&ttl, "ttl", 24*time.Hour, "how long they are good for")
 	rights := &cobra.Command{
 		Use:   "rights <agent|collector|verifier>",
 		Short: "Try what a role must not be able to do, with the credentials at hand",
@@ -72,7 +98,7 @@ provider says they have to be.`,
 			if needs == (store.Usage{}) {
 				return usagef("%q is no agent, collector or verifier", a[0])
 			}
-			cfg, prof, err := load()
+			cfg, prof, _, err := load()
 			if err != nil {
 				return err
 			}
@@ -109,7 +135,7 @@ provider says they have to be.`,
 		},
 	}
 	rights.Flags().BoolVar(&allowSpend, "allow-spend", false, "allow requests to a non-local endpoint, which the provider may bill")
-	out := []*cobra.Command{policy, rights}
+	out := []*cobra.Command{policy, credentials, rights}
 	for _, cmd := range out {
 		cmd.Flags().StringVar(&path, "config", "", "take the bucket, prefix, endpoint and profile from this pipberry.yaml")
 	}

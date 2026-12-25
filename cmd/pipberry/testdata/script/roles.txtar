@@ -15,6 +15,20 @@ stderr 'minio has policies for agent, collector, lab, verifier, not for "bucket"
 ! exec pipberry storage policy agent --config r2.yaml
 stderr 'there are no policies for cloudflare-r2'
 
+# R2 has temporary credentials instead, signed without a request.
+env PIPBERRY_S3_ACCESS_KEY=parent
+env PIPBERRY_S3_SECRET_KEY=parent-secret
+exec pipberry storage credentials collector --config r2.yaml --ttl 1h
+stdout '"Version": 1,'
+stdout '"AccessKeyId": "parent",'
+stdout '"SecretAccessKey": "[0-9a-f]{64}",'
+stdout '"SessionToken": "'
+! stdout parent-secret
+! exec pipberry storage credentials lab --config r2.yaml
+stderr 'no such role: "lab"'
+! exec pipberry storage credentials agent --config minio.yaml
+stderr 'is no endpoint of Cloudflare R2'
+
 # This store lets everybody do everything, and whoever asks finds out without
 # leaving anything behind.
 localstore STORE
