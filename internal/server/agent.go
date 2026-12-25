@@ -579,7 +579,9 @@ func (a *Agent) syncLimits(ctx context.Context, g *group, topic string) error {
 }
 
 func (a *Agent) Fetch(ctx context.Context, f reader.Fetch) (reader.Result, error) {
+	began := time.Now()
 	res, err := a.fetch(ctx, f)
+	a.meters.fetched(f.Mode, res, time.Since(began))
 	res.Reason = a.explain(res.Code, res.Reason)
 	return res, err
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
 	"text/tabwriter"
 	"time"
 
@@ -14,6 +16,8 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/gc"
 	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/metrics"
+	"github.com/jackeddisciple/pipberry/internal/server"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/dir"
 )
@@ -50,8 +54,9 @@ func (c *cli) gcCmd() *cobra.Command {
 	}
 	var from bucketFlags
 	var dryRun bool
-	var grace time.Duration
+	var grace, every time.Duration
 	var parallel int
+	var listen string
 	run := &cobra.Command{
 		Use:   "run",
 		Short: "Run one garbage collection and report what went and why",
@@ -61,15 +66,19 @@ commit records and checkpoints next, after replaying them. Then abort
 multipart uploads older than a day. The bucket comes from --config (or
 PIPBERRY_* overrides); --dir plans over a snapshot directory. --dry-run only
 reports. Any number of runs may overlap, so run it from as many schedules as
-you like, about once a day.
+you like, about once a day. With --every it stays up, runs that often and serves
+/metrics on --listen.
 
 Only this command deletes, so it takes credentials of its own from
 PIPBERRY_GC_ACCESS_KEY and PIPBERRY_GC_SECRET_KEY, or else those of the
 agents. Exit status is 1 when the run ended early or a delete failed.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if grace < 0 || parallel < 0 {
-				return usagef("--grace and --parallel must not be negative")
+			switch {
+			case grace < 0 || parallel < 0 || every < 0:
+				return usagef("--grace, --parallel and --every must not be negative")
+			case listen != "" && every == 0:
+				return usagef("--listen needs --every")
 			}
 			opts := collect.Options{Grace: grace, DryRun: dryRun, Parallel: parallel}
 			b, cluster, err := c.collectorBucket(cmd, from, &opts, cmd.Flags().Changed("grace"))
@@ -77,12 +86,19 @@ agents. Exit status is 1 when the run ended early or a delete failed.`,
 				return err
 			}
 			defer b.close()
-			if err := c.collectorCluster(cmd.Context(), b.store, cluster, &opts); err != nil {
+			once := func(m *collect.Meters) (collect.Outcome, error) {
+				if err := c.collectorCluster(cmd.Context(), b.store, cluster, &opts); err != nil {
+					return collect.Outcome{}, err
+				}
+				// The uploads are nil if the store cannot tell.
+				uploads, _ := b.store.(store.Uploads)
+				return c.collect(cmd, b.store, uploads, opts, m)
+			}
+			if every == 0 {
+				_, err := once(collect.NewMeters())
 				return err
 			}
-			// The uploads are nil if the store cannot tell.
-			uploads, _ := b.store.(store.Uploads)
-			return c.collect(cmd, b.store, uploads, opts)
+			return c.collectEvery(cmd.Context(), every, listen, b, once)
 		},
 	}
 	f := run.Flags()
@@ -90,8 +106,49 @@ agents. Exit status is 1 when the run ended early or a delete failed.`,
 	f.BoolVar(&dryRun, "dry-run", false, "report what would go and delete nothing")
 	f.DurationVar(&grace, "grace", 0, "spare segments younger than this (default gc.grace, 24h)")
 	f.IntVar(&parallel, "parallel", gc.DefaultParallel, "requests at once")
+	f.DurationVar(&every, "every", 0, "stay up and run this often")
+	f.StringVar(&listen, "listen", "", "with --every, serve /metrics and /healthz here")
 	root.AddCommand(run)
 	return root
+}
+
+// collectEvery runs once after another until ctx ends. One that fails leaves
+// its work to the next.
+func (c *cli) collectEvery(ctx context.Context, every time.Duration, listen string, b *bucket, once func(*collect.Meters) (collect.Outcome, error)) error {
+	meters := collect.NewMeters()
+	if listen != "" {
+		sources, err := b.metrics()
+		if err != nil {
+			return err
+		}
+		ln, err := net.Listen("tcp", listen)
+		if err != nil {
+			return err
+		}
+		mux := http.NewServeMux()
+		mux.Handle("GET /metrics", metrics.Handler(append(sources, meters.Metrics)...))
+		mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
+		srv := server.NewHTTPServer(listen, mux)
+		go func() { _ = srv.Serve(ln) }()
+		defer srv.Close()
+	}
+	next := time.NewTicker(every)
+	defer next.Stop()
+	for {
+		out, err := once(meters)
+		if ctx.Err() != nil {
+			return nil
+		}
+		meters.Ran(out, time.Now())
+		if err != nil {
+			fmt.Fprintf(c.stderr, "pipberry: %v\n", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-next.C:
+		}
+	}
 }
 
 // collectorCluster fills in what the cluster's record says.
@@ -148,7 +205,7 @@ func (c *cli) collectorBucket(cmd *cobra.Command, f bucketFlags, opts *collect.O
 	return b, cfg.Cluster, err
 }
 
-func (c *cli) collect(cmd *cobra.Command, s store.Store, uploads store.Uploads, opts collect.Options) error {
+func (c *cli) collect(cmd *cobra.Command, s store.Store, uploads store.Uploads, opts collect.Options, m *collect.Meters) (out collect.Outcome, err error) {
 	enc := json.NewEncoder(c.stdout)
 	line := func(l gcLine, text string, args ...any) {
 		if c.json {
@@ -164,6 +221,7 @@ func (c *cli) collect(cmd *cobra.Command, s store.Store, uploads store.Uploads, 
 		return past
 	}
 	opts.OnVerdict = func(v gc.Verdict) {
+		m.Verdict(v)
 		did := does("delete", "deleted")
 		switch {
 		case v.Failed:
@@ -190,22 +248,18 @@ func (c *cli) collect(cmd *cobra.Command, s store.Store, uploads store.Uploads, 
 		line(out, "%s %d records and %d checkpoints of %s before record %d", did, l.Records, l.Checkpoints, l.CG, l.Below)
 	}
 	opts.OnAlert = func(a core.Alert) { fmt.Fprintf(c.stderr, "pipberry: %s: %s\n", a.Code, a.Reason) }
-	rep, err := collect.Segments(cmd.Context(), s, opts)
-	if err != nil {
-		return err
+	if out.Segments, err = collect.Segments(cmd.Context(), s, opts); err != nil {
+		return out, err
 	}
-	var logs *gc.PruneReport
-	if opts.Stride != 0 && rep.Code == core.OK {
+	code, early := out.Segments.Code, out.Segments.Reason
+	if opts.Stride != 0 && code == core.OK {
 		r, err := collect.Logs(cmd.Context(), s, opts)
 		if err != nil {
-			return err
+			return out, err
 		}
-		if logs = &r; r.Code != core.OK {
-			rep.Code, rep.Reason = r.Code, r.Reason
-		}
+		out.Logs, code, early = &r, r.Code, r.Reason
 	}
-	var ups *collect.UploadReport
-	if uploads != nil && rep.Code == core.OK {
+	if uploads != nil && code == core.OK {
 		r := collect.AbortUploads(cmd.Context(), uploads, time.Now(), opts.DryRun, func(u store.Upload, failure string) {
 			did := does("abort", "aborted")
 			if failure != "" {
@@ -213,22 +267,21 @@ func (c *cli) collect(cmd *cobra.Command, s store.Store, uploads store.Uploads, 
 			}
 			line(gcLine{Upload: u.Key, ID: u.ID, Detail: failure, Failed: failure != ""}, "%s the upload of %s started %s", did, u.Key, u.Started.UTC().Format(time.RFC3339))
 		})
-		ups = &r
+		out.Uploads = &r
 	}
 	if c.json {
-		err = enc.Encode(gcLine{Report: &rep, Logs: logs, Uploads: ups})
+		err = enc.Encode(gcLine{Report: &out.Segments, Logs: out.Logs, Uploads: out.Uploads})
 	} else {
-		err = c.printCollection(rep, logs, ups, does("delete", "deleted"), does("prune", "pruned"))
+		err = c.printCollection(out.Segments, out.Logs, out.Uploads, does("delete", "deleted"), does("prune", "pruned"))
 	}
 	switch {
 	case err != nil:
-		return err
-	case rep.Code != core.OK:
-		return exitError{code: 1, msg: "pipberry gc: the run ended early: " + rep.Reason}
-	case rep.Failed > 0 || logs != nil && logs.Failed > 0 || ups != nil && ups.Failed > 0:
-		return exitError{code: 1, msg: "pipberry gc: not everything could be deleted; the next run tries again"}
+	case code != core.OK:
+		err = exitError{code: 1, msg: "pipberry gc: the run ended early: " + early}
+	case !out.Clean():
+		err = exitError{code: 1, msg: "pipberry gc: not everything could be deleted; the next run tries again"}
 	}
-	return nil
+	return out, err
 }
 
 func (c *cli) printCollection(r gc.Report, logs *gc.PruneReport, ups *collect.UploadReport, deleted, pruned string) error {

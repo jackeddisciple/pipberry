@@ -136,6 +136,46 @@ func TestTheTallyCountsEveryAttempt(t *testing.T) {
 	}
 }
 
+// Whoever watches hears of each attempt by itself, with the name the store
+// gave it, so that a slow or failed one can be asked about.
+func TestEveryAttemptIsShownWithItsRequestID(t *testing.T) {
+	named := func(id string, h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Amz-Request-Id", id)
+			h(w, r)
+		}
+	}
+	slow := func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(30 * time.Millisecond)
+		object("x", `"e1"`)(w, r)
+	}
+	f := newFake(t, named("one", s3Error(503, "SlowDown")), named("two", slow), named("three", s3Error(412, "PreconditionFailed")))
+	var saw []store.Exchange
+	s := f.store(t, func(c *Config) {
+		c.Tally, c.RequestTimeout = &store.Tally{See: func(x store.Exchange) { saw = append(saw, x) }}, 5*time.Second
+	})
+	key := "cg/g/log/1.json"
+	s.Get(ctx, store.GetRequest{Key: key})
+	s.Put(ctx, store.PutRequest{Key: key, Cond: store.IfAbsent()})
+	f.Close()
+	s.Delete(ctx, key)
+	if len(saw) != 4 || saw[1].Took < 30*time.Millisecond || saw[3].Err == nil {
+		t.Fatalf("saw %+v", saw)
+	}
+	for i, want := range []store.Exchange{
+		{Op: store.OpGet, Outcome: store.Transient, Status: 503, ID: "one"},
+		{Op: store.OpGet, Outcome: store.OK, Status: 200, ID: "two"},
+		{Op: store.OpPut, Outcome: store.PreconditionFailed, Status: 412, ID: "three"},
+		{Op: store.OpDelete, Outcome: store.Ambiguous},
+	} {
+		got := saw[i]
+		got.Took, got.Err, want.Kind, want.Key = 0, nil, store.KindCommit, key
+		if got != want {
+			t.Errorf("got %+v, want %+v", got, want)
+		}
+	}
+}
+
 func TestMultipartCallsAreConditionalAndSentOnce(t *testing.T) {
 	xml := func(body string) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) {

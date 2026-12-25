@@ -34,7 +34,7 @@ pipberry sim minimize <bundle> [--out d] [--runs n]
 pipberry sim zoo [--bugs zoo|all|id,...] [--trials n] [--out d] [--doc f]
 pipberry sim inspect <bundle> [--html] [--all] [--lane a,b]
 pipberry sim diff <bundle> [<bundle or trace>]
-pipberry gc run [--dry-run] [--grace d] [--parallel n] [--config f | --dir d]
+pipberry gc run [--dry-run] [--grace d] [--parallel n] [--every d [--listen a]] [--config f | --dir d]
 pipberry verify <target> | --config f [--quick|--deep|--deep-sample 1%] [--json]
 pipberry version
 ```
@@ -144,6 +144,9 @@ deletes nothing and also works on a snapshot with `--dir`. `--grace` replaces `g
 `--json` prints one object per line, the report last. Exit status is 1 when the run ended early
 or a delete failed; running it again is always safe. A bucket that holds another cluster than the
 config names is refused.
+
+With `--every 1h` it stays up and runs that often. `--listen` then serves its
+[metrics](operations/metrics.md#garbage). A run that fails leaves its work to the next.
 
 Its keys come from `PIPBERRY_GC_ACCESS_KEY` and `PIPBERRY_GC_SECRET_KEY`, or else from the
 agents' variables.

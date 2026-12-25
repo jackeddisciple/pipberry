@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"pgregory.net/rapid"
 )
@@ -126,6 +127,36 @@ func TestThePeakIsOurOwn(t *testing.T) {
 		if s.Name == "process_max_resident_memory_bytes" && s.Value > 256<<20 {
 			t.Fatalf("a small process says it had %.0f MiB", s.Value/(1<<20))
 		}
+	}
+}
+
+func TestAProcessKnowsWhatItHasNow(t *testing.T) {
+	var b strings.Builder
+	w := NewWriter(&b)
+	Runtime(w)
+	_ = w.Flush()
+	samples, err := Read(strings.NewReader(b.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]float64{}
+	for _, s := range samples {
+		got[s.Name] = s.Value
+	}
+	want := []string{"go_goroutines", "go_heap_live_bytes", "process_start_time_seconds"}
+	if runtime.GOOS == "linux" {
+		want = append(want, "process_resident_memory_bytes", "process_open_fds")
+	}
+	for _, name := range want {
+		if got[name] <= 0 {
+			t.Errorf("%s is %v", name, got[name])
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if up := time.Since(time.Unix(0, int64(got["process_start_time_seconds"]*1e9))); up < 0 || up > time.Hour {
+		t.Errorf("up for %v", up)
 	}
 }
 

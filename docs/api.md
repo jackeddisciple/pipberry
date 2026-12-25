@@ -19,7 +19,7 @@ Connect protocol, gRPC and gRPC-Web, in binary protobuf or JSON.
 | `HandOffPartition` | The owner commits what it accepted and seals the group for a successor |
 
 `GET /healthz` answers `ok` without authentication. `GET /metrics` has the
-[running bill](cost.md#the-bill-while-it-runs) for Prometheus and takes the same tokens as the API.
+[metrics](operations/metrics.md) for Prometheus and takes the same tokens as the API.
 
 ## Results
 

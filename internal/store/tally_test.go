@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
@@ -73,5 +74,36 @@ func TestTheTallyLosesNothing(t *testing.T) {
 	wg.Wait()
 	if n := tally.Usage().Put; n != 8000 {
 		t.Fatal(n)
+	}
+}
+
+func TestTheTallyPassesOnWhatItSaw(t *testing.T) {
+	ctx := context.Background()
+	var saw []store.Exchange
+	tally := &store.Tally{See: func(x store.Exchange) { saw = append(saw, x) }}
+	s := store.Counted(memory.New(memory.Config{}), tally)
+	key := format.LogKey("g", 1)
+	s.Put(ctx, store.PutRequest{Key: key, Body: []byte("x"), Cond: store.IfAbsent()})
+	s.Get(ctx, store.GetRequest{Key: format.LogKey("g", 2)})
+	s.List(ctx, store.ListRequest{Prefix: "agents/"})
+	if len(saw) != 3 {
+		t.Fatalf("saw %+v", saw)
+	}
+	for i, want := range []store.Exchange{
+		{Op: store.OpPut, Kind: store.KindCommit, Key: key, Outcome: store.OK, Status: 200},
+		{Op: store.OpGet, Kind: store.KindCommit, Key: format.LogKey("g", 2), Outcome: store.NotFound, Status: 404},
+		{Op: store.OpList, Kind: store.KindHeartbeat, Key: "agents/", Outcome: store.OK, Status: 200},
+	} {
+		got := saw[i]
+		if got.Took < 0 || got.Took > time.Second {
+			t.Errorf("%v took %v", got.Key, got.Took)
+		}
+		got.Took, got.Err = 0, nil
+		if got != want {
+			t.Errorf("got %+v, want %+v", got, want)
+		}
+	}
+	if n := tally.Usage().Total(); n != 3 {
+		t.Errorf("counted %d", n)
 	}
 }

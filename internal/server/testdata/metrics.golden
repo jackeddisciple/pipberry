@@ -1,0 +1,306 @@
+# HELP pipberry_agent_info Which agent this is. Always 1.
+# TYPE pipberry_agent_info gauge
+pipberry_agent_info{agent="agent-a",cluster="c1",version="0.0.0"} 1
+# HELP pipberry_append_latency_seconds Time committed appends spent in each stage, and all in all.
+# TYPE pipberry_append_latency_seconds histogram
+pipberry_append_latency_seconds_bucket{stage="wait",le="0.001"} 0
+pipberry_append_latency_seconds_bucket{stage="wait",le="0.0025"} 0
+pipberry_append_latency_seconds_bucket{stage="wait",le="0.005"} 0
+pipberry_append_latency_seconds_bucket{stage="wait",le="0.01"} 0
+pipberry_append_latency_seconds_bucket{stage="wait",le="0.025"} 0
+pipberry_append_latency_seconds_bucket{stage="wait",le="0.05"} 0
+pipberry_append_latency_seconds_bucket{stage="wait",le="0.1"} 0
+pipberry_append_latency_seconds_bucket{stage="wait",le="0.15"} 1
+pipberry_append_latency_seconds_bucket{stage="wait",le="0.2"} 1
+pipberry_append_latency_seconds_bucket{stage="wait",le="0.3"} 2
+pipberry_append_latency_seconds_bucket{stage="wait",le="0.5"} 2
+pipberry_append_latency_seconds_bucket{stage="wait",le="0.75"} 2
+pipberry_append_latency_seconds_bucket{stage="wait",le="1"} 2
+pipberry_append_latency_seconds_bucket{stage="wait",le="1.5"} 2
+pipberry_append_latency_seconds_bucket{stage="wait",le="2.5"} 2
+pipberry_append_latency_seconds_bucket{stage="wait",le="5"} 2
+pipberry_append_latency_seconds_bucket{stage="wait",le="10"} 2
+pipberry_append_latency_seconds_bucket{stage="wait",le="30"} 2
+pipberry_append_latency_seconds_bucket{stage="wait",le="60"} 2
+pipberry_append_latency_seconds_bucket{stage="wait",le="+Inf"} 2
+pipberry_append_latency_seconds_sum{stage="wait"} 0.37
+pipberry_append_latency_seconds_count{stage="wait"} 2
+pipberry_append_latency_seconds_bucket{stage="segment",le="0.001"} 0
+pipberry_append_latency_seconds_bucket{stage="segment",le="0.0025"} 0
+pipberry_append_latency_seconds_bucket{stage="segment",le="0.005"} 0
+pipberry_append_latency_seconds_bucket{stage="segment",le="0.01"} 0
+pipberry_append_latency_seconds_bucket{stage="segment",le="0.025"} 1
+pipberry_append_latency_seconds_bucket{stage="segment",le="0.05"} 1
+pipberry_append_latency_seconds_bucket{stage="segment",le="0.1"} 1
+pipberry_append_latency_seconds_bucket{stage="segment",le="0.15"} 1
+pipberry_append_latency_seconds_bucket{stage="segment",le="0.2"} 1
+pipberry_append_latency_seconds_bucket{stage="segment",le="0.3"} 1
+pipberry_append_latency_seconds_bucket{stage="segment",le="0.5"} 1
+pipberry_append_latency_seconds_bucket{stage="segment",le="0.75"} 1
+pipberry_append_latency_seconds_bucket{stage="segment",le="1"} 1
+pipberry_append_latency_seconds_bucket{stage="segment",le="1.5"} 1
+pipberry_append_latency_seconds_bucket{stage="segment",le="2.5"} 1
+pipberry_append_latency_seconds_bucket{stage="segment",le="5"} 1
+pipberry_append_latency_seconds_bucket{stage="segment",le="10"} 1
+pipberry_append_latency_seconds_bucket{stage="segment",le="30"} 1
+pipberry_append_latency_seconds_bucket{stage="segment",le="60"} 1
+pipberry_append_latency_seconds_bucket{stage="segment",le="+Inf"} 1
+pipberry_append_latency_seconds_sum{stage="segment"} 0.012
+pipberry_append_latency_seconds_count{stage="segment"} 1
+pipberry_append_latency_seconds_bucket{stage="commit",le="0.001"} 0
+pipberry_append_latency_seconds_bucket{stage="commit",le="0.0025"} 0
+pipberry_append_latency_seconds_bucket{stage="commit",le="0.005"} 0
+pipberry_append_latency_seconds_bucket{stage="commit",le="0.01"} 1
+pipberry_append_latency_seconds_bucket{stage="commit",le="0.025"} 1
+pipberry_append_latency_seconds_bucket{stage="commit",le="0.05"} 1
+pipberry_append_latency_seconds_bucket{stage="commit",le="0.1"} 1
+pipberry_append_latency_seconds_bucket{stage="commit",le="0.15"} 1
+pipberry_append_latency_seconds_bucket{stage="commit",le="0.2"} 1
+pipberry_append_latency_seconds_bucket{stage="commit",le="0.3"} 1
+pipberry_append_latency_seconds_bucket{stage="commit",le="0.5"} 1
+pipberry_append_latency_seconds_bucket{stage="commit",le="0.75"} 1
+pipberry_append_latency_seconds_bucket{stage="commit",le="1"} 1
+pipberry_append_latency_seconds_bucket{stage="commit",le="1.5"} 1
+pipberry_append_latency_seconds_bucket{stage="commit",le="2.5"} 2
+pipberry_append_latency_seconds_bucket{stage="commit",le="5"} 2
+pipberry_append_latency_seconds_bucket{stage="commit",le="10"} 2
+pipberry_append_latency_seconds_bucket{stage="commit",le="30"} 2
+pipberry_append_latency_seconds_bucket{stage="commit",le="60"} 2
+pipberry_append_latency_seconds_bucket{stage="commit",le="+Inf"} 2
+pipberry_append_latency_seconds_sum{stage="commit"} 2.009
+pipberry_append_latency_seconds_count{stage="commit"} 2
+pipberry_append_latency_seconds_bucket{stage="readback",le="0.001"} 0
+pipberry_append_latency_seconds_bucket{stage="readback",le="0.0025"} 0
+pipberry_append_latency_seconds_bucket{stage="readback",le="0.005"} 0
+pipberry_append_latency_seconds_bucket{stage="readback",le="0.01"} 1
+pipberry_append_latency_seconds_bucket{stage="readback",le="0.025"} 1
+pipberry_append_latency_seconds_bucket{stage="readback",le="0.05"} 1
+pipberry_append_latency_seconds_bucket{stage="readback",le="0.1"} 1
+pipberry_append_latency_seconds_bucket{stage="readback",le="0.15"} 1
+pipberry_append_latency_seconds_bucket{stage="readback",le="0.2"} 1
+pipberry_append_latency_seconds_bucket{stage="readback",le="0.3"} 1
+pipberry_append_latency_seconds_bucket{stage="readback",le="0.5"} 1
+pipberry_append_latency_seconds_bucket{stage="readback",le="0.75"} 1
+pipberry_append_latency_seconds_bucket{stage="readback",le="1"} 1
+pipberry_append_latency_seconds_bucket{stage="readback",le="1.5"} 1
+pipberry_append_latency_seconds_bucket{stage="readback",le="2.5"} 1
+pipberry_append_latency_seconds_bucket{stage="readback",le="5"} 1
+pipberry_append_latency_seconds_bucket{stage="readback",le="10"} 1
+pipberry_append_latency_seconds_bucket{stage="readback",le="30"} 1
+pipberry_append_latency_seconds_bucket{stage="readback",le="60"} 1
+pipberry_append_latency_seconds_bucket{stage="readback",le="+Inf"} 1
+pipberry_append_latency_seconds_sum{stage="readback"} 0.008
+pipberry_append_latency_seconds_count{stage="readback"} 1
+pipberry_append_latency_seconds_bucket{stage="all",le="0.001"} 0
+pipberry_append_latency_seconds_bucket{stage="all",le="0.0025"} 0
+pipberry_append_latency_seconds_bucket{stage="all",le="0.005"} 0
+pipberry_append_latency_seconds_bucket{stage="all",le="0.01"} 0
+pipberry_append_latency_seconds_bucket{stage="all",le="0.025"} 0
+pipberry_append_latency_seconds_bucket{stage="all",le="0.05"} 0
+pipberry_append_latency_seconds_bucket{stage="all",le="0.1"} 0
+pipberry_append_latency_seconds_bucket{stage="all",le="0.15"} 1
+pipberry_append_latency_seconds_bucket{stage="all",le="0.2"} 1
+pipberry_append_latency_seconds_bucket{stage="all",le="0.3"} 1
+pipberry_append_latency_seconds_bucket{stage="all",le="0.5"} 1
+pipberry_append_latency_seconds_bucket{stage="all",le="0.75"} 1
+pipberry_append_latency_seconds_bucket{stage="all",le="1"} 1
+pipberry_append_latency_seconds_bucket{stage="all",le="1.5"} 1
+pipberry_append_latency_seconds_bucket{stage="all",le="2.5"} 2
+pipberry_append_latency_seconds_bucket{stage="all",le="5"} 2
+pipberry_append_latency_seconds_bucket{stage="all",le="10"} 2
+pipberry_append_latency_seconds_bucket{stage="all",le="30"} 2
+pipberry_append_latency_seconds_bucket{stage="all",le="60"} 2
+pipberry_append_latency_seconds_bucket{stage="all",le="+Inf"} 2
+pipberry_append_latency_seconds_sum{stage="all"} 2.401
+pipberry_append_latency_seconds_count{stage="all"} 2
+# HELP pipberry_fetch_latency_seconds Time fetches took that brought records, without the wait for new ones.
+# TYPE pipberry_fetch_latency_seconds histogram
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="0.001"} 0
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="0.0025"} 0
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="0.005"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="0.01"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="0.025"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="0.05"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="0.1"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="0.15"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="0.2"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="0.3"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="0.5"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="0.75"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="1"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="1.5"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="2.5"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="5"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="10"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="30"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="60"} 1
+pipberry_fetch_latency_seconds_bucket{mode="cached",le="+Inf"} 1
+pipberry_fetch_latency_seconds_sum{mode="cached"} 0.003
+pipberry_fetch_latency_seconds_count{mode="cached"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="0.001"} 0
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="0.0025"} 0
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="0.005"} 0
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="0.01"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="0.025"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="0.05"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="0.1"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="0.15"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="0.2"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="0.3"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="0.5"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="0.75"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="1"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="1.5"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="2.5"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="5"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="10"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="30"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="60"} 1
+pipberry_fetch_latency_seconds_bucket{mode="fresh",le="+Inf"} 1
+pipberry_fetch_latency_seconds_sum{mode="fresh"} 0.009
+pipberry_fetch_latency_seconds_count{mode="fresh"} 1
+# HELP pipberry_commit_outcomes_total How tries to fill a slot of a log went.
+# TYPE pipberry_commit_outcomes_total counter
+pipberry_commit_outcomes_total{outcome="committed"} 7
+pipberry_commit_outcomes_total{outcome="readback_ours"} 5
+pipberry_commit_outcomes_total{outcome="fenced"} 4
+pipberry_commit_outcomes_total{outcome="impossible"} 3
+pipberry_commit_outcomes_total{outcome="uncertain"} 2
+pipberry_commit_outcomes_total{outcome="refused"} 1
+# HELP pipberry_alerts_total What an operator has to look at. The log says more.
+# TYPE pipberry_alerts_total counter
+pipberry_alerts_total{code="impossible_state"} 0
+pipberry_alerts_total{code="read_after_write_violated"} 0
+pipberry_alerts_total{code="store_refused"} 0
+pipberry_alerts_total{code="corrupt_chain"} 0
+pipberry_alerts_total{code="uncertain"} 1
+pipberry_alerts_total{code="budget_exhausted"} 0
+pipberry_alerts_total{code="corrupt_checkpoint"} 0
+# HELP pipberry_group_state What the agent does with a group: 1 for the state it is in.
+# TYPE pipberry_group_state gauge
+pipberry_group_state{cg="orders.g0",state="serving"} 1
+pipberry_group_state{cg="orders.g1",state="serving"} 1
+pipberry_group_state{cg="orders.g2",state="fenced"} 1
+# HELP pipberry_head_generation The newest generation of a group, from its owner.
+# TYPE pipberry_head_generation gauge
+pipberry_head_generation{cg="orders.g0"} 41
+pipberry_head_generation{cg="orders.g1"} 97
+# HELP pipberry_epoch The epoch of a group, from its owner.
+# TYPE pipberry_epoch gauge
+pipberry_epoch{cg="orders.g0"} 1
+pipberry_epoch{cg="orders.g1"} 3
+# HELP pipberry_takeovers_total Times the agent took a group over, from an owner that was gone or by handoff.
+# TYPE pipberry_takeovers_total counter
+pipberry_takeovers_total{cg="orders.g0",reason="takeover"} 0
+pipberry_takeovers_total{cg="orders.g0",reason="handoff"} 0
+pipberry_takeovers_total{cg="orders.g1",reason="takeover"} 1
+pipberry_takeovers_total{cg="orders.g1",reason="handoff"} 0
+pipberry_takeovers_total{cg="orders.g2",reason="takeover"} 0
+pipberry_takeovers_total{cg="orders.g2",reason="handoff"} 0
+# HELP pipberry_stepdowns_total Times the agent stopped serving a group.
+# TYPE pipberry_stepdowns_total counter
+pipberry_stepdowns_total{cg="orders.g0",reason="fenced"} 0
+pipberry_stepdowns_total{cg="orders.g0",reason="handoff"} 0
+pipberry_stepdowns_total{cg="orders.g0",reason="halted"} 0
+pipberry_stepdowns_total{cg="orders.g1",reason="fenced"} 0
+pipberry_stepdowns_total{cg="orders.g1",reason="handoff"} 0
+pipberry_stepdowns_total{cg="orders.g1",reason="halted"} 0
+pipberry_stepdowns_total{cg="orders.g2",reason="fenced"} 1
+pipberry_stepdowns_total{cg="orders.g2",reason="handoff"} 0
+pipberry_stepdowns_total{cg="orders.g2",reason="halted"} 0
+# HELP pipberry_buffer_bytes Bytes of appends without an answer yet.
+# TYPE pipberry_buffer_bytes gauge
+pipberry_buffer_bytes{scope="agent"} 4096
+pipberry_buffer_bytes{scope="group",cg="orders.g0"} 4096
+pipberry_buffer_bytes{scope="group",cg="orders.g1"} 0
+# HELP pipberry_buffer_limit_bytes How many of them there may be. Past that appends are refused.
+# TYPE pipberry_buffer_limit_bytes gauge
+pipberry_buffer_limit_bytes{scope="agent"} 536870912
+pipberry_buffer_limit_bytes{scope="group"} 67108864
+# HELP pipberry_cluster_agents Agents this one knows of.
+# TYPE pipberry_cluster_agents gauge
+pipberry_cluster_agents{state="live"} 2
+pipberry_cluster_agents{state="leaving"} 0
+pipberry_cluster_agents{state="dead"} 1
+# HELP pipberry_cluster_groups Groups this agent knows of, by whether one that is up owns them.
+# TYPE pipberry_cluster_groups gauge
+pipberry_cluster_groups{owned="true"} 3
+pipberry_cluster_groups{owned="false"} 1
+# HELP pipberry_store_requests_total Requests sent to the store, retries included.
+# TYPE pipberry_store_requests_total counter
+pipberry_store_requests_total{op="put",outcome="ok",prefix_class="segment",billing_class="class_a"} 1
+pipberry_store_requests_total{op="put",outcome="ok",prefix_class="commit",billing_class="class_a"} 1
+pipberry_store_requests_total{op="put",outcome="ambiguous",prefix_class="commit",billing_class="class_a"} 1
+pipberry_store_requests_total{op="get",outcome="ok",prefix_class="commit",billing_class="class_b"} 1
+# HELP pipberry_store_bytes_total Object bytes sent to the store and received from it.
+# TYPE pipberry_store_bytes_total counter
+pipberry_store_bytes_total{op="put",prefix_class="segment"} 4096
+# HELP pipberry_estimated_cost_usd_total What those requests cost at list prices, before any free tier.
+# TYPE pipberry_estimated_cost_usd_total counter
+pipberry_estimated_cost_usd_total{op="put",provider="aws-s3"} 1.5e-05
+pipberry_estimated_cost_usd_total{op="get",provider="aws-s3"} 4.0000000000000003e-07
+pipberry_estimated_cost_usd_total{op="head",provider="aws-s3"} 0
+pipberry_estimated_cost_usd_total{op="list",provider="aws-s3"} 0
+pipberry_estimated_cost_usd_total{op="delete",provider="aws-s3"} 0
+# HELP pipberry_store_latency_seconds Time until the store began to answer a request, or until it was given up.
+# TYPE pipberry_store_latency_seconds histogram
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="segment",le="0.005"} 0
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="segment",le="0.01"} 0
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="segment",le="0.025"} 1
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="segment",le="0.05"} 1
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="segment",le="0.1"} 1
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="segment",le="0.25"} 1
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="segment",le="0.5"} 1
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="segment",le="1"} 1
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="segment",le="2.5"} 1
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="segment",le="5"} 1
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="segment",le="+Inf"} 1
+pipberry_store_latency_seconds_sum{op="put",prefix_class="segment"} 0.012
+pipberry_store_latency_seconds_count{op="put",prefix_class="segment"} 1
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="commit",le="0.005"} 0
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="commit",le="0.01"} 1
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="commit",le="0.025"} 1
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="commit",le="0.05"} 1
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="commit",le="0.1"} 1
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="commit",le="0.25"} 1
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="commit",le="0.5"} 1
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="commit",le="1"} 1
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="commit",le="2.5"} 2
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="commit",le="5"} 2
+pipberry_store_latency_seconds_bucket{op="put",prefix_class="commit",le="+Inf"} 2
+pipberry_store_latency_seconds_sum{op="put",prefix_class="commit"} 2.009
+pipberry_store_latency_seconds_count{op="put",prefix_class="commit"} 2
+pipberry_store_latency_seconds_bucket{op="get",prefix_class="commit",le="0.005"} 0
+pipberry_store_latency_seconds_bucket{op="get",prefix_class="commit",le="0.01"} 1
+pipberry_store_latency_seconds_bucket{op="get",prefix_class="commit",le="0.025"} 1
+pipberry_store_latency_seconds_bucket{op="get",prefix_class="commit",le="0.05"} 1
+pipberry_store_latency_seconds_bucket{op="get",prefix_class="commit",le="0.1"} 1
+pipberry_store_latency_seconds_bucket{op="get",prefix_class="commit",le="0.25"} 1
+pipberry_store_latency_seconds_bucket{op="get",prefix_class="commit",le="0.5"} 1
+pipberry_store_latency_seconds_bucket{op="get",prefix_class="commit",le="1"} 1
+pipberry_store_latency_seconds_bucket{op="get",prefix_class="commit",le="2.5"} 1
+pipberry_store_latency_seconds_bucket{op="get",prefix_class="commit",le="5"} 1
+pipberry_store_latency_seconds_bucket{op="get",prefix_class="commit",le="+Inf"} 1
+pipberry_store_latency_seconds_sum{op="get",prefix_class="commit"} 0.008
+pipberry_store_latency_seconds_count{op="get",prefix_class="commit"} 1
+# HELP pipberry_budget_used_ratio Share of the request budget that is used up.
+# TYPE pipberry_budget_used_ratio gauge
+pipberry_budget_used_ratio{provider="aws-s3",billing_class="class_a",window="run"} 0.25
+pipberry_budget_used_ratio{provider="aws-s3",billing_class="class_b",window="run"} 0.25
+pipberry_budget_used_ratio{provider="aws-s3",billing_class="class_a",window="month"} 0.5
+pipberry_budget_used_ratio{provider="aws-s3",billing_class="class_b",window="month"} 0.5
+# HELP pipberry_cache_hits_total Blocks that fetches found in the read cache.
+# TYPE pipberry_cache_hits_total counter
+pipberry_cache_hits_total 0
+# HELP pipberry_cache_misses_total Blocks that fetches did not find there.
+# TYPE pipberry_cache_misses_total counter
+pipberry_cache_misses_total 0
+# HELP pipberry_cache_evictions_total Blocks the read cache let go of for others.
+# TYPE pipberry_cache_evictions_total counter
+pipberry_cache_evictions_total 0
+# HELP pipberry_cache_bytes Memory the blocks in the read cache take.
+# TYPE pipberry_cache_bytes gauge
+pipberry_cache_bytes 0
+# HELP pipberry_cache_limit_bytes Memory they may take.
+# TYPE pipberry_cache_limit_bytes gauge
+pipberry_cache_limit_bytes 268435456

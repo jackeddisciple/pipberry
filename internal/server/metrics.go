@@ -1,6 +1,8 @@
 package server
 
 import (
+	"time"
+
 	"github.com/jackeddisciple/pipberry/internal/metrics"
 	"github.com/jackeddisciple/pipberry/internal/store"
 )
@@ -26,6 +28,49 @@ func Requests(t *store.Tally, lists ...*store.Profile) metrics.Source {
 			}
 			for _, op := range store.Ops() {
 				w.Sample(usd, float64(used.Count(op))*p.Prices.PerMillion(op.Class())/1e6, "op", op.String(), "provider", p.Provider)
+			}
+		}
+	}
+}
+
+// StoreTimes is how long the store took to answer, by what it was asked.
+type StoreTimes struct {
+	took map[storeCall]*metrics.Histogram
+}
+
+type storeCall struct {
+	op   store.Op
+	kind store.Kind
+}
+
+func NewStoreTimes() *StoreTimes {
+	t := &StoreTimes{took: map[storeCall]*metrics.Histogram{}}
+	for _, op := range store.Ops() {
+		for _, k := range store.Kinds() {
+			t.took[storeCall{op, k}] = metrics.NewHistogram(storeBounds...)
+		}
+	}
+	return t
+}
+
+var storeBounds = []time.Duration{
+	5 * time.Millisecond, 10 * time.Millisecond, 25 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond,
+	250 * time.Millisecond, 500 * time.Millisecond, time.Second, 2500 * time.Millisecond, 5 * time.Second,
+}
+
+func (t *StoreTimes) Observe(x store.Exchange) {
+	if h := t.took[storeCall{x.Op, x.Kind}]; h != nil {
+		h.Observe(x.Took)
+	}
+}
+
+func (t *StoreTimes) Metrics(w *metrics.Writer) {
+	const name = "pipberry_store_latency_seconds"
+	w.Histogram(name, "Time until the store began to answer a request, or until it was given up.")
+	for _, op := range store.Ops() {
+		for _, k := range store.Kinds() {
+			if h := t.took[storeCall{op, k}]; h.Count() > 0 {
+				w.Distribution(name, h, "op", op.String(), "prefix_class", k.String())
 			}
 		}
 	}

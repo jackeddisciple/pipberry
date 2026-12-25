@@ -54,6 +54,8 @@ type bucket struct {
 	store store.Store
 	tag   string
 	tally *store.Tally
+	// times is empty for a snapshot directory.
+	times *server.StoreTimes
 	// provider and meter are empty without a budget, month is without a
 	// ledger.
 	provider string
@@ -72,7 +74,10 @@ func (b *bucket) metrics() ([]metrics.Source, error) {
 		}
 		lists = append(lists, p)
 	}
-	out := []metrics.Source{server.Requests(b.tally, lists...), metrics.Process}
+	out := []metrics.Source{server.Requests(b.tally, lists...), metrics.Process, metrics.Runtime}
+	if b.times != nil {
+		out = append(out, b.times.Metrics)
+	}
 	if b.meter != nil {
 		var month server.Capped
 		if b.month != nil {
@@ -161,9 +166,15 @@ func (c *cli) devCmd() *cobra.Command {
 	return cmd
 }
 
+// tallied is a tally that also keeps the time.
+func tallied() (*store.Tally, *server.StoreTimes) {
+	times := server.NewStoreTimes()
+	return &store.Tally{See: times.Observe}, times
+}
+
 func inMemory() *bucket {
-	t := &store.Tally{}
-	return &bucket{store: store.Counted(memory.New(memory.Config{}), t), tally: t, tag: "in-memory store, gone on exit", close: func() {}}
+	t, times := tallied()
+	return &bucket{store: store.Counted(memory.New(memory.Config{}), t), tally: t, times: times, tag: "in-memory store, gone on exit", close: func() {}}
 }
 
 func (c *cli) devMinIO(ctx context.Context) (*bucket, error) {
@@ -171,7 +182,7 @@ func (c *cli) devMinIO(ctx context.Context) (*bucket, error) {
 	if !s3.Local(endpoint) {
 		return nil, usagef("dev --minio only uses a local endpoint, not %s", endpoint)
 	}
-	t := &store.Tally{}
+	t, times := tallied()
 	s, err := s3.New(ctx, s3.Config{
 		Endpoint: endpoint, Bucket: "pipberry-dev", Prefix: "dev", PathStyle: true, Tally: t,
 		AccessKey: c.getenv("PIPBERRY_S3_ACCESS_KEY", devAccessKey), SecretKey: c.getenv("PIPBERRY_S3_SECRET_KEY", devSecretKey),
@@ -182,7 +193,7 @@ func (c *cli) devMinIO(ctx context.Context) (*bucket, error) {
 	if err != nil {
 		return nil, fmt.Errorf("MinIO at %s: %w (start it with make minio-up)", endpoint, err)
 	}
-	return &bucket{store: s, tally: t, tag: "MinIO at " + endpoint + ", bucket pipberry-dev under dev/", close: func() {}}, nil
+	return &bucket{store: s, tally: t, times: times, tag: "MinIO at " + endpoint + ", bucket pipberry-dev under dev/", close: func() {}}, nil
 }
 
 // openStore opens the bucket of a config. One that somebody bills for needs
@@ -208,7 +219,8 @@ func (c *cli) openStore(ctx context.Context, cfg config.Config, a access) (*buck
 	if !local && !a.allowSpend {
 		return nil, refuseRemote(endpoint)
 	}
-	b := &bucket{tally: &store.Tally{}, provider: prof.Provider, tag: fmt.Sprintf("%s bucket %s under %s/ at %s", prof.Provider, sc.Bucket, strings.Trim(sc.Prefix, "/"), endpoint), close: func() {}}
+	tally, times := tallied()
+	b := &bucket{tally: tally, times: times, provider: prof.Provider, tag: fmt.Sprintf("%s bucket %s under %s/ at %s", prof.Provider, sc.Bucket, strings.Trim(sc.Prefix, "/"), endpoint), close: func() {}}
 	switch caps, on := perRun(cfg.Budget, local); {
 	case !on:
 	case local:

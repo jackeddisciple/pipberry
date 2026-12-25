@@ -39,6 +39,13 @@ func (h *Histogram) Observe(d time.Duration) {
 	h.micros.Add(uint64(d.Microseconds()))
 }
 
+func (h *Histogram) Count() (n uint64) {
+	for i := range h.counts {
+		n += h.counts[i].Load()
+	}
+	return n
+}
+
 // Histogram introduces one. A Distribution for each set of labels follows.
 func (w *Writer) Histogram(name, help string) { w.head(name, "histogram", help) }
 

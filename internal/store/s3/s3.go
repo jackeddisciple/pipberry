@@ -214,7 +214,7 @@ func (s *Store) Put(ctx context.Context, req store.PutRequest) store.Result {
 	} else if req.Cond.IsIfAbsent() {
 		in.IfNoneMatch = aws.String("*")
 	}
-	ctx, cancel := s.call(ctx, purpose{kind: store.KindOf(req.Key)})
+	ctx, cancel := s.call(ctx, purpose{key: req.Key})
 	defer cancel()
 	out, err := s.client.PutObject(ctx, in, noRetries)
 	if err != nil {
@@ -231,7 +231,7 @@ func (s *Store) Get(ctx context.Context, req store.GetRequest) store.Result {
 	if req.Range != nil {
 		in.Range = aws.String(req.Range.Header())
 	}
-	ctx, cancel := s.call(ctx, purpose{store.KindOf(req.Key), req.Reserved})
+	ctx, cancel := s.call(ctx, purpose{key: req.Key, reserved: req.Reserved})
 	defer cancel()
 	out, err := s.client.GetObject(ctx, in)
 	if err != nil {
@@ -298,7 +298,7 @@ func (s *Store) Head(ctx context.Context, key string) store.Result {
 	if err := store.ValidateKey(key); err != nil {
 		return store.Invalid(err)
 	}
-	ctx, cancel := s.call(ctx, purpose{kind: store.KindOf(key)})
+	ctx, cancel := s.call(ctx, purpose{key: key})
 	defer cancel()
 	out, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(s.prefix + key)})
 	if err != nil {
@@ -319,7 +319,7 @@ func (s *Store) List(ctx context.Context, req store.ListRequest) store.Result {
 	if req.StartAfter != "" {
 		in.StartAfter = aws.String(s.prefix + req.StartAfter)
 	}
-	ctx, cancel := s.call(ctx, purpose{kind: store.KindOf(req.Prefix)})
+	ctx, cancel := s.call(ctx, purpose{key: req.Prefix})
 	defer cancel()
 	out, err := s.client.ListObjectsV2(ctx, in)
 	if err != nil {
@@ -340,7 +340,7 @@ func (s *Store) Delete(ctx context.Context, key string) store.Result {
 	if err := store.ValidateKey(key); err != nil {
 		return store.Invalid(err)
 	}
-	ctx, cancel := s.call(ctx, purpose{kind: store.KindOf(key)})
+	ctx, cancel := s.call(ctx, purpose{key: key})
 	defer cancel()
 	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(s.prefix + key)}, noRetries)
 	if err != nil {
@@ -385,7 +385,7 @@ type countingClient struct {
 
 // purpose travels with a request's context to the client that counts it.
 type purpose struct {
-	kind store.Kind
+	key string
 	// reserved reads may spend a meter's reserve.
 	reserved bool
 }
@@ -405,18 +405,21 @@ func (c countingClient) Do(req *http.Request) (*http.Response, error) {
 		}
 	}
 	c.usage.Add(op)
+	x := store.Exchange{Op: op, Kind: store.KindOf(p.key), Key: p.key}
 	if op == store.OpPut {
-		c.tally.AddBytes(op, p.kind, req.ContentLength)
+		c.tally.AddBytes(op, x.Kind, req.ContentLength)
 	}
+	began := time.Now()
 	res, err := c.inner.Do(req)
-	status := 0
+	x.Took, x.Err = time.Since(began), err
 	if err == nil {
-		status = res.StatusCode
-		if op == store.OpGet && status < 300 {
-			c.tally.AddBytes(op, p.kind, res.ContentLength)
+		x.Status, x.ID = res.StatusCode, res.Header.Get("X-Amz-Request-Id")
+		if op == store.OpGet && x.Status < 300 {
+			c.tally.AddBytes(op, x.Kind, res.ContentLength)
 		}
 	}
-	c.tally.Add(op, p.kind, store.Classify(status, ""))
+	x.Outcome = store.Classify(x.Status, "")
+	c.tally.Saw(x)
 	return res, err
 }
 

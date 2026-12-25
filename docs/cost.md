@@ -89,19 +89,13 @@ say how.
 
 ## The bill while it runs
 
-`/metrics` of an agent has the running bill for the Prometheus text format:
+`/metrics` of an agent has the running bill ([all metrics](operations/metrics.md)):
+`pipberry_estimated_cost_usd_total` is what the requests so far cost at the list prices of each
+provider, before any free tier, and `pipberry_budget_used_ratio` how much of the caps of the run and
+the limit of the month is gone, if there are any.
 
-| Metric | Labels | |
-|---|---|---|
-| `pipberry_estimated_cost_usd_total` | `op`, `provider` | what the requests so far cost at the list prices of each provider, before any free tier |
-| `pipberry_store_requests_total` | `op`, `outcome`, `prefix_class`, `billing_class` | what was sent, SDK retries included |
-| `pipberry_store_bytes_total` | `op`, `prefix_class` | the size of the objects sent and received |
-| `pipberry_budget_used_ratio` | `provider`, `billing_class`, `window` | how much of the caps of the run and the limit of the month is gone, if there are any |
-| `pipberry_cache_hits_total`, `pipberry_cache_misses_total` | | blocks that fetches found in the [read cache](protocols/read.md#serving-a-fetch), and those that took a GET |
-| `pipberry_cache_bytes`, `pipberry_cache_limit_bytes`, `pipberry_cache_evictions_total` | | the memory it takes and may take, and the blocks it let go of |
-
-An agent on MinIO shows what it would cost elsewhere. `prefix_class` says what a request was for:
-`commit`, `segment`, `checkpoint`, `hint`, `heartbeat`, `topic`, `offset` or `cluster`.
+An agent on MinIO shows what it would cost elsewhere. `pipberry_store_requests_total` has a
+`prefix_class` that says what the requests were for.
 
 ## R2 gives away a million writes
 

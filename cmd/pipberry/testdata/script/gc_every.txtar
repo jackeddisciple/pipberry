@@ -1,0 +1,34 @@
+# The collector can stay up, run on a schedule and say how it goes.
+freeport PORT
+exec pipberry gc run --dry-run --dir $REPO/testdata/formats/snapshot --every 100ms --listen 127.0.0.1:$PORT &gc&
+waitfor http://127.0.0.1:$PORT/healthz
+eventually 'pipberry_gc_runs_total\{result="ok"\} [3-9]' curl -fsS http://127.0.0.1:$PORT/metrics
+fetch http://127.0.0.1:$PORT/metrics metrics
+grep '^pipberry_orphan_segments\{class="collectable"\} 0$' metrics
+grep '^pipberry_gc_runs_total\{result="failed"\} 0$' metrics
+grep '^process_start_time_seconds ' metrics
+kill -INT gc
+wait gc
+stdout 'requests +2 lists, 7 gets, 0 deletes'
+
+! exec pipberry gc run --dry-run --dir $REPO/testdata/formats/snapshot --listen 127.0.0.1:0
+stderr '--listen needs --every'
+! exec pipberry gc run --dry-run --dir $REPO/testdata/formats/snapshot --every -1s
+stderr 'must not be negative'
+
+# A run that fails is no reason to stop.
+localstore PIPBERRY_STORAGE_ENDPOINT
+freeport PORT
+exec pipberry gc run --config empty.yaml --every 100ms --listen 127.0.0.1:$PORT &none&
+waitfor http://127.0.0.1:$PORT/healthz
+eventually 'pipberry_gc_runs_total\{result="failed"\} [2-9]' curl -fsS http://127.0.0.1:$PORT/metrics
+kill -INT none
+wait none
+stderr 'so no cluster to collect in'
+
+-- empty.yaml --
+cluster: c
+storage:
+  bucket: b
+  profile: minio
+  path_style: true

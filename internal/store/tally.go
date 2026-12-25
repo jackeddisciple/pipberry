@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // Kind is what an object is for, going by its key.
@@ -27,6 +28,15 @@ var kindNames = [...]string{
 }
 
 func (k Kind) String() string { return kindNames[k] }
+
+// Kinds lists them all.
+func Kinds() []Kind {
+	out := make([]Kind, len(kindNames))
+	for i := range out {
+		out[i] = Kind(i)
+	}
+	return out
+}
 
 // KindOf takes a key or the prefix of a listing.
 func KindOf(key string) Kind {
@@ -60,9 +70,28 @@ func KindOf(key string) Kind {
 	return KindOther
 }
 
+// Exchange is one request to the store and how it ended. Retries are
+// exchanges of their own.
+type Exchange struct {
+	Op      Op
+	Kind    Kind
+	Key     string
+	Outcome Outcome
+	// Status is 0 if no answer came.
+	Status int
+	// Took is the time until the answer began, or until it was given up.
+	Took time.Duration
+	// ID is what the store calls the request.
+	ID  string
+	Err error
+}
+
 // Tally counts requests by what they asked for and how they ended. The zero
 // value is ready, a nil Tally counts nothing.
 type Tally struct {
+	// See, if set, is shown every request, from many goroutines.
+	See func(Exchange)
+
 	n     [OpDelete + 1][KindCluster + 1][Exhausted + 1]atomic.Uint64
 	bytes [OpDelete + 1][KindCluster + 1]atomic.Uint64
 }
@@ -70,6 +99,14 @@ type Tally struct {
 func (t *Tally) Add(op Op, k Kind, o Outcome) {
 	if t != nil && op.Valid() && o.Valid() {
 		t.n[op][k][o].Add(1)
+	}
+}
+
+// Saw counts a request and passes it on.
+func (t *Tally) Saw(x Exchange) {
+	t.Add(x.Op, x.Kind, x.Outcome)
+	if t != nil && t.See != nil {
+		t.See(x)
 	}
 }
 
@@ -125,30 +162,32 @@ type counted struct {
 	t     *Tally
 }
 
-func (c counted) count(op Op, key string, r Result) Result {
-	c.t.Add(op, KindOf(key), r.Outcome)
+func (c counted) count(op Op, key string, send func() Result) Result {
+	began := time.Now()
+	r := send()
+	c.t.Saw(Exchange{Op: op, Kind: KindOf(key), Key: key, Outcome: r.Outcome, Status: r.Status, Took: time.Since(began), Err: r.Err})
 	return r
 }
 
 func (c counted) Put(ctx context.Context, req PutRequest) Result {
 	c.t.AddBytes(OpPut, KindOf(req.Key), int64(len(req.Body)))
-	return c.count(OpPut, req.Key, c.inner.Put(ctx, req))
+	return c.count(OpPut, req.Key, func() Result { return c.inner.Put(ctx, req) })
 }
 
 func (c counted) Get(ctx context.Context, req GetRequest) Result {
-	r := c.inner.Get(ctx, req)
+	r := c.count(OpGet, req.Key, func() Result { return c.inner.Get(ctx, req) })
 	c.t.AddBytes(OpGet, KindOf(req.Key), int64(len(r.Body)))
-	return c.count(OpGet, req.Key, r)
+	return r
 }
 
 func (c counted) Head(ctx context.Context, key string) Result {
-	return c.count(OpHead, key, c.inner.Head(ctx, key))
+	return c.count(OpHead, key, func() Result { return c.inner.Head(ctx, key) })
 }
 
 func (c counted) List(ctx context.Context, req ListRequest) Result {
-	return c.count(OpList, req.Prefix, c.inner.List(ctx, req))
+	return c.count(OpList, req.Prefix, func() Result { return c.inner.List(ctx, req) })
 }
 
 func (c counted) Delete(ctx context.Context, key string) Result {
-	return c.count(OpDelete, key, c.inner.Delete(ctx, key))
+	return c.count(OpDelete, key, func() Result { return c.inner.Delete(ctx, key) })
 }

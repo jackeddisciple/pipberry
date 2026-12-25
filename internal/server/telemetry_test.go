@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
+	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
@@ -169,4 +171,40 @@ func TestTheClusterIsCountedByEachAgent(t *testing.T) {
 	a.Close()
 	eventually(t, "b misses a", func() bool { return scrape(t, srv.URL, "")[`pipberry_cluster_agents{state="live"}`] == 1 })
 	eventually(t, "b has them all", func() bool { return scrape(t, srv.URL, "")[`pipberry_cluster_groups{owned="true"}`] == 4 })
+}
+
+// A consumer that waits at the head for the next record waits for a producer,
+// not for the agent, and a poll that brings nothing back says little.
+func TestFetchesAreTimedWithoutTheWaitForRecords(t *testing.T) {
+	s := serve(t, memory.New(memory.Config{}), HTTPConfig{})
+	mustCreate(t, s.agent, "orders", 1)
+	mustProduce(t, s.agent, writer.Produce{Topic: "orders", Producer: producerA, Seq: 0, Records: recs("r", 1)}, core.Committed)
+	fetch := func(f reader.Fetch, records int) {
+		t.Helper()
+		f.Topic = "orders"
+		res, err := s.agent.Fetch(testCtx(t), f)
+		if err != nil || res.Code != core.OK || len(res.Records) != records {
+			t.Errorf("fetch at %d: %+v %v", f.Offset, res, err)
+		}
+	}
+	fetch(reader.Fetch{Mode: reader.Fresh}, 1)
+	fetch(reader.Fetch{Offset: 1, MaxWait: 20 * time.Millisecond}, 0)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fetch(reader.Fetch{Offset: 1, MaxWait: 20 * time.Second}, 1)
+	}()
+	const waits = 600 * time.Millisecond
+	time.Sleep(waits)
+	mustProduce(t, s.agent, writer.Produce{Topic: "orders", Producer: producerA, Seq: 1, Records: recs("r", 1)}, core.Committed)
+	<-done
+	got := scrape(t, s.url, "")
+	for mode, want := range map[string]float64{"cached": 1, "fresh": 1} {
+		if n := got[fmt.Sprintf(`pipberry_fetch_latency_seconds_count{mode=%q}`, mode)]; n != want {
+			t.Errorf("%v %s fetches, want %v", n, mode, want)
+		}
+	}
+	if sum := got[`pipberry_fetch_latency_seconds_sum{mode="cached"}`]; sum >= waits.Seconds() {
+		t.Errorf("%vs for a fetch that mostly waited for its record", sum)
+	}
 }

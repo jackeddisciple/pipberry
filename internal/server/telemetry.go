@@ -9,11 +9,11 @@ import (
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/ownership"
+	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/liveness"
 	"github.com/jackeddisciple/pipberry/internal/metrics"
-	"github.com/jackeddisciple/pipberry/internal/runtime"
 )
 
 type stage uint8
@@ -48,12 +48,14 @@ const (
 var (
 	takeoverReasons = []format.ChangeReason{format.ReasonTakeover, format.ReasonHandoff}
 	stepdownReasons = []string{steppedFenced, steppedHandoff, steppedHalted}
+	readModes       = []reader.Mode{reader.Cached, reader.Fresh}
 )
 
 // telemetry is what an agent has to say about itself at /metrics.
 type telemetry struct {
 	self     string
 	appends  [numStages]*metrics.Histogram
+	fetches  map[reader.Mode]*metrics.Histogram
 	outcomes map[writer.Outcome]*atomic.Uint64
 	alerts   map[core.AlertCode]*atomic.Uint64
 
@@ -69,9 +71,12 @@ type groupMeters struct {
 }
 
 func newTelemetry(self string) *telemetry {
-	t := &telemetry{self: self, outcomes: map[writer.Outcome]*atomic.Uint64{}, alerts: map[core.AlertCode]*atomic.Uint64{}, groups: map[string]*groupMeters{}}
+	t := &telemetry{self: self, fetches: map[reader.Mode]*metrics.Histogram{}, outcomes: map[writer.Outcome]*atomic.Uint64{}, alerts: map[core.AlertCode]*atomic.Uint64{}, groups: map[string]*groupMeters{}}
 	for i := range t.appends {
 		t.appends[i] = metrics.NewHistogram(metrics.Latencies...)
+	}
+	for _, m := range readModes {
+		t.fetches[m] = metrics.NewHistogram(metrics.Latencies...)
 	}
 	for _, o := range writer.Outcomes() {
 		t.outcomes[o] = new(atomic.Uint64)
@@ -152,11 +157,26 @@ func (t *telemetry) appended(r writer.Result, all time.Duration) {
 	}
 }
 
+// fetched times a fetch that brought records, without what it waited for them
+// to be there. A poll of an idle partition says nothing about reading.
+func (t *telemetry) fetched(mode reader.Mode, r reader.Result, all time.Duration) {
+	if h := t.fetches[mode]; h != nil && r.Code == core.OK && len(r.Records) > 0 {
+		h.Observe(all - r.Waited)
+	}
+}
+
 // Metrics is the agent's own part of a scrape.
 func (a *Agent) Metrics(w *metrics.Writer) {
+	about(w, a.ID(), a.Cluster(), a.Version())
 	a.meters.write(w)
 	a.buffers(w)
 	a.members(w)
+}
+
+func about(w *metrics.Writer, agent, cluster, version string) {
+	const name = "pipberry_agent_info"
+	w.Gauge(name, "Which agent this is. Always 1.")
+	w.Sample(name, 1, "agent", agent, "cluster", cluster, "version", version)
 }
 
 func (t *telemetry) write(w *metrics.Writer) {
@@ -164,6 +184,11 @@ func (t *telemetry) write(w *metrics.Writer) {
 	w.Histogram(appends, "Time committed appends spent in each stage, and all in all.")
 	for s, h := range t.appends {
 		w.Distribution(appends, h, "stage", stage(s).String())
+	}
+	const fetches = "pipberry_fetch_latency_seconds"
+	w.Histogram(fetches, "Time fetches took that brought records, without the wait for new ones.")
+	for _, m := range readModes {
+		w.Distribution(fetches, t.fetches[m], "mode", m.String())
 	}
 	w.Counter(outcomes, "How tries to fill a slot of a log went.")
 	for _, o := range writer.Outcomes() {
@@ -218,29 +243,35 @@ func (t *telemetry) write(w *metrics.Writer) {
 }
 
 func (a *Agent) buffers(w *metrics.Writer) {
+	held := map[string]int64{}
 	a.mu.Lock()
-	open := map[string]*runtime.Actor{}
 	for cg, g := range a.groups {
 		select {
 		case <-g.ready:
 			if g.writer != nil {
-				open[cg] = g.writer
+				held[cg] = g.writer.Buffered()
 			}
 		default:
 		}
 	}
 	a.mu.Unlock()
-	const held, limit = "pipberry_buffer_bytes", "pipberry_buffer_limit_bytes"
-	w.Gauge(held, "Bytes of appends without an answer yet.")
-	w.Sample(held, float64(a.rt.Buffered()), "scope", "agent")
-	for _, cg := range core.SortedKeys(open) {
-		w.Sample(held, float64(open[cg].Buffered()), "scope", "group", "cg", cg)
-	}
 	group, agent := a.rt.Caps()
-	w.Gauge(limit, "How many of them there may be. Past that appends are refused.")
-	w.Sample(limit, float64(agent), "scope", "agent")
-	w.Sample(limit, float64(group), "scope", "group")
+	writeBuffers(w, a.rt.Buffered(), held, group, agent)
 }
+
+func writeBuffers(w *metrics.Writer, all int64, held map[string]int64, groupCap, agentCap int64) {
+	const name, limit = "pipberry_buffer_bytes", "pipberry_buffer_limit_bytes"
+	w.Gauge(name, "Bytes of appends without an answer yet.")
+	w.Sample(name, float64(all), "scope", "agent")
+	for _, cg := range core.SortedKeys(held) {
+		w.Sample(name, float64(held[cg]), "scope", "group", "cg", cg)
+	}
+	w.Gauge(limit, "How many of them there may be. Past that appends are refused.")
+	w.Sample(limit, float64(agentCap), "scope", "agent")
+	w.Sample(limit, float64(groupCap), "scope", "group")
+}
+
+type clusterCount struct{ live, leaving, dead, owned, free int }
 
 // members counts the cluster as this agent knows it. One that died says
 // nothing about its groups any more, so the others do.
@@ -254,25 +285,38 @@ func (a *Agent) members(w *metrics.Writer) {
 	if err != nil {
 		return
 	}
-	const agents, groups = "pipberry_cluster_agents", "pipberry_cluster_groups"
-	states, up := map[liveness.State]int{}, map[string]bool{}
+	var n clusterCount
+	up := map[string]bool{}
 	for _, m := range v.Agents {
-		states[m.State]++
 		up[m.Agent] = m.State != liveness.Dead
-	}
-	w.Gauge(agents, "Agents this one knows of.")
-	for _, s := range []liveness.State{liveness.Live, liveness.Leaving, liveness.Dead} {
-		w.Sample(agents, float64(states[s]), "state", string(s))
-	}
-	owned := 0
-	for _, g := range v.Groups {
-		if up[g.Owner] {
-			owned++
+		switch m.State {
+		case liveness.Live:
+			n.live++
+		case liveness.Leaving:
+			n.leaving++
+		case liveness.Dead:
+			n.dead++
 		}
 	}
+	for _, g := range v.Groups {
+		if up[g.Owner] {
+			n.owned++
+		} else {
+			n.free++
+		}
+	}
+	writeMembers(w, n)
+}
+
+func writeMembers(w *metrics.Writer, n clusterCount) {
+	const agents, groups = "pipberry_cluster_agents", "pipberry_cluster_groups"
+	w.Gauge(agents, "Agents this one knows of.")
+	w.Sample(agents, float64(n.live), "state", string(liveness.Live))
+	w.Sample(agents, float64(n.leaving), "state", string(liveness.Leaving))
+	w.Sample(agents, float64(n.dead), "state", string(liveness.Dead))
 	w.Gauge(groups, "Groups this agent knows of, by whether one that is up owns them.")
-	w.Sample(groups, float64(owned), "owned", "true")
-	w.Sample(groups, float64(len(v.Groups)-owned), "owned", "false")
+	w.Sample(groups, float64(n.owned), "owned", "true")
+	w.Sample(groups, float64(n.free), "owned", "false")
 }
 
 // scraped are the sources of a scrape, the agent's own first.
