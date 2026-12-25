@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -257,7 +258,7 @@ func TestServerSpeaksH2CAndHTTP1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewHTTPServer(ln.Addr().String(), NewHandler(a, HTTPConfig{}))
+	srv := NewHTTPServer(ln.Addr().String(), NewHandler(a, HTTPConfig{}), nil, slog.New(slog.DiscardHandler))
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 	base := "http://" + ln.Addr().String()

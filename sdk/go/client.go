@@ -3,6 +3,7 @@ package pipberry
 import (
 	"context"
 	crand "crypto/rand"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"maps"
@@ -61,6 +62,7 @@ type options struct {
 	endpoints      []string
 	token          string
 	httpClient     connect.HTTPClient
+	tls            *tls.Config
 	grpc           bool
 	attemptTimeout time.Duration
 	retryBase      time.Duration
@@ -77,6 +79,12 @@ func WithEndpoints(urls ...string) Option {
 
 func WithToken(token string) Option { return func(o *options) { o.token = token } }
 
+// WithTLS sets which CAs may vouch for agents at https URLs, and the
+// certificate to show them if they want one. The default is to trust the CAs
+// of the host and to show none.
+func WithTLS(c *tls.Config) Option { return func(o *options) { o.tls = c } }
+
+// WithHTTPClient replaces the client altogether, WithTLS included.
 func WithHTTPClient(c connect.HTTPClient) Option { return func(o *options) { o.httpClient = c } }
 
 // WithGRPC speaks gRPC (HTTP/2, cleartext for http:// URLs) instead of the
@@ -140,6 +148,9 @@ func Dial(ctx context.Context, addr string, opts ...Option) (*Client, error) {
 		// A request holds a connection while it waits for its commit. Those
 		// closed after it would only be opened again for the next one.
 		tr.MaxIdleConns, tr.MaxIdleConnsPerHost = 0, math.MaxInt
+		if o.tls != nil {
+			tr.TLSClientConfig = o.tls.Clone()
+		}
 		if o.grpc {
 			tr.Protocols = new(http.Protocols)
 			tr.Protocols.SetHTTP2(true)
@@ -357,12 +368,13 @@ func (c *Client) serving(agent string) *endpoint {
 	return found
 }
 
-// all lists the given endpoints, then the learned ones. Holds c.mu.
+// all lists the given endpoints, then the learned ones of agents that do not
+// answer at a given one, such as one that came back elsewhere. Holds c.mu.
 func (c *Client) all() []*endpoint {
 	out := slices.Clone(c.eps)
 	for _, id := range slices.Sorted(maps.Keys(c.learned)) {
 		ep := c.learned[id]
-		if !slices.ContainsFunc(c.eps, func(e *endpoint) bool { return e.agentID() == id }) {
+		if !slices.ContainsFunc(c.eps, func(e *endpoint) bool { return e.agentID() == id && (e.url == ep.url || !e.down.Load()) }) {
 			out = append(out, ep)
 		}
 	}

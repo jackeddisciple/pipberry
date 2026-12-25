@@ -1,0 +1,52 @@
+# With a certificate the agent speaks nothing but TLS, and with a CA for its
+# clients they need one too.
+certificates agent app
+freeport PORT
+env AT=127.0.0.1:$PORT
+exec pipberry server start --config pipberry.yaml --listen $AT &agent&
+env PIPBERRY_SERVER=https://$AT
+env PIPBERRY_CA_FILE=ca.pem PIPBERRY_CERT_FILE=app.pem PIPBERRY_KEY_FILE=app.key
+eventually '^api-1 +live' pipberry status
+exec pipberry topic create orders --partitions 2
+exec pipberry produce orders --partition 0 --file examples/orders.jsonl
+exec pipberry consume orders --partition 0 --from beginning
+stdout order
+
+# Others are told an address that works.
+exec pipberry status --json
+stdout '"url": ?"https://127\.0\.0\.1:'
+
+# No certificate, no answer.
+env PIPBERRY_CERT_FILE= PIPBERRY_KEY_FILE=
+! exec pipberry topic list
+stderr 'certificate required'
+env PIPBERRY_CA_FILE=
+! exec pipberry topic list
+stderr 'certificate'
+! exec pipberry --server http://$AT topic list
+stderr 'no agent answered'
+! exec pipberry --cert-file app.pem topic list
+stderr 'a certificate goes with its key'
+
+kill -INT agent
+wait agent
+stdout 'serving https://127\.0\.0\.1:'
+
+# Files that are no good are found at the start.
+env PIPBERRY_SERVER_TLS_KEY_FILE=app.key
+! exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:0
+stderr 'server\.tls: certificate agent\.pem: .*private key does not match'
+env PIPBERRY_SERVER_TLS_KEY_FILE=
+! exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:0
+stderr 'server\.tls_cert_file: goes with tls_key_file'
+
+-- pipberry.yaml --
+cluster: test
+storage:
+  provider: memory
+server:
+  agent_id: api-1
+  tls_cert_file: agent.pem
+  tls_key_file: agent.key
+  tls_client_ca_file: ca.pem
+  tls_ca_file: ca.pem

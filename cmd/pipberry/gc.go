@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -67,7 +68,7 @@ multipart uploads older than a day. The bucket comes from --config (or
 PIPBERRY_* overrides); --dir plans over a snapshot directory. --dry-run only
 reports. Any number of runs may overlap, so run it from as many schedules as
 you like, about once a day. With --every it stays up, runs that often and serves
-/metrics on --listen.
+/metrics on --listen, over TLS if the config has a certificate for the server.
 
 Only this command deletes, so it takes credentials of its own from
 PIPBERRY_GC_ACCESS_KEY and PIPBERRY_GC_SECRET_KEY, or else those of the
@@ -81,13 +82,13 @@ agents. Exit status is 1 when the run ended early or a delete failed.`,
 				return usagef("--listen needs --every")
 			}
 			opts := collect.Options{Grace: grace, DryRun: dryRun, Parallel: parallel}
-			b, cluster, err := c.collectorBucket(cmd, from, &opts, cmd.Flags().Changed("grace"))
+			b, cfg, err := c.collectorBucket(cmd, from, &opts, cmd.Flags().Changed("grace"))
 			if err != nil {
 				return err
 			}
 			defer b.close()
 			once := func(m *collect.Meters) (collect.Outcome, error) {
-				if err := c.collectorCluster(cmd.Context(), b.store, cluster, &opts); err != nil {
+				if err := c.collectorCluster(cmd.Context(), b.store, cfg.Cluster, &opts); err != nil {
 					return collect.Outcome{}, err
 				}
 				// The uploads are nil if the store cannot tell.
@@ -98,7 +99,7 @@ agents. Exit status is 1 when the run ended early or a delete failed.`,
 				_, err := once(collect.NewMeters())
 				return err
 			}
-			return c.collectEvery(cmd.Context(), every, listen, b, once)
+			return c.collectEvery(cmd.Context(), every, listen, cfg, b, once)
 		},
 	}
 	f := run.Flags()
@@ -114,10 +115,15 @@ agents. Exit status is 1 when the run ended early or a delete failed.`,
 
 // collectEvery runs once after another until ctx ends. One that fails leaves
 // its work to the next.
-func (c *cli) collectEvery(ctx context.Context, every time.Duration, listen string, b *bucket, once func(*collect.Meters) (collect.Outcome, error)) error {
+func (c *cli) collectEvery(ctx context.Context, every time.Duration, listen string, cfg config.Config, b *bucket, once func(*collect.Meters) (collect.Outcome, error)) error {
 	meters := collect.NewMeters()
 	if listen != "" {
 		sources, err := b.metrics()
+		if err != nil {
+			return err
+		}
+		log := server.NewLogger(c.stderr, cmp.Or(cfg.Telemetry.LogFormat, server.LogText), cfg.Telemetry.LogLevel)
+		secure, err := secured(cfg.Server, log)
 		if err != nil {
 			return err
 		}
@@ -128,8 +134,8 @@ func (c *cli) collectEvery(ctx context.Context, every time.Duration, listen stri
 		mux := http.NewServeMux()
 		mux.Handle("GET /metrics", metrics.Handler(append(sources, meters.Metrics)...))
 		mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
-		srv := server.NewHTTPServer(listen, mux)
-		go func() { _ = srv.Serve(ln) }()
+		srv := server.NewHTTPServer(listen, mux, secure, log)
+		go func() { _ = server.Serve(srv, ln) }()
 		defer srv.Close()
 	}
 	next := time.NewTicker(every)
@@ -170,31 +176,30 @@ func (c *cli) collectorCluster(ctx context.Context, s store.Store, cluster strin
 
 // collectorBucket opens the bucket with the collector's credentials and
 // fills in what the config says.
-func (c *cli) collectorBucket(cmd *cobra.Command, f bucketFlags, opts *collect.Options, graceSet bool) (b *bucket, cluster string, err error) {
+func (c *cli) collectorBucket(cmd *cobra.Command, f bucketFlags, opts *collect.Options, graceSet bool) (b *bucket, cfg config.Config, err error) {
 	if f.root != "" {
 		if f.path != "" {
-			return nil, "", usagef("--dir and --config are exclusive")
+			return nil, cfg, usagef("--dir and --config are exclusive")
 		}
 		if !opts.DryRun {
-			return nil, "", usagef("a snapshot directory is read only: pass --dry-run")
+			return nil, cfg, usagef("a snapshot directory is read only: pass --dry-run")
 		}
 		if !graceSet {
 			opts.Grace = gc.DefaultGrace
 		}
 		s, err := dir.New(f.root)
-		return &bucket{store: s, close: func() {}}, "", err
+		return &bucket{store: s, close: func() {}}, cfg, err
 	}
-	cfg, err := config.Load(f.path, c.environ)
-	if err != nil {
-		return nil, "", usageError{err}
+	if cfg, err = config.Load(f.path, c.environ); err != nil {
+		return nil, cfg, usageError{err}
 	}
 	if cfg.Storage.Provider == "memory" {
-		return nil, "", usagef("an in-memory store lives inside its agent; use --dir or an s3 config")
+		return nil, cfg, usagef("an in-memory store lives inside its agent; use --dir or an s3 config")
 	}
 	key, secret := c.getenv("PIPBERRY_GC_ACCESS_KEY", ""), c.getenv("PIPBERRY_GC_SECRET_KEY", "")
 	switch {
 	case (key == "") != (secret == ""):
-		return nil, "", usagef("set both PIPBERRY_GC_ACCESS_KEY and PIPBERRY_GC_SECRET_KEY, or neither")
+		return nil, cfg, usagef("set both PIPBERRY_GC_ACCESS_KEY and PIPBERRY_GC_SECRET_KEY, or neither")
 	case key != "":
 		c.environ = append([]string{"PIPBERRY_S3_ACCESS_KEY=" + key, "PIPBERRY_S3_SECRET_KEY=" + secret}, c.environ...)
 	}
@@ -202,7 +207,7 @@ func (c *cli) collectorBucket(cmd *cobra.Command, f bucketFlags, opts *collect.O
 		opts.Grace = cfg.GC.Grace.D()
 	}
 	b, err = c.openStore(cmd.Context(), cfg, access{allowSpend: f.allowSpend, allowUnsafe: f.allowUnsafe, needs: looking})
-	return b, cfg.Cluster, err
+	return b, cfg, err
 }
 
 func (c *cli) collect(cmd *cobra.Command, s store.Store, uploads store.Uploads, opts collect.Options, m *collect.Meters) (out collect.Outcome, err error) {

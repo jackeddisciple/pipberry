@@ -2,6 +2,7 @@ package pipberry
 
 import (
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"slices"
@@ -38,6 +39,9 @@ func startLive(t testing.TB, s store.Store, id string, http server.HTTPConfig) *
 		t.Fatal(err)
 	}
 	url := "http://" + ln.Addr().String()
+	if http.TLS != nil {
+		url = "https://" + ln.Addr().String()
+	}
 	a, err := server.StartAgent(testCtx(t), server.AgentConfig{
 		Cluster: "c1", Agent: id, Store: s, Version: "test",
 		Writer:   writer.Config{MaxBatchDelay: 2 * time.Millisecond, IdleProbe: 50 * time.Millisecond},
@@ -47,8 +51,8 @@ func startLive(t testing.TB, s store.Store, id string, http server.HTTPConfig) *
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := server.NewHTTPServer("", server.NewHandler(a, http))
-	go func() { _ = srv.Serve(ln) }()
+	srv := server.NewHTTPServer("", server.NewHandler(a, http), http.TLS, slog.New(slog.DiscardHandler))
+	go func() { _ = server.Serve(srv, ln) }()
 	l := &liveAgent{Agent: a, url: url, srv: srv}
 	t.Cleanup(l.kill)
 	return l

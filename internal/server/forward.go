@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 
 	"connectrpc.com/connect"
@@ -22,15 +23,26 @@ const ForwardedHeader = "Pipberry-Forwarded-By"
 type forwarder struct {
 	self string
 	http *http.Client
+	// secret is set if clients talk to this agent over TLS. What they send is
+	// not passed on in the clear then.
+	secret bool
 
 	mu      sync.Mutex
 	clients map[string]pipberryv1connect.LogServiceClient
 }
 
-func newForwarder(self string) *forwarder {
+func newForwarder(self string, secure *TLS) *forwarder {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.MaxIdleConnsPerHost = 64
-	return &forwarder{self: self, http: &http.Client{Transport: tr}, clients: map[string]pipberryv1connect.LogServiceClient{}}
+	if secure != nil {
+		tr.TLSClientConfig = secure.client.Clone()
+	}
+	return &forwarder{self: self, http: &http.Client{Transport: tr}, secret: secure.serves(), clients: map[string]pipberryv1connect.LogServiceClient{}}
+}
+
+// may reports whether f passes requests on to endpoint.
+func (f *forwarder) may(endpoint string) bool {
+	return f != nil && endpoint != "" && (!f.secret || strings.HasPrefix(endpoint, "https://"))
 }
 
 func (f *forwarder) client(endpoint string) pipberryv1connect.LogServiceClient {

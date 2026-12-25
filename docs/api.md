@@ -2,8 +2,8 @@
 
 One Connect service, `pipberry.v1.LogService`, defined in
 [`api/proto/pipberry/v1/log.proto`](../api/proto/pipberry/v1/log.proto) and generated with Buf.
-Every agent serves it over HTTP/1.1 and cleartext HTTP/2, so the same endpoint speaks the
-Connect protocol, gRPC and gRPC-Web, in binary protobuf or JSON.
+Every agent serves it over HTTP/1.1 and HTTP/2, in the clear or [over TLS](operations/security.md#tls),
+so the same endpoint speaks the Connect protocol, gRPC and gRPC-Web, in binary protobuf or JSON.
 
 | RPC | Does |
 |---|---|

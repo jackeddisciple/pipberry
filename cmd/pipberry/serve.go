@@ -303,21 +303,28 @@ func hostAgentID() string {
 	return id
 }
 
+func scheme(s config.Server) string {
+	if s.TLSCertFile != "" {
+		return "https://"
+	}
+	return "http://"
+}
+
 // advertised is the URL other hosts reach a listener at. One on every
 // address is reached by the host name.
-func advertised(configured string, addr net.Addr) string {
-	if configured != "" {
-		return configured
+func advertised(s config.Server, addr net.Addr) string {
+	if s.AdvertiseURL != "" {
+		return s.AdvertiseURL
 	}
 	tcp, ok := addr.(*net.TCPAddr)
 	if !ok || !tcp.IP.IsUnspecified() {
-		return "http://" + addr.String()
+		return scheme(s) + addr.String()
 	}
 	host, err := os.Hostname()
 	if err != nil || host == "" {
 		host = "127.0.0.1"
 	}
-	return "http://" + net.JoinHostPort(host, strconv.Itoa(tcp.Port))
+	return scheme(s) + net.JoinHostPort(host, strconv.Itoa(tcp.Port))
 }
 
 func agentConfig(o serveOptions, cache reader.Cache, addr net.Addr, log *slog.Logger) server.AgentConfig {
@@ -337,7 +344,7 @@ func agentConfig(o serveOptions, cache reader.Cache, addr net.Addr, log *slog.Lo
 		},
 		Reader: reader.Config{Cache: cache, RefreshInterval: cfg.Read.HeadRefresh.D()},
 		Liveness: &liveness.Config{
-			Endpoint: advertised(cfg.Server.AdvertiseURL, addr), Heartbeat: cfg.Liveness.HeartbeatInterval.D(), Listing: cfg.Liveness.ListingInterval.D(),
+			Endpoint: advertised(cfg.Server, addr), Heartbeat: cfg.Liveness.HeartbeatInterval.D(), Listing: cfg.Liveness.ListingInterval.D(),
 			Lease: cfg.Liveness.LeaseTimeout.D(), MinDwell: cfg.Liveness.MinDwell.D(),
 		},
 		Catalog:       topics.Config{Deadline: cfg.Storage.CommitDeadline.D(), PruneStride: stride},
@@ -364,6 +371,10 @@ func (c *cli) serve(ctx context.Context, o serveOptions) error {
 	log := server.NewLogger(c.stderr, o.cfg.Telemetry.LogFormat, o.cfg.Telemetry.LogLevel)
 	o.bucket.watch(server.LogRequests(log.With("agent", o.agent)))
 	sources, err := o.bucket.metrics()
+	if err != nil {
+		return err
+	}
+	secure, err := secured(o.cfg.Server, log)
 	if err != nil {
 		return err
 	}
@@ -394,18 +405,23 @@ func (c *cli) serve(ctx context.Context, o serveOptions) error {
 		return err
 	}
 	defer a.Close()
-	srv := server.NewHTTPServer(o.listen, server.NewHandler(a, server.HTTPConfig{Tokens: o.tokens, ForwardToOwner: o.cfg.Server.ForwardToOwner, Metrics: sources}))
+	srv := server.NewHTTPServer(o.listen, server.NewHandler(a, server.HTTPConfig{Tokens: o.tokens, ForwardToOwner: o.cfg.Server.ForwardToOwner, TLS: secure, Metrics: sources}), secure, log)
 	done := make(chan error, 1)
-	go func() { done <- srv.Serve(ln) }()
+	go func() { done <- server.Serve(srv, ln) }()
 
-	info := serving{Agent: a.ID(), Cluster: a.Cluster(), URL: "http://" + ln.Addr().String(), Store: o.bucket.tag, Auth: len(o.tokens) > 0}
+	info := serving{Agent: a.ID(), Cluster: a.Cluster(), URL: scheme(o.cfg.Server) + ln.Addr().String(), Store: o.bucket.tag, Auth: len(o.tokens) > 0}
 	if c.json {
 		_ = c.printJSON(info)
 	} else {
 		fmt.Fprintf(c.stdout, "pipberry %s: agent %s, cluster %s, serving %s (%s)\n", version, info.Agent, info.Cluster, info.URL, info.Store)
 	}
-	if !info.Auth && !loopback(ln.Addr()) {
-		log.Warn("no bearer tokens configured, and other hosts can reach this one", "listen", ln.Addr().String())
+	if !loopback(ln.Addr()) {
+		switch s := o.cfg.Server; {
+		case !info.Auth && s.TLSClientCAFile == "":
+			log.Warn("no bearer tokens configured, and other hosts can reach this one", "listen", ln.Addr().String())
+		case s.TLSCertFile == "":
+			log.Warn("tokens and records go over the network in the clear without server.tls_cert_file", "listen", ln.Addr().String())
+		}
 	}
 	select {
 	case err := <-done:
@@ -423,6 +439,15 @@ func (c *cli) serve(ctx context.Context, o serveOptions) error {
 		return err
 	}
 	return nil
+}
+
+// secured reads the TLS files of a config.
+func secured(s config.Server, log *slog.Logger) (*server.TLS, error) {
+	t, err := server.NewTLS(server.TLSFiles{Cert: s.TLSCertFile, Key: s.TLSKeyFile, ClientCA: s.TLSClientCAFile, CA: s.TLSCAFile}, log)
+	if err != nil {
+		return nil, fmt.Errorf("server.tls: %w", err)
+	}
+	return t, nil
 }
 
 func loopback(addr net.Addr) bool {

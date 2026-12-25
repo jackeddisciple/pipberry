@@ -6,6 +6,7 @@
 | [Logs](logs.md) | One JSON object per line, and how an attempt ID leads from an error to its requests |
 | [Traces](traces.md) | Where the time of one append went |
 | [Runbooks](runbooks.md) | What to do about each alert |
+| [Security](security.md) | TLS between clients, agents and the bucket |
 
 ## The dashboard
 

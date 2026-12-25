@@ -37,9 +37,10 @@ Runnable versions are in [`examples/go`](../examples/go).
   `ErrInvalid` and uses no sequence. Records are measured as agents measure them: 16 bytes
   plus key and value, plus 4 bytes, key and value per header.
 - One endpoint is enough: agents say who and where the others are, and the client asks again
-  every 30 s while in use, so it outlives the agents it was given. It takes no `http` address
-  from an `https` endpoint and no loopback address from a remote one, so its token and records
-  are never sent anywhere weaker than where they were going.
+  every 30 s while in use, so it outlives the agents it was given and finds one that came back at
+  another address. It takes no `http` address from an `https` endpoint and no loopback address from
+  a remote one, so its token and records are never sent anywhere weaker than where they were going.
+  `WithTLS` sets the CAs to trust and the certificate to show, for all of them.
 - `NOT_OWNER`, `UNKNOWN_RESULT`, `UNAVAILABLE`, timeouts and transport errors resend the
   identical request with the same sequence, with jittered backoff, until `RetryTimeout`
   (2 minutes). `NOT_OWNER` routes the partition to the owner it names, at the endpoint the client

@@ -14,6 +14,8 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
+
+	"github.com/jackeddisciple/pipberry/internal/server"
 )
 
 var version = "0.1.7"
@@ -46,6 +48,7 @@ type cli struct {
 	stdout, stderr io.Writer
 	json           bool
 	server, token  string
+	tls            server.TLSFiles
 	environ        []string
 }
 
@@ -97,6 +100,9 @@ func (c *cli) root() *cobra.Command {
 	pf.BoolVar(&c.json, "json", false, "print machine-readable JSON")
 	pf.StringVar(&c.server, "server", c.getenv("PIPBERRY_SERVER", "http://localhost:9090"), "agent URL; or set PIPBERRY_SERVER")
 	pf.StringVar(&c.token, "token", c.getenv("PIPBERRY_TOKEN", ""), "bearer token; or set PIPBERRY_TOKEN")
+	pf.StringVar(&c.tls.CA, "ca-file", c.getenv("PIPBERRY_CA_FILE", ""), "CA that signed the agent's certificate; or set PIPBERRY_CA_FILE")
+	pf.StringVar(&c.tls.Cert, "cert-file", c.getenv("PIPBERRY_CERT_FILE", ""), "certificate to show the agent; or set PIPBERRY_CERT_FILE")
+	pf.StringVar(&c.tls.Key, "key-file", c.getenv("PIPBERRY_KEY_FILE", ""), "key of the certificate to show; or set PIPBERRY_KEY_FILE")
 
 	root.AddGroup(&cobra.Group{ID: "run", Title: "Run:"}, &cobra.Group{ID: "data", Title: "Data:"}, &cobra.Group{ID: "ops", Title: "Operate:"})
 	add := func(group string, cmds ...*cobra.Command) {

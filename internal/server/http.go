@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"connectrpc.com/connect"
 
@@ -28,6 +27,8 @@ type HTTPConfig struct {
 	// ForwardToOwner passes produces for groups of another agent on to it
 	// instead of sending the client there.
 	ForwardToOwner bool
+	// TLS is how this agent serves and talks to others. Nil is without.
+	TLS *TLS
 	// Metrics are served at /metrics next to those of the agent, to who has a
 	// token if there are any.
 	Metrics []metrics.Source
@@ -42,7 +43,7 @@ func NewHandler(a *Agent, cfg HTTPConfig) http.Handler {
 	mux := http.NewServeMux()
 	s := service{a: a}
 	if cfg.ForwardToOwner {
-		s.fwd = newForwarder(a.ID())
+		s.fwd = newForwarder(a.ID(), cfg.TLS)
 	}
 	path, h := pipberryv1connect.NewLogServiceHandler(s,
 		connect.WithInterceptors(agentHeader(a.ID()), bearer(cfg.Tokens)),
@@ -62,15 +63,6 @@ func NewHandler(a *Agent, cfg HTTPConfig) http.Handler {
 		scrape.ServeHTTP(w, r)
 	})
 	return mux
-}
-
-// NewHTTPServer speaks HTTP/1.1 and cleartext HTTP/2, so gRPC clients work
-// without TLS on a local network. No write timeout: fetches long poll.
-func NewHTTPServer(addr string, h http.Handler) *http.Server {
-	var p http.Protocols
-	p.SetHTTP1(true)
-	p.SetUnencryptedHTTP2(true)
-	return &http.Server{Addr: addr, Handler: h, Protocols: &p, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 }
 
 func agentHeader(id string) connect.UnaryInterceptorFunc {

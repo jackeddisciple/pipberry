@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"slices"
@@ -168,7 +169,7 @@ func (c *cluster) start(n *node) {
 		_ = l.Close()
 		t.stop("starting %s: %v", n.id, err)
 	}
-	n.agent, n.http = a, server.NewHTTPServer("", server.NewHandler(a, server.HTTPConfig{}))
+	n.agent, n.http = a, server.NewHTTPServer("", server.NewHandler(a, server.HTTPConfig{}), nil, slog.New(slog.DiscardHandler))
 	go func() { _ = n.http.Serve(l) }()
 }
 

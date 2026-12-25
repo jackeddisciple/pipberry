@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jackeddisciple/pipberry/internal/config"
+	"github.com/jackeddisciple/pipberry/internal/server"
 	pipberry "github.com/jackeddisciple/pipberry/sdk/go"
 )
 
@@ -33,7 +34,11 @@ func (c *cli) client(ctx context.Context) (*pipberry.Client, error) {
 	if len(urls) == 0 {
 		return nil, usagef("--server names no agent")
 	}
-	cl, err := pipberry.Dial(ctx, urls[0], pipberry.WithToken(c.token), pipberry.WithEndpoints(urls[1:]...))
+	secure, err := server.ClientTLS(c.tls)
+	if err != nil {
+		return nil, err
+	}
+	cl, err := pipberry.Dial(ctx, urls[0], pipberry.WithToken(c.token), pipberry.WithTLS(secure), pipberry.WithEndpoints(urls[1:]...))
 	if err != nil {
 		return nil, fmt.Errorf("%w\nstart an agent with pipberry dev, or point --server or PIPBERRY_SERVER at one", err)
 	}

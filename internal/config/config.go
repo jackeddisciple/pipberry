@@ -70,6 +70,13 @@ type Server struct {
 	AdvertiseURL   string `yaml:"advertise_url"`
 	ForwardToOwner bool   `yaml:"forward_to_owner"`
 	TokensFile     string `yaml:"tokens_file"`
+	// TLSCertFile and TLSKeyFile make the agent speak nothing but TLS. With
+	// TLSClientCAFile its clients need a certificate that CA signed. TLSCAFile
+	// signs those of the other agents, if no CA of the host does.
+	TLSCertFile     string `yaml:"tls_cert_file"`
+	TLSKeyFile      string `yaml:"tls_key_file"`
+	TLSClientCAFile string `yaml:"tls_client_ca_file"`
+	TLSCAFile       string `yaml:"tls_ca_file"`
 }
 
 type Write struct {
@@ -207,6 +214,14 @@ func (c *Config) Validate() error {
 		if err := format.ValidateEndpoint(u); err != nil {
 			return bad("server.advertise_url", "%v", err)
 		}
+	}
+	switch srv := c.Server; {
+	case (srv.TLSCertFile == "") != (srv.TLSKeyFile == ""):
+		return bad("server.tls_cert_file", "goes with tls_key_file")
+	case srv.TLSClientCAFile != "" && srv.TLSCertFile == "":
+		return bad("server.tls_client_ca_file", "needs tls_cert_file")
+	case srv.TLSCertFile != "" && strings.HasPrefix(srv.AdvertiseURL, "http://"):
+		return bad("server.advertise_url", "%s is not https, and with a certificate the agent speaks nothing else", srv.AdvertiseURL)
 	}
 	if u, err := url.Parse(c.Telemetry.OTLPEndpoint); err != nil || c.Telemetry.OTLPEndpoint != "" && (u.Host == "" || u.Scheme != "http" && u.Scheme != "https") {
 		return bad("telemetry.otlp_endpoint", "%q is not an http or https URL", c.Telemetry.OTLPEndpoint)

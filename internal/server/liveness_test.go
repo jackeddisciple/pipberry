@@ -23,14 +23,18 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
 
+func liveConfig(agent string) *liveness.Config {
+	return &liveness.Config{
+		Endpoint: "http://" + agent + ":9090", Heartbeat: 40 * time.Millisecond, Listing: 60 * time.Millisecond,
+		Lease: 400 * time.Millisecond, MinDwell: 500 * time.Millisecond,
+	}
+}
+
 func startLive(t testing.TB, s store.Store, agent string) *Agent {
 	t.Helper()
 	cfg := testAgentConfig(s, agent)
 	cfg.Writer.IdleProbe = 50 * time.Millisecond
-	cfg.Liveness = &liveness.Config{
-		Endpoint: "http://" + agent + ":9090", Heartbeat: 40 * time.Millisecond, Listing: 60 * time.Millisecond,
-		Lease: 400 * time.Millisecond, MinDwell: 500 * time.Millisecond,
-	}
+	cfg.Liveness = liveConfig(agent)
 	a, err := StartAgent(testCtx(t), cfg)
 	if err != nil {
 		t.Fatal(err)

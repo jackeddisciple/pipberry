@@ -106,7 +106,7 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 	st := &Store{bucket: cfg.Bucket, prefix: prefix, timeout: cfg.RequestTimeout, usage: &store.Counter{}}
 	opts := []func(*config.LoadOptions) error{
 		config.WithRegion(cfg.Region),
-		config.WithHTTPClient(countingClient{inner: cfg.HTTPClient, usage: st.usage, meter: cfg.Meter, tally: cfg.Tally}),
+		config.WithHTTPClient(cfg.HTTPClient),
 		config.WithRetryer(func() aws.Retryer {
 			return retry.NewStandard(func(o *retry.StandardOptions) {
 				o.MaxAttempts = cfg.ReadAttempts
@@ -123,6 +123,9 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("s3: %w", err)
 	}
+	// Loading put AWS_CA_BUNDLE into the client, and gave it to whoever fetches
+	// credentials. Those requests are not the store's.
+	awsCfg.HTTPClient = countingClient{inner: awsCfg.HTTPClient, usage: st.usage, meter: cfg.Meter, tally: cfg.Tally}
 	st.client = s3.NewFromConfig(awsCfg, func(o *s3.Options) {
 		if cfg.Endpoint != "" {
 			o.BaseEndpoint = aws.String(cfg.Endpoint)

@@ -3,6 +3,7 @@ package pipberry
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -40,7 +41,7 @@ func serveAt(t *testing.T, addr string, s store.Store) (stop func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := server.NewHTTPServer(addr, server.NewHandler(a, server.HTTPConfig{}))
+	srv := server.NewHTTPServer(addr, server.NewHandler(a, server.HTTPConfig{}), nil, slog.New(slog.DiscardHandler))
 	go func() { _ = srv.Serve(ln) }()
 	var once sync.Once
 	stop = func() {

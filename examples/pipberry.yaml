@@ -25,6 +25,10 @@ server:
   advertise_url: ""                # where others reach this agent; from listen if empty
   forward_to_owner: false
   tokens_file: ""                  # one bearer token per line; empty means no auth
+  tls_cert_file: ""                # PEM, the whole chain; the agent speaks nothing but TLS then
+  tls_key_file: ""
+  tls_client_ca_file: ""           # clients need a certificate signed by this CA
+  tls_ca_file: ""                  # who signed those of the other agents; empty trusts the CAs of the host
 write:
   max_batch_bytes: 4MiB
   max_batch_delay: 250ms           # an append waits for it, and every flush is billed: pipberry bench cost --table

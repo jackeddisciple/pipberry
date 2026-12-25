@@ -41,7 +41,9 @@ pipberry version
 
 Client commands find the agent through `--server` or `PIPBERRY_SERVER` (default
 `http://localhost:9090`; several URLs may be comma separated) and send `--token` or
-`PIPBERRY_TOKEN`. `--json` gives machine-readable output everywhere. Exit status is 0 on
+`PIPBERRY_TOKEN`. For `https` URLs `--ca-file` names the CA to trust, and `--cert-file` with
+`--key-file` the certificate to show (`PIPBERRY_CA_FILE`, `PIPBERRY_CERT_FILE`,
+`PIPBERRY_KEY_FILE`). `--json` gives machine-readable output everywhere. Exit status is 0 on
 success, 1 on failure and 2 on a usage error. `verify` has [its own](#verify), and so does
 [`provider test`](provider-lab.md#suites).
 

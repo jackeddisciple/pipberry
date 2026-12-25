@@ -79,6 +79,9 @@ func TestFileErrors(t *testing.T) {
 		"zero listing":      "liveness:\n  listing_interval: 0s\n",
 		"odd log level":     "telemetry:\n  log_level: chatty\n",
 		"odd log format":    "telemetry:\n  log_format: xml\n",
+		"cert without key":  "server:\n  tls_cert_file: a.pem\n",
+		"client ca alone":   "server:\n  tls_client_ca_file: ca.pem\n",
+		"tls, but http":     "server:\n  tls_cert_file: a.pem\n  tls_key_file: a.key\n  advertise_url: http://a:9090\n",
 		"odd collector":     "telemetry:\n  otlp_endpoint: localhost:4318\n",
 		"ratio above one":   "telemetry:\n  trace_ratio: 10\n",
 	} {

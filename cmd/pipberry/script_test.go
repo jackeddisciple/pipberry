@@ -21,6 +21,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/faultproxy"
 	"github.com/jackeddisciple/pipberry/internal/freeport"
 	"github.com/jackeddisciple/pipberry/internal/store/s3/s3test"
+	"github.com/jackeddisciple/pipberry/internal/tlstest"
 	pipberry "github.com/jackeddisciple/pipberry/sdk/go"
 )
 
@@ -61,17 +62,18 @@ func scripts(t *testing.T, dir string) {
 			return os.WriteFile(filepath.Join(e.WorkDir, "examples", "orders.jsonl"), src, 0o600)
 		},
 		Cmds: map[string]func(*testscript.TestScript, bool, []string){
-			"eventually": eventually,
-			"freeport":   setFreePort,
-			"waitfor":    waitfor,
-			"runid":      runid,
-			"commits":    commits,
-			"paidstore":  paidstore,
-			"localstore": localstore,
-			"empty":      empty,
-			"fetch":      fetch,
-			"booked":     booked,
-			"minio-role": func(ts *testscript.TestScript, neg bool, args []string) { minioRole(ts, root, neg, args) },
+			"eventually":   eventually,
+			"freeport":     setFreePort,
+			"waitfor":      waitfor,
+			"runid":        runid,
+			"commits":      commits,
+			"paidstore":    paidstore,
+			"localstore":   localstore,
+			"empty":        empty,
+			"fetch":        fetch,
+			"booked":       booked,
+			"certificates": certificates,
+			"minio-role":   func(ts *testscript.TestScript, neg bool, args []string) { minioRole(ts, root, neg, args) },
 		},
 	})
 }
@@ -98,6 +100,19 @@ func cmpOr(v, def string) string {
 		return def
 	}
 	return v
+}
+
+// certificates NAME... writes ca.pem, and NAME.pem and NAME.key signed by it.
+func certificates(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) == 0 {
+		ts.Fatalf("usage: certificates NAME...")
+	}
+	ca, err := tlstest.New(ts.MkAbs("."), "ca")
+	ts.Check(err)
+	for _, name := range args {
+		_, _, err := ca.Issue(name)
+		ts.Check(err)
+	}
 }
 
 // runid VAR sets VAR to a token unique to this run, for bucket prefixes.

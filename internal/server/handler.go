@@ -42,7 +42,7 @@ func (s service) Produce(ctx context.Context, req *connect.Request[pipberryv1.Pr
 	if err != nil {
 		return nil, err
 	}
-	if s.fwd != nil && res.Code == core.NotOwner && endpoint != "" && res.Owner != s.a.ID() && req.Header().Get(ForwardedHeader) == "" {
+	if res.Code == core.NotOwner && s.fwd.may(endpoint) && res.Owner != s.a.ID() && req.Header().Get(ForwardedHeader) == "" {
 		return s.fwd.produce(ctx, res.Owner, endpoint, req)
 	}
 	return connect.NewResponse(&pipberryv1.ProduceResponse{

@@ -77,13 +77,12 @@ func Open(ctx context.Context, cfg Config) (*Bucket, error) {
 	if b.prefix != "" {
 		b.prefix += "/"
 	}
-	b.http = &client{budget: cfg.Budget, inner: awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) {
-		t.MaxIdleConnsPerHost = max(cfg.Connections, verifier.DefaultParallel)
-		t.MaxIdleConns = t.MaxIdleConnsPerHost
-	})}
 	opts := []func(*config.LoadOptions) error{
 		config.WithRegion(cfg.Region),
-		config.WithHTTPClient(b.http),
+		config.WithHTTPClient(awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) {
+			t.MaxIdleConnsPerHost = max(cfg.Connections, verifier.DefaultParallel)
+			t.MaxIdleConns = t.MaxIdleConnsPerHost
+		})),
 		config.WithRetryer(func() aws.Retryer {
 			return retry.NewStandard(func(o *retry.StandardOptions) {
 				o.MaxAttempts, o.MaxBackoff, o.RateLimiter = attempts, 2*time.Second, ratelimit.None
@@ -97,6 +96,10 @@ func Open(ctx context.Context, cfg Config) (*Bucket, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Only now, so that credentials may be fetched with a POST, and through the
+	// CA that AWS_CA_BUNDLE names.
+	b.http = &client{budget: cfg.Budget, inner: sdk.HTTPClient}
+	sdk.HTTPClient = b.http
 	b.api = s3.NewFromConfig(sdk, func(o *s3.Options) {
 		if cfg.Endpoint != "" {
 			o.BaseEndpoint = aws.String(cfg.Endpoint)

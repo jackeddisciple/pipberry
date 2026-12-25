@@ -245,20 +245,22 @@ func TestTheAdvertisedURLIsOneOthersCanReach(t *testing.T) {
 		t.Skip(err)
 	}
 	for _, tc := range []struct {
-		configured string
+		configured config.Server
 		ip         net.IP
 		want       string
 	}{
-		{"", net.IPv4(127, 0, 0, 1), "http://127.0.0.1:9090"},
-		{"", net.IPv4(10, 0, 0, 7), "http://10.0.0.7:9090"},
-		{"", net.IPv6loopback, "http://[::1]:9090"},
-		{"", net.IPv4zero, "http://" + host + ":9090"},
-		{"", net.IPv6unspecified, "http://" + host + ":9090"},
-		{"https://a.example.com", net.IPv4zero, "https://a.example.com"},
+		{config.Server{}, net.IPv4(127, 0, 0, 1), "http://127.0.0.1:9090"},
+		{config.Server{}, net.IPv4(10, 0, 0, 7), "http://10.0.0.7:9090"},
+		{config.Server{}, net.IPv6loopback, "http://[::1]:9090"},
+		{config.Server{}, net.IPv4zero, "http://" + host + ":9090"},
+		{config.Server{}, net.IPv6unspecified, "http://" + host + ":9090"},
+		{config.Server{AdvertiseURL: "https://a.example.com"}, net.IPv4zero, "https://a.example.com"},
+		{config.Server{TLSCertFile: "a.pem"}, net.IPv4(10, 0, 0, 7), "https://10.0.0.7:9090"},
+		{config.Server{TLSCertFile: "a.pem"}, net.IPv4zero, "https://" + host + ":9090"},
 	} {
 		got := advertised(tc.configured, &net.TCPAddr{IP: tc.ip, Port: 9090})
 		if got != tc.want {
-			t.Errorf("%q on %v: %s, want %s", tc.configured, tc.ip, got, tc.want)
+			t.Errorf("%+v on %v: %s, want %s", tc.configured, tc.ip, got, tc.want)
 		}
 		if err := format.ValidateEndpoint(got); err != nil {
 			t.Error(err)

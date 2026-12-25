@@ -43,9 +43,12 @@ Additional Commands:
   help        Help about any command
 
 Flags:
-  -h, --help            help for pipberry
-      --json            print machine-readable JSON
-      --server string   agent URL; or set PIPBERRY_SERVER (default "http://localhost:9090")
-      --token string    bearer token; or set PIPBERRY_TOKEN
+      --ca-file string     CA that signed the agent's certificate; or set PIPBERRY_CA_FILE
+      --cert-file string   certificate to show the agent; or set PIPBERRY_CERT_FILE
+  -h, --help               help for pipberry
+      --json               print machine-readable JSON
+      --key-file string    key of the certificate to show; or set PIPBERRY_KEY_FILE
+      --server string      agent URL; or set PIPBERRY_SERVER (default "http://localhost:9090")
+      --token string       bearer token; or set PIPBERRY_TOKEN
 
 Use "pipberry [command] --help" for more information about a command.
