@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
+	"github.com/jackeddisciple/pipberry/internal/freeport"
 	"github.com/jackeddisciple/pipberry/internal/server"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
@@ -56,12 +57,11 @@ func serveAt(t *testing.T, addr string, s store.Store) (stop func()) {
 // address and store, restarts times. Every acknowledged record must be in
 // the log once, at the offset it was acknowledged with.
 func restartUnderLoad(t *testing.T, s store.Store, gap time.Duration, restarts int) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	port, err := freeport.Get()
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := ln.Addr().String()
-	ln.Close()
+	addr := "127.0.0.1:" + port
 	stop := serveAt(t, addr, s)
 	ctx := testCtx(t)
 	c, err := Dial(ctx, "http://"+addr, WithAttemptTimeout(3*time.Second), WithRetryBackoff(5*time.Millisecond, 100*time.Millisecond))

@@ -28,7 +28,9 @@ on pruned logs after a refused listing, a slow or damaged read-back and a second
 Fixed in the tests: two sweeps asked for more than their few seeds under the race detector can show,
 a deadline ran while the verifier was still being built, and the minimizer got stuck on one planted
 bug; it starts over now and keeps a client of each kind (ADR-034, amended). A benchmark run waited
-forever once all brokers were gone, and now gives up on answers after two minutes.
+forever once all brokers were gone, and now gives up on answers after two minutes. A server's port
+could go to somebody else before it was up (`internal/freeport`), two benchmark tests asked for more
+than a slow machine does under the race detector, and one of four nightly shards got all the audits.
 Decisions: ADR-006 and ADR-016 accepted; ADR-040 (groups share segments); ADR-041 (a flush every
 250 ms, groups of one partition); ADR-012, ADR-027 and ADR-035 amended. Checkpoints stay JSON.
 Numbers: on one laptop with everything on it, 1,000 appends of 1 KiB a second at p50 139 and p99

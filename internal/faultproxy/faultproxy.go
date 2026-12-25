@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/jackeddisciple/pipberry/internal/freeport"
 )
 
 const Program = "toxiproxy-server"
@@ -48,7 +50,7 @@ type Server struct {
 }
 
 func Start(ctx context.Context, program string) (*Server, error) {
-	port, err := freePort()
+	port, err := freeport.Get()
 	if err != nil {
 		return nil, err
 	}
@@ -80,16 +82,6 @@ func Start(ctx context.Context, program string) (*Server, error) {
 func (s *Server) Close() {
 	_ = s.cmd.Process.Kill()
 	<-s.done
-}
-
-func freePort() (string, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return "", err
-	}
-	defer ln.Close()
-	_, port, err := net.SplitHostPort(ln.Addr().String())
-	return port, err
 }
 
 // Proxy forwards connections to one upstream. Its faults apply to all its

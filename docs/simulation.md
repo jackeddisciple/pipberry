@@ -226,7 +226,7 @@ every run's trace hash: equal digests mean equal campaigns, whatever the paralle
 | `make sim-campaign SHARD=i/4` | 1,000 per scenario, four shards, a tenth audited | every pull request |
 | `make sim-groups CG_SIZES=n` | 4,500 across all scenarios with 1, 4 and 16 partitions in every group, a fifth audited | every pull request |
 | `make corpus` | every bundle in `testdata/corpus` | every pull request |
-| `make sim-nightly` | 100,000 swarm seeds from the date, four shards, one in 20 audited, failures minimized | nightly |
+| `make sim-nightly` | 100,000 swarm seeds from the date, four shards, one in 19 audited so that each shard gets its share, failures minimized | nightly |
 | the same with `SIM_ARGS='--cg-size n'` | 25,000 swarm seeds at 1, 4 and 16 partitions in a group | nightly |
 | `make sim-double` | 1,000 seeds twice, GOMAXPROCS 1 and more, one process and two | nightly |
 | release | 1,000,000 swarm seeds (`seeds` input of the nightly workflow) | before a release |

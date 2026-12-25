@@ -26,7 +26,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: "**/go.mod"
-      - name: swarm seeds from today's date, every 20th audited, shard ${{ matrix.shard }} of 4
+      - name: swarm seeds from today's date, every 19th audited, shard ${{ matrix.shard }} of 4
         run: make sim-nightly SEEDS=${{ inputs.seeds || '100000' }} SHARD=${{ matrix.shard }}/4
       - name: minimize what failed
         if: failure()

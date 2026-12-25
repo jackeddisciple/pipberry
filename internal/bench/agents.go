@@ -20,6 +20,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/jackeddisciple/pipberry/internal/config"
+	"github.com/jackeddisciple/pipberry/internal/freeport"
 	"github.com/jackeddisciple/pipberry/internal/metrics"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	pipberry "github.com/jackeddisciple/pipberry/sdk/go"
@@ -69,8 +70,12 @@ func (a *Agents) Start(ctx context.Context, cfg config.Config, n int) (err error
 		if err := os.WriteFile(ag.config, raw, 0o600); err != nil {
 			return err
 		}
+		port, err := freeport.Get()
+		if err != nil {
+			return err
+		}
 		a.all = append(a.all, ag)
-		if err := a.launch(ctx, ag, "127.0.0.1:0"); err != nil {
+		if err := a.launch(ctx, ag, "127.0.0.1:"+port); err != nil {
 			return err
 		}
 	}

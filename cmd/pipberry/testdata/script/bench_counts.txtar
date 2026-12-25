@@ -22,7 +22,7 @@ runs: 1
 warmup: 1s
 measure: 8s
 show: [acked, off]
-base: {partitions: 8, cg_size: 4, rate: 400, bytes: 100, write.max_batch_delay: 500ms, read.head_refresh: 250ms}
+base: {partitions: 8, cg_size: 4, rate: 100, bytes: 100, write.max_batch_delay: 500ms, read.head_refresh: 250ms}
 vary: {consumers: [1, 3]}
 -- plan.yaml --
 id: B-00

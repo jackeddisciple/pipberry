@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -20,6 +19,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/audit/audittest"
 	"github.com/jackeddisciple/pipberry/internal/budget"
 	"github.com/jackeddisciple/pipberry/internal/faultproxy"
+	"github.com/jackeddisciple/pipberry/internal/freeport"
 	"github.com/jackeddisciple/pipberry/internal/store/s3/s3test"
 	pipberry "github.com/jackeddisciple/pipberry/sdk/go"
 )
@@ -62,7 +62,7 @@ func scripts(t *testing.T, dir string) {
 		},
 		Cmds: map[string]func(*testscript.TestScript, bool, []string){
 			"eventually": eventually,
-			"freeport":   freeport,
+			"freeport":   setFreePort,
 			"waitfor":    waitfor,
 			"runid":      runid,
 			"commits":    commits,
@@ -78,16 +78,14 @@ func scripts(t *testing.T, dir string) {
 
 func TestScripts(t *testing.T) { scripts(t, "testdata/script") }
 
-// freeport VAR sets VAR to a TCP port that was free a moment ago.
-func freeport(ts *testscript.TestScript, neg bool, args []string) {
+// freeport VAR sets VAR to a TCP port for a server.
+func setFreePort(ts *testscript.TestScript, neg bool, args []string) {
 	if neg || len(args) != 1 {
 		ts.Fatalf("usage: freeport VAR")
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	port, err := freeport.Get()
 	ts.Check(err)
-	port := ln.Addr().(*net.TCPAddr).Port
-	ts.Check(ln.Close())
-	ts.Setenv(args[0], strconv.Itoa(port))
+	ts.Setenv(args[0], port)
 }
 
 func fileExists(path string) bool {
