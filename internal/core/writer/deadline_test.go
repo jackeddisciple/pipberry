@@ -92,7 +92,7 @@ func TestAnAmbiguousCommitPastItsDeadlineTurnsUncertain(t *testing.T) {
 	if diff := cmp.Diff([]core.AlertCode{core.AlertUncertain}, alertCodes(c.d.Alerts())); diff != "" {
 		t.Fatalf("alerts:\n%s", diff)
 	}
-	if obj := c.d.Alerts()[0].Objects; len(obj) != 2 || obj[0].Key != format.LogKey("orders.g0", 2) || obj[1].Key != stateObject {
+	if obj := c.d.Alerts()[0].Objects; len(obj) != 2 || obj[0].Key != format.LogKey("orders.g0", 2) || obj[1].Key != StateObject {
 		t.Fatalf("the alert must carry the undecided record and the writer's state: %d objects", len(obj))
 	}
 	if r := c.produce("w", produce(prodB, 0, 1)); r.Code != core.Unavailable {

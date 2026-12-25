@@ -81,9 +81,10 @@ type Exchange struct {
 	Status int
 	// Took is the time until the answer began, or until it was given up.
 	Took time.Duration
-	// ID is what the store calls the request.
-	ID  string
-	Err error
+	// ID is what the store calls the request, and Attempt the commit it was
+	// for, if any.
+	ID, Attempt string
+	Err         error
 }
 
 // Tally counts requests by what they asked for and how they ended. The zero
@@ -162,32 +163,32 @@ type counted struct {
 	t     *Tally
 }
 
-func (c counted) count(op Op, key string, send func() Result) Result {
+func (c counted) count(op Op, key, attempt string, send func() Result) Result {
 	began := time.Now()
 	r := send()
-	c.t.Saw(Exchange{Op: op, Kind: KindOf(key), Key: key, Outcome: r.Outcome, Status: r.Status, Took: time.Since(began), Err: r.Err})
+	c.t.Saw(Exchange{Op: op, Kind: KindOf(key), Key: key, Outcome: r.Outcome, Status: r.Status, Took: time.Since(began), Attempt: attempt, Err: r.Err})
 	return r
 }
 
 func (c counted) Put(ctx context.Context, req PutRequest) Result {
 	c.t.AddBytes(OpPut, KindOf(req.Key), int64(len(req.Body)))
-	return c.count(OpPut, req.Key, func() Result { return c.inner.Put(ctx, req) })
+	return c.count(OpPut, req.Key, req.Attempt, func() Result { return c.inner.Put(ctx, req) })
 }
 
 func (c counted) Get(ctx context.Context, req GetRequest) Result {
-	r := c.count(OpGet, req.Key, func() Result { return c.inner.Get(ctx, req) })
+	r := c.count(OpGet, req.Key, req.Attempt, func() Result { return c.inner.Get(ctx, req) })
 	c.t.AddBytes(OpGet, KindOf(req.Key), int64(len(r.Body)))
 	return r
 }
 
 func (c counted) Head(ctx context.Context, key string) Result {
-	return c.count(OpHead, key, func() Result { return c.inner.Head(ctx, key) })
+	return c.count(OpHead, key, "", func() Result { return c.inner.Head(ctx, key) })
 }
 
 func (c counted) List(ctx context.Context, req ListRequest) Result {
-	return c.count(OpList, req.Prefix, func() Result { return c.inner.List(ctx, req) })
+	return c.count(OpList, req.Prefix, "", func() Result { return c.inner.List(ctx, req) })
 }
 
 func (c counted) Delete(ctx context.Context, key string) Result {
-	return c.count(OpDelete, key, func() Result { return c.inner.Delete(ctx, key) })
+	return c.count(OpDelete, key, "", func() Result { return c.inner.Delete(ctx, key) })
 }

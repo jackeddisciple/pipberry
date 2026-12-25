@@ -1,0 +1,41 @@
+# An agent logs JSON, and at debug every commit and request by attempt.
+freeport PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+env PIPBERRY_TELEMETRY_LOG_LEVEL=debug
+exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT &agent&
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry topic create orders --partitions 1
+stdin records.jsonl
+exec pipberry produce orders
+kill -INT agent
+wait agent
+! stdout 'nobody-else-reads-this'
+stderr '"level":"INFO","msg":"agent ready","agent":"api-1"'
+stderr '"msg":"commit","agent":"api-1","cg":"orders.g0","gen":2,"epoch":1,"attempt":"[0-9A-Z]+","kind":"append","outcome":"committed"'
+stderr '"msg":"store request","agent":"api-1","op":"put","key":"cg/orders.g0/log/[0-9]+2.json","outcome":"ok","status":200,"ms":[0-9.]+,"attempt":"[0-9A-Z]+"'
+! stderr 'nobody-else-reads-this'
+! stderr '^[^{]'
+
+# Unless told otherwise it only says what is out of the ordinary.
+env PIPBERRY_TELEMETRY_LOG_LEVEL=
+env PIPBERRY_TELEMETRY_LOG_FORMAT=text
+freeport PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+! exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT
+stderr 'PIPBERRY_TELEMETRY_LOG_LEVEL'
+env PIPBERRY_TELEMETRY_LOG_LEVEL=warn
+exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT &quiet&
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry topic create orders --partitions 1
+kill -INT quiet
+wait quiet
+! stderr .
+
+-- pipberry.yaml --
+cluster: test
+storage:
+  provider: memory
+server:
+  agent_id: api-1
+-- records.jsonl --
+{"key": "nobody-else-reads-this", "value": "nobody-else-reads-this"}

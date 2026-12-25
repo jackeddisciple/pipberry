@@ -77,6 +77,8 @@ func TestFileErrors(t *testing.T) {
 		"bad advertise url": "server:\n  advertise_url: agent-a:9090\n",
 		"short lease":       "liveness:\n  lease_timeout: 3s\n",
 		"zero listing":      "liveness:\n  listing_interval: 0s\n",
+		"odd log level":     "telemetry:\n  log_level: chatty\n",
+		"odd log format":    "telemetry:\n  log_format: xml\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got, err := Load(write(t, body), nil); err == nil {

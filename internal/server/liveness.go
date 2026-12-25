@@ -40,8 +40,21 @@ func (a *Agent) liveness() *runtime.Actor {
 
 // told runs on the goroutine of the actor that tells, so it only passes on.
 func (a *Agent) told(_ string, body any) {
-	a.meters.told(body)
+	before := a.meters.told(body)
 	switch b := body.(type) {
+	case writer.Attempt:
+		logAttempt(a.log, b)
+	case writer.Standing:
+		if b.Phase != before.Phase {
+			attrs := []any{"cg", b.CG, "state", b.Phase, "epoch", b.Epoch, "head", b.Head}
+			if before.Phase != "" {
+				attrs = append(attrs, "was", before.Phase)
+			}
+			if b.Reason != "" {
+				attrs = append(attrs, "reason", b.Reason)
+			}
+			a.log.Info("group state", attrs...)
+		}
 	case ownership.Holding:
 		if live := a.liveness(); live != nil {
 			_ = live.Send(core.Request{Body: b})

@@ -88,6 +88,15 @@ func (b *bucket) metrics() ([]metrics.Source, error) {
 	return out, nil
 }
 
+// watch has see hear of every request too. It is called before there are any.
+func (b *bucket) watch(see func(store.Exchange)) {
+	before := b.tally.See
+	b.tally.See = func(x store.Exchange) {
+		before(x)
+		see(x)
+	}
+}
+
 // access is how a command gets at the bucket of a config.
 type access struct {
 	allowSpend, allowUnsafe bool
@@ -151,6 +160,7 @@ func (c *cli) devCmd() *cobra.Command {
 			cfg := config.Defaults()
 			cfg.Cluster = "dev"
 			cfg.Write.MaxBatchDelay = config.Duration(5 * time.Millisecond)
+			cfg.Telemetry = config.Telemetry{LogLevel: slog.LevelWarn, LogFormat: server.LogText}
 			opts := serveOptions{cfg: cfg, agent: "dev", listen: listen, bucket: inMemory()}
 			if useMinIO {
 				var err error
@@ -350,7 +360,8 @@ type serving struct {
 // serve runs the agent until ctx ends. Then it hands its groups over while
 // it still answers, drains HTTP and stops actors.
 func (c *cli) serve(ctx context.Context, o serveOptions) error {
-	log := slog.New(slog.NewTextHandler(c.stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	log := server.NewLogger(c.stderr, o.cfg.Telemetry.LogFormat, o.cfg.Telemetry.LogLevel)
+	o.bucket.watch(server.LogRequests(log.With("agent", o.agent)))
 	sources, err := o.bucket.metrics()
 	if err != nil {
 		return err
@@ -378,7 +389,7 @@ func (c *cli) serve(ctx context.Context, o serveOptions) error {
 		fmt.Fprintf(c.stdout, "pipberry %s: agent %s, cluster %s, serving %s (%s)\n", version, info.Agent, info.Cluster, info.URL, info.Store)
 	}
 	if !info.Auth && !loopback(ln.Addr()) {
-		fmt.Fprintf(c.stderr, "warning: no bearer tokens configured and %s is reachable from other hosts\n", ln.Addr())
+		log.Warn("no bearer tokens configured, and other hosts can reach this one", "listen", ln.Addr().String())
 	}
 	select {
 	case err := <-done:
@@ -388,7 +399,7 @@ func (c *cli) serve(ctx context.Context, o serveOptions) error {
 	leave, stop := context.WithTimeout(context.Background(), leaveTimeout)
 	defer stop()
 	if err := a.Leave(leave); err != nil {
-		fmt.Fprintf(c.stderr, "warning: stopping before every group was handed over: %v\n", err)
+		log.Warn("stopping before every group was handed over", "err", err)
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

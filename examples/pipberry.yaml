@@ -48,6 +48,9 @@ retention:
 gc:
   grace: 24h
   prune_chain: false               # delete old commit records too; counts only when the cluster is created
+telemetry:
+  log_level: info                  # debug has every commit and request; no level has keys or values of records
+  log_format: json                 # or text
 simulation:
   seed: 0                          # 0 = random, printed at start
   profile: s3-strong

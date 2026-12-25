@@ -476,8 +476,8 @@ func New(cfg Config, initial *chain.State) (*Writer, error) {
 
 // Alerts carry the writer's own bytes under names that are never bucket keys.
 const (
-	attemptObject = "writer/attempt"
-	stateObject   = "writer/state"
+	AttemptObject = "writer/attempt"
+	StateObject   = "writer/state"
 )
 
 // Recover returns a writer that first rebuilds the group from its chain in
@@ -954,11 +954,11 @@ func (w *Writer) issue(kind opKind, f *flush) {
 	case opOffer:
 		w.emit(core.Ask{ID: id, Body: f.offer})
 	case opCommitPut:
-		w.emit(core.StorePut{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw, Cond: store.IfAbsent(), SHA256: f.sum})
+		w.emit(core.StorePut{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Body: f.raw, Cond: store.IfAbsent(), SHA256: f.sum, Attempt: f.commit.Writer.Attempt})
 	case opCommitRead, opConflictRead, opBudgetRead:
-		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Reserved: true})
+		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, f.gen), Reserved: true, Attempt: f.commit.Writer.Attempt})
 	case opMilestone:
-		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, w.cfg.Stride.Milestone(f.gen)), Reserved: true})
+		w.emit(core.StoreGet{ID: id, Key: format.LogKey(w.cfg.CG, w.cfg.Stride.Milestone(f.gen)), Reserved: true, Attempt: f.commit.Writer.Attempt})
 	case opDelay, opDeadline, opRecheck, opRetake, opIdle, opProbe, opVerify, opCkptPut, opCkptRead, opCkptTick, opCkptNewest, opCkptBase, opCkptGone, opHintPut, opHintRead, opHintTick, opDoubt, opStall, opTrimCheck:
 	}
 }
@@ -1480,10 +1480,10 @@ func (w *Writer) dump() core.Object {
 	if err != nil {
 		b = []byte(err.Error())
 	}
-	return core.Object{Key: stateObject, Body: b}
+	return core.Object{Key: StateObject, Body: b}
 }
 
-func attempt(f *flush) core.Object { return core.Object{Key: attemptObject, Body: f.raw} }
+func attempt(f *flush) core.Object { return core.Object{Key: AttemptObject, Body: f.raw} }
 
 // intended checks the bytes about to be referenced: a commit at (cg, gen)
 // may name a segment only if that segment's intents list (cg, gen).
@@ -1589,7 +1589,7 @@ func (w *Writer) recheckSlot(f *flush) {
 func (w *Writer) recover(from *chain.State) {
 	cfg := recovery.Config{Cluster: w.cfg.Cluster, CG: w.cfg.CG, RetryBase: w.cfg.RetryBase, RetryMax: w.cfg.RetryMax, Producers: w.cfg.Producers, Stride: w.cfg.Stride}
 	if w.inflight != nil {
-		cfg.Watch, cfg.Reserved = w.inflight.gen, true
+		cfg.Watch, cfg.Attempt, cfg.Reserved = w.inflight.gen, w.inflight.commit.Writer.Attempt, true
 	}
 	run, effects := recovery.Start(cfg, from, &w.ids, w.env)
 	w.rec = run

@@ -27,8 +27,8 @@ func alarm(t *testing.T, effects []core.Effect, code core.AlertCode) map[string]
 		Head  uint64 `json:"head"`
 		Epoch uint64 `json:"epoch"`
 	}
-	if err := json.Unmarshal(objs[stateObject], &dump); err != nil || dump.Agent != "agent-a" || dump.Phase != "halted" || dump.Epoch == 0 {
-		t.Fatalf("state dump %s: %v", objs[stateObject], err)
+	if err := json.Unmarshal(objs[StateObject], &dump); err != nil || dump.Agent != "agent-a" || dump.Phase != "halted" || dump.Epoch == 0 {
+		t.Fatalf("state dump %s: %v", objs[StateObject], err)
 	}
 	return objs
 }
@@ -39,7 +39,7 @@ func TestASameEpochForeignRecordAlertsWithBothRecords(t *testing.T) {
 	get := one[core.StoreGet](t, s.result(put.ID, store.PreconditionFailed, nil))
 	theirs := foreignRecord(t, s, format.KindSeal, 1)
 	objs := alarm(t, s.result(get.ID, store.OK, theirs), core.AlertImpossible)
-	if !bytes.Equal(objs[put.Key], theirs) || !bytes.Equal(objs[attemptObject], put.Body) {
+	if !bytes.Equal(objs[put.Key], theirs) || !bytes.Equal(objs[AttemptObject], put.Body) {
 		t.Fatalf("the alert must carry the record found and the one we sent: %v", keys(objs))
 	}
 }
@@ -49,7 +49,7 @@ func TestReadAfterWriteViolationAlerts(t *testing.T) {
 	put := s.toCommit(produce(prodA, 0, 1))
 	get := one[core.StoreGet](t, s.result(put.ID, store.PreconditionFailed, nil))
 	objs := alarm(t, s.result(get.ID, store.NotFound, nil), core.AlertReadAfterWrite)
-	if !bytes.Equal(objs[attemptObject], put.Body) {
+	if !bytes.Equal(objs[AttemptObject], put.Body) {
 		t.Fatalf("objects %v", keys(objs))
 	}
 }
@@ -120,7 +120,7 @@ func TestAnUncertainWriterAlertsOnceAndKeepsTheRecord(t *testing.T) {
 	put := s.toCommit(produce(prodA, 0, 1))
 	one[core.SetTimer](t, s.result(put.ID, store.Ambiguous, nil))
 	a := one[core.Alert](t, s.send(core.TimerFired{ID: deadlineTimer(t, s)}))
-	if a.Code != core.AlertUncertain || len(a.Objects) != 2 || a.Objects[0].Key != put.Key || !bytes.Equal(a.Objects[0].Body, put.Body) || a.Objects[1].Key != stateObject {
+	if a.Code != core.AlertUncertain || len(a.Objects) != 2 || a.Objects[0].Key != put.Key || !bytes.Equal(a.Objects[0].Body, put.Body) || a.Objects[1].Key != StateObject {
 		t.Fatalf("alert %+v", a)
 	}
 }

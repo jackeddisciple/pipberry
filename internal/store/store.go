@@ -26,6 +26,9 @@ type PutRequest struct {
 	// SHA256 of Body, sent as x-amz-checksum-sha256 so the store rejects
 	// damaged bytes. Zero means the adapter computes it.
 	SHA256 [32]byte
+	// Attempt names the commit the request is for, if any. It goes no further
+	// than an Exchange.
+	Attempt string
 }
 
 func (p PutRequest) Validate() error {
@@ -41,6 +44,7 @@ type GetRequest struct {
 	// Reserved marks a read that decides a write already sent: a budget
 	// lets it spend the reserve the rest may not.
 	Reserved bool
+	Attempt  string
 }
 
 func (g GetRequest) Validate() error {

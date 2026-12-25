@@ -214,7 +214,7 @@ func (s *Store) Put(ctx context.Context, req store.PutRequest) store.Result {
 	} else if req.Cond.IsIfAbsent() {
 		in.IfNoneMatch = aws.String("*")
 	}
-	ctx, cancel := s.call(ctx, purpose{key: req.Key})
+	ctx, cancel := s.call(ctx, purpose{key: req.Key, attempt: req.Attempt})
 	defer cancel()
 	out, err := s.client.PutObject(ctx, in, noRetries)
 	if err != nil {
@@ -231,7 +231,7 @@ func (s *Store) Get(ctx context.Context, req store.GetRequest) store.Result {
 	if req.Range != nil {
 		in.Range = aws.String(req.Range.Header())
 	}
-	ctx, cancel := s.call(ctx, purpose{key: req.Key, reserved: req.Reserved})
+	ctx, cancel := s.call(ctx, purpose{key: req.Key, attempt: req.Attempt, reserved: req.Reserved})
 	defer cancel()
 	out, err := s.client.GetObject(ctx, in)
 	if err != nil {
@@ -385,7 +385,7 @@ type countingClient struct {
 
 // purpose travels with a request's context to the client that counts it.
 type purpose struct {
-	key string
+	key, attempt string
 	// reserved reads may spend a meter's reserve.
 	reserved bool
 }
@@ -405,7 +405,7 @@ func (c countingClient) Do(req *http.Request) (*http.Response, error) {
 		}
 	}
 	c.usage.Add(op)
-	x := store.Exchange{Op: op, Kind: store.KindOf(p.key), Key: p.key}
+	x := store.Exchange{Op: op, Kind: store.KindOf(p.key), Key: p.key, Attempt: p.attempt}
 	if op == store.OpPut {
 		c.tally.AddBytes(op, x.Kind, req.ContentLength)
 	}

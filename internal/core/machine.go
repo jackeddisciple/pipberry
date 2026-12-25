@@ -73,6 +73,8 @@ type StorePut struct {
 	Body   []byte
 	Cond   store.Condition
 	SHA256 [32]byte
+	// Attempt is the commit the request is for, if any. It is for logs alone.
+	Attempt string
 }
 
 type StoreGet struct {
@@ -81,6 +83,7 @@ type StoreGet struct {
 	Range *store.ByteRange
 	// Reserved: the read decides a write already sent (store.GetRequest).
 	Reserved bool
+	Attempt  string
 }
 
 type StoreList struct {
@@ -183,11 +186,11 @@ func RefusedBy(o store.Outcome) AlertCode {
 }
 
 func (p StorePut) Request() store.PutRequest {
-	return store.PutRequest{Key: p.Key, Body: p.Body, Cond: p.Cond, SHA256: p.SHA256}
+	return store.PutRequest{Key: p.Key, Body: p.Body, Cond: p.Cond, SHA256: p.SHA256, Attempt: p.Attempt}
 }
 
 func (g StoreGet) Request() store.GetRequest {
-	return store.GetRequest{Key: g.Key, Range: g.Range, Reserved: g.Reserved}
+	return store.GetRequest{Key: g.Key, Range: g.Range, Reserved: g.Reserved, Attempt: g.Attempt}
 }
 
 func (l StoreList) Request() store.ListRequest {

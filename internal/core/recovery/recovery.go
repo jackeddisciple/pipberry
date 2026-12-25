@@ -37,8 +37,10 @@ type Config struct {
 	// sequence with them.
 	Producers producer.Config
 	// Watch asks for the stored bytes of this generation, if replay reaches
-	// it, so a writer can tell its own record from another's.
-	Watch uint64
+	// it, so a writer can tell its own record from another's. Attempt is what
+	// it calls its own.
+	Watch   uint64
+	Attempt string
 	// NoCheckpoints replays a cold run from genesis.
 	NoCheckpoints bool
 	// Reserved marks record reads as deciding a write already sent, so a
@@ -308,11 +310,19 @@ func (r *Run) issue(o op) {
 		r.emit(core.StoreList{ID: id, Prefix: r.logPrefix(), StartAfter: r.listAfter, Max: r.cfg.ListPage})
 	case opRecord:
 		r.report.Gets++
-		r.emit(core.StoreGet{ID: id, Key: format.LogKey(r.cfg.CG, o.gen), Reserved: r.cfg.Reserved})
+		r.emit(r.record(id, o.gen))
 	case opProbe, opHoleCheck, opMilestone:
 		r.report.Probes++
-		r.emit(core.StoreGet{ID: id, Key: format.LogKey(r.cfg.CG, o.gen), Reserved: r.cfg.Reserved})
+		r.emit(r.record(id, o.gen))
 	}
+}
+
+func (r *Run) record(id, gen uint64) core.StoreGet {
+	get := core.StoreGet{ID: id, Key: format.LogKey(r.cfg.CG, gen), Reserved: r.cfg.Reserved}
+	if gen == r.cfg.Watch {
+		get.Attempt = r.cfg.Attempt
+	}
+	return get
 }
 
 // backoff reissues o after an exponential, jittered delay.

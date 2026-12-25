@@ -486,7 +486,7 @@ func TestAnEarlierGenesisOfOursIsTakenOver(t *testing.T) {
 	for _, o := range al.Objects {
 		objs[o.Key] = o.Body
 	}
-	if al.Code != core.AlertImpossible || !bytes.Equal(objs[put.Key], theirs.Body) || !bytes.Equal(objs[attemptObject], put.Body) {
+	if al.Code != core.AlertImpossible || !bytes.Equal(objs[put.Key], theirs.Body) || !bytes.Equal(objs[AttemptObject], put.Body) {
 		t.Fatalf("alert %s (%s) with %v", al.Code, al.Reason, keys(objs))
 	}
 	wantPhase(t, s.w, "halted")

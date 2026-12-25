@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"reflect"
 	"slices"
@@ -34,6 +35,7 @@ type Config struct {
 	Checkpoint Checkpoint `yaml:"checkpoint"`
 	Retention  Retention  `yaml:"retention"`
 	GC         GC         `yaml:"gc"`
+	Telemetry  Telemetry  `yaml:"telemetry"`
 	Simulation Simulation `yaml:"simulation"`
 }
 
@@ -106,6 +108,12 @@ type GC struct {
 	PruneChain bool     `yaml:"prune_chain"`
 }
 
+// Telemetry is what an agent says about itself, next to /metrics.
+type Telemetry struct {
+	LogLevel  slog.Level `yaml:"log_level"`
+	LogFormat string     `yaml:"log_format"`
+}
+
 type Simulation struct {
 	Seed    uint64 `yaml:"seed"`
 	Profile string `yaml:"profile"`
@@ -130,6 +138,7 @@ func Defaults() Config {
 		Checkpoint: Checkpoint{EveryGenerations: 1000, MaxInterval: Duration(5 * time.Minute)},
 		Retention:  Retention{CheckInterval: Duration(5 * time.Minute)},
 		GC:         GC{Grace: Duration(24 * time.Hour)},
+		Telemetry:  Telemetry{LogLevel: slog.LevelInfo, LogFormat: "json"},
 		Simulation: Simulation{Profile: "s3-strong"},
 	}
 }
@@ -212,6 +221,8 @@ func (c *Config) Validate() error {
 		return bad("write.agent_buffer", "%v is smaller than group_buffer", w.AgentBuffer)
 	case c.Checkpoint.EveryGenerations <= 0:
 		return bad("checkpoint.every_generations", "must be positive")
+	case c.Telemetry.LogFormat != "json" && c.Telemetry.LogFormat != "text":
+		return bad("telemetry.log_format", "%q is not json or text", c.Telemetry.LogFormat)
 	case c.Simulation.Profile == "":
 		return bad("simulation.profile", "required")
 	}

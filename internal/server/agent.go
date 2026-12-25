@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/offsets"
@@ -31,7 +30,6 @@ const Mode = "multi-agent"
 const (
 	DefaultOpenTimeout  = time.Minute
 	DefaultOpenParallel = 16
-	maxLoggedBody       = 4 << 10
 	packerName          = "packer"
 )
 
@@ -153,6 +151,7 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
+	log = log.With("agent", cfg.Agent)
 	cfg.Catalog.Cluster, cfg.Catalog.Agent = cfg.Cluster, cfg.Agent
 	cat, err := topics.New(cfg.Catalog)
 	if err != nil {
@@ -209,7 +208,7 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 		return nil, err
 	}
 	a.startRetention()
-	log.Info("agent ready", "agent", cfg.Agent, "cluster", cfg.Cluster, "mode", Mode)
+	log.Info("agent ready", "cluster", cfg.Cluster, "mode", Mode, "version", cfg.Version)
 	return a, nil
 }
 
@@ -492,7 +491,12 @@ func (a *Agent) Produce(ctx context.Context, p writer.Produce) (writer.Result, e
 // if that is known.
 func (a *Agent) route(ctx context.Context, p writer.Produce) (res writer.Result, endpoint string, err error) {
 	began := time.Now()
-	defer func() { a.meters.appended(res, time.Since(began)) }()
+	defer func() {
+		a.meters.appended(res, time.Since(began))
+		if res.Attempt != nil && !res.Code.Succeeded() {
+			res.Reason += " (attempt " + res.Attempt.ID + ")"
+		}
+	}()
 	res, err = a.produce(ctx, p)
 	if err != nil || res.Code != core.NotOwner {
 		res.Reason = a.explain(res.Code, res.Reason)
@@ -696,18 +700,4 @@ func runtimeRefusal(err error) (core.Code, string, bool) {
 func (a *Agent) alerted(actor string, al core.Alert) {
 	a.meters.alerts[al.Code].Add(1)
 	logAlert(a.log, actor, al)
-}
-
-// logAlert reports what an operator must look at, with the objects
-// involved: short text inline, anything else by size and hash.
-func logAlert(log *slog.Logger, actor string, al core.Alert) {
-	attrs := []any{"actor", actor, "code", string(al.Code), "reason", al.Reason}
-	for i, o := range al.Objects {
-		obj := []any{"key", o.Key, "bytes", len(o.Body), "sha256", format.SumSHA256(o.Body).String()}
-		if len(o.Body) <= maxLoggedBody && utf8.Valid(o.Body) {
-			obj = append(obj, "body", string(o.Body))
-		}
-		attrs = append(attrs, slog.Group(fmt.Sprintf("object%d", i), obj...))
-	}
-	log.Error("alert", attrs...)
 }

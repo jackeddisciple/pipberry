@@ -97,13 +97,15 @@ func (t *telemetry) group(cg string) *groupMeters {
 }
 
 // told takes what the machines of the agent tell it. It is called from the
-// goroutines of all of them.
-func (t *telemetry) told(body any) {
+// goroutines of all of them. before is where the group was, if this is news
+// about that.
+func (t *telemetry) told(body any) (before writer.Standing) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	switch b := body.(type) {
 	case writer.Standing:
-		t.group(b.CG).at = b
+		g := t.group(b.CG)
+		before, g.at = g.at, b
 	case writer.Attempt:
 		t.outcomes[b.Outcome].Add(1)
 		if b.Kind == format.KindEpochChange && (b.Outcome == writer.Committed || b.Outcome == writer.ReadBackOurs) {
@@ -116,6 +118,7 @@ func (t *telemetry) told(body any) {
 		}
 		g.held = b
 	}
+	return before
 }
 
 func (t *telemetry) stepped(now ownership.Holding, epoch uint64) string {
