@@ -84,6 +84,7 @@ type Agent struct {
 	catalog *runtime.Actor
 	offsets *runtime.Actor
 	log     *slog.Logger
+	meters  *telemetry
 
 	mu      sync.Mutex
 	topics  map[string]*format.TopicRevision
@@ -162,7 +163,7 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Agent{cfg: cfg, log: log, topics: map[string]*format.TopicRevision{}, groups: map[string]*group{}, readers: map[string]*runtime.Actor{}, moving: make(chan struct{}, DefaultOpenParallel)}
+	a := &Agent{cfg: cfg, log: log, meters: newTelemetry(), topics: map[string]*format.TopicRevision{}, groups: map[string]*group{}, readers: map[string]*runtime.Actor{}, moving: make(chan struct{}, DefaultOpenParallel)}
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.rt = runtime.New(runtime.Config{
 		Store: store.Protect(cfg.Store, store.RoleAgent), NewEnv: cfg.NewEnv, Workers: cfg.Workers, MaxGroupBytes: cfg.MaxGroupBytes, MaxAgentBytes: cfg.MaxAgentBytes,
@@ -489,8 +490,10 @@ func (a *Agent) Produce(ctx context.Context, p writer.Produce) (writer.Result, e
 
 // route is Produce that also says where the owner it names can be reached,
 // if that is known.
-func (a *Agent) route(ctx context.Context, p writer.Produce) (writer.Result, string, error) {
-	res, err := a.produce(ctx, p)
+func (a *Agent) route(ctx context.Context, p writer.Produce) (res writer.Result, endpoint string, err error) {
+	began := time.Now()
+	defer func() { a.meters.appended(res, time.Since(began)) }()
+	res, err = a.produce(ctx, p)
 	if err != nil || res.Code != core.NotOwner {
 		res.Reason = a.explain(res.Code, res.Reason)
 		return res, "", err

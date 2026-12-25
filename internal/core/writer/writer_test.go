@@ -97,7 +97,7 @@ func TestAppendPathStepByStep(t *testing.T) {
 	}
 	b[commitPut.Key] = commitPut.Body
 
-	got := replies(s.send(core.StoreResult{ID: commitPut.ID, Outcome: store.OK}))
+	got := bare(replies(s.send(core.StoreResult{ID: commitPut.ID, Outcome: store.OK})))
 	want := map[core.ClientRef]Result{
 		1: {Code: core.Committed, Offsets: format.OffsetRange{First: 0, Last: 1}},
 		2: {Code: core.Committed, Offsets: format.OffsetRange{First: 2, Last: 2}},

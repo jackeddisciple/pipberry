@@ -12,13 +12,15 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/format"
 )
 
-// told collects what each writer tells its host, in order.
+// told collects what each writer tells its host about ownership, in order.
 func told(c *cluster) map[string][]ownership.Holding {
 	out := map[string][]ownership.Holding{}
 	c.d.OnHandle = func(e coretest.Entry) {
 		for _, eff := range e.Effects {
 			if t, ok := eff.(core.Tell); ok {
-				out[e.Node] = append(out[e.Node], t.Body.(ownership.Holding))
+				if h, ok := t.Body.(ownership.Holding); ok {
+					out[e.Node] = append(out[e.Node], h)
+				}
 			}
 		}
 	}

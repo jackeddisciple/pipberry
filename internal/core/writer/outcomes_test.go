@@ -39,24 +39,25 @@ func TestOutcomeTable(t *testing.T) {
 		alerts   []core.AlertCode
 		readBack bool
 		head     uint64
+		told     Outcome
 	}{
-		{name: "200", code: core.Committed, phase: "serving", head: 2},
-		{name: "412 with our exact bytes", setup: faulty(once(memory.Fault{Mask: store.Ambiguous})), code: core.Committed, phase: "serving", readBack: true, head: 2},
-		{name: "412 with a higher epoch", setup: plantAtSlot(format.KindEpochChange, 2), code: core.NotOwner, phase: "fenced", readBack: true, head: 2},
-		{name: "412 at our epoch from another writer", setup: plantAtSlot(format.KindSeal, 1), code: core.UnknownResult, phase: "halted", alerts: []core.AlertCode{core.AlertImpossible}, readBack: true, head: 1},
-		{name: "412 then 404", setup: faulty(once(memory.Fault{Reject: store.PreconditionFailed})), code: core.UnknownResult, phase: "halted", alerts: []core.AlertCode{core.AlertReadAfterWrite}, readBack: true, head: 1},
-		{name: "409 before apply", setup: faulty(once(memory.Fault{Reject: store.Conflict})), code: core.Committed, phase: "serving", readBack: true, head: 2},
-		{name: "409 after apply", setup: faulty(once(memory.Fault{Mask: store.Conflict})), code: core.Committed, phase: "serving", readBack: true, head: 2},
-		{name: "timeout after apply", setup: faulty(thrice(memory.Fault{Mask: store.Ambiguous})), code: core.Committed, phase: "serving", readBack: true, head: 2},
-		{name: "reset before apply", setup: faulty(thrice(memory.Fault{Reject: store.Ambiguous})), code: core.Committed, phase: "serving", head: 2},
-		{name: "500 after apply", setup: faulty(thrice(memory.Fault{Mask: store.Transient})), code: core.Committed, phase: "serving", readBack: true, head: 2},
-		{name: "500 before apply", setup: faulty(thrice(memory.Fault{Reject: store.Transient})), code: core.Committed, phase: "serving", head: 2},
-		{name: "503 slow down", setup: faulty(thrice(memory.Fault{Reject: store.Throttled})), code: core.Committed, phase: "serving", head: 2},
-		{name: "delayed apply lands before the retry", setup: faulty(once(memory.Fault{Delay: 5 * time.Millisecond})), code: core.Committed, phase: "serving", readBack: true, head: 2},
-		{name: "delayed apply lands after the retry", setup: faulty(once(memory.Fault{Delay: 300 * time.Millisecond})), code: core.Committed, phase: "serving", head: 2},
-		{name: "403 on the first create", setup: faulty(memory.Rule{Fault: memory.Fault{Reject: store.Fatal}}), code: core.Unavailable, phase: "halted", alerts: []core.AlertCode{core.AlertStoreRefused}, head: 1},
-		{name: "403 after an ambiguous create", setup: faulty(once(memory.Fault{Reject: store.Transient}), memory.Rule{Fault: memory.Fault{Reject: store.Fatal}}), code: core.UnknownResult, phase: "halted", alerts: []core.AlertCode{core.AlertStoreRefused}, head: 1},
-		{name: "ambiguous past the deadline", setup: faulty(memory.Rule{Until: 2 * time.Minute, Fault: memory.Fault{Reject: store.Transient}}), code: core.UnknownResult, phase: "uncertain", alerts: []core.AlertCode{core.AlertUncertain}, head: 1},
+		{name: "200", code: core.Committed, phase: "serving", head: 2, told: Committed},
+		{name: "412 with our exact bytes", setup: faulty(once(memory.Fault{Mask: store.Ambiguous})), code: core.Committed, phase: "serving", readBack: true, head: 2, told: ReadBackOurs},
+		{name: "412 with a higher epoch", setup: plantAtSlot(format.KindEpochChange, 2), code: core.NotOwner, phase: "fenced", readBack: true, head: 2, told: Fenced},
+		{name: "412 at our epoch from another writer", setup: plantAtSlot(format.KindSeal, 1), code: core.UnknownResult, phase: "halted", alerts: []core.AlertCode{core.AlertImpossible}, readBack: true, head: 1, told: Impossible},
+		{name: "412 then 404", setup: faulty(once(memory.Fault{Reject: store.PreconditionFailed})), code: core.UnknownResult, phase: "halted", alerts: []core.AlertCode{core.AlertReadAfterWrite}, readBack: true, head: 1, told: Impossible},
+		{name: "409 before apply", setup: faulty(once(memory.Fault{Reject: store.Conflict})), code: core.Committed, phase: "serving", readBack: true, head: 2, told: Committed},
+		{name: "409 after apply", setup: faulty(once(memory.Fault{Mask: store.Conflict})), code: core.Committed, phase: "serving", readBack: true, head: 2, told: ReadBackOurs},
+		{name: "timeout after apply", setup: faulty(thrice(memory.Fault{Mask: store.Ambiguous})), code: core.Committed, phase: "serving", readBack: true, head: 2, told: ReadBackOurs},
+		{name: "reset before apply", setup: faulty(thrice(memory.Fault{Reject: store.Ambiguous})), code: core.Committed, phase: "serving", head: 2, told: Committed},
+		{name: "500 after apply", setup: faulty(thrice(memory.Fault{Mask: store.Transient})), code: core.Committed, phase: "serving", readBack: true, head: 2, told: ReadBackOurs},
+		{name: "500 before apply", setup: faulty(thrice(memory.Fault{Reject: store.Transient})), code: core.Committed, phase: "serving", head: 2, told: Committed},
+		{name: "503 slow down", setup: faulty(thrice(memory.Fault{Reject: store.Throttled})), code: core.Committed, phase: "serving", head: 2, told: Committed},
+		{name: "delayed apply lands before the retry", setup: faulty(once(memory.Fault{Delay: 5 * time.Millisecond})), code: core.Committed, phase: "serving", readBack: true, head: 2, told: ReadBackOurs},
+		{name: "delayed apply lands after the retry", setup: faulty(once(memory.Fault{Delay: 300 * time.Millisecond})), code: core.Committed, phase: "serving", head: 2, told: Committed},
+		{name: "403 on the first create", setup: faulty(memory.Rule{Fault: memory.Fault{Reject: store.Fatal}}), code: core.Unavailable, phase: "halted", alerts: []core.AlertCode{core.AlertStoreRefused}, head: 1, told: Refused},
+		{name: "403 after an ambiguous create", setup: faulty(once(memory.Fault{Reject: store.Transient}), memory.Rule{Fault: memory.Fault{Reject: store.Fatal}}), code: core.UnknownResult, phase: "halted", alerts: []core.AlertCode{core.AlertStoreRefused}, head: 1, told: Uncertain},
+		{name: "ambiguous past the deadline", setup: faulty(memory.Rule{Until: 2 * time.Minute, Fault: memory.Fault{Reject: store.Transient}}), code: core.UnknownResult, phase: "uncertain", alerts: []core.AlertCode{core.AlertUncertain}, head: 1, told: Uncertain},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -67,6 +68,7 @@ func TestOutcomeTable(t *testing.T) {
 			if row.setup != nil {
 				row.setup(c, w)
 			}
+			got := attempts(c)
 			r, _ := c.await(c.d.Call("w", produce(prodA, 0, 2)), 10*time.Millisecond)
 			if r.Code != row.code {
 				t.Fatalf("answer %+v, want %v", r, row.code)
@@ -75,6 +77,9 @@ func TestOutcomeTable(t *testing.T) {
 				t.Fatalf("NOT_OWNER must name the new owner: %+v", r)
 			}
 			wantPhase(t, w, row.phase)
+			if tries := got["w"]; len(tries) != 1 || tries[0].Outcome != row.told || r.Attempt == nil || *r.Attempt != tries[0] {
+				t.Fatalf("told of %+v and answered with %+v, want one that is %s", tries, r.Attempt, row.told)
+			}
 			if diff := cmp.Diff(row.alerts, alertCodes(c.d.Alerts())); diff != "" {
 				t.Fatalf("alerts:\n%s", diff)
 			}

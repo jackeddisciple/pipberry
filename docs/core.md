@@ -25,8 +25,12 @@ type Machine interface {
   checkpoint, a commit left uncertain. It carries the stored bytes involved so the verifier
   can look at them. Nothing comes back from it.
 - `Tell` passes news to the host: a writer tells who owns its group whenever that changes
-  (`ownership.Holding`), liveness tells what to do about a group (`liveness.Order`). Nothing
+  (`ownership.Holding`), where it is at (`writer.Standing`) and how each of its commits went
+  (`writer.Attempt`), liveness tells what to do about a group (`liveness.Order`). Nothing
   comes back from it either.
+- An `Attempt` has the ID that is in the record, one of six outcomes and when each stage was
+  over. The clients whose batches it was for get the same one with their answer. Metrics, logs
+  and traces are made of these, so the core needs none of the three.
 - `Ask` sends a request to another machine of the same host, which knows by the body who takes it.
   The reply comes back as the `Answer` with the same ID, unless one of the two is gone by then. A
   writer asks the packer to store its blocks (`packer.Offer`).

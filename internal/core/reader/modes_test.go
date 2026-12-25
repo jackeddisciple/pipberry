@@ -360,3 +360,28 @@ func TestAcknowledgedOffsetsAreReadFromCache(t *testing.T) {
 		}
 	}
 }
+
+// What a fetch waited for records to arrive says nothing about how fast it
+// is, so it is told apart.
+func TestAFetchSaysHowLongItWaitedForRecords(t *testing.T) {
+	w, _ := memWorld(t, memory.Config{})
+	w.addWriter()
+	r := w.addReader("c1")
+	w.produce(1)
+	if res := w.fetch(r, Fetch{}); len(res.Records) != 1 || res.Waited != 0 {
+		t.Fatalf("waited %v for %d records that were there", res.Waited, len(res.Records))
+	}
+	if res := w.fetch(r, Fetch{Offset: 1, MaxWait: 300 * time.Millisecond}); len(res.Records) != 0 || res.Waited != 300*time.Millisecond {
+		t.Fatalf("waited %v of 300ms and got %d records", res.Waited, len(res.Records))
+	}
+	start := w.clock.Now()
+	ref := w.d.Call(r, Fetch{Topic: p0.Topic, Offset: 1, MaxWait: 5 * time.Second})
+	for range 700 {
+		w.d.Advance(time.Millisecond)
+	}
+	w.produce(1)
+	res := w.await(ref).(Result)
+	if took := w.clock.Now() - start; len(res.Records) != 1 || res.Waited < 700*time.Millisecond || res.Waited > took {
+		t.Fatalf("waited %v of %v and got %d records", res.Waited, took, len(res.Records))
+	}
+}

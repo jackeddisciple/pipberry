@@ -150,6 +150,8 @@ type Result struct {
 	Epoch uint64
 	// Trims answer a Retain.
 	Trims []format.Trim
+	// Waited is how long the fetch was held for records that had yet to come.
+	Waited time.Duration
 }
 
 // Reach asks whether the partition's log is at least Offset records long,
@@ -223,6 +225,9 @@ type fetch struct {
 	deadline time.Duration
 	timed    bool
 	done     bool
+	// parked is since when it waits for records, and waited how long it did
+	// before.
+	parked, waited time.Duration
 	// reach marks a Reach: it wants to know where the log ends, not a record.
 	reach bool
 	// retain asks what a policy lets go of instead.
@@ -331,7 +336,8 @@ func (r *Reader) finish(f *fetch, res Result) {
 		return
 	}
 	f.done = true
-	res.Epoch = r.st.Epoch()
+	r.unpark(f)
+	res.Epoch, res.Waited = r.st.Epoch(), f.waited
 	r.reply(f.from, res)
 }
 
@@ -468,6 +474,7 @@ func (r *Reader) wait(f *fetch) {
 // park holds a fetch at the head until records arrive or its wait ends.
 func (r *Reader) park(f *fetch) {
 	r.polls = append(r.polls, f)
+	f.parked = r.env.Now()
 	if !f.timed {
 		f.timed = true
 		r.setTimer(op{kind: opDeadline, fetch: f}, f.deadline-r.env.Now())
@@ -475,11 +482,19 @@ func (r *Reader) park(f *fetch) {
 	r.armRefresh()
 }
 
+func (r *Reader) unpark(f *fetch) {
+	if f.parked > 0 {
+		f.waited += r.env.Now() - f.parked
+		f.parked = 0
+	}
+}
+
 func (r *Reader) expire(f *fetch) {
 	if f.done {
 		return
 	}
 	r.polls = slices.DeleteFunc(r.polls, func(g *fetch) bool { return g == f })
+	r.unpark(f)
 	if r.halted != "" {
 		r.fail(f, r.halted)
 		return
@@ -515,6 +530,7 @@ func (r *Reader) refreshed() {
 	parked := slices.Concat(r.waiting, r.polls)
 	r.waiting, r.polls = nil, nil
 	for _, f := range parked {
+		r.unpark(f)
 		r.evaluate(f)
 	}
 }

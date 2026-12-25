@@ -40,6 +40,7 @@ func (a *Agent) liveness() *runtime.Actor {
 
 // told runs on the goroutine of the actor that tells, so it only passes on.
 func (a *Agent) told(_ string, body any) {
+	a.meters.told(body)
 	switch b := body.(type) {
 	case ownership.Holding:
 		if live := a.liveness(); live != nil {

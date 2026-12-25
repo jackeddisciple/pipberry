@@ -28,7 +28,8 @@ type HTTPConfig struct {
 	// ForwardToOwner passes produces for groups of another agent on to it
 	// instead of sending the client there.
 	ForwardToOwner bool
-	// Metrics are served at /metrics, to who has a token if there are any.
+	// Metrics are served at /metrics next to those of the agent, to who has a
+	// token if there are any.
 	Metrics []metrics.Source
 }
 
@@ -52,7 +53,7 @@ func NewHandler(a *Agent, cfg HTTPConfig) http.Handler {
 		w.Header().Set(AgentHeader, a.ID())
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	scrape := metrics.Handler(cfg.Metrics...)
+	scrape := metrics.Handler(a.scraped(cfg.Metrics)...)
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(cfg.Tokens, r.Header) {
 			http.Error(w, needsToken, http.StatusUnauthorized)

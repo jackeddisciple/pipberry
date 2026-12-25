@@ -62,10 +62,35 @@ func TestFencingHoldsUnderEveryFault(t *testing.T) {
 	}
 }
 
+// outcomesHold compares what writers told their hosts with the chain.
+func outcomesHold(t *testing.T, seed uint64, tried map[string][]Attempt, recs []*format.Commit) {
+	t.Helper()
+	at := map[uint64]string{}
+	for _, rec := range recs {
+		at[rec.Gen] = rec.Writer.Attempt
+	}
+	for name, as := range tried {
+		for _, a := range as {
+			switch a.Outcome {
+			case Committed, ReadBackOurs:
+				if at[a.Gen] != a.ID {
+					t.Errorf("seed %d: %s says %s of %s, but record %d is %s", seed, name, a.Outcome, a.ID, a.Gen, at[a.Gen])
+				}
+			case Fenced, Refused:
+				if at[a.Gen] == a.ID {
+					t.Errorf("seed %d: %s says %s of %s, and it is record %d", seed, name, a.Outcome, a.ID, a.Gen)
+				}
+			case Impossible, Uncertain:
+			}
+		}
+	}
+}
+
 func runFencing(t *testing.T, seed uint64, kind int) {
 	r := rand.New(rand.NewPCG(seed, 0x13))
 	c := newCluster(t, seed)
 	c.d.Shuffle = true
+	tried := attempts(c)
 
 	configFor := func(agent string) Config {
 		cfg := agentConfig(agent)
@@ -158,6 +183,7 @@ func runFencing(t *testing.T, seed uint64, kind int) {
 
 	final, recs := replay(t, c.bucket())
 	epochWriters(t, recs)
+	outcomesHold(t, seed, tried, recs)
 	type at struct {
 		gen   uint64
 		agent string

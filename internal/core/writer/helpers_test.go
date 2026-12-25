@@ -94,6 +94,15 @@ func replies(effects []core.Effect) map[core.ClientRef]Result {
 	return out
 }
 
+// bare drops what attempt_test.go checks from the answers.
+func bare(answers map[core.ClientRef]Result) map[core.ClientRef]Result {
+	for ref, r := range answers {
+		r.Accepted, r.Attempt = 0, nil
+		answers[ref] = r
+	}
+	return answers
+}
+
 // started bootstraps a writer by hand.
 func (s *stepper) started() {
 	s.t.Helper()

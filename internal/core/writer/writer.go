@@ -156,6 +156,10 @@ type Result struct {
 	OutOfWindow bool
 	Owner       string
 	Reason      string
+	// Accepted is when the batch arrived, by the writer's env.Now, and Attempt
+	// the last commit tried with it. Both are missing if there was none.
+	Accepted time.Duration
+	Attempt  *Attempt
 }
 
 // Limits sets the record limit from a topic revision, for requests that
@@ -290,7 +294,8 @@ type Writer struct {
 	// trims wait for the pipeline to drain.
 	trims []trim
 
-	told ownership.Holding
+	told  ownership.Holding
+	stood Standing
 
 	ck   ckState
 	hint hintState
@@ -311,8 +316,10 @@ type accepted struct {
 	from     core.ClientRef
 	req      Produce
 	key      producer.Key
+	at       time.Duration
 	joiners  []core.ClientRef
 	offsets  format.OffsetRange
+	attempt  *Attempt
 	answered bool
 }
 
@@ -380,6 +387,12 @@ type flush struct {
 	other []byte
 	// early is the head as it was at sealing, for planted bugs only.
 	early *chain.State
+
+	sealedAt, storedAt, sentAt, readAt time.Duration
+	creates                            int
+	// readOurs: a read found the record in its slot.
+	readOurs bool
+	outcome  Outcome
 }
 
 type opKind uint8
@@ -599,6 +612,7 @@ func (w *Writer) Handle(ev core.Event, e env.Env) []core.Effect {
 	w.maybeCheckpoint()
 	w.maybeHint()
 	w.tell()
+	w.tellStanding()
 	out := w.out
 	w.env, w.out = nil, nil
 	return out
@@ -625,6 +639,7 @@ func (w *Writer) answer(a *accepted, r Result) {
 		return
 	}
 	a.answered = true
+	r.Accepted, r.Attempt = a.at, a.attempt
 	w.reply(a.from, r)
 	for _, j := range a.joiners {
 		if r.Code == core.Committed {
@@ -755,7 +770,7 @@ func (w *Writer) produce(from core.ClientRef, p Produce) {
 }
 
 func (w *Writer) accept(from core.ClientRef, p Produce, k producer.Key) {
-	a := &accepted{from: from, req: p, key: k}
+	a := &accepted{from: from, req: p, key: k, at: w.env.Now()}
 	w.pending[k] = append(w.pending[k], a)
 	if len(w.open.reqs) == 0 {
 		w.open.timer = w.ids.Next()
@@ -811,7 +826,7 @@ func (w *Writer) trySeal() {
 		return
 	}
 	slices.SortStableFunc(reqs, func(a, b *accepted) int { return producer.ComparePartitions(a.key.Part, b.key.Part) })
-	f := &flush{gen: gen, createdMs: createdMs, reqs: reqs}
+	f := &flush{gen: gen, createdMs: createdMs, reqs: reqs, sealedAt: w.env.Now()}
 	if err := w.pack(f); err != nil {
 		for _, a := range reqs {
 			w.unqueue(a)
@@ -930,6 +945,7 @@ func (w *Writer) recheck(reqs []*accepted, createdMs int64) []*accepted {
 func (w *Writer) issue(kind opKind, f *flush) {
 	id := w.ids.Next()
 	w.ops[id] = op{kind: kind, f: f}
+	f.timed(kind, w.env.Now())
 	switch kind {
 	case opSegmentPut:
 		w.emit(f.seg.Put(id))
@@ -1063,7 +1079,7 @@ func (w *Writer) packed(f *flush, s packer.Stored) {
 // blocksStored commits f next, unless buggify first holds it back a while to
 // widen the window between a segment and its commit.
 func (w *Writer) blocksStored(f *flush) {
-	f.stored = true
+	f.stored, f.storedAt = true, w.env.Now()
 	if w.env.Buggify(env.SiteDelayCommit) {
 		f.stalled = true
 		id := w.ids.Next()
@@ -1204,6 +1220,7 @@ func (w *Writer) commitRead(f *flush, r core.StoreResult, afterConflict bool) {
 	case r.Outcome == store.OK && f.maybeLanded && bytes.Equal(r.Body, f.raw) && w.recommits(f):
 		w.recommit(f)
 	case r.Outcome == store.OK && bytes.Equal(r.Body, f.raw):
+		f.readOurs = true
 		w.resolved(f)
 	case r.Outcome == store.OK:
 		w.foreign(f, r.Body)
@@ -1261,6 +1278,7 @@ func (w *Writer) milestoneRead(f *flush, r core.StoreResult) {
 func (w *Writer) budgetRead(f *flush, r core.StoreResult) {
 	switch {
 	case r.Outcome == store.OK && bytes.Equal(r.Body, f.raw):
+		f.readOurs = true
 		w.resolved(f)
 	case r.Outcome == store.OK:
 		w.foreign(f, r.Body)
@@ -1299,6 +1317,7 @@ func (w *Writer) foreign(f *flush, body []byte) {
 		w.lost(f, other, next)
 	case err == nil && f.kind == format.KindEpochChange:
 		// The owner wrote first, so it is alive: look again after a pause.
+		w.settle(f, Fenced)
 		w.inflight = nil
 		w.st, w.headOK = next, false
 		w.ck.saw(other)
@@ -1329,6 +1348,7 @@ func (w *Writer) foreignGenesis(f *flush, g *format.Commit, found core.Object) {
 		w.failInflight(core.UnknownResult, core.AlertImpossible, "slot 1 holds a genesis that does not fit: "+err.Error(), found, attempt(f))
 		return
 	}
+	w.settle(f, Fenced)
 	w.inflight = nil
 	w.ck.delta = chain.Delta{}
 	w.ck.delta.Add(g)
@@ -1338,6 +1358,7 @@ func (w *Writer) foreignGenesis(f *flush, g *format.Commit, found core.Object) {
 // lost steps down: an epoch change holds the slot we tried, so nothing we
 // sent can ever be committed there.
 func (w *Writer) lost(f *flush, other *format.Commit, next *chain.State) {
+	w.settle(f, Fenced)
 	w.inflight = nil
 	w.stepDown(f.gen, other, next, f.reqs)
 	w.answerTrims(f.trims, core.NotOwner, fmt.Sprintf("slot %d holds epoch %d", f.gen, other.Epoch))
@@ -1371,6 +1392,11 @@ func (w *Writer) resolved(f *flush) {
 		w.failInflight(core.UnknownResult, core.AlertImpossible, "bug: own committed record rejected: "+err.Error(), attempt(f))
 		return
 	}
+	how := Committed
+	if f.readOurs {
+		how = ReadBackOurs
+	}
+	w.settle(f, how)
 	w.inflight, w.rec, w.headOK = nil, nil, true
 	w.ck.add(f.commit)
 	w.mark()
@@ -1410,6 +1436,9 @@ func (w *Writer) refusal(code core.Code) Result {
 func (w *Writer) failInflight(code core.Code, alert core.AlertCode, why string, objs ...core.Object) {
 	f := w.inflight
 	w.inflight = nil
+	if f != nil {
+		w.settle(f, failedAs(code, alert))
+	}
 	w.stop(alert, why, objs...)
 	if f != nil {
 		for _, a := range f.reqs {
@@ -1524,6 +1553,7 @@ func (w *Writer) deadlinePassed(f *flush) {
 }
 
 func (w *Writer) unknown(f *flush, why string) {
+	w.settle(f, Uncertain)
 	for _, a := range f.reqs {
 		w.unqueue(a)
 		w.answer(a, Result{Code: core.UnknownResult, Reason: why})
@@ -1550,7 +1580,8 @@ func (w *Writer) recheckLater(f *flush) {
 
 // recheckSlot re-reads the chain past the head this writer validated, to
 // learn whether the uncertain slot has been filled.
-func (w *Writer) recheckSlot(*flush) {
+func (w *Writer) recheckSlot(f *flush) {
+	f.timed(opCommitRead, w.env.Now())
 	w.phase = recovering
 	w.recover(w.st)
 }
@@ -1607,8 +1638,12 @@ func (w *Writer) recovered() {
 	default:
 		w.inflight = nil
 		ours := bytes.Equal(res.Watched, f.raw)
-		if ours {
+		switch {
+		case ours:
+			w.settle(f, ReadBackOurs)
 			w.owned(f)
+		case res.Watched != nil:
+			w.settle(f, Fenced)
 		}
 		w.adopt(res.State, ours && res.State.Head() == f.gen)
 	}
