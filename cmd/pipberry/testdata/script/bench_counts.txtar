@@ -1,6 +1,7 @@
 # What agents send is what the cost model says: with a segment for each group,
 # with one for all, and with none. A run this short misses the hints and gains
-# or loses a flush at either end, so 10% off is fine here.
+# or loses a flush at either end, so 10% off is fine here. Flushes are half a
+# second apart so that a busy machine is not late for them.
 localstore PIPBERRY_STORAGE_ENDPOINT
 exec pipberry bench run plan.yaml --out results
 stdout '^\| false +\| 0 +\| 100\.00% +\| -?[0-9]\.[0-9]% +\|$'
@@ -8,14 +9,29 @@ stdout '^\| false +\| 64KiB +\| 100\.00% +\| -?[0-9]\.[0-9]% +\|$'
 stdout '^\| true +\| 0 +\| 100\.00% +\| -?[0-9]\.[0-9]% +\|$'
 stdout '^\| true +\| 64KiB +\| 100\.00% +\| -?[0-9]\.[0-9]% +\|$'
 
+# So is what consumers have it read: every commit, and with one request what
+# there is in it for a partition. More of them cost no more.
+exec pipberry bench run consumers.yaml --out results
+stdout '^\| 1 +\| 100\.00% +\| -?[0-9]\.[0-9]% +\|$'
+stdout '^\| 3 +\| 100\.00% +\| -?[0-9]\.[0-9]% +\|$'
+
+-- consumers.yaml --
+id: B-00
+title: Consumers that keep up
+runs: 1
+warmup: 1s
+measure: 8s
+show: [acked, off]
+base: {partitions: 8, cg_size: 4, rate: 400, bytes: 100, write.max_batch_delay: 500ms, read.head_refresh: 250ms}
+vary: {consumers: [1, 3]}
 -- plan.yaml --
 id: B-00
 title: Counted against the model
 runs: 1
 warmup: 1s
-measure: 6s
+measure: 8s
 show: [acked, off]
-base: {partitions: 4, rate: 100, bytes: 100, write.max_batch_delay: 250ms}
+base: {partitions: 4, rate: 100, bytes: 100, write.max_batch_delay: 500ms}
 vary:
   write.shared_segments: [false, true]
   write.inline_threshold: [0, 64KiB]

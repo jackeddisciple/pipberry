@@ -1,9 +1,12 @@
 package bench
 
 import (
+	"context"
 	"fmt"
 	"maps"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
@@ -52,9 +55,77 @@ func TestAHistoryEndsBeforeTheNextCheckpoint(t *testing.T) {
 			if got := m.Snapshot(); !maps.EqualFunc(got, h.objects, func(a, b []byte) bool { return string(a) == string(b) }) {
 				t.Fatalf("%d objects, want the %d from before", len(got), len(h.objects))
 			}
-			if err := Remove(ctx, m); err != nil || len(m.Snapshot()) != 0 {
+			if err := Remove(ctx, m, 0); err != nil || len(m.Snapshot()) != 0 {
 				t.Fatalf("%d objects are left: %v", len(m.Snapshot()), err)
 			}
 		})
+	}
+}
+
+// moody leaves the first deletes of every key without an answer, and the
+// first listings.
+type moody struct {
+	store.Store
+	silent int
+	mu     sync.Mutex
+	asked  map[string]int
+}
+
+func (m *moody) quiet(what string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.asked[what]++
+	return m.asked[what] <= m.silent
+}
+
+func (m *moody) Delete(ctx context.Context, key string) store.Result {
+	if m.quiet(key) {
+		return store.Result{Outcome: store.Ambiguous}
+	}
+	return m.Store.Delete(ctx, key)
+}
+
+func (m *moody) List(ctx context.Context, req store.ListRequest) store.Result {
+	if m.quiet("list") {
+		return store.Result{Outcome: store.Ambiguous}
+	}
+	return m.Store.List(ctx, req)
+}
+
+// A log on a store far away has thousands of objects. One lost answer must
+// not cost the run that wrote them.
+func TestRemoveAsksAgain(t *testing.T) {
+	for _, tc := range []struct{ silent, left int }{{1, 0}, {1000, 40}} {
+		ctx, m := t.Context(), memory.New(memory.Config{})
+		for i := range 40 {
+			if r := m.Put(ctx, store.PutRequest{Key: fmt.Sprintf("log/%d", i), Body: []byte("x")}); r.Outcome != store.OK {
+				t.Fatal(r)
+			}
+		}
+		err := Remove(ctx, &moody{Store: m, silent: tc.silent, asked: map[string]int{}}, 0)
+		if left := len(m.Snapshot()); left != tc.left || (err == nil) != (left == 0) {
+			t.Errorf("%d silent answers to each question leave %d objects, %v", tc.silent, left, err)
+		}
+	}
+}
+
+// slow gets another object once everything was listed.
+type slow struct {
+	store.Store
+	once sync.Once
+}
+
+func (s *slow) Delete(ctx context.Context, key string) store.Result {
+	s.once.Do(func() { s.Put(ctx, store.PutRequest{Key: "hint.json", Body: []byte("x")}) })
+	return s.Store.Delete(ctx, key)
+}
+
+func TestRemoveFindsWhatArrivesLate(t *testing.T) {
+	ctx, m := t.Context(), memory.New(memory.Config{})
+	if r := m.Put(ctx, store.PutRequest{Key: "log/1", Body: []byte("x")}); r.Outcome != store.OK {
+		t.Fatal(r)
+	}
+	if err := Remove(ctx, &slow{Store: m}, time.Millisecond); err != nil || len(m.Snapshot()) != 0 {
+		t.Fatalf("%v, left %v", err, m.Snapshot())
 	}
 }

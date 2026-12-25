@@ -1,0 +1,15 @@
+id: B-00
+title: The targets, over five minutes a run
+about: |
+  What the design has to show, at default settings but for the topic: appends of 1 KiB, a takeover
+  each minute, and recovery of a log of a million commits. The other plans take shorter runs of more
+  points. The model knows no crashes: after each, agents read what was committed since the last
+  checkpoints again, about 9,000 records here.
+warmup: 1m
+measure: 5m
+show: [acked, p50, p99, max, off, longest]
+vary:
+  what:
+    1,000 appends a second: {partitions: 4, rate: 1000, bytes: 1KiB}
+    an agent of three dies every minute: {agents: 3, partitions: 12, rate: 600, crash_every: 1m, back_after: 30s}
+    recovery after 1,000,000 commits: {do: recover, commits: 1000000, gc.prune_chain: true}

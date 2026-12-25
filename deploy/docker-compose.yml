@@ -8,6 +8,9 @@ services:
     environment:
       MINIO_ROOT_USER: pipberry
       MINIO_ROOT_PASSWORD: pipberry-local-only
+      # What was deleted stays on the disk for five minutes otherwise. At 200 MiB/s
+      # that is 60 GB.
+      MINIO_API_DELETE_CLEANUP_INTERVAL: 10s
     ports:
       - "127.0.0.1:${PIPBERRY_MINIO_PORT:-19000}:9000"
       - "127.0.0.1:${PIPBERRY_MINIO_CONSOLE_PORT:-19001}:9001"

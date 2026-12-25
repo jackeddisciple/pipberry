@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 312" role="img" aria-label="Append latency of 1 KiB records by flush interval"><style>text{font:12px system-ui,sans-serif;fill:#666}.t{font-size:15px;font-weight:600;fill:#191919}.v{font-size:11px;fill:#191919}.b{fill:#fff}.g{stroke:#e7e7e7}.o{stroke:#c2c2c2}.s0{fill:#257de0}.s1{fill:#f47230}.s2{fill:#00b894}.s3{fill:#f2a600}@media(prefers-color-scheme:dark){text{fill:#9c9c9c}.t,.v{fill:#efefef}.b{fill:#191919}.g{stroke:#303030}.o{stroke:#474747}.s0{fill:#338ced}.s1{fill:#e76624}.s2{fill:#00a888}.s3{fill:#d28e05}}</style>
+<rect class="b" width="760" height="312" rx="6"/><text class="t" x="16" y="26">Append latency of 1 KiB records by flush interval</text>
+<rect class="s0" x="16" y="40" width="10" height="10" rx="2"/><text x="31" y="49.5">p50</text>
+<rect class="s1" x="69" y="40" width="10" height="10" rx="2"/><text x="84" y="49.5">p99</text>
+<path class="o" d="M64 278.0H744"/><text x="56" y="282.0" text-anchor="end">0 ms</text>
+<path class="g" d="M64 238.0H744"/><text x="56" y="242.0" text-anchor="end">250 ms</text>
+<path class="g" d="M64 198.0H744"/><text x="56" y="202.0" text-anchor="end">500 ms</text>
+<path class="g" d="M64 158.0H744"/><text x="56" y="162.0" text-anchor="end">750 ms</text>
+<path class="g" d="M64 118.0H744"/><text x="56" y="122.0" text-anchor="end">1000 ms</text>
+<path class="g" d="M64 78.0H744"/><text x="56" y="82.0" text-anchor="end">1250 ms</text>
+<text x="177.3" y="298.0" text-anchor="middle">50ms</text>
+<path class="s0" d="M152.3 278.0V276.8q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="164.3" y="267.8" text-anchor="middle">32.8</text>
+<path class="s1" d="M178.3 278.0V272.7q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="190.3" y="263.7" text-anchor="middle">57.9</text>
+<text x="404.0" y="298.0" text-anchor="middle">250ms</text>
+<path class="s0" d="M379.0 278.0V259.1q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="391.0" y="250.1" text-anchor="middle">143</text>
+<path class="s1" d="M405.0 278.0V239.4q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="417.0" y="230.4" text-anchor="middle">266</text>
+<text x="630.7" y="298.0" text-anchor="middle">1s</text>
+<path class="s0" d="M605.7 278.0V195.5q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="617.7" y="186.5" text-anchor="middle">541</text>
+<path class="s1" d="M631.7 278.0V116.8q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="643.7" y="107.8" text-anchor="middle">1032</text>
+</svg>

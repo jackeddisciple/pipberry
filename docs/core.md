@@ -95,7 +95,7 @@ Each knob is off at zero in the core, so scripted tests stay idle; the agent tur
 |---|---|---|
 | `IdleProbe` | 2 s | An idle owner reads the slot past its head to notice a takeover |
 | `MinDwell` | 30 s | A handoff inside it needs `Force` |
-| `CheckpointEvery`, `CheckpointInterval` | 1,000 commits, 5 min | Background checkpoint writes |
+| `CheckpointEvery`, `CheckpointBlocks`, `CheckpointInterval` | 1,000 commits, 16,384 appends, 5 min | Background checkpoint writes, whichever comes first |
 | `HintEvery`, `HintInterval` | 64 commits, 10 s | `hint.json` rewrites with If-Match |
 
 A test runs the same machine under both drivers and requires identical effect logs.

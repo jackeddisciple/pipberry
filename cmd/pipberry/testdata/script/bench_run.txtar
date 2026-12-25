@@ -65,6 +65,9 @@ empty
 exec pipberry bench run plan.yaml --out results --allow-spend --only 40ms --runs 1
 stderr '^B-00 sends about [0-9]+ class A and [0-9]+ class B requests to paid$'
 booked paid
+exec pipberry bench run calm.yaml --out results --allow-spend
+stderr '^B-00 sends about [0-9][0-9] class A '
+booked paid
 env PIPBERRY_BUDGET_PER_RUN_CLASS_A=100
 ! exec pipberry bench run plan.yaml --allow-spend
 stderr 'more than its caps of 100 and'
@@ -89,6 +92,14 @@ title: Another title
 show: [max]
 vary:
   write.max_batch_delay: [20ms, 40ms]
+-- calm.yaml --
+id: B-00
+title: Fewer requests than an idle hour takes
+runs: 1
+warmup: 100ms
+measure: 500ms
+show: [max]
+base: {rate: 10, write.max_batch_delay: 500ms}
 -- crash.yaml --
 id: B-00
 title: Not for money

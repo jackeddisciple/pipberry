@@ -3,7 +3,9 @@ title: Appends when the store's replies get lost
 about: |
   A proxy lets every request through to the store and drops a share of the replies, so the agent
   cannot know what became of them. It sends the same bytes again, and reads the record back when
-  something is there already.
+  something is there already. A flush every 50 ms, so that the flush does not hide the delay.
+warmup: 10s
+measure: 60s
 show: [acked, lost, settled, p50, p99, p999]
-base: {partitions: 4, rate: 400}
+base: {partitions: 4, rate: 400, write.max_batch_delay: 50ms}
 vary: {lose_replies: [0, 0.01, 0.05, 0.2]}

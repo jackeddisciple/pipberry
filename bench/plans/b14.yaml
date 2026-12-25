@@ -1,12 +1,15 @@
 id: B-14
 title: Cold reads of old data
 about: |
-  Consumers read a log of 256 MiB from the start, each some partitions of its own, with the cache
-  of the agent off. One GET brings one block, which is what an append wrote.
+  Consumers read a log of 256 MiB from the start, 64 MiB of it for the smallest appends, each some
+  partitions of its own, with the cache of the agent off. One GET brings the appends of a partition
+  that were stored together, up to what the consumer asks for at a time. The others are for commit
+  records.
 show: [mib, core, gets, read]
 base: {do: read, partitions: 16, fill: 256MiB, read.cache: 0}
 vary:
-  blocks of:
+  appends of:
+    1 KiB: {records: 1, fill: 64MiB, write.max_batch_delay: 20ms}
     64 KiB: {records: 64}
     1 MiB: {records: 1024}
     4 MiB: {records: 4096, write.max_batch_bytes: 5MiB}

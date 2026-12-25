@@ -6,6 +6,101 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-25
+
+What it costs is now something you can look up, bound and measure. A cost model prices a workload
+before it runs, a ledger keeps paid stores inside their free tier, and a benchmark harness counts
+every request against the model. Three new knobs cut the bill: many partitions in one commit group,
+small batches inside the commit, and one segment for all groups of an agent. On one laptop, with the
+load and MinIO on it too, a 1 KiB append takes 139 ms at the defaults and 33 ms with a flush every
+50 ms, one agent takes up to 339 MiB/s with two cores, and none of 1,134,624 appends failed through
+57 crashes. On Cloudflare R2, over a home connection, the median is 1.8 s, and all 1,078,458 appends
+were committed. The benchmarks also found an old bug that made a busy agent run out of memory. Total
+spend: $0. R2 got 29,526 requests, all of them free.
+
+### Added
+
+**Fewer requests**
+- Commit groups above one partition. `pipberry topic create --cg-size 16` has sixteen partitions share
+  a chain, an owner and one commit per flush, and keeps their offsets apart
+  ([ADR-006](docs/adr/006-commit-groups.md)).
+- `write.inline_threshold` puts flushes of up to 64 KiB into the commit record itself: one PUT and one
+  round trip instead of two ([ADR-016](docs/adr/016-inline-commits.md)). Off by default. **Set it once
+  every agent runs 0.1.7**, older ones cannot read such records (commit format 2, checkpoint format 3).
+- `write.shared_segments` has all groups of an agent flush together into one segment: n + 1 PUTs for n
+  groups, not 2n ([ADR-040](docs/adr/040-groups-share-segments.md)). Off by default, no format change.
+
+**Cost and budget** ([cost](docs/cost.md))
+- `pipberry bench cost` works out what a workload sends and what a month of it costs on S3 and R2,
+  consumers included. `--table` compares flush intervals with group sizes, `--kafka` adds machines,
+  disks and network next to what Kafka needs for the same data.
+- `pipberry budget show|set|reset`: a ledger for the month that is written before paid requests go out.
+  No run starts on a paid store without room for it, and one that runs out settles its commits before
+  it stops ([ADR-027](docs/adr/027-zero-cost-plan.md)).
+- `/metrics` on every agent: requests by what they were for and how they are billed, what the bill
+  would be at each provider so far, the budget, the read cache with its hit ratio, CPU and memory.
+
+**Benchmarks** ([how](docs/benchmarks.md), [results](docs/evidence/benchmarks.md))
+- `pipberry bench run` starts agents of its own, puts them under open loop load from a plan in
+  `bench/plans` and writes raw results. Appends with consumers behind them, fetches, cold reads and
+  recoveries, with agents that crash and stores that lose replies if the plan says so.
+  `pipberry bench report` makes tables and charts of them, and says how far runs are apart.
+- `make bench-kafka` puts the same load on three Kafka brokers in Docker.
+- The first results from Cloudflare R2: append latency at three flush intervals, and cold reads.
+
+**Simulator and verifier**
+- `--cg-size`: CI runs every scenario with 1, 4 and 16 partitions a group.
+- 28 planted bugs, two of them in the new commits. The verifier knows both new formats and names 71
+  kinds of damage.
+- `sim minimize` starts over another way when it gets stuck with more than a tenth of the run left.
+
+### Changed
+- **Agents flush every 250 ms by default, not every 50.** A fifth of the requests, for about 110 ms
+  more on a median append. `write.max_batch_delay: 50ms` brings the old one back
+  ([ADR-041](docs/adr/041-a-flush-every-250-ms.md)). `pipberry dev` keeps flushing every 5 ms.
+- **Consumers pay a GET per flush, not one per append.** What a flush stored of a partition lies side
+  by side in the segment and now comes with one ranged GET ([how](docs/protocols/read.md#serving-a-fetch)).
+  Behind 1,000 appends of 1 KiB a second that is a fifteenth of the GETs, and old data in such small
+  appends is read four times as fast.
+- A crash is noticed within two seconds of the lease timeout. It took up to 18 s at the default of
+  10 ([ADR-035](docs/adr/035-heartbeats-suggest-the-chain-decides.md)).
+- The budget only bounds stores that can bill (`budget.enabled: auto`), local ones run without caps. A
+  store with no free tier, such as AWS S3, needs `budget.max_spend_usd` above 0 besides
+  `--allow-spend`, and one that no profile has prices for is refused.
+- `read.cache` is for the whole agent, not for each group, counts the memory that blocks take, and 0
+  turns it off.
+- Commit records decode up to three times faster, and a request to R2 or MinIO takes an agent about
+  half the CPU: for the region `auto` the AWS SDK compiled a list of regular expressions every time.
+- The Go SDK keeps its connections. A client with more than 64 requests under way opened new ones for
+  every flush.
+- MinIO from `make minio-up` lets go of deleted data within seconds once it has been up for five
+  minutes. It kept everything for five, which at full speed is 60 GB.
+
+### Fixed
+- **An agent kept everything it wrote for a minute.** Each batch stayed in memory until its commit
+  deadline, long after the commit. At 100 MiB/s that is gigabytes, now it is about 140 MiB.
+- **Checkpoints grew with the number of appends.** They came every 1,000 commits or five minutes, so
+  400 small appends a second made one of 34 MB, which a slow line never got through. Now 16,384
+  appends are enough for one, which keeps it below 5 MB and also bounds what a recovery has to replay.
+- After a refused listing, a pruned log was taken for a corrupt one, and the group halted on that
+  agent. The nightly run of 0.1.6 found this one.
+- Pruning took another run that got ahead of it for damage.
+- A checkpoint that was pruned before a slow read-back raised a false alarm about the store.
+- A read-back that came back damaged raised one about the checkpoint, and the next ones no longer
+  covered what it would have.
+- `sim campaign` printed a rerun command without `--file` and `--latency` when only the verifier had
+  found something.
+
+### Known limits
+- All benchmarks ran on one laptop, Kafka's too. They compare settings and say little about a cluster.
+  Only the targets and the providers got five minutes a run, the rest 15 to 70 seconds.
+- R2 was measured over a home connection, not from a machine next to it. AWS S3 is still "not tested".
+- An agent that starts opens all groups it is asked for at once. Each whose newest checkpoint is full
+  takes about 30 MiB for a moment: with 12 of them an agent peaked at 373 MiB.
+- An agent that reads a group, for a consumer or to apply retention, keeps 328 bytes in memory for
+  every append that is not trimmed yet.
+- The groups of a new topic all start on the agent that created it and spread out after half a minute.
+
 ## [0.1.6] - 2026-12-24
 
 Old data goes away now. Owners trim what a topic's retention lets go of, `pipberry gc run` deletes
@@ -1330,7 +1425,8 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
-[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.1.6...HEAD
+[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.1.7...HEAD
+[0.1.7]: https://github.com/jackeddisciple/pipberry/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/jackeddisciple/pipberry/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/jackeddisciple/pipberry/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/jackeddisciple/pipberry/compare/v0.1.3...v0.1.4

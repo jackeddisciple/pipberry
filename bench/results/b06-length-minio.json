@@ -1,0 +1,815 @@
+{
+ "schema": 1,
+ "plan": "b06-length",
+ "id": "B-06",
+ "title": "Recovery by length of the log",
+ "about": "The same with a checkpoint every 1,000 commits, on logs of any length. Old records are pruned,\nbut for the last row: an agent starts at the newest checkpoint and does not look at them.",
+ "show": [
+  "p50",
+  "max",
+  "each"
+ ],
+ "started": "2026-12-25T05:38:39Z",
+ "warmup": "5s",
+ "measure": "15s",
+ "environment": {
+  "engine": "pipberry 0.1.7",
+  "go": "go1.27.5",
+  "system": "linux/arm64",
+  "machine": "Apple Virtualization Generic Platform",
+  "cores": 8,
+  "memory_gib": 3.8125,
+  "store": "minio",
+  "where": "pgsty/minio:RELEASE.2026-08-04T00-00-00Z, Linux VM on an Apple M1 laptop",
+  "round_trip": "320µs"
+ },
+ "settings": {
+  "checkpoint.every_generations": "1000",
+  "checkpoint.max_interval": "5m0s",
+  "gc.grace": "24h0m0s",
+  "gc.prune_chain": "false",
+  "liveness.heartbeat_interval": "2s",
+  "liveness.lease_timeout": "10s",
+  "liveness.listing_interval": "5s",
+  "liveness.min_dwell": "30s",
+  "read.cache": "256MiB",
+  "read.head_refresh": "100ms",
+  "retention.check_interval": "5m0s",
+  "write.agent_buffer": "512MiB",
+  "write.group_buffer": "64MiB",
+  "write.inline_threshold": "0",
+  "write.max_batch_bytes": "4MiB",
+  "write.max_batch_delay": "250ms",
+  "write.shared_segments": "false"
+ },
+ "axes": [
+  "commits"
+ ],
+ "points": [
+  {
+   "name": "1,000",
+   "values": [
+    "1,000"
+   ],
+   "do": "recover",
+   "agents": 1,
+   "partitions": 1,
+   "cg_size": 1,
+   "rate": 100,
+   "records": 1,
+   "bytes": "1KiB",
+   "fetch_bytes": "1MiB",
+   "readers": 1,
+   "commits": 1000,
+   "back_after": "1s",
+   "set": {
+    "gc.prune_chain": "true"
+   },
+   "model": {
+    "Put": 0.5,
+    "List": 0.2,
+    "Get": 20.5
+   },
+   "runs": [
+    {
+     "seconds": 14.427028699,
+     "latency": {
+      "sum_us": 14427028,
+      "max_us": 495040,
+      "buckets_us": "450559:2 454655:4 458751:4 462847:3 466943:5 471039:5 475135:3 479231:3 487423:1 495615:1"
+     },
+     "due": 31,
+     "acked": 31,
+     "done": 0,
+     "late": "0s",
+     "requests": {
+      "get checkpoint": 31,
+      "get cluster": 31,
+      "get commit": 31124,
+      "get heartbeat": 31,
+      "get hint": 31,
+      "get topic": 62,
+      "list checkpoint": 62,
+      "list heartbeat": 31,
+      "put checkpoint": 31,
+      "put cluster": 31,
+      "put commit": 62,
+      "put heartbeat": 62,
+      "put segment": 31
+     },
+     "bytes": {
+      "get checkpoint": 11558908,
+      "get cluster": 2356,
+      "get commit": 18959724,
+      "get heartbeat": 5580,
+      "get hint": 4371,
+      "get topic": 8463,
+      "put checkpoint": 11699772,
+      "put cluster": 2356,
+      "put commit": 29326,
+      "put heartbeat": 10602,
+      "put segment": 6014
+     },
+     "cpu_seconds": 14.208809,
+     "max_memory_bytes": 38281216
+    },
+    {
+     "seconds": 14.428358044,
+     "latency": {
+      "sum_us": 14428358,
+      "max_us": 479894,
+      "buckets_us": "446463:1 458751:3 462847:7 466943:8 471039:7 479231:4 483327:1"
+     },
+     "due": 31,
+     "acked": 31,
+     "done": 0,
+     "late": "0s",
+     "requests": {
+      "get checkpoint": 31,
+      "get cluster": 31,
+      "get commit": 31124,
+      "get heartbeat": 31,
+      "get hint": 31,
+      "get topic": 62,
+      "list checkpoint": 62,
+      "list heartbeat": 31,
+      "put checkpoint": 31,
+      "put cluster": 31,
+      "put commit": 62,
+      "put heartbeat": 62,
+      "put segment": 31
+     },
+     "bytes": {
+      "get checkpoint": 11558908,
+      "get cluster": 2356,
+      "get commit": 18959724,
+      "get heartbeat": 5580,
+      "get hint": 4371,
+      "get topic": 8463,
+      "put checkpoint": 11699772,
+      "put cluster": 2356,
+      "put commit": 29326,
+      "put heartbeat": 10602,
+      "put segment": 6014
+     },
+     "cpu_seconds": 14.219573000000004,
+     "max_memory_bytes": 37892096
+    },
+    {
+     "seconds": 14.402199990999998,
+     "latency": {
+      "sum_us": 14402199,
+      "max_us": 477390,
+      "buckets_us": "446463:1 450559:1 454655:4 458751:3 462847:3 466943:1 471039:10 475135:3 479231:5"
+     },
+     "due": 31,
+     "acked": 31,
+     "done": 0,
+     "late": "0s",
+     "requests": {
+      "get checkpoint": 31,
+      "get cluster": 31,
+      "get commit": 31124,
+      "get heartbeat": 31,
+      "get hint": 31,
+      "get topic": 62,
+      "list checkpoint": 62,
+      "list heartbeat": 31,
+      "put checkpoint": 31,
+      "put cluster": 31,
+      "put commit": 62,
+      "put heartbeat": 62,
+      "put segment": 31
+     },
+     "bytes": {
+      "get checkpoint": 11558908,
+      "get cluster": 2356,
+      "get commit": 18959724,
+      "get heartbeat": 5580,
+      "get hint": 4371,
+      "get topic": 8463,
+      "put checkpoint": 11699772,
+      "put cluster": 2356,
+      "put commit": 29326,
+      "put heartbeat": 10602,
+      "put segment": 6014
+     },
+     "cpu_seconds": 14.102487,
+     "max_memory_bytes": 42229760
+    }
+   ]
+  },
+  {
+   "name": "10,000",
+   "values": [
+    "10,000"
+   ],
+   "do": "recover",
+   "agents": 1,
+   "partitions": 1,
+   "cg_size": 1,
+   "rate": 100,
+   "records": 1,
+   "bytes": "1KiB",
+   "fetch_bytes": "1MiB",
+   "readers": 1,
+   "commits": 10000,
+   "back_after": "1s",
+   "set": {
+    "gc.prune_chain": "true"
+   },
+   "model": {
+    "Put": 0.5,
+    "List": 0.2,
+    "Get": 20.5
+   },
+   "runs": [
+    {
+     "seconds": 14.256198792,
+     "latency": {
+      "sum_us": 14256198,
+      "max_us": 501121,
+      "buckets_us": "462847:3 466943:4 471039:5 475135:5 479231:4 483327:1 487423:5 491519:2 503807:1"
+     },
+     "due": 30,
+     "acked": 30,
+     "done": 0,
+     "late": "0s",
+     "requests": {
+      "get checkpoint": 30,
+      "get cluster": 30,
+      "get commit": 30120,
+      "get heartbeat": 30,
+      "get hint": 30,
+      "get topic": 60,
+      "list checkpoint": 60,
+      "list heartbeat": 30,
+      "put checkpoint": 30,
+      "put cluster": 30,
+      "put commit": 60,
+      "put heartbeat": 60,
+      "put segment": 30
+     },
+     "bytes": {
+      "get checkpoint": 11333820,
+      "get cluster": 2280,
+      "get commit": 18498270,
+      "get heartbeat": 5400,
+      "get hint": 4290,
+      "get topic": 8190,
+      "put checkpoint": 11442840,
+      "put cluster": 2280,
+      "put commit": 28560,
+      "put heartbeat": 10260,
+      "put segment": 5820
+     },
+     "cpu_seconds": 13.660322999999998,
+     "max_memory_bytes": 39333888
+    },
+    {
+     "seconds": 14.408045389000002,
+     "latency": {
+      "sum_us": 14408045,
+      "max_us": 497490,
+      "buckets_us": "466943:3 475135:4 479231:5 483327:10 487423:3 491519:3 495615:1 499711:1"
+     },
+     "due": 30,
+     "acked": 30,
+     "done": 0,
+     "late": "0s",
+     "requests": {
+      "get checkpoint": 30,
+      "get cluster": 30,
+      "get commit": 30120,
+      "get heartbeat": 30,
+      "get hint": 30,
+      "get topic": 60,
+      "list checkpoint": 60,
+      "list heartbeat": 30,
+      "put checkpoint": 30,
+      "put cluster": 30,
+      "put commit": 60,
+      "put heartbeat": 60,
+      "put segment": 30
+     },
+     "bytes": {
+      "get checkpoint": 11333820,
+      "get cluster": 2280,
+      "get commit": 18498270,
+      "get heartbeat": 5400,
+      "get hint": 4290,
+      "get topic": 8190,
+      "put checkpoint": 11442840,
+      "put cluster": 2280,
+      "put commit": 28560,
+      "put heartbeat": 10260,
+      "put segment": 5820
+     },
+     "cpu_seconds": 13.707849000000001,
+     "max_memory_bytes": 38096896
+    },
+    {
+     "seconds": 14.336284463999997,
+     "latency": {
+      "sum_us": 14336284,
+      "max_us": 487961,
+      "buckets_us": "458751:1 466943:1 471039:3 475135:6 479231:3 483327:11 487423:3 491519:2"
+     },
+     "due": 30,
+     "acked": 30,
+     "done": 0,
+     "late": "0s",
+     "requests": {
+      "get checkpoint": 30,
+      "get cluster": 30,
+      "get commit": 30120,
+      "get heartbeat": 30,
+      "get hint": 30,
+      "get topic": 60,
+      "list checkpoint": 60,
+      "list heartbeat": 30,
+      "put checkpoint": 30,
+      "put cluster": 30,
+      "put commit": 60,
+      "put heartbeat": 60,
+      "put segment": 30
+     },
+     "bytes": {
+      "get checkpoint": 11333820,
+      "get cluster": 2280,
+      "get commit": 18498270,
+      "get heartbeat": 5400,
+      "get hint": 4290,
+      "get topic": 8190,
+      "put checkpoint": 11442840,
+      "put cluster": 2280,
+      "put commit": 28560,
+      "put heartbeat": 10260,
+      "put segment": 5820
+     },
+     "cpu_seconds": 13.455903000000001,
+     "max_memory_bytes": 37908480
+    }
+   ]
+  },
+  {
+   "name": "100,000",
+   "values": [
+    "100,000"
+   ],
+   "do": "recover",
+   "agents": 1,
+   "partitions": 1,
+   "cg_size": 1,
+   "rate": 100,
+   "records": 1,
+   "bytes": "1KiB",
+   "fetch_bytes": "1MiB",
+   "readers": 1,
+   "commits": 100000,
+   "back_after": "1s",
+   "set": {
+    "gc.prune_chain": "true"
+   },
+   "model": {
+    "Put": 0.5,
+    "List": 0.2,
+    "Get": 20.5
+   },
+   "runs": [
+    {
+     "seconds": 14.321620860999998,
+     "latency": {
+      "sum_us": 14321620,
+      "max_us": 479520,
+      "buckets_us": "446463:1 450559:5 454655:1 458751:3 462847:6 466943:5 471039:3 475135:4 479231:2 483327:1"
+     },
+     "due": 31,
+     "acked": 31,
+     "done": 0,
+     "late": "0s",
+     "requests": {
+      "get checkpoint": 31,
+      "get cluster": 31,
+      "get commit": 31124,
+      "get heartbeat": 31,
+      "get hint": 31,
+      "get topic": 62,
+      "list checkpoint": 62,
+      "list heartbeat": 31,
+      "put checkpoint": 31,
+      "put cluster": 31,
+      "put commit": 62,
+      "put heartbeat": 62,
+      "put segment": 31
+     },
+     "bytes": {
+      "get checkpoint": 11836234,
+      "get cluster": 2356,
+      "get commit": 19270034,
+      "get heartbeat": 5580,
+      "get hint": 4495,
+      "get topic": 8463,
+      "put checkpoint": 11948764,
+      "put cluster": 2356,
+      "put commit": 29698,
+      "put heartbeat": 10602,
+      "put segment": 6014
+     },
+     "cpu_seconds": 14.180852000000002,
+     "max_memory_bytes": 38502400
+    },
+    {
+     "seconds": 14.294367318999997,
+     "latency": {
+      "sum_us": 14294367,
+      "max_us": 476452,
+      "buckets_us": "446463:3 450559:1 454655:2 458751:3 462847:5 466943:12 471039:4 479231:1"
+     },
+     "due": 31,
+     "acked": 31,
+     "done": 0,
+     "late": "0s",
+     "requests": {
+      "get checkpoint": 31,
+      "get cluster": 31,
+      "get commit": 31124,
+      "get heartbeat": 31,
+      "get hint": 31,
+      "get topic": 62,
+      "list checkpoint": 62,
+      "list heartbeat": 31,
+      "put checkpoint": 31,
+      "put cluster": 31,
+      "put commit": 62,
+      "put heartbeat": 62,
+      "put segment": 31
+     },
+     "bytes": {
+      "get checkpoint": 11836234,
+      "get cluster": 2356,
+      "get commit": 19270034,
+      "get heartbeat": 5580,
+      "get hint": 4495,
+      "get topic": 8463,
+      "put checkpoint": 11948764,
+      "put cluster": 2356,
+      "put commit": 29698,
+      "put heartbeat": 10602,
+      "put segment": 6014
+     },
+     "cpu_seconds": 14.096966000000002,
+     "max_memory_bytes": 38838272
+    },
+    {
+     "seconds": 14.224686141,
+     "latency": {
+      "sum_us": 14224686,
+      "max_us": 480508,
+      "buckets_us": "438271:1 446463:1 450559:3 454655:5 458751:5 462847:4 466943:6 471039:5 483327:1"
+     },
+     "due": 31,
+     "acked": 31,
+     "done": 0,
+     "late": "0s",
+     "requests": {
+      "get checkpoint": 31,
+      "get cluster": 31,
+      "get commit": 31124,
+      "get heartbeat": 31,
+      "get hint": 31,
+      "get topic": 62,
+      "list checkpoint": 62,
+      "list heartbeat": 31,
+      "put checkpoint": 31,
+      "put cluster": 31,
+      "put commit": 62,
+      "put heartbeat": 62,
+      "put segment": 31
+     },
+     "bytes": {
+      "get checkpoint": 11836234,
+      "get cluster": 2356,
+      "get commit": 19270034,
+      "get heartbeat": 5580,
+      "get hint": 4495,
+      "get topic": 8463,
+      "put checkpoint": 11948764,
+      "put cluster": 2356,
+      "put commit": 29698,
+      "put heartbeat": 10602,
+      "put segment": 6014
+     },
+     "cpu_seconds": 14.051042000000002,
+     "max_memory_bytes": 38014976
+    }
+   ]
+  },
+  {
+   "name": "1,000,000",
+   "values": [
+    "1,000,000"
+   ],
+   "do": "recover",
+   "agents": 1,
+   "partitions": 1,
+   "cg_size": 1,
+   "rate": 100,
+   "records": 1,
+   "bytes": "1KiB",
+   "fetch_bytes": "1MiB",
+   "readers": 1,
+   "commits": 1000000,
+   "back_after": "1s",
+   "set": {
+    "gc.prune_chain": "true"
+   },
+   "model": {
+    "Put": 0.5,
+    "List": 0.2,
+    "Get": 20.5
+   },
+   "runs": [
+    {
+     "seconds": 13.218326808,
+     "latency": {
+      "sum_us": 13218326,
+      "max_us": 588001,
+      "buckets_us": "454655:4 458751:4 462847:8 466943:3 471039:3 475135:1 491519:2 499711:1 557055:1 589823:1"
+     },
+     "due": 28,
+     "acked": 28,
+     "done": 0,
+     "late": "0s",
+     "requests": {
+      "get checkpoint": 28,
+      "get cluster": 28,
+      "get commit": 28112,
+      "get heartbeat": 28,
+      "get hint": 28,
+      "get topic": 56,
+      "list checkpoint": 56,
+      "list heartbeat": 28,
+      "put checkpoint": 28,
+      "put cluster": 28,
+      "put commit": 56,
+      "put heartbeat": 56,
+      "put segment": 28
+     },
+     "bytes": {
+      "get checkpoint": 10803352,
+      "get cluster": 2128,
+      "get commit": 17545332,
+      "get heartbeat": 5040,
+      "get hint": 4116,
+      "get topic": 7644,
+      "put checkpoint": 10904880,
+      "put cluster": 2128,
+      "put commit": 26992,
+      "put heartbeat": 9576,
+      "put segment": 5432
+     },
+     "cpu_seconds": 12.873636000000003,
+     "max_memory_bytes": 39366656
+    },
+    {
+     "seconds": 13.593155499000002,
+     "latency": {
+      "sum_us": 13593155,
+      "max_us": 549457,
+      "buckets_us": "450559:3 454655:4 458751:5 462847:3 466943:1 471039:3 475135:1 479231:2 483327:2 487423:2 495615:1 503807:1 557055:1"
+     },
+     "due": 29,
+     "acked": 29,
+     "done": 0,
+     "late": "0s",
+     "requests": {
+      "get checkpoint": 29,
+      "get cluster": 29,
+      "get commit": 29116,
+      "get heartbeat": 29,
+      "get hint": 29,
+      "get topic": 58,
+      "list checkpoint": 58,
+      "list heartbeat": 29,
+      "put checkpoint": 29,
+      "put cluster": 29,
+      "put commit": 58,
+      "put heartbeat": 58,
+      "put segment": 29
+     },
+     "bytes": {
+      "get checkpoint": 11189186,
+      "get cluster": 2204,
+      "get commit": 18171951,
+      "get heartbeat": 5220,
+      "get hint": 4263,
+      "get topic": 7917,
+      "put checkpoint": 11294340,
+      "put cluster": 2204,
+      "put commit": 27956,
+      "put heartbeat": 9918,
+      "put segment": 5626
+     },
+     "cpu_seconds": 13.279121000000004,
+     "max_memory_bytes": 38051840
+    },
+    {
+     "seconds": 13.465203618999999,
+     "latency": {
+      "sum_us": 13465203,
+      "max_us": 494825,
+      "buckets_us": "450559:3 454655:3 458751:5 462847:5 466943:3 471039:5 475135:1 487423:1 491519:1 495615:2"
+     },
+     "due": 29,
+     "acked": 29,
+     "done": 0,
+     "late": "0s",
+     "requests": {
+      "get checkpoint": 29,
+      "get cluster": 29,
+      "get commit": 29116,
+      "get heartbeat": 29,
+      "get hint": 29,
+      "get topic": 58,
+      "list checkpoint": 58,
+      "list heartbeat": 29,
+      "put checkpoint": 29,
+      "put cluster": 29,
+      "put commit": 58,
+      "put heartbeat": 58,
+      "put segment": 29
+     },
+     "bytes": {
+      "get checkpoint": 11189186,
+      "get cluster": 2204,
+      "get commit": 18171951,
+      "get heartbeat": 5220,
+      "get hint": 4263,
+      "get topic": 7917,
+      "put checkpoint": 11294340,
+      "put cluster": 2204,
+      "put commit": 27956,
+      "put heartbeat": 9918,
+      "put segment": 5626
+     },
+     "cpu_seconds": 13.021176000000002,
+     "max_memory_bytes": 37904384
+    }
+   ]
+  },
+  {
+   "name": "100,000, all kept",
+   "values": [
+    "100,000, all kept"
+   ],
+   "do": "recover",
+   "agents": 1,
+   "partitions": 1,
+   "cg_size": 1,
+   "rate": 100,
+   "records": 1,
+   "bytes": "1KiB",
+   "fetch_bytes": "1MiB",
+   "readers": 1,
+   "commits": 100000,
+   "back_after": "1s",
+   "set": {
+    "gc.prune_chain": "false"
+   },
+   "model": {
+    "Put": 0.5,
+    "List": 0.2,
+    "Get": 10.5
+   },
+   "runs": [
+    {
+     "seconds": 13.322377088000001,
+     "latency": {
+      "sum_us": 13322377,
+      "max_us": 483263,
+      "buckets_us": "446463:2 450559:3 454655:3 458751:7 462847:4 466943:7 471039:1 483327:2"
+     },
+     "due": 29,
+     "acked": 29,
+     "done": 0,
+     "late": "0s",
+     "requests": {
+      "get checkpoint": 29,
+      "get cluster": 29,
+      "get commit": 29058,
+      "get heartbeat": 29,
+      "get hint": 29,
+      "get topic": 58,
+      "list checkpoint": 29,
+      "list heartbeat": 29,
+      "put checkpoint": 29,
+      "put cluster": 29,
+      "put commit": 58,
+      "put heartbeat": 58,
+      "put segment": 29
+     },
+     "bytes": {
+      "get checkpoint": 11072606,
+      "get cluster": 1653,
+      "get commit": 18026806,
+      "get heartbeat": 5220,
+      "get hint": 4205,
+      "get topic": 7917,
+      "put checkpoint": 11177876,
+      "put cluster": 1653,
+      "put commit": 27782,
+      "put heartbeat": 9918,
+      "put segment": 5626
+     },
+     "cpu_seconds": 12.862519999999998,
+     "max_memory_bytes": 38502400
+    },
+    {
+     "seconds": 13.572093213000002,
+     "latency": {
+      "sum_us": 13572093,
+      "max_us": 493942,
+      "buckets_us": "450559:1 454655:1 458751:2 462847:5 466943:6 471039:3 475135:6 479231:1 483327:2 487423:1 495615:1"
+     },
+     "due": 29,
+     "acked": 29,
+     "done": 0,
+     "late": "0s",
+     "requests": {
+      "get checkpoint": 29,
+      "get cluster": 29,
+      "get commit": 29058,
+      "get heartbeat": 29,
+      "get hint": 29,
+      "get topic": 58,
+      "list checkpoint": 29,
+      "list heartbeat": 29,
+      "put checkpoint": 29,
+      "put cluster": 29,
+      "put commit": 58,
+      "put heartbeat": 58,
+      "put segment": 29
+     },
+     "bytes": {
+      "get checkpoint": 11072606,
+      "get cluster": 1653,
+      "get commit": 18026806,
+      "get heartbeat": 5220,
+      "get hint": 4205,
+      "get topic": 7917,
+      "put checkpoint": 11177876,
+      "put cluster": 1653,
+      "put commit": 27782,
+      "put heartbeat": 9918,
+      "put segment": 5626
+     },
+     "cpu_seconds": 13.211130000000002,
+     "max_memory_bytes": 40087552
+    },
+    {
+     "seconds": 13.54748055,
+     "latency": {
+      "sum_us": 13547480,
+      "max_us": 493051,
+      "buckets_us": "454655:4 458751:2 462847:9 466943:3 471039:2 475135:2 479231:1 483327:2 487423:1 491519:2 495615:1"
+     },
+     "due": 29,
+     "acked": 29,
+     "done": 0,
+     "late": "0s",
+     "requests": {
+      "get checkpoint": 29,
+      "get cluster": 29,
+      "get commit": 29058,
+      "get heartbeat": 29,
+      "get hint": 29,
+      "get topic": 58,
+      "list checkpoint": 29,
+      "list heartbeat": 29,
+      "put checkpoint": 29,
+      "put cluster": 29,
+      "put commit": 58,
+      "put heartbeat": 58,
+      "put segment": 29
+     },
+     "bytes": {
+      "get checkpoint": 11072606,
+      "get cluster": 1653,
+      "get commit": 18026806,
+      "get heartbeat": 5220,
+      "get hint": 4205,
+      "get topic": 7917,
+      "put checkpoint": 11177876,
+      "put cluster": 1653,
+      "put commit": 27782,
+      "put heartbeat": 9918,
+      "put segment": 5626
+     },
+     "cpu_seconds": 13.181674000000003,
+     "max_memory_bytes": 39206912
+    }
+   ]
+  }
+ ]
+}

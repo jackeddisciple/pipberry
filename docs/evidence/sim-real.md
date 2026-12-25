@@ -21,13 +21,13 @@ its faults arrive.
 
 | | Simulator | Real store | Real / simulated | |
 |---|---:|---:|---:|---|
-| wait for an ack, median | 9.2 ms | 9.0 ms | 0.98 | agrees |
-| wait for an ack, p90 | 10.7 ms | 11.6 ms | 1.08 |  |
-| wait for an ack, p99 | 14.3 ms | 20.3 ms | 1.42 | agrees |
-| commits | 4485 | 4457 | 0.99 | agrees |
-| requests | 18243 | 17995 | 0.99 | agrees |
+| wait for an ack, median | 9.2 ms | 8.3 ms | 0.89 | agrees |
+| wait for an ack, p90 | 10.6 ms | 9.9 ms | 0.93 |  |
+| wait for an ack, p99 | 13.9 ms | 13.0 ms | 0.94 | agrees |
+| commits | 4485 | 4343 | 0.97 | agrees |
+| requests | 15672 | 15049 | 0.96 | agrees |
 | requests refused with 503 | 0 | 0 |  |  |
-| time to the last ack | 28.8 s | 30.5 s | 1.06 |  |
+| time to the last ack | 28.7 s | 28.2 s | 0.98 |  |
 
 ## SC-09 slow-and-throttled-store
 
@@ -36,11 +36,11 @@ its faults arrive.
 
 | | Simulator | Real store | Real / simulated | |
 |---|---:|---:|---:|---|
-| wait for an ack, median | 9.3 ms | 9.2 ms | 0.98 | agrees |
-| wait for an ack, p90 | 12.3 ms | 16.1 ms | 1.32 |  |
-| wait for an ack, p99 | 361.0 ms | 439.5 ms | 1.22 | agrees |
-| commits | 4506 | 4494 | 1.00 | agrees |
-| requests | 20119 | 20563 | 1.02 | agrees |
-| requests refused with 503 | 604 | 1647 | 2.73 |  |
-| time to the last ack | 56.5 s | 56.6 s | 1.00 |  |
+| wait for an ack, median | 9.3 ms | 8.5 ms | 0.91 | agrees |
+| wait for an ack, p90 | 12.4 ms | 15.2 ms | 1.22 |  |
+| wait for an ack, p99 | 469.8 ms | 433.1 ms | 0.92 | agrees |
+| commits | 4503 | 4396 | 0.98 | agrees |
+| requests | 17175 | 16590 | 0.97 | agrees |
+| requests refused with 503 | 284 | 317 | 1.12 |  |
+| time to the last ack | 55.5 s | 55.3 s | 1.00 |  |
 

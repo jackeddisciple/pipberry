@@ -3,7 +3,7 @@
 ! exec pipberry sim run --scenario SC-11 --seed 53 --plant gc-skips-slot-check
 stdout 'sim-out/bundles/sc11-0x35-a5bc32a7eaf5'
 exec pipberry sim minimize sim-out/bundles/sc11-0x35-a5bc32a7eaf5
-stdout '^events +5993 +59$'
+stdout '^events +5988 +59$'
 exec pipberry sim inspect --html sim-out/bundles/sc11-0x35-f30ce8d8707b
 stdout 'INV-10'
 exec pipberry sim diff sim-out/bundles/sc11-0x35-f30ce8d8707b

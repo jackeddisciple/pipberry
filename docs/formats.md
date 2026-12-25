@@ -279,8 +279,9 @@ has an intent for each, and the newest epoch among their writers.
 | payload: records | n |
 | CRC32C of everything above in the block | 4 |
 
-A block's byte range and SHA-256 cover the whole block, length field through CRC. Readers fetch
-one block with a ranged GET and check its SHA-256 before decoding any record.
+A block's byte range and SHA-256 cover the whole block, length field through CRC. Readers fetch a
+block, or a few that lie next to each other, with a ranged GET and check the SHA-256 of each before
+decoding any record.
 
 ### Record
 

@@ -4,8 +4,15 @@ about: |
   Appends of 1 KiB records to eight partitions, on three pipberry agents with MinIO behind them and
   on three Kafka brokers with three copies of every partition and `acks=all`. A Kafka append is
   acknowledged once at least two brokers have it in memory; they write it to disk later. Pipberry
-  acknowledges once the object store has the commit, and MinIO here has one drive. Neither says
-  what a cluster on real machines does: all of it runs on one laptop.
+  runs at its defaults, so an append first waits for a flush every 250 ms, and is acknowledged once
+  the object store has the commit. MinIO here has one drive. Neither says what a cluster on real
+  machines does: all of it runs on one laptop.
+
+  What a month of it costs in three zones of AWS, with a day of retention and everything read once,
+  by [the model](../cost.md#next-to-kafka): $1,204 for pipberry and $348 for Kafka at the first load,
+  $1,428 and $1,936 at the second, $2,605 and $7,217 at the third.
+warmup: 10s  # brokers that just started are slow at first
+measure: 60s
 show: [mib, acked, p50, p99, p999, max]
 charts:
   - {title: Median append latency under the same load, x: load, y: [p50], by: system}

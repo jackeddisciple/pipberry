@@ -20,7 +20,7 @@ import (
 
 const (
 	DefaultMaxBatchBytes  = 4 << 20
-	DefaultMaxBatchDelay  = 50 * time.Millisecond
+	DefaultMaxBatchDelay  = 250 * time.Millisecond
 	DefaultMaxRecordBytes = 1 << 20
 	DefaultRetryBase      = 20 * time.Millisecond
 	DefaultRetryMax       = 2 * time.Second
@@ -64,10 +64,12 @@ type Config struct {
 	// MinDwell is how long an owner serves before it hands off on request,
 	// unless the request is forced.
 	MinDwell time.Duration
-	// The owner writes a checkpoint after CheckpointEvery commits, or
-	// CheckpointInterval after the first commit since the last one,
-	// whichever comes first. Zero turns either off.
+	// The owner writes a checkpoint after CheckpointEvery commits, once
+	// they hold CheckpointBlocks blocks, or CheckpointInterval after the
+	// first commit since the last one, whichever comes first. Zero turns
+	// any of them off.
 	CheckpointEvery    uint64
+	CheckpointBlocks   int
 	CheckpointInterval time.Duration
 	// The owner rewrites hint.json after HintEvery commits, or
 	// HintInterval after the first commit since it last did. Zero turns
@@ -1370,7 +1372,7 @@ func (w *Writer) resolved(f *flush) {
 		return
 	}
 	w.inflight, w.rec, w.headOK = nil, nil, true
-	w.ck.delta.Add(f.commit)
+	w.ck.add(f.commit)
 	w.mark()
 	if f.kind != format.KindAppend && f.kind != format.KindTrim {
 		w.owned(f)

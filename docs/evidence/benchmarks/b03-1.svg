@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 312" role="img" aria-label="PUTs per GiB by partitions in a group with a flush every 250 ms"><style>text{font:12px system-ui,sans-serif;fill:#666}.t{font-size:15px;font-weight:600;fill:#191919}.v{font-size:11px;fill:#191919}.b{fill:#fff}.g{stroke:#e7e7e7}.o{stroke:#c2c2c2}.s0{fill:#257de0}.s1{fill:#f47230}.s2{fill:#00b894}.s3{fill:#f2a600}@media(prefers-color-scheme:dark){text{fill:#9c9c9c}.t,.v{fill:#efefef}.b{fill:#191919}.g{stroke:#303030}.o{stroke:#474747}.s0{fill:#338ced}.s1{fill:#e76624}.s2{fill:#00a888}.s3{fill:#d28e05}}</style>
+<rect class="b" width="760" height="312" rx="6"/><text class="t" x="16" y="26">PUTs per GiB by partitions in a group with a flush every 250 ms</text>
+<rect class="s0" x="16" y="40" width="10" height="10" rx="2"/><text x="31" y="49.5">one per group</text>
+<rect class="s1" x="136" y="40" width="10" height="10" rx="2"/><text x="151" y="49.5">one per agent</text>
+<rect class="s2" x="256" y="40" width="10" height="10" rx="2"/><text x="271" y="49.5">none, inline</text>
+<path class="o" d="M64 278.0H744"/><text x="56" y="282.0" text-anchor="end">0</text>
+<path class="g" d="M64 238.0H744"/><text x="56" y="242.0" text-anchor="end">250k</text>
+<path class="g" d="M64 198.0H744"/><text x="56" y="202.0" text-anchor="end">500k</text>
+<path class="g" d="M64 158.0H744"/><text x="56" y="162.0" text-anchor="end">750k</text>
+<path class="g" d="M64 118.0H744"/><text x="56" y="122.0" text-anchor="end">1M</text>
+<path class="g" d="M64 78.0H744"/><text x="56" y="82.0" text-anchor="end">1.2M</text>
+<text x="177.3" y="298.0" text-anchor="middle">1</text>
+<path class="s0" d="M139.3 278.0V104.9q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="151.3" y="95.9" text-anchor="middle">1.1M</text>
+<path class="s1" d="M165.3 278.0V183.0q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="177.3" y="174.0" text-anchor="middle">619k</text>
+<path class="s2" d="M191.3 278.0V192.3q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="203.3" y="183.3" text-anchor="middle">560k</text>
+<text x="404.0" y="298.0" text-anchor="middle">4</text>
+<path class="s0" d="M366.0 278.0V235.6q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="378.0" y="226.6" text-anchor="middle">290k</text>
+<path class="s1" d="M392.0 278.0V252.7q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="404.0" y="243.7" text-anchor="middle">183k</text>
+<path class="s2" d="M418.0 278.0V258.3q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="430.0" y="249.3" text-anchor="middle">148k</text>
+<text x="630.7" y="298.0" text-anchor="middle">16</text>
+<path class="s0" d="M592.7 278.0V270.0q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="604.7" y="261.0" text-anchor="middle">75k</text>
+<path class="s1" d="M618.7 278.0V269.8q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="630.7" y="260.8" text-anchor="middle">77k</text>
+<path class="s2" d="M644.7 278.0V275.6q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="656.7" y="266.6" text-anchor="middle">40k</text>
+</svg>

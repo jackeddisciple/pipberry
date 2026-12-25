@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -414,4 +415,41 @@ func TestUploadsArePagedAndAborted(t *testing.T) {
 	if u := s.Usage(); u.List != 2 || u.Delete != 3 {
 		t.Fatalf("usage %v", u)
 	}
+}
+
+// Everything in an agent shares one client.
+func TestRequestsInParallel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"e"`)
+		switch {
+		case r.URL.Query().Has("list-type"):
+			_, _ = io.WriteString(w, `<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>`)
+		case r.Method == http.MethodGet:
+			_, _ = io.WriteString(w, "body")
+		}
+	}))
+	defer srv.Close()
+	s, err := New(context.Background(), Config{Endpoint: srv.URL, Bucket: "logs", PathStyle: true, AccessKey: "a", SecretKey: "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Go(func() {
+			for range 20 {
+				for _, r := range []store.Result{
+					s.Put(ctx, store.PutRequest{Key: fmt.Sprint("a/", i), Body: []byte("body")}),
+					s.Get(ctx, store.GetRequest{Key: fmt.Sprint("a/", i)}),
+					s.List(ctx, store.ListRequest{Prefix: "a/"}),
+				} {
+					if r.Outcome != store.OK {
+						t.Errorf("%v: %v", r.Outcome, r.Err)
+						return
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
 }

@@ -27,8 +27,9 @@ type history struct {
 
 var firstGroup = format.GroupID(topic, 0, 1)
 
-// pruneAfter so many commits a log is pruned, so that it fits into memory.
-const pruneAfter = 20_000
+// pruneAfter so many commits a log is pruned, so that it fits into memory. Not
+// more often: each time reads every manifest there is.
+const pruneAfter = 100_000
 
 // write has a real writer make at least so many commits, with a checkpoint
 // every so often, and stop right before the next one is due: nobody has more
@@ -143,21 +144,46 @@ func (h *history) restore(ctx context.Context, s store.Store) error {
 	return h.put(ctx, s, hint)
 }
 
+// insist asks again if no answer comes.
+func insist(ctx context.Context, ask func() store.Result) store.Result {
+	for wait := 100 * time.Millisecond; ; wait *= 2 {
+		r := ask()
+		if !r.Outcome.Retryable() || wait > time.Second || sleepUntil(ctx, time.Now().Add(wait)) != nil {
+			return r
+		}
+	}
+}
+
 func remove(ctx context.Context, s store.Store, key string) error {
-	if r := s.Delete(ctx, key); r.Outcome != store.OK && r.Outcome != store.NotFound {
+	r := insist(ctx, func() store.Result { return s.Delete(ctx, key) })
+	if r.Outcome != store.OK && r.Outcome != store.NotFound {
 		return fmt.Errorf("delete %s: %v", key, r)
 	}
 	return nil
 }
 
-// Remove deletes everything in a store.
-func Remove(ctx context.Context, s store.Store) error {
-	keys := make(chan string, store.MaxListKeys)
+// Remove deletes everything in a store, again after late if there was
+// anything: a request may still be on its way when the one who sent it is gone.
+func Remove(ctx context.Context, s store.Store, late time.Duration) error {
+	for {
+		n, err := removeAll(ctx, s)
+		if n == 0 || err != nil {
+			return err
+		}
+		if err := sleepUntil(ctx, time.Now().Add(late)); err != nil {
+			return err
+		}
+	}
+}
+
+func removeAll(ctx context.Context, s store.Store) (int, error) {
+	keys, n := make(chan string, store.MaxListKeys), 0
 	var listed store.Result
 	go func() {
 		defer close(keys)
 		for req := (store.ListRequest{}); ; {
-			listed = s.List(ctx, req)
+			listed = insist(ctx, func() store.Result { return s.List(ctx, req) })
+			n += len(listed.Objects)
 			for _, o := range listed.Objects {
 				keys <- o.Key
 				req.StartAfter = o.Key
@@ -171,7 +197,7 @@ func Remove(ctx context.Context, s store.Store) error {
 	if err == nil && listed.Outcome != store.OK {
 		err = fmt.Errorf("list: %v", listed)
 	}
-	return err
+	return n, err
 }
 
 // drain has 32 workers go through all keys, even after an error.

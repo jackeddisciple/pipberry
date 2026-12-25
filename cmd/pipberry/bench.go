@@ -57,12 +57,12 @@ records in every flush.`,
 	flags.IntVar(&f.partitions, "partitions", f.partitions, "partitions with records in every flush, over all agents")
 	flags.IntVar(&f.idle, "idle", 0, "partitions without traffic")
 	flags.IntVar(&f.cgSize, "cg-size", f.cgSize, "partitions in a commit group")
-	flags.DurationVar(&f.flush, "flush", 0, "flush interval (default write.max_batch_delay, 50ms)")
+	flags.DurationVar(&f.flush, "flush", 0, "flush interval (default write.max_batch_delay, 250ms)")
 	flags.Float64Var(&f.appends, "appends", 0, "appends a second over all partitions, if there are too few for every flush")
 	flags.StringVar(&f.layout, "layout", f.layout, "separate segments for each group, one shared segment per agent, or inline records")
 	flags.TextVar(&f.rate, "rate", config.Size(0), "bytes appended a second, such as 10MiB")
 	flags.DurationVar(&f.retention, "retention", f.retention, "how long records are kept")
-	flags.IntVar(&f.readers, "readers", 0, "agents that read each group")
+	flags.IntVar(&f.readers, "readers", 0, "agents that read each group as it is written")
 	flags.StringSliceVar(&f.providers, "provider", nil, "profiles to price it with (default all that have prices)")
 	flags.BoolVar(&f.table, "table", false, "compare flush intervals and group sizes, by what flushes alone cost")
 	flags.BoolVar(&f.kafka, "kafka", false, "add the machines, disks and network on AWS, next to what Kafka needs for the same data")
@@ -87,7 +87,7 @@ func (c *cli) benchCost(cmd *cobra.Command, f costFlags) error {
 		return usageError{err}
 	}
 	load := bench.Upkeep(cfg)
-	load.Agents, load.Groups, load.Idle = f.agents, groupsOf(f.partitions, f.cgSize), groupsOf(f.idle, f.cgSize)
+	load.Agents, load.Groups, load.Partitions, load.Idle = f.agents, groupsOf(f.partitions, f.cgSize), f.partitions, groupsOf(f.idle, f.cgSize)
 	load.Flush, load.Layout, load.Readers = f.flush, cost.Layout(f.layout), f.readers
 	load.BytesPerSecond, load.Appends, load.Retention = float64(f.rate), f.appends, f.retention
 	if err := load.Validate(); err != nil {

@@ -36,11 +36,13 @@ const (
 )
 
 // Owner housekeeping defaults: an idle owner looks for a takeover every
-// 2 s, and keeps hint.json within 64 commits or 10 s of the head.
+// 2 s, and keeps hint.json within 64 commits or 10 s of the head. A block
+// takes about 280 bytes in a checkpoint, so that many make it 4.6 MB.
 const (
-	DefaultIdleProbe    = 2 * time.Second
-	DefaultHintEvery    = 64
-	DefaultHintInterval = 10 * time.Second
+	DefaultIdleProbe        = 2 * time.Second
+	DefaultHintEvery        = 64
+	DefaultHintInterval     = 10 * time.Second
+	DefaultCheckpointBlocks = 16 << 10
 )
 
 type AgentConfig struct {

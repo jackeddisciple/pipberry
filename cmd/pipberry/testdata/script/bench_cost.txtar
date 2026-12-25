@@ -25,16 +25,27 @@ exec pipberry bench cost --partitions 1 --config fast.yaml
 stdout 'a flush every 10ms, separate segments$'
 
 # The same data on Kafka, with the machines, disks and network of both.
-exec pipberry bench cost --kafka --agents 3 --partitions 64 --cg-size 16 --layout shared --flush 250ms --rate 10MiB --retention 24h
+exec pipberry bench cost --kafka --agents 3 --partitions 64 --cg-size 16 --layout shared --flush 250ms --rate 10MiB --retention 24h --readers 1
 stdout '^a month in 3 zones    m7g.large     storage     network    requests       total$'
-stdout '^pipberry on aws-s3      \$176.26      \$20.84     \$362.39     \$396.73     \$956.21$'
+stdout '^pipberry on aws-s3      \$176.26      \$20.84     \$362.39     \$720.21      \$1,280$'
 stdout '^Kafka                   \$176.26     \$310.62      \$1,450       \$0.00      \$1,936$'
-exec pipberry bench cost --kafka --agents 3 --partitions 64 --cg-size 16 --layout shared --flush 250ms --rate 1MiB --retention 24h
-stdout '^pipberry on aws-s3 .* \$611.31$'
+exec pipberry bench cost --kafka --agents 3 --partitions 64 --cg-size 16 --layout shared --flush 250ms --rate 1MiB --retention 24h --readers 1
+stdout '^pipberry on aws-s3 .* \$934\.79$'
 stdout '^Kafka .* \$352.27$'
-exec pipberry bench cost --kafka --agents 3 --partitions 64 --cg-size 16 --layout shared --flush 1s --rate 1MiB --retention 24h --json
+exec pipberry bench cost --kafka --agents 3 --partitions 64 --cg-size 16 --layout shared --flush 1s --rate 1MiB --retention 24h --readers 1 --json
 stdout '"system": "pipberry on aws-s3"'
-stdout '"total_usd": 339\.1'
+stdout '"total_usd": 451\.0'
+
+# What bench/plans/b13.yaml says about its three loads.
+exec pipberry bench cost --kafka --agents 3 --partitions 8 --flush 250ms --rate 1000KiB --appends 1000 --retention 24h --readers 1
+stdout '^pipberry on aws-s3 .* \$1,204$'
+stdout '^Kafka .* \$348\.15$'
+exec pipberry bench cost --kafka --agents 3 --partitions 8 --flush 250ms --rate 10MiB --appends 160 --retention 24h --readers 1
+stdout '^pipberry on aws-s3 .* \$1,428$'
+stdout '^Kafka .* \$1,936$'
+exec pipberry bench cost --kafka --agents 3 --partitions 8 --flush 250ms --rate 40MiB --appends 160 --retention 24h --readers 1
+stdout '^pipberry on aws-s3 .* \$2,605$'
+stdout '^Kafka .* \$7,217$'
 
 ! exec pipberry bench cost --provider minio
 stderr 'minio has no prices'

@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackeddisciple/pipberry/internal/bench/cost"
 	"github.com/jackeddisciple/pipberry/internal/config"
+	"github.com/jackeddisciple/pipberry/internal/core/reader"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/server"
@@ -82,6 +83,8 @@ type Point struct {
 	// An append is one request with so many records of so many bytes.
 	Records int         `yaml:"records" json:"records"`
 	Bytes   config.Size `yaml:"bytes" json:"bytes"`
+	// Consumers is how many follow each partition while appends arrive.
+	Consumers int `yaml:"consumers" json:"consumers,omitempty"`
 	// Fill is how much is appended before anything else happens.
 	Fill config.Size `yaml:"fill" json:"fill,omitempty"`
 	// A fetch asks for at most FetchBytes, or one block if that is more. It
@@ -281,6 +284,8 @@ func (p *Point) settle() error {
 		return errors.New("crash_every is longer than back_after, or 0 for never")
 	case p.Fill < 0 || p.FetchBytes < 1:
 		return errors.New("fill is not below 0, and fetch_bytes is above it")
+	case p.Consumers < 0 || p.Consumers > 0 && p.Do != Append:
+		return errors.New("consumers follow appends, and there are none or more of them")
 	case !(p.LoseReplies >= 0 && p.LoseReplies < 1):
 		return errors.New("lose_replies is a share from 0 to below 1")
 	}
@@ -383,9 +388,18 @@ func (p *Point) Load(cfg config.Config) (cost.Load, error) {
 		if p.Do == Fetch {
 			l.Fetches = p.Rate * (1 + math.Ceil(float64(p.FetchBytes)/float64(p.Records)/float64(p.Bytes)))
 		}
+		if p.Do == Read {
+			// Nobody looks at the head of a log that is not being read.
+			looks := cost.Load{Idle: min(p.Readers, p.Groups()), Readers: 1, Refresh: l.Refresh, Pruned: l.Pruned}
+			l.Readers, l.Fetches = 0, looks.Rates().Get
+		}
 		return l, l.Validate()
 	}
-	l.Groups, l.Appends, l.BytesPerSecond = p.Groups(), p.Rate, p.Data()
+	l.Groups, l.Partitions, l.Appends, l.BytesPerSecond = p.Groups(), p.Partitions, p.Rate, p.Data()
+	if p.Consumers > 0 {
+		// They ask the owner, as those do who append.
+		l.Readers, l.FetchBytes = 1, int64(p.FetchBytes)
+	}
 	if l.Ticks = cfg.Write.SharedSegments; l.Ticks {
 		l.Layout = cost.Shared
 	}
@@ -416,7 +430,7 @@ func Upkeep(cfg config.Config) cost.Load {
 		Agents: 1, Flush: cfg.Write.MaxBatchDelay.D(), BatchBytes: int64(cfg.Write.MaxBatchBytes), Layout: cost.Separate,
 		Heartbeat: cfg.Liveness.HeartbeatInterval.D(), Listing: cfg.Liveness.ListingInterval.D(), IdleProbe: server.DefaultIdleProbe,
 		HintEvery: server.DefaultHintEvery, HintInterval: server.DefaultHintInterval,
-		CheckpointEvery: uint64(cfg.Checkpoint.EveryGenerations), CheckpointInterval: cfg.Checkpoint.MaxInterval.D(),
-		Refresh: cfg.Read.HeadRefresh.D(), Pruned: cfg.GC.PruneChain,
+		CheckpointEvery: uint64(cfg.Checkpoint.EveryGenerations), CheckpointInterval: cfg.Checkpoint.MaxInterval.D(), CheckpointBlocks: server.DefaultCheckpointBlocks,
+		FetchBytes: reader.DefaultMaxFetchBytes, Refresh: cfg.Read.HeadRefresh.D(), Pruned: cfg.GC.PruneChain,
 	}
 }

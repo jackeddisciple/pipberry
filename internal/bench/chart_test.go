@@ -110,6 +110,19 @@ func TestWhatIsNoChart(t *testing.T) {
 	}
 }
 
+func TestLargeNumbersAreCutShort(t *testing.T) {
+	for v, want := range map[float64]string{0: "0", 43.04: "43.0", 1024: "1024", 9_999: "9999", 10_253: "10k", 58_374: "58k", 808_058: "808k", 999_700: "1M", 1_000_000: "1M", 3_596_918: "3.6M"} {
+		if got := brief(v); got != want {
+			t.Errorf("%v is %q, want %q", v, got, want)
+		}
+	}
+	for v, want := range map[float64]string{0: "0", 0.2: "0.2", 0.6000000000000001: "0.6", 2.5: "2.5", 80: "80", 100: "100", 1250: "1250", 200_000: "200k", 1_500_000: "1.5M"} {
+		if got := mark(v); got != want {
+			t.Errorf("%v on the axis is %q, want %q", v, got, want)
+		}
+	}
+}
+
 func TestTicksAreRound(t *testing.T) {
 	for top, want := range map[float64]float64{0: 1, 1: 0.2, 9: 2, 11: 2.5, 99: 20, 101: 25, 260: 100, 1098: 250, 65656: 20000} {
 		if got := tick(top); got != want {

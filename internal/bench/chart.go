@@ -6,6 +6,7 @@ import (
 	"html"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -157,7 +158,7 @@ func (c Chart) SVG(results []*Result, prices []*store.Profile) (string, error) {
 		if v == 0 {
 			class = "o"
 		}
-		fmt.Fprintf(&b, `<path class="%s" d="M%.0f %.1fH%.0f"/><text x="%.0f" y="%.1f" text-anchor="end">%s</text>`+"\n", class, plotLeft, y(v), plotRight, plotLeft-8, y(v)+4, html.EscapeString(unit.text(v)))
+		fmt.Fprintf(&b, `<path class="%s" d="M%.0f %.1fH%.0f"/><text x="%.0f" y="%.1f" text-anchor="end">%s</text>`+"\n", class, plotLeft, y(v), plotRight, plotLeft-8, y(v)+4, html.EscapeString(strings.Replace(unit.text(v), figure(v), mark(v), 1)))
 	}
 	slot := (plotRight - plotLeft) / float64(len(places))
 	thick := min(thickest, (slot*0.8-between*float64(len(all)-1))/float64(len(all)))
@@ -172,7 +173,7 @@ func (c Chart) SVG(results []*Result, prices []*store.Profile) (string, error) {
 			if ok {
 				fmt.Fprintf(&b, `<path class="s%d" d="%s"/>`, n, bar(x, y(v), thick, y(0)))
 				if numbers {
-					fmt.Fprintf(&b, `<text class="v" x="%.1f" y="%.1f" text-anchor="middle">%s</text>`, x+thick/2, y(v)-5, html.EscapeString(figure(v)))
+					fmt.Fprintf(&b, `<text class="v" x="%.1f" y="%.1f" text-anchor="middle">%s</text>`, x+thick/2, y(v)-5, html.EscapeString(brief(v)))
 				}
 				b.WriteByte('\n')
 			}
@@ -181,6 +182,26 @@ func (c Chart) SVG(results []*Result, prices []*store.Profile) (string, error) {
 	}
 	b.WriteString("</svg>\n")
 	return b.String(), nil
+}
+
+// brief is a figure that fits above a column. The table has all of it.
+func brief(v float64) string {
+	switch {
+	case v >= 999_500:
+		return strings.TrimSuffix(strconv.FormatFloat(v/1e6, 'f', 1, 64), ".0") + "M"
+	case v >= 10_000:
+		return strconv.FormatFloat(v/1e3, 'f', 0, 64) + "k"
+	}
+	return figure(v)
+}
+
+// mark is a figure on the axis, where all of them are round.
+func mark(v float64) string {
+	s := brief(v)
+	if strings.Contains(s, ".") {
+		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+	}
+	return s
 }
 
 // bar is a column with round corners at its data end.

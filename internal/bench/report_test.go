@@ -56,7 +56,7 @@ How.
 
 They matter.
 
-2026-12-24, pipberry v1 on minio. Load on M, 8 cores, round trip 1.50 ms. 3 runs of 15s a point after 5s of warmup, the median and the range.
+2026-12-24, pipberry v1 on minio. Load on M, 8 cores, round trip 1.50 ms. 3 runs of 15s a point after 5s of warmup, the median and the range. A run is at most 9.1% off the median p50. Stopped early: 1 of 2 points did not get all runs.
 
 | max_batch_delay | MiB/s | p99                 | commits/s per group | requests/s          | counted against model | PUT per GiB            | $ per GiB on s3              |
 | --------------- | ----- | ------------------- | ------------------- | ------------------- | --------------------- | ---------------------- | ---------------------------- |
@@ -87,6 +87,26 @@ func TestColumnsOfReadsAndFaults(t *testing.T) {
 `
 	if squeeze(got) != want {
 		t.Fatalf("%s\nwant\n%s", squeeze(got), want)
+	}
+}
+
+// Runs that only read have no latency, and one run has nothing to differ from.
+func TestHowFarRunsAreApart(t *testing.T) {
+	read := func(mib ...int64) PointResult {
+		p := PointResult{Point: Point{Do: Read}}
+		for _, n := range mib {
+			p.Runs = append(p.Runs, &Run{Seconds: 1, Delivered: n << 20})
+		}
+		return p
+	}
+	for want, points := range map[string][]PointResult{
+		"A run is at most 25.0% off the median MiB/s.": {read(100, 98, 101), read(8, 10, 8)},
+		"A run is at most 0.0% off the median MiB/s.":  {read(5, 5)},
+		"after 0s of warmup.":                          {read(5)},
+	} {
+		if got := (&Result{Points: points}).Conditions(); !strings.HasSuffix(got, want) {
+			t.Errorf("%s\nwant ... %s", got, want)
+		}
 	}
 }
 

@@ -1,0 +1,413 @@
+{
+ "schema": 1,
+ "plan": "b14-sample",
+ "id": "B-14",
+ "title": "Cold reads on every provider",
+ "about": "The same with 64 MiB in appends of 1 MiB and one look at the head a second, little enough for a store\nthat is far away and bills.",
+ "show": [
+  "mib",
+  "gets",
+  "read"
+ ],
+ "started": "2026-12-24T19:58:57Z",
+ "warmup": "5s",
+ "measure": "15s",
+ "environment": {
+  "engine": "pipberry 0.1.7",
+  "go": "go1.27.5",
+  "system": "darwin/arm64",
+  "machine": "Apple M1",
+  "cores": 8,
+  "memory_gib": 8,
+  "store": "cloudflare-r2",
+  "where": "over the internet, from a home connection",
+  "round_trip": "156.676ms"
+ },
+ "settings": {
+  "checkpoint.every_generations": "1000",
+  "checkpoint.max_interval": "5m0s",
+  "gc.grace": "24h0m0s",
+  "gc.prune_chain": "false",
+  "liveness.heartbeat_interval": "2s",
+  "liveness.lease_timeout": "10s",
+  "liveness.listing_interval": "5s",
+  "liveness.min_dwell": "30s",
+  "read.cache": "256MiB",
+  "read.head_refresh": "100ms",
+  "retention.check_interval": "5m0s",
+  "write.agent_buffer": "512MiB",
+  "write.group_buffer": "64MiB",
+  "write.inline_threshold": "0",
+  "write.max_batch_bytes": "4MiB",
+  "write.max_batch_delay": "250ms",
+  "write.shared_segments": "false"
+ },
+ "axes": [
+  "readers"
+ ],
+ "points": [
+  {
+   "name": "readers=1",
+   "values": [
+    "1"
+   ],
+   "do": "read",
+   "agents": 1,
+   "partitions": 16,
+   "cg_size": 1,
+   "rate": 100,
+   "records": 1024,
+   "bytes": "1KiB",
+   "fill": "64MiB",
+   "fetch_bytes": "1MiB",
+   "readers": 1,
+   "back_after": "1s",
+   "set": {
+    "read.cache": "0",
+    "read.head_refresh": "1s"
+   },
+   "model": {
+    "Put": 0.5,
+    "List": 0.2,
+    "Get": 9
+   },
+   "runs": [
+    {
+     "seconds": 37.38117275,
+     "latency": {
+      "sum_us": 0,
+      "max_us": 0,
+      "buckets_us": ""
+     },
+     "due": 0,
+     "acked": 0,
+     "done": 0,
+     "late": "0s",
+     "delivered_bytes": 67108864,
+     "requests": {
+      "get commit": 354,
+      "get segment": 64,
+      "list checkpoint": 16,
+      "list commit": 16,
+      "list heartbeat": 8,
+      "put heartbeat": 18,
+      "put hint": 14
+     },
+     "bytes": {
+      "get commit": 26024,
+      "get segment": 67636672,
+      "put heartbeat": 10926,
+      "put hint": 1895
+     },
+     "cache_misses": 64,
+     "cpu_seconds": 2.9047229999999997,
+     "max_memory_bytes": 353337344
+    },
+    {
+     "seconds": 38.291664417,
+     "latency": {
+      "sum_us": 0,
+      "max_us": 0,
+      "buckets_us": ""
+     },
+     "due": 0,
+     "acked": 0,
+     "done": 0,
+     "late": "0s",
+     "delivered_bytes": 67108864,
+     "requests": {
+      "get commit": 359,
+      "get segment": 64,
+      "list checkpoint": 16,
+      "list commit": 16,
+      "list heartbeat": 7,
+      "put heartbeat": 19,
+      "put hint": 15
+     },
+     "bytes": {
+      "get commit": 26024,
+      "get segment": 67636672,
+      "put heartbeat": 12140,
+      "put hint": 2031
+     },
+     "cache_misses": 64,
+     "cpu_seconds": 2.8686199999999995,
+     "max_memory_bytes": 347701248
+    },
+    {
+     "seconds": 36.82514125,
+     "latency": {
+      "sum_us": 0,
+      "max_us": 0,
+      "buckets_us": ""
+     },
+     "due": 0,
+     "acked": 0,
+     "done": 0,
+     "late": "0s",
+     "delivered_bytes": 67108864,
+     "requests": {
+      "get commit": 350,
+      "get segment": 64,
+      "list checkpoint": 16,
+      "list commit": 16,
+      "list heartbeat": 7,
+      "put heartbeat": 19,
+      "put hint": 16
+     },
+     "bytes": {
+      "get commit": 26024,
+      "get segment": 67636672,
+      "put heartbeat": 11533,
+      "put hint": 2166
+     },
+     "cache_misses": 64,
+     "cpu_seconds": 2.902922,
+     "max_memory_bytes": 342720512
+    }
+   ]
+  },
+  {
+   "name": "readers=4",
+   "values": [
+    "4"
+   ],
+   "do": "read",
+   "agents": 1,
+   "partitions": 16,
+   "cg_size": 1,
+   "rate": 100,
+   "records": 1024,
+   "bytes": "1KiB",
+   "fill": "64MiB",
+   "fetch_bytes": "1MiB",
+   "readers": 4,
+   "back_after": "1s",
+   "set": {
+    "read.cache": "0",
+    "read.head_refresh": "1s"
+   },
+   "model": {
+    "Put": 0.5,
+    "List": 0.2,
+    "Get": 12
+   },
+   "runs": [
+    {
+     "seconds": 18.039724125,
+     "latency": {
+      "sum_us": 0,
+      "max_us": 0,
+      "buckets_us": ""
+     },
+     "due": 0,
+     "acked": 0,
+     "done": 0,
+     "late": "0s",
+     "delivered_bytes": 67108864,
+     "requests": {
+      "get commit": 204,
+      "get segment": 64,
+      "list checkpoint": 16,
+      "list commit": 16,
+      "list heartbeat": 4,
+      "put heartbeat": 9,
+      "put hint": 15
+     },
+     "bytes": {
+      "get commit": 26024,
+      "get segment": 67636672,
+      "put heartbeat": 5463,
+      "put hint": 2031
+     },
+     "cache_misses": 64,
+     "cpu_seconds": 2.839646,
+     "max_memory_bytes": 405176320
+    },
+    {
+     "seconds": 15.818269,
+     "latency": {
+      "sum_us": 0,
+      "max_us": 0,
+      "buckets_us": ""
+     },
+     "due": 0,
+     "acked": 0,
+     "done": 0,
+     "late": "0s",
+     "delivered_bytes": 67108864,
+     "requests": {
+      "get commit": 191,
+      "get segment": 64,
+      "list checkpoint": 16,
+      "list commit": 16,
+      "list heartbeat": 3,
+      "put heartbeat": 8,
+      "put hint": 14
+     },
+     "bytes": {
+      "get commit": 26024,
+      "get segment": 67636672,
+      "put heartbeat": 4856,
+      "put hint": 1896
+     },
+     "cache_misses": 64,
+     "cpu_seconds": 3.0198470000000004,
+     "max_memory_bytes": 333889536
+    },
+    {
+     "seconds": 15.757206083,
+     "latency": {
+      "sum_us": 0,
+      "max_us": 0,
+      "buckets_us": ""
+     },
+     "due": 0,
+     "acked": 0,
+     "done": 0,
+     "late": "0s",
+     "delivered_bytes": 67108864,
+     "requests": {
+      "get commit": 190,
+      "get segment": 64,
+      "list checkpoint": 16,
+      "list commit": 16,
+      "list heartbeat": 3,
+      "put heartbeat": 8,
+      "put hint": 14
+     },
+     "bytes": {
+      "get commit": 26024,
+      "get segment": 67636672,
+      "put heartbeat": 4856,
+      "put hint": 1896
+     },
+     "cache_misses": 64,
+     "cpu_seconds": 2.8207050000000002,
+     "max_memory_bytes": 345309184
+    }
+   ]
+  },
+  {
+   "name": "readers=16",
+   "values": [
+    "16"
+   ],
+   "do": "read",
+   "agents": 1,
+   "partitions": 16,
+   "cg_size": 1,
+   "rate": 100,
+   "records": 1024,
+   "bytes": "1KiB",
+   "fill": "64MiB",
+   "fetch_bytes": "1MiB",
+   "readers": 16,
+   "back_after": "1s",
+   "set": {
+    "read.cache": "0",
+    "read.head_refresh": "1s"
+   },
+   "model": {
+    "Put": 0.5,
+    "List": 0.2,
+    "Get": 24
+   },
+   "runs": [
+    {
+     "seconds": 16.192671208,
+     "latency": {
+      "sum_us": 0,
+      "max_us": 0,
+      "buckets_us": ""
+     },
+     "due": 0,
+     "acked": 0,
+     "done": 0,
+     "late": "0s",
+     "delivered_bytes": 67108864,
+     "requests": {
+      "get commit": 185,
+      "get segment": 64,
+      "list checkpoint": 16,
+      "list commit": 16,
+      "list heartbeat": 4,
+      "put heartbeat": 8,
+      "put hint": 15
+     },
+     "bytes": {
+      "get commit": 26024,
+      "get segment": 67636672,
+      "put heartbeat": 4856,
+      "put hint": 2030
+     },
+     "cache_misses": 64,
+     "cpu_seconds": 2.807332,
+     "max_memory_bytes": 337510400
+    },
+    {
+     "seconds": 15.644355166,
+     "latency": {
+      "sum_us": 0,
+      "max_us": 0,
+      "buckets_us": ""
+     },
+     "due": 0,
+     "acked": 0,
+     "done": 0,
+     "late": "0s",
+     "delivered_bytes": 67108864,
+     "requests": {
+      "get commit": 179,
+      "get segment": 64,
+      "list checkpoint": 16,
+      "list commit": 16,
+      "list heartbeat": 3,
+      "put heartbeat": 8,
+      "put hint": 15
+     },
+     "bytes": {
+      "get commit": 26024,
+      "get segment": 67636672,
+      "put heartbeat": 4856,
+      "put hint": 2031
+     },
+     "cache_misses": 64,
+     "cpu_seconds": 2.7396270000000005,
+     "max_memory_bytes": 402489344
+    },
+    {
+     "seconds": 16.255772041,
+     "latency": {
+      "sum_us": 0,
+      "max_us": 0,
+      "buckets_us": ""
+     },
+     "due": 0,
+     "acked": 0,
+     "done": 0,
+     "late": "0s",
+     "delivered_bytes": 67108864,
+     "requests": {
+      "get commit": 182,
+      "get segment": 64,
+      "list checkpoint": 16,
+      "list commit": 16,
+      "list heartbeat": 4,
+      "put heartbeat": 8,
+      "put hint": 15
+     },
+     "bytes": {
+      "get commit": 26024,
+      "get segment": 67636672,
+      "put heartbeat": 4856,
+      "put hint": 2031
+     },
+     "cache_misses": 64,
+     "cpu_seconds": 2.829339,
+     "max_memory_bytes": 393068544
+    }
+   ]
+  }
+ ]
+}

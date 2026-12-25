@@ -32,7 +32,8 @@ agent rebuild the wrong offsets, owner or producer table.
   checkpoint, then to genesis. It never skips records after `G`, and a record after `G` that
   does not continue the checkpoint's state sends recovery back to genesis.
 - The owner writes one every 1,000 generations, or 5 minutes after the previous one when new
-  records exist. Writing it never blocks or fails an append.
+  records exist, or once those hold 16,384 appends (since 0.1.7). Writing it never blocks or fails
+  an append.
 
 ## Consequences
 
@@ -44,10 +45,15 @@ agent rebuild the wrong offsets, owner or producer table.
   that it does not explain. One at the head is not caught by recovery; that is the verifier's
   job, which re-derives every checkpoint from the chain.
 - The manifest makes a checkpoint grow with the appends since the previous one, about
-  200 KB per 1,000 single-block commits.
+  380 KB per 1,000 single-block commits. Where a commit holds hundreds of appends, going by commits
+  and time alone made that 34 MB for five minutes of 400 appends a second, which a slow line never
+  got through. Counting appends keeps it below 5 MB.
 
 ## Alternatives considered
 
+- A binary checkpoint: 1,000 commits take 380 KB of JSON, which gzip makes 70, and decode in 15 ms.
+  The [1,000 records after it](../evidence/benchmarks.md) are what recovery waits for, 467 ms in
+  all, so there is little to win and a second encoder for the verifier to keep up with.
 - Trusting the newest checkpoint without reading record `G`: one GET cheaper, but a
   checkpoint from another chain, or one for a generation that never existed, would be
   accepted.

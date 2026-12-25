@@ -247,16 +247,46 @@ func (r *Result) Conditions() string {
 	if e.Where != "" {
 		where += " (" + e.Where + ")"
 	}
-	runs := 0
+	runs, cut := 0, 0
 	for _, p := range r.Points {
 		runs = max(runs, len(p.Runs))
+	}
+	for _, p := range r.Points {
+		if len(p.Runs) < runs {
+			cut++
+		}
 	}
 	times := fmt.Sprintf("%d runs", runs)
 	if runs == 1 {
 		times = "1 run"
 	}
-	return fmt.Sprintf("%s, %s on %s. Load on %s, round trip %s. %s of %v a point after %v of warmup, the median and the range.",
+	text := fmt.Sprintf("%s, %s on %s. Load on %s, round trip %s. %s of %v a point after %v of warmup",
 		r.Started.Format(time.DateOnly), e.Engine, where, machine, short(e.RoundTrip.D()), times, r.Measure, r.Warmup)
+	if off, of := r.spread(); of != "" {
+		text += fmt.Sprintf(", the median and the range. A run is at most %.1f%% off the median %s", 100*off, of)
+	}
+	if cut > 0 {
+		text += fmt.Sprintf(". Stopped early: %d of %d points did not get all runs", cut, len(r.Points))
+	}
+	return text + "."
+}
+
+// spread is how far a run is off the median of its point at most, in how long
+// things took or else how much was read.
+func (r *Result) spread() (off float64, of string) {
+	for _, name := range []string{"p50", "mib"} {
+		c := columns[name]
+		for i := range r.Points {
+			if v := c.values(&r.Points[i]); len(v) > 1 {
+				m := median(v)
+				off, of = max(off, v[len(v)-1]/m-1, 1-v[0]/m), c.head
+			}
+		}
+		if of != "" {
+			break
+		}
+	}
+	return off, of
 }
 
 func short(d time.Duration) string { return milliseconds(ms(d)) }

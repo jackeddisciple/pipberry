@@ -3,6 +3,8 @@ title: Append latency by flush interval and record size
 about: |
   An append waits for the flush that takes it along, then for the segment and the commit record
   to be stored. The flush interval decides most of it.
+warmup: 10s
+measure: 60s
 show: [p50, p95, p99, p999, commits, off]
 charts:
   - {title: Append latency of 1 KiB records by flush interval, x: max_batch_delay, y: [p50, p99], at: {bytes: 1KiB}}

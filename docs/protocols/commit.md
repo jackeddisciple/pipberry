@@ -58,7 +58,7 @@ In addition, the reference model enforces the ownership rules below: records oth
 
 1. **Accept.** The group exists, this agent owns it, sizes are within limits, and the producer
    sequence is next. Duplicates inside the window are answered with their original offsets.
-2. **Batch** per group until `max_batch_bytes` (4 MiB) or `max_batch_delay` (50 ms).
+2. **Batch** per group until `max_batch_bytes` (4 MiB) or `max_batch_delay` (250 ms).
 3. **Upload the segment** to a fresh key with `If-None-Match: *`, listing the intent
    `(cg, head + 1)`. An uploaded segment is not a commit and acknowledges nothing. A batch that is
    no larger than `write.inline_threshold` skips this and travels in the record
@@ -201,7 +201,7 @@ Only Serving and Committing accept or acknowledge writes. The writer reports the
   the same offsets once it commits. A gap gets `OUT_OF_ORDER_SEQUENCE`. Limits: the topic's
   record limit (1 MiB by default) and `max_batch_bytes` per request. A `Limits` request
   carrying a newer topic revision changes the record limit for requests after it.
-- **Seal.** A batch seals at 4 MiB or 50 ms after its first request, whichever comes first.
+- **Seal.** A batch seals at 4 MiB or 250 ms after its first request, whichever comes first.
   Requests are ordered stably by partition, so each partition's blocks keep arrival order. One
   segment per batch carries the single intent `(cg, gen)` and a key drawn from `env`, unless the
   batch is small enough to go inline.
@@ -272,8 +272,10 @@ Only Serving and Committing accept or acknowledge writes. The writer reports the
   but the slot past the head is read before it is answered: an owner that was replaced knows
   neither what the log holds nor where it starts. Nothing in the server asks for trims yet.
 - **Checkpoints.** With `CheckpointEvery` (1,000 in an agent) the owner writes a checkpoint at
-  its head after that many commits, and with `CheckpointInterval` (5 min) that long after the
-  first commit since the last one. It is built from the committed state and the appends
+  its head after that many commits, with `CheckpointBlocks` (16,384) once they hold that many
+  appends, and with `CheckpointInterval` (5 min) that long after the first commit since the last
+  one. A checkpoint names every append, at about 280 bytes each, so a group with many small ones
+  writes more of them and not huge ones. It is built from the committed state and the appends
   since the previous checkpoint, which the writer keeps from recovery and its own commits,
   and created if absent in the background: retried with the same bytes when ambiguous,
   given up with an alert when refused, never in the way of a commit. A record that reached

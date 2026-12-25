@@ -28,6 +28,9 @@ type Runner struct {
 	Store func(prefix string) store.Store
 	// Keep leaves it there after the run.
 	Keep bool
+	// Late is how long after the agents are gone the store may still finish
+	// a request of theirs.
+	Late time.Duration
 	// Say reports progress.
 	Say func(format string, args ...any)
 
@@ -61,7 +64,8 @@ type Run struct {
 
 const topic, cluster = "bench", "bench"
 
-// longestGap after the window a run gives up on groups without a commit.
+// longestGap after the window a run gives up on groups without a commit, and
+// on requests without an answer.
 const longestGap = 2 * time.Minute
 
 // Measure runs a plan and hands over each run as it is done.
@@ -72,11 +76,12 @@ func (r *Runner) Measure(ctx context.Context, p *Plan, done func(point, run int,
 			return err
 		}
 		run, err := r.once(ctx, p, at, fmt.Sprintf("%s-%s-%d-%d", strings.ToLower(p.ID), stamp, i+1, n+1), seedOf(i))
-		if err != nil {
+		if run == nil {
 			return err
 		}
+		// It counts even if some of its log could not be deleted.
 		r.Say("%s %s, run %d of %d: %s", p.ID, at.Name, n+1, p.Runs, run)
-		return done(i, n, run)
+		return errors.Join(done(i, n, run), err)
 	})
 }
 
@@ -119,7 +124,9 @@ func (r *Runner) once(ctx context.Context, p *Plan, at *Point, name string, seed
 			// Also after an interrupt.
 			clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 			defer cancel()
-			err = errors.Join(err, Remove(clean, s))
+			if left := Remove(clean, s, r.Late); left != nil {
+				err = errors.Join(err, fmt.Errorf("clean up %s: %w", prefix, left))
+			}
 		}
 	}()
 	if at.Do == Recover {
@@ -222,6 +229,7 @@ func (b *bed) arrivals(ctx context.Context) (*Run, error) {
 	if b.point.Do == Fetch {
 		do = fetches.do
 	}
+	stopConsumers := fetches.follow(ctx)
 	kills := crashes{agents: &b.agents, client: b.client, point: b.point, since: map[int]time.Time{}}
 	b.writes.observe = kills.observe
 	g := newGenerator(b.point.arrivals(b.seed), from, until, do)
@@ -255,7 +263,7 @@ func (b *bed) arrivals(ctx context.Context) (*Run, error) {
 		}()
 	}()
 	run.Tally = g.run(ctx)
-	if err := errors.Join(<-watched, ctx.Err(), kills.left()); err != nil {
+	if err := errors.Join(<-watched, ctx.Err(), kills.left(), stopConsumers()); err != nil {
 		return nil, err
 	}
 	b.writes.close()
@@ -280,8 +288,11 @@ func (b *bed) read(ctx context.Context) (*Run, error) {
 	}
 	run := &Run{Seconds: time.Since(start).Seconds(), Delivered: log.brought.Load()}
 	after, err := b.agents.Totals(ctx)
+	if err != nil {
+		return nil, err
+	}
 	run.add(after.Minus(before))
-	return run, err
+	return run, nil
 }
 
 func sleepUntil(ctx context.Context, t time.Time) error {

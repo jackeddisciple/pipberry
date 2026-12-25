@@ -4,12 +4,17 @@ package s3
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha512"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,7 +23,9 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 
+	"github.com/jackeddisciple/pipberry/internal/metrics"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/storetest"
 )
@@ -135,6 +142,87 @@ func TestIntegrationChainAndRequestCounts(t *testing.T) {
 		t.Fatalf("puts %d, want 61", u.Put)
 	}
 	t.Logf("31 commits on minio: %v", u)
+}
+
+// Bills and budgets go by what the adapter counts, so that has to be what the
+// store saw. MinIO says so for each bucket, a few seconds later.
+func TestIntegrationTheStoreCountedTheSame(t *testing.T) {
+	ctx := t.Context()
+	s := minio(t, nil)
+	s.bucket = fmt.Sprintf("pipberry-counted-%d", time.Now().UnixNano())
+	if err := s.EnsureBucket(ctx); err != nil {
+		t.Fatal(err)
+	}
+	created := s.Usage()
+	storetest.Chain{Store: s, Commits: 30, Seed: 1}.Run(t)
+	all := store.ListAll(ctx, s, store.ListRequest{Max: 25})
+	if all.Outcome != store.OK || len(all.Objects) != 61 {
+		t.Fatalf("%d objects: %v", len(all.Objects), all)
+	}
+	first := all.Objects[0].Key
+	got := []store.Outcome{
+		s.Get(ctx, store.GetRequest{Key: first, Range: &store.ByteRange{Off: 1, Len: 5}}).Outcome,
+		s.Get(ctx, store.GetRequest{Key: first + ".none"}).Outcome,
+		s.Put(ctx, store.PutRequest{Key: first, Body: []byte("another"), Cond: store.IfAbsent()}).Outcome,
+	}
+	if want := []store.Outcome{store.OK, store.NotFound, store.PreconditionFailed}; !slices.Equal(got, want) {
+		t.Fatalf("%v, want %v", got, want)
+	}
+	for _, o := range all.Objects {
+		if r := s.Delete(ctx, o.Key); r.Outcome != store.OK {
+			t.Fatalf("delete %s: %v", o.Key, r)
+		}
+	}
+	defer func() {
+		if _, err := s.client.DeleteBucket(context.WithoutCancel(ctx), &s3.DeleteBucketInput{Bucket: aws.String(s.bucket)}); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	u := s.Usage().Sub(created)
+	ours := map[string]uint64{"putobject": u.Put, "getobject": u.Get, "listobjectsv2": u.List, "deleteobject": u.Delete}
+	var theirs map[string]uint64
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(time.Second) {
+		if theirs = requestsTo(t, s.bucket); maps.Equal(ours, theirs) {
+			t.Logf("both counted %v", ours)
+			return
+		}
+	}
+	t.Fatalf("the adapter counted %v, MinIO %v", ours, theirs)
+}
+
+// requestsTo asks MinIO how many requests a bucket was sent, by kind.
+func requestsTo(t *testing.T, bucket string) map[string]uint64 {
+	t.Helper()
+	encode := base64.RawURLEncoding.EncodeToString
+	claims := fmt.Sprintf(`{"iss":"prometheus","sub":%q,"exp":%d}`, env("PIPBERRY_S3_ACCESS_KEY", "pipberry"), time.Now().Add(time.Minute).Unix())
+	token := encode([]byte(`{"alg":"HS512","typ":"JWT"}`)) + "." + encode([]byte(claims))
+	mac := hmac.New(sha512.New, []byte(env("PIPBERRY_S3_SECRET_KEY", "pipberry-local-only")))
+	mac.Write([]byte(token))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, env("PIPBERRY_S3_ENDPOINT", "http://127.0.0.1:19000")+"/minio/v2/metrics/bucket", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token+"."+encode(mac.Sum(nil)))
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("metrics of MinIO: %s", res.Status)
+	}
+	samples, err := metrics.Read(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]uint64{}
+	for _, m := range samples {
+		if api := m.Labels["api"]; m.Name == "minio_bucket_requests_total" && m.Labels["bucket"] == bucket && api != "putbucket" {
+			out[api] = uint64(m.Value)
+		}
+	}
+	return out
 }
 
 // lossy loses a share of write responses after MinIO has applied the write,

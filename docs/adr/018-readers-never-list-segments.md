@@ -16,8 +16,9 @@ providers and costs a class A request per page.
 
 - Readers discover data only through block references in validated commit records. They never
   list, scan or guess keys under `seg/`.
-- A block is read with one ranged GET of the exact range in its commit entry. Its SHA-256 and
-  its topic, partition, producer, sequence and record count must match that entry.
+- A block is read with one ranged GET of the exact range in its commit entry, together with those
+  right next to it (since 0.1.7). Its SHA-256 and its topic, partition, producer, sequence and
+  record count must match that entry, each block for itself.
 - LIST of `log/` is used only as a hint on cold start. GET probes of `log/<head+1>` decide
   where the chain ends.
 

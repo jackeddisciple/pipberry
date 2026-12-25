@@ -1,11 +1,13 @@
 # On a real store agents send no more than the cost model says and 5%, whether
-# groups have segments of their own or share them. When the store stalls they
-# flush less, and send less.
+# groups have segments of their own or share them, and consumers follow or not.
+# When the store stalls they flush less, and send less.
 env PIPBERRY_STORAGE_ENDPOINT=$PIPBERRY_S3_ENDPOINT
 env PIPBERRY_STORAGE_BUCKET=pipberry-test
 exec pipberry bench run plan.yaml --out results
-stdout '^\| false +\| 100\.00% +\| (-[0-9]|[0-4])\.[0-9]% +\|$'
-stdout '^\| true +\| 100\.00% +\| (-[0-9]|[0-4])\.[0-9]% +\|$'
+stdout '^\| false +\| 0 +\| 100\.00% +\| (-[0-9]|[0-4])\.[0-9]% +\|$'
+stdout '^\| false +\| 1 +\| 100\.00% +\| (-[0-9]|[0-4])\.[0-9]% +\|$'
+stdout '^\| true +\| 0 +\| 100\.00% +\| (-[0-9]|[0-4])\.[0-9]% +\|$'
+stdout '^\| true +\| 1 +\| 100\.00% +\| (-[0-9]|[0-4])\.[0-9]% +\|$'
 ! grep '"failed"' results/plan-minio.json
 
 -- plan.yaml --
@@ -16,4 +18,6 @@ warmup: 3s
 measure: 15s
 show: [acked, off]
 base: {partitions: 4, rate: 1600, write.max_batch_delay: 100ms}
-vary: {write.shared_segments: [false, true]}
+vary:
+  write.shared_segments: [false, true]
+  consumers: [0, 1]

@@ -7,7 +7,7 @@
 
 Commit records are the authority and are linked by hash, so the bytes of a record must be a
 pure function of its content. They also need to be readable by a human during an incident.
-Segments hold the bulk of the data and are read one block at a time.
+Segments hold the bulk of the data and are read a few blocks at a time.
 
 ## Decision
 

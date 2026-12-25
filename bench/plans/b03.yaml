@@ -1,12 +1,13 @@
 id: B-03
 title: Requests and cost per GiB
 about: |
-  1,600 records of 100 bytes a second on 16 partitions, a thin load that flushes by the clock and
-  so pays by the flush. Requests are counted, the prices are list prices without a free tier.
-show: [puts, off, cost, p50]
+  1,200 records of 100 bytes a second on 16 partitions, with a consumer on each that reads them as
+  they come: a thin load that flushes by the clock, and so pays by the flush. Requests are counted,
+  the prices are list prices without a free tier.
+show: [puts, gets, off, cost, p50]
 charts:
   - {title: PUTs per GiB by partitions in a group with a flush every 250 ms, x: cg_size, y: [puts], by: segments, at: {max_batch_delay: 250ms}}
-base: {partitions: 16, rate: 1600, bytes: 100}
+base: {partitions: 16, rate: 1200, bytes: 100, consumers: 1}
 vary:
   write.max_batch_delay: [50ms, 250ms]
   cg_size: [1, 4, 16]

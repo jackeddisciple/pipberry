@@ -56,16 +56,18 @@ committed records starting exactly at `offset`.
 
 1. Plan the blocks from the one holding `offset` forward, until `max_bytes` (default 1 MiB) of
    block bytes. At least one block is always planned, so a large batch cannot stall a consumer.
-2. Each block in a segment is one ranged GET of exactly its range. Blocks held inline take one GET
-   of their record, which brings all of them. A block already in the cache or already being read is
-   shared.
+2. Blocks next to each other in a segment take one ranged GET of exactly their bytes. An append is
+   a block, and a writer puts those of a partition side by side, so that is one GET for each segment
+   a fetch reaches into. Blocks held inline take one GET of their record, which brings all of them.
+   A block already in the cache or already being read is shared.
 3. Check the SHA-256 before decoding anything. Then check that the block's topic, partition,
    producer, sequence and record count match its commit entry.
-4. A block that fails its hash is read twice more, to absorb a bit flip in transit, then the
-   fetch fails with `UNAVAILABLE` (`corrupt block`). When a committed segment, or a record with
-   inline blocks, is missing the head is read again: if a trim has passed the offset, garbage
-   collection was right to take it and the answer is `OFFSET_OUT_OF_RANGE`, otherwise it is
-   `UNAVAILABLE`. No fetch ever returns a prefix that silently ends early.
+4. A block that fails its hash is read twice more, to absorb a bit flip in transit, then the fetch
+   fails with `UNAVAILABLE` (`corrupt block`). Fetches that only need what came along with it do
+   not. When a committed segment, or a record with inline blocks, is missing the head is read
+   again: if a trim has passed the offset, garbage collection was right to take it and the answer
+   is `OFFSET_OUT_OF_RANGE`, otherwise it is `UNAVAILABLE`. No fetch ever returns a prefix that
+   silently ends early.
 5. Records before `offset` in the first block are skipped. Timestamps are the commit's
    `created_ms` plus each record's delta.
 

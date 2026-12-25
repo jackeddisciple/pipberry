@@ -255,7 +255,7 @@ type op struct {
 	kind  opKind
 	run   uint64
 	gen   uint64
-	block BlockKey
+	read  *blockRead
 	fetch *fetch
 	timer bool
 }
@@ -579,8 +579,8 @@ func (r *Reader) timerFired(o op) {
 			r.milestone()
 		}
 	case opBlock:
-		if r.reads[o.block] != nil {
-			r.getBlock(o.block)
+		if r.wanted(o.read) {
+			r.getBlocks(o.read)
 		}
 	case opPeekList, opPeekGet:
 	}
@@ -605,7 +605,7 @@ func (r *Reader) storeResult(o op, res core.StoreResult) {
 			r.milestoneResult(res)
 		}
 	case opBlock:
-		r.blockResult(o.block, res)
+		r.blockResult(o.read, res)
 	case opPeekList:
 		r.peekedList(o.fetch, res)
 	case opPeekGet:

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 312" role="img" aria-label="Median append latency under the same load"><style>text{font:12px system-ui,sans-serif;fill:#666}.t{font-size:15px;font-weight:600;fill:#191919}.v{font-size:11px;fill:#191919}.b{fill:#fff}.g{stroke:#e7e7e7}.o{stroke:#c2c2c2}.s0{fill:#257de0}.s1{fill:#f47230}.s2{fill:#00b894}.s3{fill:#f2a600}@media(prefers-color-scheme:dark){text{fill:#9c9c9c}.t,.v{fill:#efefef}.b{fill:#191919}.g{stroke:#303030}.o{stroke:#474747}.s0{fill:#338ced}.s1{fill:#e76624}.s2{fill:#00a888}.s3{fill:#d28e05}}</style>
+<rect class="b" width="760" height="312" rx="6"/><text class="t" x="16" y="26">Median append latency under the same load</text>
+<rect class="s0" x="16" y="40" width="10" height="10" rx="2"/><text x="31" y="49.5">pipberry 0.1.7</text>
+<rect class="s1" x="143" y="40" width="10" height="10" rx="2"/><text x="158" y="49.5">Kafka 4.4.0</text>
+<path class="o" d="M64 278.0H744"/><text x="56" y="282.0" text-anchor="end">0 ms</text>
+<path class="g" d="M64 228.0H744"/><text x="56" y="232.0" text-anchor="end">50 ms</text>
+<path class="g" d="M64 178.0H744"/><text x="56" y="182.0" text-anchor="end">100 ms</text>
+<path class="g" d="M64 128.0H744"/><text x="56" y="132.0" text-anchor="end">150 ms</text>
+<path class="g" d="M64 78.0H744"/><text x="56" y="82.0" text-anchor="end">200 ms</text>
+<text x="177.3" y="298.0" text-anchor="middle">1,000 appends/s of 1 KiB</text>
+<path class="s0" d="M152.3 278.0V142.7q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="164.3" y="133.7" text-anchor="middle">139</text>
+<path class="s1" d="M178.3 278.0V278.0q0 -0.9 0.9 -0.9h22.2q0.9 0 0.9 0.9V278.0z"/><text class="v" x="190.3" y="272.1" text-anchor="middle">0.903</text>
+<text x="404.0" y="298.0" text-anchor="middle">10 MiB/s, 64 KiB each</text>
+<path class="s0" d="M379.0 278.0V114.1q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="391.0" y="105.1" text-anchor="middle">168</text>
+<path class="s1" d="M405.0 278.0V278.0q0 -2.6 2.6 -2.6h18.9q2.6 0 2.6 2.6V278.0z"/><text class="v" x="417.0" y="270.4" text-anchor="middle">2.56</text>
+<text x="630.7" y="298.0" text-anchor="middle">40 MiB/s, 256 KiB each</text>
+<path class="s0" d="M605.7 278.0V110.0q0 -4.0 4.0 -4.0h16.0q4.0 0 4.0 4.0V278.0z"/><text class="v" x="617.7" y="101.0" text-anchor="middle">172</text>
+<path class="s1" d="M631.7 278.0V278.0q0 -2.8 2.8 -2.8h18.4q2.8 0 2.8 2.8V278.0z"/><text class="v" x="643.7" y="270.2" text-anchor="middle">2.81</text>
+</svg>

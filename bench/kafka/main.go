@@ -217,6 +217,8 @@ func (t topic) Client() bench.Client {
 	c, err := kgo.NewClient(
 		kgo.SeedBrokers(t.brokers...), kgo.DefaultProduceTopic(t.name), kgo.RecordPartitioner(kgo.ManualPartitioner()),
 		kgo.RequiredAcks(kgo.AllISRAcks()), kgo.ProducerLinger(0), kgo.ProducerBatchCompression(kgo.NoCompression()),
+		// Else it waits for brokers that are gone for good.
+		kgo.AllowIdempotentProduceCancellation(),
 	)
 	return client{c, err}
 }

@@ -1,9 +1,56 @@
 # Progress
 
 ## Current
-Version: 0.1.6
+Version: 0.1.7
 Spend to date: $0
-Next: a benchmark harness with a cost model, a request budget guard, and commit groups above one partition.
+Next: spans, dashboards and alerts on top of the metrics, keys for each role and TLS, a day of soak.
+
+## 0.1.7 (2026-12-25)
+Shipped: a cost model (`internal/bench/cost`, `pipberry bench cost`) that counted requests agree with;
+a ledger and a guard for stores that bill (`internal/budget`, `pipberry budget`); `GET /metrics` with
+requests by purpose, the bill so far, the cache and the process; commit groups above one partition;
+commit format 2 and checkpoint format 3 for small batches inside the record; one segment for all
+groups of an agent (`internal/core/packer`); one read cache per agent; a benchmark harness
+(`internal/bench`, `pipberry bench run|report`, `bench/plans`) that starts agents as processes, puts
+them under open loop load, kills them, loses replies on them and starts them on long logs; the same
+load on Kafka (`bench/kafka`); raw results with the report and charts made from them; every scenario
+at 1, 4 and 16 partitions a group in CI; two more planted bugs and six more kinds of damage.
+Fixed, found by measuring: a batch stayed in memory until its commit deadline, a minute, since 0.0.5;
+a consumer paid a GET for each append of a flush, now one for all that lie side by side; for the
+region `auto` the AWS SDK compiled its regular expressions in every request (`s3/endpoint.go`);
+a checkpoint grew with the appends since the last one, 34 MB for five minutes of 400 a second, and is
+now due after 16,384 of them too (`CheckpointBlocks`, ADR-012 amended);
+a crash took up to 18 s to be noticed at a lease of 10; the SDK closed and opened connections for
+every flush above 64 requests at once; on Linux a process reported the peak memory of the one that
+started it.
+Fixed, from the nightly run of 0.1.6 (4 of 100,000 SC-14 seeds) and what was next to it: false alarms
+on pruned logs after a refused listing, a slow or damaged read-back and a second pruning run.
+Fixed in the tests: two sweeps asked for more than their few seeds under the race detector can show,
+a deadline ran while the verifier was still being built, and the minimizer got stuck on one planted
+bug; it starts over now and keeps a client of each kind (ADR-034, amended). A benchmark run waited
+forever once all brokers were gone, and now gives up on answers after two minutes.
+Decisions: ADR-006 and ADR-016 accepted; ADR-040 (groups share segments); ADR-041 (a flush every
+250 ms, groups of one partition); ADR-012, ADR-027 and ADR-035 amended. Checkpoints stay JSON.
+Numbers: on one laptop with everything on it, 1,000 appends of 1 KiB a second at p50 139 and p99
+262 ms with a flush every 250 ms, 33 and 58 ms every 50 ms, on three Kafka brokers at 0.9 and 2.0;
+one agent takes 339 MiB/s at most, with 2 cores and 764 MiB, one group 174; takeover in 10.7 s, at
+most 11.6, at a lease of 10; 463 ms (p99 496) from the start of a process to a commit on a log of
+1,000,000; requests within 1% of the model at 1,000 appends a second and within 3% at 50 to 200
+MiB/s, but fewer wherever the store takes longer than a flush interval; none of 1,134,624 appends
+failed through 57 crashes, and four more such runs were kept and audited: all 162,689 appends are in
+their logs once, without a gap. On R2 over a home connection p50 1.8 and p99 3.7 s. 28 of 28 planted
+bugs caught within a median of 10 seeds; 71 kinds of damage named; 90,000 new seeds of SC-05, SC-06,
+SC-07 and SC-14 clean.
+Requests used: R2 15,195 class A, 3,487 class B and 10,844 deletes, two discarded runs included, all
+of it free.
+Open issues: everything was measured on one laptop, Kafka too, and only the targets and the providers
+got five minutes a run; R2 was measured over a home connection only, AWS S3 not at all; an agent that
+starts opens all groups it is asked for at once and takes about 30 MiB for each whose newest
+checkpoint is full, 373 MiB with 12; a reader keeps 328 bytes in memory for every append that is not
+trimmed yet; a group uploads one segment at a time; the groups of a new topic all start on the agent
+that created it and spread only after `min_dwell`; few groups spread unevenly, the busiest of 8
+agents gets 5 of 24; an agent reads a request before it looks at its buffers, so many large appends
+at once take more memory than `write.agent_buffer` says.
 
 ## 0.1.6 (2026-12-24)
 Shipped: retention by age and size, enforced by each group's owner (`internal/server/retention.go`);

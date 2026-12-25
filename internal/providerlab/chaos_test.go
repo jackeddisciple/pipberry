@@ -124,13 +124,14 @@ func TestAStoreThatForgetsCommitsFailsTheChaosRun(t *testing.T) {
 		}
 		return verify(ctx, program, prefix)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
-	defer cancel()
+	// Building the verifier may take longer than the run.
 	tgt.Verifier = audittest.Program(t)
 	suites, err := Select([]string{"PL-15"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
 	r := Run(ctx, tgt, Params{Trials: 1, Writers: 6, EndToEnd: 6 * time.Second, Seed: 1}, suites[0], "lab")
 	t.Logf("%s %q %v", r.Status, r.Messages, r.Counts)
 	if seen := r.Counts["verifier_errors"]; r.Status != Fail || seen == 0 || r.Violations <= seen {

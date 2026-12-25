@@ -309,7 +309,7 @@ func agentConfig(o serveOptions, cache reader.Cache, addr net.Addr, log *slog.Lo
 			MaxBatchBytes: int(cfg.Write.MaxBatchBytes), MaxBatchDelay: cfg.Write.MaxBatchDelay.D(), InlineBytes: int(cfg.Write.InlineThreshold), Shared: cfg.Write.SharedSegments,
 			CommitDeadline: cfg.Storage.CommitDeadline.D(),
 			IdleProbe:      server.DefaultIdleProbe, MinDwell: cfg.Liveness.MinDwell.D(),
-			CheckpointEvery: uint64(cfg.Checkpoint.EveryGenerations), CheckpointInterval: cfg.Checkpoint.MaxInterval.D(),
+			CheckpointEvery: uint64(cfg.Checkpoint.EveryGenerations), CheckpointBlocks: server.DefaultCheckpointBlocks, CheckpointInterval: cfg.Checkpoint.MaxInterval.D(),
 			HintEvery: server.DefaultHintEvery, HintInterval: server.DefaultHintInterval,
 		},
 		Reader: reader.Config{Cache: cache, RefreshInterval: cfg.Read.HeadRefresh.D()},

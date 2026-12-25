@@ -22,6 +22,9 @@ type ckState struct {
 	// newest attempted, so a refusal waits for the next interval.
 	last  *recovery.CheckpointRef
 	tried uint64
+	// blocks is how many the records since then hold. A checkpoint names
+	// them all, so it grows with them and not with the records.
+	blocks int
 	// other is the newest record that another agent may have written since
 	// last was. Whoever had the group then wrote checkpoints too, and in a
 	// cluster that prunes last may be gone.
@@ -45,10 +48,38 @@ type ckWrite struct {
 // been damaged on the way, before the next one links to an older one.
 const maxDamaged = 3
 
+// add takes the next record of the chain.
+func (k *ckState) add(c *format.Commit) {
+	if c.Gen > k.delta.Through {
+		k.blocks += blocksIn(c.Entries)
+	}
+	k.delta.Add(c)
+}
+
 // saw takes a record of another agent.
 func (k *ckState) saw(c *format.Commit) {
-	k.delta.Add(c)
+	k.add(c)
 	k.other = max(k.other, c.Gen)
+}
+
+// attempt starts over with what makes a checkpoint due.
+func (k *ckState) attempt(gen uint64) { k.tried, k.due, k.blocks = gen, false, 0 }
+
+func (k *ckState) recount() {
+	k.blocks = 0
+	for i := range k.delta.Commits {
+		if c := &k.delta.Commits[i]; c.Gen > k.tried {
+			k.blocks += blocksIn(c.Entries)
+		}
+	}
+}
+
+func blocksIn(entries []format.Entry) int {
+	n := 0
+	for i := range entries {
+		n += len(entries[i].Blocks)
+	}
+	return n
 }
 
 func (w *Writer) ckGen() uint64 {
@@ -60,6 +91,7 @@ func (w *Writer) ckGen() uint64 {
 
 // ckptRecovered takes the checkpoint and the appends a recovery run found.
 func (w *Writer) ckptRecovered(res *recovery.Result, cold bool) {
+	defer w.ck.recount()
 	if !cold {
 		w.ck.delta.Extend(res.Delta)
 		if head := res.State.Head(); head > w.st.Head() {
@@ -97,7 +129,7 @@ func (w *Writer) maybeCheckpoint() {
 		w.ops[w.ck.timer] = op{kind: opCkptTick}
 		w.emit(core.SetTimer{ID: w.ck.timer, After: w.cfg.CheckpointInterval})
 	}
-	if w.ck.due || (w.cfg.CheckpointEvery > 0 && head-since >= w.cfg.CheckpointEvery) {
+	if w.ck.due || (w.cfg.CheckpointEvery > 0 && head-since >= w.cfg.CheckpointEvery) || (w.cfg.CheckpointBlocks > 0 && w.ck.blocks >= w.cfg.CheckpointBlocks) {
 		w.writeCheckpoint()
 	}
 }
@@ -105,7 +137,8 @@ func (w *Writer) maybeCheckpoint() {
 func (w *Writer) writeCheckpoint() {
 	gen := w.st.Head()
 	if w.cfg.Stride != 0 && w.ckGen() < w.ck.other {
-		w.ck.out, w.ck.tried, w.ck.due = &ckWrite{gen: gen}, gen, false
+		w.ck.out = &ckWrite{gen: gen}
+		w.ck.attempt(gen)
 		w.ckIssue(opCkptNewest, w.ck.out)
 		return
 	}
@@ -130,12 +163,13 @@ func (w *Writer) writeCheckpoint() {
 	}
 	raw, err := format.EncodeCheckpoint(ck)
 	if err != nil {
-		w.ck.tried, w.ck.due = gen, false
+		w.ck.attempt(gen)
 		w.alarm(core.AlertImpossible, fmt.Sprintf("bug: own checkpoint at %d is invalid: %v", gen, err))
 		return
 	}
 	c := &ckWrite{gen: gen, key: format.CheckpointKey(w.cfg.CG, gen), raw: raw, sum: format.SumSHA256(raw)}
-	w.ck.out, w.ck.tried, w.ck.due = c, gen, false
+	w.ck.out = c
+	w.ck.attempt(gen)
 	w.ckIssue(opCkptPut, c)
 }
 

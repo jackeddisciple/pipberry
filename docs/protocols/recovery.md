@@ -89,8 +89,10 @@ many times as it takes. A run either confirms a head with a 404 or stops on a fi
 | Continue from a known state | one probe per new record, plus one |
 
 `n` is the number of records after the checkpoint, at most about 1,000 when the owner writes
-one every 1,000 commits, or every record without one. `pipberry debug recover <cg>` runs
-recovery on a bucket or snapshot and prints these counts.
+one every 1,000 commits, or every record without one. It is less where they hold more than 16
+appends each: 16,384 appends are enough for a checkpoint too, so what recovery has to read stays
+within a few MB. `pipberry debug recover <cg>` runs recovery on a bucket or snapshot and prints these
+counts.
 
 ## Equivalence
 

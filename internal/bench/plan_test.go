@@ -113,6 +113,7 @@ func TestWhatRunsOnALocalStoreOnly(t *testing.T) {
 		"{crash_every: 10s, back_after: 1s}":            true,
 		"{lose_replies: 0.01}":                          true,
 		"{lose_replies: 0, liveness.lease_timeout: 5s}": false,
+		"{consumers: 1}":                                false,
 	} {
 		p, err := ParsePlan([]byte("id: x\ntitle: y\nbase: " + in + "\n"))
 		if err != nil {
@@ -151,6 +152,11 @@ func TestNeedsCountTheFill(t *testing.T) {
 	fetch := need("{do: fetch, fill: 64KiB, records: 64, rate: 100, fetch_bytes: 128KiB}")
 	if got := fetch.Get - idle.Get; got < 9000-5 || got > 9000+5 {
 		t.Errorf("%d GETs more for 3000 fetches", got)
+	}
+	// Only a log that is being read has its head looked at, every 100 ms.
+	one, all := need("{do: read, partitions: 16, fill: 64KiB, readers: 1}"), need("{do: read, partitions: 16, fill: 64KiB, readers: 16}")
+	if got := all.Get - one.Get; got != 15*10*30 {
+		t.Errorf("%d GETs more for 15 readers more", got)
 	}
 }
 
@@ -200,6 +206,31 @@ func TestTheLayoutFollowsTheConfig(t *testing.T) {
 	}
 }
 
+// What consumers read is part of what an append costs. However many there are
+// of a partition, the agent they ask gets it once.
+func TestConsumersReadWhatIsAppended(t *testing.T) {
+	at := Point{Do: Append, Agents: 1, Partitions: 16, CGSize: 4, Rate: 1600, Records: 1, Bytes: 100, FetchBytes: 1 << 20}
+	load := func(consumers int) cost.Load {
+		at.Consumers = consumers
+		l, err := at.Load(config.Defaults())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	none, one, three := load(0), load(1), load(3)
+	if none.Readers != 0 || none.Rates().Get != 0 {
+		t.Errorf("nobody reads: %+v", none.Rates())
+	}
+	// 40 looks at the head, and 15.8 commits with four partitions each.
+	if got := one.Rates().Get; math.Abs(got-(40+5*one.Commits())) > 0.5 {
+		t.Errorf("%v GETs a second for %v commits", got, one.Commits())
+	}
+	if three.Rates() != one.Rates() {
+		t.Errorf("three consumers: %+v, one: %+v", three.Rates(), one.Rates())
+	}
+}
+
 func TestARateByItsData(t *testing.T) {
 	p, err := ParsePlan([]byte("id: x\ntitle: y\nbase: {mib_per_second: 50, records: 64, bytes: 1KiB}\n"))
 	if err != nil || len(p.Points) != 1 || p.Points[0].Rate != 800 || p.Points[0].Data() != 50<<20 {
@@ -210,32 +241,34 @@ func TestARateByItsData(t *testing.T) {
 func TestWhatIsNoPlan(t *testing.T) {
 	const head = "id: x\ntitle: y\n"
 	for in, want := range map[string]string{
-		"title: y\n":                                        "needs an id",
-		"id: a/b\ntitle: y\n":                               "needs an id",
-		head + "speed: 1\n":                                 "speed",
-		head + "runs: 0\n":                                  "at least one run",
-		head + "measure: 0s\n":                              "time to measure",
-		head + "pause: -1s\n":                               "time to measure",
-		head + "base: {partition: 3}\n":                     "partition",
-		head + "base: {write.max_batch: 3}\n":               "no setting is called write.max_batch",
-		head + "base: {write.max_batch_delay: soon}\n":      "max_batch_delay",
-		head + "base: {write.max_batch_delay: [1s, 2s]}\n":  "plain value",
-		head + "base: {agents: 0}\n":                        "at least 1",
-		head + "base: {rate: 0}\n":                          "above 0",
-		head + "base: {records: 1000, bytes: 1MiB}\n":       "too large",
-		head + "base: {records: 4096}\n":                    "larger than write.max_batch_bytes, 4MiB",
-		head + "vary: {rate: 5}\n":                          "needs a list",
-		head + "vary: {rate: {}}\n":                         "needs a list",
-		head + "vary: {what: {fast: {speed: 1}}}\n":         "speed",
-		head + "base: {do: sleep}\n":                        "do is append",
-		head + "base: {do: fetch}\n":                        "log to fill",
-		head + "base: {do: read, fill: 1MiB, readers: 2}\n": "partition each",
-		head + "base: {do: recover}\n":                      "log of commits",
-		head + "base: {crash_every: 1s, back_after: 2s}\n":  "longer than back_after",
-		head + "base: {lose_replies: 1}\n":                  "a share",
-		head + "base: {fetch_bytes: 0}\n":                   "above it",
-		head + "vary: {rate: []}\n":                         "needs a list",
-		head + "---\nid: z\n":                               "one YAML document",
+		"title: y\n":                                         "needs an id",
+		"id: a/b\ntitle: y\n":                                "needs an id",
+		head + "speed: 1\n":                                  "speed",
+		head + "runs: 0\n":                                   "at least one run",
+		head + "measure: 0s\n":                               "time to measure",
+		head + "pause: -1s\n":                                "time to measure",
+		head + "base: {partition: 3}\n":                      "partition",
+		head + "base: {write.max_batch: 3}\n":                "no setting is called write.max_batch",
+		head + "base: {write.max_batch_delay: soon}\n":       "max_batch_delay",
+		head + "base: {write.max_batch_delay: [1s, 2s]}\n":   "plain value",
+		head + "base: {agents: 0}\n":                         "at least 1",
+		head + "base: {rate: 0}\n":                           "above 0",
+		head + "base: {records: 1000, bytes: 1MiB}\n":        "too large",
+		head + "base: {records: 4096}\n":                     "larger than write.max_batch_bytes, 4MiB",
+		head + "vary: {rate: 5}\n":                           "needs a list",
+		head + "vary: {rate: {}}\n":                          "needs a list",
+		head + "vary: {what: {fast: {speed: 1}}}\n":          "speed",
+		head + "base: {do: sleep}\n":                         "do is append",
+		head + "base: {do: fetch}\n":                         "log to fill",
+		head + "base: {do: read, fill: 1MiB, readers: 2}\n":  "partition each",
+		head + "base: {do: recover}\n":                       "log of commits",
+		head + "base: {crash_every: 1s, back_after: 2s}\n":   "longer than back_after",
+		head + "base: {lose_replies: 1}\n":                   "a share",
+		head + "base: {fetch_bytes: 0}\n":                    "above it",
+		head + "base: {consumers: -1}\n":                     "consumers follow appends",
+		head + "base: {do: fetch, fill: 1MiB, consumers: 1}": "consumers follow appends",
+		head + "vary: {rate: []}\n":                          "needs a list",
+		head + "---\nid: z\n":                                "one YAML document",
 	} {
 		if _, err := ParsePlan([]byte(in)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", in, err, want)

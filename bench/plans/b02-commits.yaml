@@ -3,6 +3,8 @@ title: Commits per group
 about: |
   A group commits one record after the other, so how long a PUT takes bounds its rate. More
   groups commit more, until the store is busy.
+warmup: 10s
+measure: 60s
 show: [commits, p50, p99, off]
 base: {rate: 2000, bytes: 100}
 vary:

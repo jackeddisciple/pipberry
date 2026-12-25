@@ -27,7 +27,7 @@ server:
   tokens_file: ""                  # one bearer token per line; empty means no auth
 write:
   max_batch_bytes: 4MiB
-  max_batch_delay: 50ms
+  max_batch_delay: 250ms           # an append waits for it, and every flush is billed: pipberry bench cost --table
   inline_threshold: 0              # flushes up to this size, 64KiB at most, go into the commit itself
   shared_segments: false           # one segment per tick for all groups of the agent, not one for each
   group_buffer: 64MiB
@@ -41,7 +41,7 @@ liveness:
   lease_timeout: 10s
   min_dwell: 30s
 checkpoint:
-  every_generations: 1000
+  every_generations: 1000          # or after 16,384 appends
   max_interval: 5m
 retention:
   check_interval: 5m               # how often owners trim by their topics' retention

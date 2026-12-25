@@ -28,7 +28,7 @@ func TestDefaultsMatchTheDocumentedFile(t *testing.T) {
 		t.Fatalf("examples/pipberry.yaml differs from the defaults (-defaults +file):\n%s", diff)
 	}
 	d := Defaults()
-	if d.Write.MaxBatchBytes != 4<<20 || d.Write.MaxBatchDelay.D() != 50*time.Millisecond || d.Read.Cache != 256<<20 || d.Storage.CommitDeadline.D() != time.Minute {
+	if d.Write.MaxBatchBytes != 4<<20 || d.Write.MaxBatchDelay.D() != 250*time.Millisecond || d.Read.Cache != 256<<20 || d.Storage.CommitDeadline.D() != time.Minute {
 		t.Fatalf("defaults %+v", d)
 	}
 }

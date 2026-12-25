@@ -1,7 +1,14 @@
 id: B-06
 title: Recovery by length of the log
 about: |
-  The same with a checkpoint every 1,000 commits, on logs of any length.
+  The same with a checkpoint every 1,000 commits, on logs of any length. Old records are pruned,
+  but for the last row: an agent starts at the newest checkpoint and does not look at them.
 show: [p50, max, each]
 base: {do: recover, gc.prune_chain: true}
-vary: {commits: [10000, 100000, 1000000]}
+vary:
+  commits:
+    "1,000": {commits: 1000}
+    "10,000": {commits: 10000}
+    "100,000": {commits: 100000}
+    "1,000,000": {commits: 1000000}
+    "100,000, all kept": {commits: 100000, gc.prune_chain: false}

@@ -126,6 +126,7 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 	st.client = s3.NewFromConfig(awsCfg, func(o *s3.Options) {
 		if cfg.Endpoint != "" {
 			o.BaseEndpoint = aws.String(cfg.Endpoint)
+			o.EndpointResolverV2 = ownEndpoint{s3.NewDefaultEndpointResolverV2()}
 		}
 		o.UsePathStyle = cfg.PathStyle
 		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired

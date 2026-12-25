@@ -1,0 +1,8 @@
+id: B-14
+title: Cold reads on every provider
+about: |
+  The same with 64 MiB in appends of 1 MiB and one look at the head a second, little enough for a store
+  that is far away and bills.
+show: [mib, gets, read]
+base: {do: read, partitions: 16, fill: 64MiB, records: 1024, read.cache: 0, read.head_refresh: 1s}
+vary: {readers: [1, 4, 16]}

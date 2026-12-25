@@ -34,7 +34,7 @@ func (w *Writer) recommit(f *flush) {
 		return
 	}
 	w.inflight, w.headOK = nil, true
-	w.ck.delta.Add(f.commit)
+	w.ck.add(f.commit)
 	w.requeue(f)
 	w.trySeal()
 }
@@ -45,7 +45,7 @@ func (w *Writer) reclaim(f *flush, other *format.Commit, next *chain.State) {
 	w.inflight, w.rec, w.claim, w.spare = nil, nil, true, nil
 	w.requeue(f)
 	w.mark()
-	w.ck.delta.Add(other)
+	w.ck.add(other)
 	w.adopt(next, false)
 }
 

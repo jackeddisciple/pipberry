@@ -217,6 +217,22 @@ func TestACutRunEnds(t *testing.T) {
 	})
 }
 
+// Kafka's client goes on trying when every broker is gone.
+func TestARunGivesUpOnAnswers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &slowLog{takes: 10 * time.Millisecond, stopped: time.Second, resumes: time.Hour, started: time.Now(), perPartition: map[uint32]int{}}
+		load := Load{Partitions: 2, Rate: 100}
+		all, late, _ := due(load, time.Second, 2*time.Second)
+		got := newGenerator(load, 0, 2*time.Second, newAppends(l, 2, 1, 10).do).run(t.Context())
+		if took := time.Since(l.started); took < longestGap+1900*time.Millisecond || took > longestGap+2*time.Second {
+			t.Fatalf("it ended after %v", took)
+		}
+		if got.Due != uint64(all) || got.Acked != uint64(all-late) || got.Failed["no answer"] != uint64(late) || len(got.Failed) != 1 {
+			t.Fatalf("%+v, and %d of %d should have no answer", got, late, all)
+		}
+	})
+}
+
 // A log that cannot keep up must not take the machine down with it.
 func TestALogTooFarBehindIsSparedTheRest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

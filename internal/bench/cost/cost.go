@@ -32,8 +32,9 @@ func Layouts() []Layout { return []Layout{Separate, Shared, Inline} }
 type Load struct {
 	Agents int
 	// Groups have records in every flush, Idle ones are owned and get none.
-	Groups, Idle int
-	Flush        time.Duration
+	// Partitions is how many the busy ones hold together, zero for one each.
+	Groups, Idle, Partitions int
+	Flush                    time.Duration
 	// A group whose records reach BatchBytes sooner flushes sooner. Zero is
 	// no limit.
 	BatchBytes int64
@@ -51,12 +52,16 @@ type Load struct {
 	// commits or so much time, whichever comes first.
 	HintEvery, CheckpointEvery       uint64
 	HintInterval, CheckpointInterval time.Duration
+	// CheckpointBlocks appends are enough for a checkpoint, too.
+	CheckpointBlocks int
 
-	// Readers is how many agents read each group, and look for the end of its
-	// log every Refresh. Pruned logs take a second look.
-	Readers int
-	Refresh time.Duration
-	Pruned  bool
+	// Readers is how many agents read each group as it is written, with
+	// FetchBytes at a time or no limit, and look for the end of its log every
+	// Refresh. Pruned logs take a second look.
+	Readers    int
+	FetchBytes int64
+	Refresh    time.Duration
+	Pruned     bool
 	// Fetches are the blocks read a second that no cache had.
 	Fetches float64
 	// Lost is the share of creates whose answer never came.
@@ -70,7 +75,7 @@ func (l Load) Validate() error {
 	switch {
 	case l.Agents < 1:
 		return errors.New("a workload needs at least one agent")
-	case l.Groups < 0 || l.Idle < 0 || l.Readers < 0:
+	case l.Groups < 0 || l.Idle < 0 || l.Partitions < 0 || l.Readers < 0:
 		return errors.New("groups and readers cannot be negative")
 	case l.Groups > 0 && l.Flush <= 0:
 		return errors.New("busy groups need a flush interval")
@@ -166,17 +171,52 @@ func (l Load) Segments() float64 {
 	}
 }
 
-// upkeep is how often a busy group writes what comes every n commits or
-// every d.
-func (l Load) upkeep(n uint64, d time.Duration) float64 {
+// touched is how many partitions of its group a commit has records of.
+func (l Load) touched() float64 {
+	each := float64(max(l.Partitions, l.Groups)) / float64(max(l.Groups, 1))
+	if l.Appends <= 0 {
+		return each
+	}
+	open := l.Flush.Seconds()
+	if l.BatchBytes > 0 && l.BytesPerSecond > 0 {
+		open = min(open, float64(l.BatchBytes)*float64(l.Groups)/l.BytesPerSecond)
+	}
+	appends := l.Appends / float64(l.Groups) * open
+	some := -math.Expm1(-appends / each)
+	if l.Ticks || l.Layout == Shared {
+		return each * some / -math.Expm1(-appends)
+	}
+	// The append that a flush waits for is one more.
+	return 1 + (each-1)*some
+}
+
+// blocks is how many GETs a second bring an agent the records of all busy
+// groups. Those of a partition lie side by side in a segment.
+func (l Load) blocks() float64 {
+	if l.Layout == Inline || l.Groups == 0 {
+		return 0
+	}
+	n := l.Commits() * l.touched()
+	if l.FetchBytes > 0 && n > 0 {
+		n *= max(1, math.Ceil(l.BytesPerSecond/n/float64(l.FetchBytes)))
+	}
+	return n
+}
+
+// upkeep is how often the busy groups write what comes every n commits,
+// every d or once there were so many appends.
+func (l Load) upkeep(n uint64, d time.Duration, appends int) float64 {
 	if l.Groups == 0 {
 		return 0
 	}
-	flushes, byCount := l.flushes(), 0.0
+	flushes, often := l.flushes(), per(d)
 	if n > 0 {
-		byCount = flushes / float64(n)
+		often = max(often, flushes/float64(n))
 	}
-	return min(flushes, max(byCount, per(d))) * float64(l.Groups)
+	if appends > 0 {
+		often = max(often, l.Appends/float64(l.Groups)/float64(appends))
+	}
+	return min(flushes, often) * float64(l.Groups)
 }
 
 // Rates is what the load sends each second.
@@ -187,9 +227,9 @@ func (l Load) Rates() Rates {
 	if l.Pruned {
 		refresh *= 2
 	}
-	reads := float64(l.Readers) * (float64(l.Groups+l.Idle)*refresh + l.Commits())
+	reads := float64(l.Readers) * (float64(l.Groups+l.Idle)*refresh + l.Commits() + l.blocks())
 	return Rates{
-		Put:  creates + again + agents*per(l.Heartbeat) + l.upkeep(l.HintEvery, l.HintInterval) + l.upkeep(l.CheckpointEvery, l.CheckpointInterval),
+		Put:  creates + again + agents*per(l.Heartbeat) + l.upkeep(l.HintEvery, l.HintInterval, 0) + l.upkeep(l.CheckpointEvery, l.CheckpointInterval, l.CheckpointBlocks),
 		List: agents * per(l.Listing),
 		Get:  float64(l.Idle)*per(l.IdleProbe) + reads + again + l.Fetches + agents*(agents-1)*per(l.Listing),
 	}

@@ -1,8 +1,8 @@
 # Benchmarks
 
 `make bench` measures the plans in [`bench/plans`](../bench/plans) on a local MinIO and writes raw
-results to `bench/results`; `make bench-report` turns those into tables and charts in
-`docs/evidence/benchmarks.md`.
+results to `bench/results`; `make bench-report` turns those into tables and charts:
+[the results](evidence/benchmarks.md).
 
 ## How it measures
 
@@ -15,16 +15,26 @@ results to `bench/results`; `make bench-report` turns those into tables and char
   into Docker's VM would be what is measured: it brought 340 MiB/s of reads, MinIO ten times that.
 - **Counted requests.** They come from `/metrics` of the agents, between the end of the warmup and
   the end of the run, and are held against the [cost model](cost.md). At default settings they have
-  to agree within 5%, or `make test-int` fails.
+  to agree within 5%, or `make test-int` fails. It also fails if an agent counts anything but what
+  MinIO itself counted.
 - **Several runs** of each point with the same arrivals. Tables show the median and the range.
 - **Groups where they belong.** A new topic's groups all start on the agent that created it, so
   before the load comes each is handed to the agent that would get it in the long run.
+- **No crash without its end.** The load goes on after the window, uncounted, until every group of a
+  killed agent has a commit again.
 - **Conditions in every file:** machine, versions, round trip to the store, all settings.
 
 Records are random bytes, which do not compress. On a laptop the load, the agents and MinIO share
-the same cores, so throughput here says how much one laptop does, not how much an agent can. Runs
-are 15 seconds after 5 seconds of warmup unless a plan says otherwise;
-`make bench BENCH_ARGS='--warmup 1m --measure 5m'` takes its time.
+the same cores, so throughput here says how much one laptop does, not how much an agent can.
+
+Give Docker 25 GB of free disk. The heaviest points write 6 GiB a run (`b02-limit`) and 8 GiB (`b13`
+on Kafka, with three copies), and in its first five minutes MinIO keeps what was deleted. On a full
+disk appends fail.
+
+How long a run takes is up to its plan: five minutes after a minute of warmup for the targets
+(`b00`) and the comparison of providers (`b10`), a minute after ten seconds where latency is the
+point, and 15 seconds after 5 for the many points of the others. `make bench BENCH_ARGS='--warmup 1m
+--measure 5m'` takes its time with all of them.
 
 ## A plan
 
@@ -49,7 +59,7 @@ A point has `agents`, `partitions` and `cg_size`. A key with a dot is a setting 
 
 | `do` | What is timed | Keys |
 |---|---|---|
-| `append` | appends that arrive at a rate | `rate` a second or `mib_per_second`, `records` of `bytes` each |
+| `append` | appends that arrive at a rate | `rate` a second or `mib_per_second`, `records` of `bytes` each, `consumers` that follow each partition |
 | `fetch` | fetches that arrive at a rate, from anywhere in a log | `rate`, `fill` bytes of log, `fetch_bytes`, `at_end`, `fresh` |
 | `read` | consumers that go through such a log once, as fast as they can | `fill`, `fetch_bytes`, `readers` |
 | `recover` | an agent from the start of its process to its first commit, over and over | `commits` in the log before it starts |
@@ -76,3 +86,7 @@ requests it is going to send. It does not start if they are more than what is le
 more than `budget.per_run_class_a` and `budget.per_run_class_b`. Its agents book what they send in
 the same [ledger](cli.md#budget). Plans that kill agents, lose replies or write a long history run on
 a local store only.
+
+`b10` and `b14-sample` ran on Cloudflare R2 that way, over the internet from a home connection. That
+says how pipberry gets on with a store far away. An agent next to its bucket should do better, but
+nobody has measured that yet.

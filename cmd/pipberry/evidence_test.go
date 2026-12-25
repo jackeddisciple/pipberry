@@ -10,14 +10,18 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/providerlab"
 )
 
-// The published matrix, the profiles and the measured latency say what the
-// raw results do, and nothing else.
+// The published matrix, the profiles, the measured latency and the benchmark
+// report say what the raw results do, and nothing else.
 func TestTheEvidenceIsUpToDate(t *testing.T) {
 	t.Chdir("../..")
-	const evidence = "docs/evidence/"
-	var stdout, stderr bytes.Buffer
-	if code := run([]string{"provider", "report", evidence + "providers", "--doc", evidence + "providers.md", "--profiles", "profiles", "--check"}, &stdout, &stderr); code != 0 {
-		t.Fatal(stderr.String())
+	for _, args := range []string{
+		"provider report docs/evidence/providers --doc docs/evidence/providers.md --profiles profiles --check",
+		"bench report bench/results --doc docs/evidence/benchmarks.md --check",
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(strings.Fields(args), &stdout, &stderr); code != 0 {
+			t.Error(stderr.String())
+		}
 	}
 }
 
@@ -41,7 +45,7 @@ func TestCostDocIsCurrent(t *testing.T) {
 	// A page may leave out what comes before the line that starts with from.
 	for _, tc := range []struct{ doc, args, from string }{
 		{"cost.md", "--table --partitions 64 --layout shared --provider aws-s3", ""},
-		{"cost.md", "--kafka --agents 3 --partitions 64 --cg-size 16 --layout shared --flush 250ms --rate 10MiB --retention 24h", "a month in 3 zones"},
+		{"cost.md", "--kafka --agents 3 --partitions 64 --cg-size 16 --layout shared --flush 250ms --rate 10MiB --retention 24h --readers 1", "a month in 3 zones"},
 		{"cli.md", "--partitions 64 --cg-size 16 --flush 250ms --layout shared --rate 1MiB --retention 24h", ""},
 	} {
 		page, err := os.ReadFile("../../docs/" + tc.doc)

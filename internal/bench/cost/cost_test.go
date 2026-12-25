@@ -170,16 +170,61 @@ func TestHousekeeping(t *testing.T) {
 }
 
 // Every agent reads what the others say on each look around. A reader reads
-// every commit and then finds the end, and in a cluster that prunes it asks
-// once more whether that is the end.
+// every commit, then what is in its segment for each partition, and then finds
+// the end. In a cluster that prunes it asks once more whether that is the end.
 func TestReads(t *testing.T) {
 	l := Load{Agents: 3, Heartbeat: 2 * time.Second, Listing: 5 * time.Second}
 	near(t, "peers", l.Rates().Get, 3*2/5.0, 1e-9)
 
 	l = Load{Agents: 1, Groups: 2, Flush: 500 * time.Millisecond, Layout: Separate, Readers: 1, Refresh: 100 * time.Millisecond}
-	near(t, "refresh", l.Rates().Get, 2*(10+2), 1e-9)
+	near(t, "one partition each", l.Rates().Get, 2*(10+2+2), 1e-9)
 	l.Pruned = true
-	near(t, "refresh of a pruned log", l.Rates().Get, 2*(20+2), 1e-9)
+	near(t, "a pruned log", l.Rates().Get, 2*(20+2+2), 1e-9)
+	l.Pruned, l.Partitions = false, 8
+	near(t, "four partitions each", l.Rates().Get, 2*(10+2+4*2), 1e-9)
+	l.Layout = Shared
+	near(t, "a shared segment", l.Rates().Get, 2*(10+2+4*2), 1e-9)
+	l.FetchBytes, l.BytesPerSecond = 1<<20, 24<<20
+	near(t, "1.5 MiB of each in a commit", l.Rates().Get, 2*(10+2+2*4*2), 1e-9)
+	l.Layout = Inline
+	near(t, "inline", l.Rates().Get, 2*(10+2), 1e-9)
+}
+
+// A flush of few appends has something for some of the partitions only.
+func TestPartitionsInACommit(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	for _, l := range []Load{
+		{Groups: 1, Partitions: 4, Appends: 4}, {Groups: 1, Partitions: 16, Appends: 40}, {Groups: 4, Partitions: 16, Appends: 1600}, {Groups: 4, Partitions: 32, Appends: 16}, {Groups: 3, Partitions: 3, Appends: 5},
+	} {
+		l.Agents, l.Flush = 1, 250*time.Millisecond
+		for _, l.Ticks = range []bool{false, true} {
+			got := l.touched()
+			near(t, fmt.Sprintf("partitions in a commit of %+v", l), got/touched(r, l, 2*time.Hour), 1, 0.02)
+		}
+	}
+	near(t, "plenty", Load{Groups: 4, Partitions: 32}.touched(), 8, 1e-9)
+}
+
+// touched plays appends at random times and counts the partitions that a
+// commit has records of.
+func touched(r *rand.Rand, l Load, d time.Duration) float64 {
+	each, every := l.Partitions/l.Groups, l.Flush.Seconds()
+	until := make([]float64, l.Groups)
+	in := make([]map[int]bool, l.Groups)
+	commits, partitions := 0, 0
+	for now := 0.0; now < d.Seconds(); now += r.ExpFloat64() / l.Appends {
+		g := r.IntN(l.Groups)
+		if now >= until[g] {
+			commits++
+			partitions += len(in[g])
+			in[g], until[g] = map[int]bool{}, now+every
+			if l.Ticks {
+				until[g] = float64(int(now/every)+1) * every
+			}
+		}
+		in[g][r.IntN(each)] = true
+	}
+	return float64(partitions) / float64(commits)
 }
 
 // A lost answer costs the create again and a read of what is there.
@@ -225,6 +270,17 @@ func TestValidate(t *testing.T) {
 	} {
 		if l.Validate() == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// A checkpoint names every append, so many of them have it come sooner.
+func TestCheckpointsByAppends(t *testing.T) {
+	l := Load{Agents: 1, Groups: 2, Flush: 250 * time.Millisecond, Layout: Inline, CheckpointEvery: 1000, CheckpointInterval: 5 * time.Minute, CheckpointBlocks: 16384}
+	for _, tc := range []struct{ appends, each float64 }{{2, 1.0 / 300}, {65536, 2}, {1e9, 4}} {
+		l.Appends = tc.appends
+		if got, want := l.Rates().Put-l.Commits(), 2*tc.each; math.Abs(got-want) > 0.01*want {
+			t.Errorf("%v appends a second: %v checkpoints, want %v", tc.appends, got, want)
 		}
 	}
 }

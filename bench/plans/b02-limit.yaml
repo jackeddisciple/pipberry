@@ -1,0 +1,18 @@
+id: B-02
+title: The most that one agent and one group take
+about: |
+  One agent under more and more load. Once 128 MiB of appends are without an answer no more are sent,
+  and those due then count as not committed: below 100% this is the most there is, with so much under
+  way. A group uploads one segment at a time, so a single PUT bounds it. It also holds no more than
+  64 MiB and refuses the rest, which the client sends again later. That is where the seconds come from.
+pause: 10s
+show: [mib, acked, p50, p99, commits, core, cores, memory]
+base: {records: 256}
+vary:
+  what:
+    one group, 100 MiB/s: {partitions: 1, mib_per_second: 100}
+    one group, 200 MiB/s: {partitions: 1, mib_per_second: 200}
+    one group, 300 MiB/s: {partitions: 1, mib_per_second: 300}
+    24 groups, 200 MiB/s: {partitions: 24, mib_per_second: 200}
+    24 groups, 300 MiB/s: {partitions: 24, mib_per_second: 300}
+    24 groups, 400 MiB/s: {partitions: 24, mib_per_second: 400}

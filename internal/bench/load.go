@@ -2,6 +2,7 @@ package bench
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"sync"
 	"time"
@@ -62,6 +63,8 @@ type Tally struct {
 
 const tooFarBehind = "not sent, the log is too far behind"
 
+var errNoAnswer = errors.New("no answer")
+
 // generator runs a load and tells windows apart.
 type generator struct {
 	load Load
@@ -83,8 +86,10 @@ func newGenerator(l Load, from, until time.Duration, do func(context.Context, re
 }
 
 // run sends every request that is due before until, or for as long as more
-// are needed, and waits for all of them. ctx cuts it short.
+// are needed, and waits for their answers. ctx cuts it short.
 func (g *generator) run(ctx context.Context) Tally {
+	ctx, giveUp := context.WithCancelCause(ctx)
+	defer giveUp(nil)
 	g.since = time.Now()
 	timer := time.NewTimer(0)
 	defer timer.Stop()
@@ -99,9 +104,13 @@ func (g *generator) run(ctx context.Context) Tally {
 		}
 		g.wg.Go(func() {
 			err := g.do(ctx, request{i, p, g.since.Add(due)})
+			if err != nil && ctx.Err() != nil {
+				err = context.Cause(ctx)
+			}
 			g.finish(due, time.Since(g.since), err)
 		})
 	}
+	defer time.AfterFunc(longestGap, func() { giveUp(errNoAnswer) }).Stop()
 	g.wg.Wait()
 	g.mu.Lock()
 	defer g.mu.Unlock()

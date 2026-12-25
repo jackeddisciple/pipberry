@@ -132,6 +132,42 @@ func TestTheOwnerCheckpointsEveryNCommits(t *testing.T) {
 	}
 }
 
+// A checkpoint names every append since the last one, so a group with many of
+// them does not wait for the thousandth commit.
+func TestTheOwnerCheckpointsEveryNBlocks(t *testing.T) {
+	cfg := ckConfig(1000)
+	cfg.CheckpointBlocks = 4
+	c := newCluster(t, 78)
+	c.add("a", cfg, nil)
+	for seq := range uint64(11) {
+		c.produce("a", produce(prodA, seq, 3))
+	}
+	c.d.RunUntilIdle(time.Minute)
+	if gens := checkCheckpoints(t, c.bucket()); !slices.Equal(gens, []uint64{5, 9}) {
+		t.Fatalf("checkpoints at %v", gens)
+	}
+
+	// Three are past the last one. The next owner counts on from there.
+	c.recoverWriter("b", cfg)
+	c.d.RunUntilIdle(time.Minute)
+	c.produce("b", produce(prodB, 0, 1))
+	c.d.RunUntilIdle(time.Minute)
+	if gens := checkCheckpoints(t, c.bucket()); !slices.Equal(gens, []uint64{5, 9, 14}) {
+		t.Fatalf("checkpoints at %v", gens)
+	}
+
+	// One that is refused waits for as many again.
+	c = newCluster(t, 79)
+	c.add("a", cfg, nil)
+	c.store.Inject(memory.Rule{Op: store.OpPut, Prefix: "cg/orders.g0/ckpt/", Fault: memory.Fault{Reject: store.Fatal}})
+	for seq := range uint64(11) {
+		c.produce("a", produce(prodA, seq, 1))
+	}
+	if codes := alertCodes(c.d.Alerts()); len(codes) != 2 {
+		t.Fatalf("one alert for each of two refused checkpoints: %v", codes)
+	}
+}
+
 func TestCheckpointsOnAnIntervalOnlyAfterNewCommits(t *testing.T) {
 	c := newCluster(t, 72)
 	cfg := testConfig()

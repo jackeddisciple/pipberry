@@ -128,6 +128,7 @@ func (c *cli) benchRun(ctx context.Context, paths []string, f benchFlags) error 
 		Config: load,
 		Store:  func(prefix string) store.Store { return s.Below(prefix) },
 		Keep:   f.keep,
+		Late:   20 * env.RoundTrip.D(),
 		Say:    func(format string, args ...any) { fmt.Fprintf(c.stderr, format+"\n", args...) },
 	}
 	if !local {
@@ -144,10 +145,12 @@ func (c *cli) benchRun(ctx context.Context, paths []string, f benchFlags) error 
 			return err
 		}
 		if !local {
-			// An agent gone wild stops long before the month is used up.
+			// An agent gone wild stops long before the month is used up. With less
+			// than it needs for an idle hour none starts.
 			r.Config = func(overrides []string) (config.Config, error) {
 				cfg, err := load(overrides)
-				cfg.Budget.PerRunClassA = min(cfg.Budget.PerRunClassA, int64(2*total.ClassA/uint64(len(p.Points)*p.Runs)+1000))
+				enough := 2*total.ClassA/uint64(len(p.Points)*p.Runs) + idleHour(cfg).ClassA
+				cfg.Budget.PerRunClassA = min(cfg.Budget.PerRunClassA, int64(enough))
 				return cfg, err
 			}
 		}

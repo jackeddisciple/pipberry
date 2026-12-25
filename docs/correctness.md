@@ -26,7 +26,7 @@ Requirement keywords MUST, SHOULD and MAY follow RFC 2119.
 | C4 | Strong list-after-write | Fast cold-start head discovery | Optional (fallback: GET probes) |
 | C5 | Conditional overwrite with If-Match | Hint object, heartbeats | Optional (fallback: best effort) |
 | C6 | Checksummed uploads verified by the store | End-to-end integrity | Recommended |
-| C7 | Ranged GET | Reading one block of a segment | Required for reads |
+| C7 | Ranged GET | Reading some blocks of a segment | Required for reads |
 
 A provider that fails C1 or C2 in the provider lab is unsupported for authoritative mode,
 whatever its documentation says. Pipberry refuses to start against such a profile unless an

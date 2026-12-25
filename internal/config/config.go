@@ -122,7 +122,7 @@ func Defaults() Config {
 		Budget: Budget{Enabled: Auto, PerMonth: "from_profile", PerRunClassA: 100_000, PerRunClassB: 1_000_000},
 		Server: Server{Listen: "0.0.0.0:9090"},
 		Write: Write{
-			MaxBatchBytes: 4 << 20, MaxBatchDelay: Duration(50 * time.Millisecond),
+			MaxBatchBytes: 4 << 20, MaxBatchDelay: Duration(250 * time.Millisecond),
 			GroupBuffer: 64 << 20, AgentBuffer: 512 << 20,
 		},
 		Read:       Read{Cache: 256 << 20, HeadRefresh: Duration(100 * time.Millisecond)},

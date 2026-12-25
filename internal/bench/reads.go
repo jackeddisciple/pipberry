@@ -31,7 +31,7 @@ func (r *reads) do(ctx context.Context, at request) error {
 	if !r.point.AtEnd {
 		offset = rand.New(rand.NewPCG(r.seed, uint64(at.n))).Uint64N(r.records)
 	}
-	c := r.consumer(at.partition, pipberry.FromOffset(offset))
+	c := r.consumer(at.partition, pipberry.FromOffset(offset), pipberry.StopAtEnd())
 	once, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if !c.Next(once) {
@@ -45,8 +45,8 @@ func (r *reads) do(ctx context.Context, at request) error {
 	return nil
 }
 
-func (r *reads) consumer(partition int, from pipberry.ConsumerOption) *pipberry.Consumer {
-	opts := []pipberry.ConsumerOption{from, pipberry.MaxBytes(uint32(r.point.FetchBytes)), pipberry.StopAtEnd()}
+func (r *reads) consumer(partition int, opts ...pipberry.ConsumerOption) *pipberry.Consumer {
+	opts = append(opts, pipberry.MaxBytes(uint32(r.point.FetchBytes)))
 	if r.point.Fresh {
 		opts = append(opts, pipberry.Fresh())
 	}
@@ -55,7 +55,7 @@ func (r *reads) consumer(partition int, from pipberry.ConsumerOption) *pipberry.
 
 // whole reads a partition from its first record to its last.
 func (r *reads) whole(ctx context.Context, partition int) error {
-	c := r.consumer(partition, pipberry.FromBeginning())
+	c := r.consumer(partition, pipberry.FromBeginning(), pipberry.StopAtEnd())
 	for c.Next(ctx) {
 		r.brought.Add(int64(len(c.Record().Value)))
 	}
@@ -63,6 +63,26 @@ func (r *reads) whole(ctx context.Context, partition int) error {
 		return errors.New("the log ends too early")
 	}
 	return c.Err()
+}
+
+// follow has the point's consumers read what is appended from now on, until
+// stop is called.
+func (r *reads) follow(ctx context.Context) (stop func() error) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() {
+		done <- each(r.point.Consumers*r.point.Partitions, func(i int) error {
+			c := r.consumer(i%r.point.Partitions, pipberry.FromEnd())
+			for c.Next(ctx) {
+				r.brought.Add(int64(len(c.Record().Value)))
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
+			return c.Err()
+		})
+	}()
+	return func() error { cancel(); return <-done }
 }
 
 // readAll has so many readers go through all partitions once, each through
