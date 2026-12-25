@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/offsets"
 	"github.com/jackeddisciple/pipberry/internal/core/packer"
@@ -70,6 +72,8 @@ type AgentConfig struct {
 	Liveness *liveness.Config
 	Version  string
 	Logger   *slog.Logger
+	// Traces, if set, takes the spans of appends.
+	Traces trace.TracerProvider
 }
 
 // Agent serves groups. Groups open on first use: the writer recovers the
@@ -83,6 +87,8 @@ type Agent struct {
 	offsets *runtime.Actor
 	log     *slog.Logger
 	meters  *telemetry
+	// tracer is nil if nobody takes traces.
+	tracer trace.Tracer
 
 	mu      sync.Mutex
 	topics  map[string]*format.TopicRevision
@@ -163,6 +169,9 @@ func StartAgent(ctx context.Context, cfg AgentConfig) (*Agent, error) {
 		return nil, err
 	}
 	a := &Agent{cfg: cfg, log: log, meters: newTelemetry(cfg.Agent), topics: map[string]*format.TopicRevision{}, groups: map[string]*group{}, readers: map[string]*runtime.Actor{}, moving: make(chan struct{}, DefaultOpenParallel)}
+	if cfg.Traces != nil {
+		a.tracer = cfg.Traces.Tracer("github.com/jackeddisciple/pipberry")
+	}
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.rt = runtime.New(runtime.Config{
 		Store: store.Protect(cfg.Store, store.RoleAgent), NewEnv: cfg.NewEnv, Workers: cfg.Workers, MaxGroupBytes: cfg.MaxGroupBytes, MaxAgentBytes: cfg.MaxAgentBytes,
@@ -496,6 +505,7 @@ func (a *Agent) route(ctx context.Context, p writer.Produce) (res writer.Result,
 		if res.Attempt != nil && !res.Code.Succeeded() {
 			res.Reason += " (attempt " + res.Attempt.ID + ")"
 		}
+		a.traced(ctx, &p, res, err, began)
 	}()
 	res, err = a.produce(ctx, p)
 	if err != nil || res.Code != core.NotOwner {

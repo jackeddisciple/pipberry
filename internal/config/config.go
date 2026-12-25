@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"reflect"
 	"slices"
@@ -112,6 +113,10 @@ type GC struct {
 type Telemetry struct {
 	LogLevel  slog.Level `yaml:"log_level"`
 	LogFormat string     `yaml:"log_format"`
+	// OTLPEndpoint is where traces go. TraceRatio is the share of appends
+	// without trouble among them, the others all go.
+	OTLPEndpoint string  `yaml:"otlp_endpoint"`
+	TraceRatio   float64 `yaml:"trace_ratio"`
 }
 
 type Simulation struct {
@@ -138,7 +143,7 @@ func Defaults() Config {
 		Checkpoint: Checkpoint{EveryGenerations: 1000, MaxInterval: Duration(5 * time.Minute)},
 		Retention:  Retention{CheckInterval: Duration(5 * time.Minute)},
 		GC:         GC{Grace: Duration(24 * time.Hour)},
-		Telemetry:  Telemetry{LogLevel: slog.LevelInfo, LogFormat: "json"},
+		Telemetry:  Telemetry{LogLevel: slog.LevelInfo, LogFormat: "json", TraceRatio: 0.1},
 		Simulation: Simulation{Profile: "s3-strong"},
 	}
 }
@@ -203,6 +208,9 @@ func (c *Config) Validate() error {
 			return bad("server.advertise_url", "%v", err)
 		}
 	}
+	if u, err := url.Parse(c.Telemetry.OTLPEndpoint); err != nil || c.Telemetry.OTLPEndpoint != "" && (u.Host == "" || u.Scheme != "http" && u.Scheme != "https") {
+		return bad("telemetry.otlp_endpoint", "%q is not an http or https URL", c.Telemetry.OTLPEndpoint)
+	}
 	w := c.Write
 	switch {
 	case c.Server.Listen == "":
@@ -223,6 +231,8 @@ func (c *Config) Validate() error {
 		return bad("checkpoint.every_generations", "must be positive")
 	case c.Telemetry.LogFormat != "json" && c.Telemetry.LogFormat != "text":
 		return bad("telemetry.log_format", "%q is not json or text", c.Telemetry.LogFormat)
+	case c.Telemetry.TraceRatio < 0 || c.Telemetry.TraceRatio > 1:
+		return bad("telemetry.trace_ratio", "%v is not between 0 and 1", c.Telemetry.TraceRatio)
 	case c.Simulation.Profile == "":
 		return bad("simulation.profile", "required")
 	}

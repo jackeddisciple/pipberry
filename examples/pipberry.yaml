@@ -51,6 +51,8 @@ gc:
 telemetry:
   log_level: info                  # debug has every commit and request; no level has keys or values of records
   log_format: json                 # or text
+  otlp_endpoint: ""                # an OpenTelemetry collector, such as http://localhost:4318; empty sends no traces
+  trace_ratio: 0.1                 # the share of appends that go well; those with trouble all go
 simulation:
   seed: 0                          # 0 = random, printed at start
   profile: s3-strong

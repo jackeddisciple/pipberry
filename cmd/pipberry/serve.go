@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.opentelemetry.io/otel"
 
 	"github.com/jackeddisciple/pipberry/internal/budget"
 	"github.com/jackeddisciple/pipberry/internal/config"
@@ -372,7 +373,22 @@ func (c *cli) serve(ctx context.Context, o serveOptions) error {
 	if err != nil {
 		return err
 	}
-	a, err := server.StartAgent(ctx, agentConfig(o, cache, ln.Addr(), log))
+	ac := agentConfig(o, cache, ln.Addr(), log)
+	if to := o.cfg.Telemetry.OTLPEndpoint; to != "" {
+		traces, err := server.NewTraces(ctx, server.TracesConfig{Endpoint: to, Ratio: o.cfg.Telemetry.TraceRatio, Agent: o.agent, Cluster: o.cfg.Cluster, Version: version})
+		if err != nil {
+			ln.Close()
+			return err
+		}
+		otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { log.Warn("traces", "err", err) }))
+		defer func() {
+			last, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = traces.Shutdown(last)
+		}()
+		ac.Traces = traces
+	}
+	a, err := server.StartAgent(ctx, ac)
 	if err != nil {
 		ln.Close()
 		return err

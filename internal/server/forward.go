@@ -49,8 +49,10 @@ func (f *forwarder) client(endpoint string) pipberryv1connect.LogServiceClient {
 func (f *forwarder) produce(ctx context.Context, owner, endpoint string, in *connect.Request[pipberryv1.ProduceRequest]) (*connect.Response[pipberryv1.ProduceResponse], error) {
 	req := connect.NewRequest(in.Msg)
 	req.Header().Set(ForwardedHeader, f.self)
-	if auth := in.Header().Get("Authorization"); auth != "" {
-		req.Header().Set("Authorization", auth)
+	for _, name := range []string{"Authorization", "Traceparent", "Tracestate"} {
+		if v := in.Header().Get(name); v != "" {
+			req.Header().Set(name, v)
+		}
 	}
 	res, err := f.client(endpoint).Produce(ctx, req)
 	switch {

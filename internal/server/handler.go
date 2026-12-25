@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"go.opentelemetry.io/otel/propagation"
 
 	pipberryv1 "github.com/jackeddisciple/pipberry/api/gen/pipberry/v1"
 	"github.com/jackeddisciple/pipberry/api/gen/pipberry/v1/pipberryv1connect"
@@ -37,7 +38,7 @@ func (s service) Produce(ctx context.Context, req *connect.Request[pipberryv1.Pr
 	for i, r := range m.Records {
 		p.Records[i] = format.Record{Key: r.Key, Value: r.Value, Headers: headersIn(r.Headers)}
 	}
-	res, endpoint, err := s.a.route(ctx, p)
+	res, endpoint, err := s.a.route(traceContext.Extract(ctx, propagation.HeaderCarrier(req.Header())), p)
 	if err != nil {
 		return nil, err
 	}

@@ -79,6 +79,8 @@ func TestFileErrors(t *testing.T) {
 		"zero listing":      "liveness:\n  listing_interval: 0s\n",
 		"odd log level":     "telemetry:\n  log_level: chatty\n",
 		"odd log format":    "telemetry:\n  log_format: xml\n",
+		"odd collector":     "telemetry:\n  otlp_endpoint: localhost:4318\n",
+		"ratio above one":   "telemetry:\n  trace_ratio: 10\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got, err := Load(write(t, body), nil); err == nil {
