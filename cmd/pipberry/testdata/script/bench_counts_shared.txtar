@@ -1,0 +1,15 @@
+# So it is with one segment for all groups.
+localstore PIPBERRY_STORAGE_ENDPOINT
+exec pipberry bench run plan.yaml --out results
+stdout '^\| 0 +\| 100\.00% +\| -?[0-9]\.[0-9]% +\|$'
+stdout '^\| 64KiB +\| 100\.00% +\| -?[0-9]\.[0-9]% +\|$'
+
+-- plan.yaml --
+id: B-00
+title: Counted against the model
+runs: 1
+warmup: 1s
+measure: 8s
+show: [acked, off]
+base: {partitions: 4, rate: 100, bytes: 100, write.max_batch_delay: 500ms, write.shared_segments: true}
+vary: {write.inline_threshold: [0, 64KiB]}

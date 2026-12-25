@@ -164,5 +164,6 @@ Before a cluster holds anything that matters:
 | Versioning is off | otherwise what the collector deletes stays, and is paid for |
 
 What the code promises is tested on every push: that no token gets past its scopes, that nothing
-that came in over TLS goes on without, that MinIO holds each role to its policy, and that no record
-gets into a log, metric or trace.
+that came in over TLS goes on without, that MinIO holds each role to its policy, that no record gets
+into a log, metric or trace, and that no dependency has a known hole Pipberry could fall into. Every
+night the API, the tokens file and all decoders are fuzzed for half an hour on each of four machines.

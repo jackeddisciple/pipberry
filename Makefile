@@ -11,6 +11,7 @@ BUF_VERSION   := v1.76.0
 PROTOC_GEN_GO := v1.36.12
 PROTOC_GEN_CONNECT_GO := v1.21.1
 TOXIPROXY     := v2.13.0
+GOVULNCHECK   := v1.11.0
 BASE          ?= main
 MODULES       := . verifier bench/kafka
 FUZZTIME      ?= 1m
@@ -93,8 +94,12 @@ evidence: ## Regenerate docs/evidence from the tests that hold it
 	@$(GO) test ./internal/core/writer/ -run TestBoundaryMatrixDocIsCurrent -update
 
 .PHONY: fuzz
-fuzz: ## Run every fuzz target for FUZZTIME each (default 1m)
-	@scripts/fuzz.sh $(FUZZTIME)
+fuzz: ## Run every fuzz target for FUZZTIME each (default 1m), or a SHARD=i/n of them
+	@scripts/fuzz.sh $(FUZZTIME) $(SHARD)
+
+.PHONY: vuln
+vuln: ## Fail on known vulnerabilities in what Pipberry calls
+	@for m in $(MODULES); do (cd $$m && $(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK) ./...) || exit 1; done
 
 ## ---- api -----------------------------------------------------------------------
 

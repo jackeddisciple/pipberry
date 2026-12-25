@@ -175,6 +175,10 @@ func readGrants(file string) ([]Grant, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseGrants(file, raw)
+}
+
+func parseGrants(file string, raw []byte) ([]Grant, error) {
 	var out []Grant
 	names := map[string]bool{}
 	lines := bufio.NewScanner(bytes.NewReader(raw))
@@ -193,10 +197,13 @@ func readGrants(file string) ([]Grant, error) {
 		names[g.Name] = true
 		out = append(out, g)
 	}
+	if err := lines.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("%s holds no tokens", file)
 	}
-	return out, lines.Err()
+	return out, nil
 }
 
 var errNeedsToken = errors.New("a valid bearer token is required")

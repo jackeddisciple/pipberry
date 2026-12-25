@@ -186,3 +186,22 @@ func FuzzDecodeTopicRevision(f *testing.F) {
 		}
 	})
 }
+
+func FuzzDecodeClusterInfo(f *testing.F) {
+	for _, stride := range []Stride{0, 4096} {
+		b, err := EncodeClusterInfo(NewClusterInfo("c-1", 1762245304512, stride))
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(b)
+	}
+	f.Fuzz(func(t *testing.T, in []byte) {
+		c, err := DecodeClusterInfo(in)
+		if err != nil {
+			return
+		}
+		if out, err := EncodeClusterInfo(c); err != nil || !bytes.Equal(out, in) {
+			t.Fatalf("decode/encode changed bytes: %v\n in %s\nout %s", err, in, out)
+		}
+	})
+}

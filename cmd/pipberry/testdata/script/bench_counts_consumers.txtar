@@ -1,0 +1,16 @@
+# And so is what consumers have it read: every commit, and with one request
+# what there is in it for a partition. More of them cost no more.
+localstore PIPBERRY_STORAGE_ENDPOINT
+exec pipberry bench run consumers.yaml --out results
+stdout '^\| 1 +\| 100\.00% +\| -?[0-9]\.[0-9]% +\|$'
+stdout '^\| 3 +\| 100\.00% +\| -?[0-9]\.[0-9]% +\|$'
+
+-- consumers.yaml --
+id: B-00
+title: Consumers that keep up
+runs: 1
+warmup: 1s
+measure: 8s
+show: [acked, off]
+base: {partitions: 8, cg_size: 4, rate: 100, bytes: 100, write.max_batch_delay: 500ms, read.head_refresh: 250ms}
+vary: {consumers: [1, 3]}

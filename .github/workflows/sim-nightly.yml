@@ -8,6 +8,9 @@ on:
       seeds:
         description: swarm seeds across the four shards (a release runs 1000000)
         default: "100000"
+      fuzztime:
+        description: how long each fuzz target runs, a quarter of them on each of four shards (a release runs 10m)
+        default: 5m
 
 permissions:
   contents: read
@@ -67,6 +70,34 @@ jobs:
         with:
           name: sim-groups-${{ matrix.cg_size }}
           path: sim-out/
+          if-no-files-found: ignore
+
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.mod"
+      - name: go on from the inputs of earlier nights
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/go-build/fuzz
+          key: fuzz-${{ matrix.shard }}-${{ github.run_id }}
+          restore-keys: fuzz-${{ matrix.shard }}-
+      - name: every parser and the whole API, shard ${{ matrix.shard }} of 4
+        run: make fuzz FUZZTIME=${{ inputs.fuzztime || '5m' }} SHARD=${{ matrix.shard }}/4
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-${{ matrix.shard }}
+          path: "**/testdata/fuzz/"
           if-no-files-found: ignore
 
   determinism:

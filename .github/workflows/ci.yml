@@ -41,6 +41,8 @@ jobs:
         run: make pipberrylint
       - name: go mod tidy
         run: make tidy-check
+      - name: known vulnerabilities
+        run: make vuln
       - name: buf lint, format and generated code
         run: |
           curl -fsSL "https://github.com/bufbuild/buf/releases/download/${BUF_VERSION}/buf-Linux-x86_64" -o "$(go env GOPATH)/bin/buf"
