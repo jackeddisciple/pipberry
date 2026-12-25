@@ -48,19 +48,20 @@ func TestEveryScenarioIsSampled(t *testing.T) {
 	}
 }
 
-// The verifier warns of a create that came after its slot was pruned. The
-// simulator knows which did, and only those are expected.
-func TestLateCreatesAreNoDamage(t *testing.T) {
+// The verifier warns of what pruning left behind, such as a create that came
+// after its slot was emptied. The simulator knows what that is, and nothing
+// else is expected.
+func TestWhatPruningLeftBehindIsNoDamage(t *testing.T) {
 	sc, _ := sim.Lookup("SC-15")
 	var mu sync.Mutex
-	late, seeds := 0, 24
+	left, seeds := 0, 24
 	for _, extra := range []uint64{0, 1} {
 		p := Plan{Scenarios: []sim.Scenario{sc}, Seeds: seeds, Shards: 1, Parallel: 4, Verify: 1, Audit: func(_ context.Context, w *sim.World) (out []audit.Finding, _ error) {
 			mu.Lock()
 			defer mu.Unlock()
 			for gen := range uint64(500) {
-				if w.CameLate("orders.g0", gen) {
-					late++
+				if w.LeftBehind("orders.g0", gen) {
+					left++
 					out = append(out, audit.Finding{Code: "V-18", Severity: "warning", CG: "orders.g0", Gen: gen + extra*1000})
 				}
 			}
@@ -70,8 +71,8 @@ func TestLateCreatesAreNoDamage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if late == 0 || rep.Verified != seeds || (rep.Failed != 0) != (extra != 0) {
-			t.Fatalf("%d late creates, %+v", late, rep)
+		if left == 0 || rep.Verified != seeds || (rep.Failed != 0) != (extra != 0) {
+			t.Fatalf("%d left behind, %+v", left, rep)
 		}
 	}
 }

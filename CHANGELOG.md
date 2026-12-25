@@ -91,6 +91,8 @@ spend: $0. R2 got 29,526 requests, all of them free.
 - `sim campaign` printed a rerun command without `--file` and `--latency` when only the verifier had
   found something.
 - `pipberry provider` told Toxiproxy to use a port that the system could give to another program first.
+- `sim campaign --verify` reported a pruned log as wrong when the delete of an old record got lost. The
+  next collection removes such a record, and nobody reads it. One in a million swarm seeds showed it.
 
 ### Known limits
 - All benchmarks ran on one laptop, Kafka's too. They compare settings and say little about a cluster.

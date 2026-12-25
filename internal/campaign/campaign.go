@@ -222,7 +222,7 @@ func Execute(ctx context.Context, p Plan, progress func(done, total int)) (*Repo
 						continue
 					}
 					// Such a record is what the verifier warns of, and no damage.
-					found = slices.DeleteFunc(found, func(f audit.Finding) bool { return f.Code == zombie && w.CameLate(f.CG, f.Gen) })
+					found = slices.DeleteFunc(found, func(f audit.Finding) bool { return f.Code == zombie && w.LeftBehind(f.CG, f.Gen) })
 					runs[i].Verified, runs[i].Findings = true, found
 				}
 				if progress != nil {

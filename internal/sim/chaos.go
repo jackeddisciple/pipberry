@@ -227,6 +227,9 @@ type pauseTrigger struct {
 // sent is the store's hook for every request sent: a commit create from an
 // armed owner pauses it right there, with its request on the wire.
 func (w *World) sent(lane, op, key string) {
+	if op == "delete" {
+		w.watch.asking(key)
+	}
 	t, ok := w.pauses[lane]
 	if ok && op == "put" && len(key) > len(t.prefix) && key[:len(t.prefix)] == t.prefix {
 		t.fire()

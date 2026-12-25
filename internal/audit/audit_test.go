@@ -10,6 +10,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/audit"
 	"github.com/jackeddisciple/pipberry/internal/audit/audittest"
 	"github.com/jackeddisciple/pipberry/internal/sim"
+	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/s3"
 )
 
@@ -49,13 +50,45 @@ func TestSimulatedHistoriesAuditClean(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				// A create that came after its slot was pruned is no damage.
-				bad := slices.DeleteFunc(r.Bad(), func(f audit.Finding) bool { return f.Code == "V-18" && w.CameLate(f.CG, f.Gen) })
+				// What pruning left behind is no damage.
+				bad := slices.DeleteFunc(r.Bad(), func(f audit.Finding) bool { return f.Code == "V-18" && w.LeftBehind(f.CG, f.Gen) })
 				if len(bad) > 0 || !r.Complete || r.Summary.Records == 0 {
 					t.Errorf("seed %d: %d records, %q %s", 700+seed, r.Summary.Records, bad, r.Reason)
 				}
 			}
 		})
+	}
+}
+
+// A collector that stops, or whose deletes get lost, leaves records behind
+// where others are gone. The verifier warns of each, and the simulator knows
+// which those are.
+func TestRecordsThatOutliveTheirDeleteAreNoDamage(t *testing.T) {
+	t.Parallel()
+	program := audittest.Program(t)
+	sc, _ := sim.Lookup("SC-15")
+	warned := 0
+	for seed := range uint64(24) {
+		cfg := sc.Build(seed)
+		cfg.Store.Faults.Rules = []sim.StoreRule{{Kind: sim.Hang, P: sim.Percent(15), Op: store.OpDelete, Match: "/log/"}}
+		// Nor does anything come late.
+		cfg.Disrupt, cfg.Pause = sim.Disruption{}, sim.PauseOwner{}
+		w := sim.NewWorld(cfg)
+		if r := w.Run(); !r.OK() {
+			t.Fatalf("seed %d: %v", seed, r.Violations)
+		}
+		r, err := audit.Snapshot(t.Context(), program, bucket(t, w), "--deep")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range r.Bad() {
+			if warned++; f.Code != "V-18" || !w.LeftBehind(f.CG, f.Gen) {
+				t.Errorf("seed %d: %s", seed, f)
+			}
+		}
+	}
+	if warned == 0 {
+		t.Fatal("every delete landed")
 	}
 }
 

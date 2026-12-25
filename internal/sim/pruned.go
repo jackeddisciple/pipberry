@@ -23,6 +23,8 @@ type prunedLog struct {
 	// gone holds each deleted record, and what a late create put there, or
 	// nil.
 	gone map[uint64][]byte
+	// asked are the records whose delete was sent, landed or not.
+	asked map[uint64]bool
 	// ckpts are the generations of every checkpoint that landed.
 	ckpts []uint64
 }
@@ -30,7 +32,7 @@ type prunedLog struct {
 func (o *watcher) prunedLog(cg string) *prunedLog {
 	p := o.pruned[cg]
 	if p == nil {
-		p = &prunedLog{gone: map[uint64][]byte{}}
+		p = &prunedLog{gone: map[uint64][]byte{}, asked: map[uint64]bool{}}
 		o.pruned[cg] = p
 	}
 	return p
@@ -51,11 +53,24 @@ func (o *watcher) late(cg string, gen uint64, body []byte) bool {
 	return true
 }
 
-// CameLate reports whether the slot was pruned and then filled by a create
-// that had been on its way for that long. Nobody takes it for the log.
-func (w *World) CameLate(cg string, gen uint64) bool {
+// asking sees each key as a delete of it is sent.
+func (o *watcher) asking(key string) {
+	if cg, gen, err := format.ParseLogKey(key); err == nil {
+		o.prunedLog(cg).asked[gen] = true
+	}
+}
+
+// LeftBehind reports whether pruning is rid of the record in this slot: its
+// delete was sent and never landed, or it did and a create that had been on
+// its way for that long filled the slot again. Nobody takes either for the
+// log.
+func (w *World) LeftBehind(cg string, gen uint64) bool {
 	p := w.watch.pruned[cg]
-	return p != nil && p.gone[gen] != nil
+	if p == nil {
+		return false
+	}
+	late, gone := p.gone[gen]
+	return late != nil || p.asked[gen] && !gone
 }
 
 // misled reports whether st ends in a takeover that came too late. It fences

@@ -42,7 +42,9 @@ MiB/s, but fewer wherever the store takes longer than a flush interval; none of 
 failed through 57 crashes, and four more such runs were kept and audited: all 162,689 appends are in
 their logs once, without a gap. On R2 over a home connection p50 1.8 and p99 3.7 s. 28 of 28 planted
 bugs caught within a median of 10 seeds; 71 kinds of damage named; 90,000 new seeds of SC-05, SC-06,
-SC-07 and SC-14 clean.
+SC-07 and SC-14 clean. 1,075,000 more swarm seeds on GitHub's runners (7.8 billion events, 114 million
+faults, 6 million takeovers, 56,580 buckets audited) had one alarm, and that was a false one: a record
+whose delete got lost looked to a campaign like one that should not be there.
 Requests used: R2 15,195 class A, 3,487 class B and 10,844 deletes, two discarded runs included, all
 of it free.
 Open issues: everything was measured on one laptop, Kafka too, and only the targets and the providers

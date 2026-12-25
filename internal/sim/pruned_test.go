@@ -135,6 +135,31 @@ func TestCreatesThatComeTooLateAreNotTheLog(t *testing.T) {
 	}
 }
 
+func TestOnlyWhatPruningIsRidOfIsLeftBehind(t *testing.T) {
+	w, _, cg := prunedRun(t)
+	p := w.watch.pruned[cg]
+	gen := slices.Min(slices.Collect(maps.Keys(p.gone)))
+	key, raw := format.LogKey(cg, gen), w.watch.l.groups[cg].raws[gen-1]
+	delete(p.gone, gen)
+	delete(p.asked, gen)
+	w.st.created[key] = true
+	for _, step := range []struct {
+		what string
+		do   func()
+		want bool
+	}{
+		{"nobody asked for its delete", func() {}, false},
+		{"its delete is on its way", func() { w.sent("gc", "delete", key) }, true},
+		{"the delete landed", func() { w.watch.deleting(key) }, false},
+		{"a create came late", func() { w.watch.landed(key, raw) }, true},
+		{"that one was deleted too", func() { w.watch.deleting(key) }, false},
+	} {
+		if step.do(); w.LeftBehind(cg, gen) != step.want || len(w.violations) != 0 {
+			t.Fatalf("%s: left behind is %v, %v", step.what, !step.want, w.violations)
+		}
+	}
+}
+
 func TestCheckCatchesAPrunedLogThatCannotBeReadAgain(t *testing.T) {
 	w, whole, cg := prunedRun(t)
 	ckpts := keys(whole, "cg/"+cg+"/ckpt/")
