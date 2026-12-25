@@ -50,6 +50,8 @@ jobs:
           make proto-check
       - name: buf breaking
         run: make proto-breaking BASE=${{ github.event.pull_request.base.sha || github.event.before || 'HEAD~1' }}
+      - name: alerts go off when they should
+        run: make test-alerts
       - name: every round of the core's property tests
         run: make test-core
       - name: planted bugs

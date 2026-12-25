@@ -68,6 +68,13 @@ test-core: ## Every round of the core's property tests, without the race detecto
 test-planted: ## Every bug planted in the core trips the invariant it breaks
 	@$(GO) test -tags planted -count=1 -run Plant ./internal/env/ ./internal/sim/ ./internal/check/ ./internal/minimize/ ./internal/zoo/
 
+# promtool of the PATH if there is one, or else that of the image.
+PROMTOOL ?= $(shell command -v promtool || echo docker run --rm -v $(CURDIR)/deploy/prometheus:/rules:ro -w /rules --entrypoint promtool $$(awk '/image: prom.prometheus/ {print $$2}' deploy/docker-compose.yml))
+
+.PHONY: test-alerts
+test-alerts: ## Every alert goes off when it should and stays quiet when it should not
+	@cd deploy/prometheus && $(PROMTOOL) check rules pipberry.rules.yml && $(PROMTOOL) test rules pipberry.rules_test.yml
+
 .PHONY: cover
 cover: ## Test coverage report for the engine module
 	@$(GO) test -count=1 -coverprofile=coverage.out ./...
@@ -118,8 +125,8 @@ proto-breaking: ## Fail on wire or JSON breaking changes against BASE (default m
 ## ---- object store -----------------------------------------------------------
 
 .PHONY: minio-up
-minio-up: ## Start MinIO on 127.0.0.1:$(MINIO_PORT) and wait until it is ready
-	@PIPBERRY_MINIO_PORT=$(MINIO_PORT) $(COMPOSE) up -d minio
+minio-up: ## Start MinIO on 127.0.0.1:$(MINIO_PORT), unless one is there, and wait until it is ready
+	@curl -fs -o /dev/null http://127.0.0.1:$(MINIO_PORT)/minio/health/live 2>/dev/null || PIPBERRY_MINIO_PORT=$(MINIO_PORT) $(COMPOSE) up -d minio
 	@for i in $$(seq 1 60); do \
 		curl -fs -o /dev/null http://127.0.0.1:$(MINIO_PORT)/minio/health/live 2>/dev/null && exit 0; sleep 0.5; \
 	done; echo "minio did not become ready"; $(COMPOSE) logs minio; exit 1

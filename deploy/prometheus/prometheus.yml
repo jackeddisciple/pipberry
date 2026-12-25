@@ -1,0 +1,11 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+
+rule_files: [pipberry.rules.yml]
+
+scrape_configs:
+  - job_name: pipberry
+    file_sd_configs: [{files: [targets.yml]}]
+    # Agents that need a token want one that may read metrics:
+    # authorization: {credentials_file: token}

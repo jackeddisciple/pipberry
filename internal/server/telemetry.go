@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -49,11 +50,14 @@ var (
 	takeoverReasons = []format.ChangeReason{format.ReasonTakeover, format.ReasonHandoff}
 	stepdownReasons = []string{steppedFenced, steppedHandoff, steppedHalted}
 	readModes       = []reader.Mode{reader.Cached, reader.Fresh}
+	appendCodes     = []core.Code{core.Committed, core.Duplicate, core.NotOwner, core.UnknownResult, core.Unavailable, core.OutOfOrderSequence, core.UnknownProducer, core.InvalidRequest, core.TopicNotFound}
 )
 
 // telemetry is what an agent has to say about itself at /metrics.
 type telemetry struct {
 	self     string
+	results  map[core.Code]*atomic.Uint64
+	gaveUp   atomic.Uint64
 	appends  [numStages]*metrics.Histogram
 	fetches  map[reader.Mode]*metrics.Histogram
 	outcomes map[writer.Outcome]*atomic.Uint64
@@ -71,9 +75,12 @@ type groupMeters struct {
 }
 
 func newTelemetry(self string) *telemetry {
-	t := &telemetry{self: self, fetches: map[reader.Mode]*metrics.Histogram{}, outcomes: map[writer.Outcome]*atomic.Uint64{}, alerts: map[core.AlertCode]*atomic.Uint64{}, groups: map[string]*groupMeters{}}
+	t := &telemetry{self: self, results: map[core.Code]*atomic.Uint64{}, fetches: map[reader.Mode]*metrics.Histogram{}, outcomes: map[writer.Outcome]*atomic.Uint64{}, alerts: map[core.AlertCode]*atomic.Uint64{}, groups: map[string]*groupMeters{}}
 	for i := range t.appends {
 		t.appends[i] = metrics.NewHistogram(metrics.Latencies...)
+	}
+	for _, c := range appendCodes {
+		t.results[c] = new(atomic.Uint64)
 	}
 	for _, m := range readModes {
 		t.fetches[m] = metrics.NewHistogram(metrics.Latencies...)
@@ -147,9 +154,17 @@ func stagesOf(r writer.Result, all time.Duration) [numStages]time.Duration {
 	return out
 }
 
-// appended times an append that was committed. One that failed or was
-// committed before says nothing about how long appends take.
-func (t *telemetry) appended(r writer.Result, all time.Duration) {
+// appended counts an append, and times it if it was committed. One that failed
+// or was committed before says nothing about how long appends take. With an
+// error nobody was there any more to hear the answer.
+func (t *telemetry) appended(r writer.Result, err error, all time.Duration) {
+	if err != nil {
+		t.gaveUp.Add(1)
+		return
+	}
+	if n := t.results[r.Code]; n != nil {
+		n.Add(1)
+	}
 	if r.Code != core.Committed || r.Attempt == nil {
 		return
 	}
@@ -183,7 +198,12 @@ func about(w *metrics.Writer, agent, cluster, version string) {
 }
 
 func (t *telemetry) write(w *metrics.Writer) {
-	const appends, outcomes, alerts = "pipberry_append_latency_seconds", "pipberry_commit_outcomes_total", "pipberry_alerts_total"
+	const results, appends, outcomes, alerts = "pipberry_appends_total", "pipberry_append_latency_seconds", "pipberry_commit_outcomes_total", "pipberry_alerts_total"
+	w.Counter(results, "Appends by what the client heard.")
+	for _, c := range appendCodes {
+		w.Sample(results, float64(t.results[c].Load()), "result", strings.ToLower(c.String()))
+	}
+	w.Sample(results, float64(t.gaveUp.Load()), "result", "gave_up")
 	w.Histogram(appends, "Time committed appends spent in each stage, and all in all.")
 	for s, h := range t.appends {
 		w.Distribution(appends, h, "stage", stage(s).String())

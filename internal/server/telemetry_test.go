@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http/httptest"
 	"testing"
@@ -50,6 +51,44 @@ func TestAppendsAreTimedByStage(t *testing.T) {
 	got = scrape(t, s.url, "")
 	if got[appendSeconds("count", "readback")] != 1 || got[appendSeconds("count", "all")] != 6 {
 		t.Errorf("a lost answer: %v read-backs in %v appends", got[appendSeconds("count", "readback")], got[appendSeconds("count", "all")])
+	}
+}
+
+// How many appends failed is what the errors of an agent are measured by, so
+// one whose client did not wait for the answer counts too.
+func TestAppendsAreCountedByResult(t *testing.T) {
+	bucket := memory.New(memory.Config{})
+	a := startTuned(t, bucket, func(c *AgentConfig) { c.Writer.MaxBatchDelay = 50 * time.Millisecond })
+	mustCreate(t, a, "orders", 1)
+	produce := func(seq uint64, want core.Code) {
+		t.Helper()
+		mustProduce(t, a, writer.Produce{Topic: "orders", Producer: producerA, Seq: seq, Records: recs("r", 1)}, want)
+	}
+	produce(0, core.Committed)
+	produce(1, core.Committed)
+	produce(0, core.Duplicate)
+	produce(9, core.OutOfOrderSequence)
+	mustProduce(t, a, writer.Produce{Topic: "nope", Producer: producerA, Records: recs("r", 1)}, core.TopicNotFound)
+	hasty, cancel := context.WithTimeout(testCtx(t), 5*time.Millisecond)
+	defer cancel()
+	if _, _, err := a.route(hasty, writer.Produce{Topic: "orders", Producer: producerA, Seq: 2, Records: recs("r", 1)}); err == nil {
+		t.Fatal("answered before the batch was due")
+	}
+	b := startAgent(t, bucket, "agent-b")
+	if res, _, err := b.TakeOver(testCtx(t), "orders", 0); err != nil || res.Code != core.OK {
+		t.Fatalf("%+v %v", res, err)
+	}
+	produce(3, core.NotOwner)
+	srv := httptest.NewServer(NewHandler(a, HTTPConfig{}))
+	defer srv.Close()
+	got := scrape(t, srv.URL, "")
+	for result, want := range map[string]float64{
+		"committed": 2, "duplicate": 1, "out_of_order_sequence": 1, "topic_not_found": 1, "gave_up": 1, "not_owner": 1,
+		"unavailable": 0, "unknown_result": 0, "unknown_producer": 0, "invalid_request": 0,
+	} {
+		if n, ok := got[fmt.Sprintf("pipberry_appends_total{result=%q}", result)]; !ok || n != want {
+			t.Errorf("%v appends were %s (there: %t), want %v", n, result, ok, want)
+		}
 	}
 }
 

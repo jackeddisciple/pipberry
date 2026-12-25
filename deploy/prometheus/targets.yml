@@ -1,0 +1,6 @@
+# Who is scraped. Prometheus sees changes by itself. An agent on Linux has to
+# listen on more than 127.0.0.1 to be reached from a container.
+- targets: [host.docker.internal:9090]
+  labels: {role: agent}
+# - targets: [host.docker.internal:9091]
+#   labels: {role: collector}

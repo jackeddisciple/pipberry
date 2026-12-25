@@ -1,0 +1,162 @@
+# promtool test rules. Every alert goes off once here, and has a case that is
+# close and must not.
+rule_files: [pipberry.rules.yml]
+evaluation_interval: 15s
+
+tests:
+  - name: a healthy cluster is quiet
+    interval: 15s
+    input_series:
+      - {series: 'up{job="pipberry",instance="a"}', values: '1x480'}
+      - {series: 'pipberry_commit_outcomes_total{instance="a",outcome="committed"}', values: '0+60x480'}
+      - {series: 'pipberry_appends_total{instance="a",result="committed"}', values: '0+100x480'}
+      - {series: 'pipberry_appends_total{instance="a",result="unavailable"}', values: '0+2x480'}
+      - {series: 'pipberry_appends_total{instance="a",result="not_owner"}', values: '0+50x480'}
+      - {series: 'pipberry_commit_outcomes_total{instance="a",outcome="fenced"}', values: '0 1x479'}
+      - {series: 'pipberry_commit_outcomes_total{instance="a",outcome="readback_ours"}', values: '0 5x479'}
+      - {series: 'pipberry_commit_outcomes_total{instance="a",outcome="impossible"}', values: '0x480'}
+      - {series: 'pipberry_alerts_total{instance="a",code="corrupt_chain"}', values: '0x480'}
+      - {series: 'pipberry_alerts_total{instance="a",code="uncertain"}', values: '0 1x479'}
+      - {series: 'pipberry_group_state{instance="a",cg="orders.g0",state="serving"}', values: '1x480'}
+      - {series: 'pipberry_cluster_groups{instance="a",owned="false"}', values: '0x480'}
+      - {series: 'pipberry_store_requests_total{instance="a",outcome="ok"}', values: '0+100x480'}
+      - {series: 'pipberry_store_requests_total{instance="a",outcome="not_found"}', values: '0+100x480'}
+      - {series: 'pipberry_store_requests_total{instance="a",outcome="ambiguous"}', values: '0+4x480'}
+      - {series: 'pipberry_buffer_bytes{job="pipberry",instance="a",scope="agent"}', values: '700x480'}
+      - {series: 'pipberry_buffer_limit_bytes{job="pipberry",instance="a",scope="agent"}', values: '1000x480'}
+      - {series: 'pipberry_budget_used_ratio{instance="a",provider="cloudflare-r2",billing_class="class_a",window="month"}', values: '0.79x480'}
+      - {series: 'pipberry_takeovers_total{instance="a",cg="orders.g0",reason="takeover"}', values: '0 1x479'}
+      - {series: 'pipberry_takeovers_total{instance="a",cg="orders.g0",reason="handoff"}', values: '0+1x480'}
+      - {series: 'pipberry_append_latency_seconds_bucket{instance="a",stage="all",le="0.5"}', values: '0+100x480'}
+      - {series: 'pipberry_append_latency_seconds_bucket{instance="a",stage="all",le="1"}', values: '0+100x480'}
+      - {series: 'pipberry_append_latency_seconds_bucket{instance="a",stage="all",le="+Inf"}', values: '0+100x480'}
+      - {series: 'pipberry_orphan_segments{instance="gc",class="open_slot"}', values: '5x480'}
+    alert_rule_test: &quiet
+      - {eval_time: 90m, alertname: PipberryImpossibleCommit}
+      - {eval_time: 90m, alertname: PipberryCorruptChain}
+      - {eval_time: 90m, alertname: PipberryGroupHalted}
+      - {eval_time: 90m, alertname: PipberryGroupUncertain}
+      - {eval_time: 90m, alertname: PipberryAppendsFailing}
+      - {eval_time: 90m, alertname: PipberryGroupsWithoutOwner}
+      - {eval_time: 90m, alertname: PipberryAgentDown}
+      - {eval_time: 90m, alertname: PipberryAppendsSlow}
+      - {eval_time: 90m, alertname: PipberryStoreFailing}
+      - {eval_time: 90m, alertname: PipberryBufferFull}
+      - {eval_time: 90m, alertname: PipberryGroupKeepsMoving}
+      - {eval_time: 90m, alertname: PipberryBudgetHigh}
+      - {eval_time: 90m, alertname: PipberryCollectorStale}
+      - {eval_time: 90m, alertname: PipberryOrphansGrowing}
+
+  - name: an impossible commit goes off at once
+    interval: 15s
+    input_series:
+      - {series: 'pipberry_commit_outcomes_total{instance="a",outcome="impossible"}', values: '0x20 1x20'}
+      - {series: 'pipberry_alerts_total{instance="a",code="impossible_state"}', values: '0x20 1x20'}
+    alert_rule_test:
+      - {eval_time: 5m, alertname: PipberryImpossibleCommit}
+      - eval_time: 6m
+        alertname: PipberryImpossibleCommit
+        exp_alerts: [{exp_labels: {severity: critical, instance: a, outcome: impossible}, exp_annotations: {summary: "a found a record in a log that the protocol cannot have put there", runbook_url: "https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#impossible-commit"}}]
+      - eval_time: 6m
+        alertname: PipberryCorruptChain
+        exp_alerts: [{exp_labels: {severity: critical, instance: a, code: impossible_state}, exp_annotations: {summary: "a cannot trust what is stored: impossible_state", runbook_url: "https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#corrupt-chain"}}]
+
+  - name: a group that cannot find out is reported after two minutes, whichever state it is in
+    interval: 15s
+    input_series:
+      - {series: 'pipberry_group_state{instance="a",cg="orders.g0",state="uncertain"}', values: '1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _'}
+      - {series: 'pipberry_group_state{instance="a",cg="orders.g0",state="recovering"}', values: '_ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1'}
+      - {series: 'pipberry_group_state{instance="a",cg="orders.g1",state="halted"}', values: '_x3 1x20'}
+      # This one was over within a minute.
+      - {series: 'pipberry_group_state{instance="a",cg="orders.g2",state="uncertain"}', values: '1x3 stale'}
+    alert_rule_test:
+      - {eval_time: 1m45s, alertname: PipberryGroupUncertain}
+      - eval_time: 2m30s
+        alertname: PipberryGroupUncertain
+        exp_alerts: [{exp_labels: {severity: critical, instance: a, cg: orders.g0}, exp_annotations: {summary: "orders.g0 has taken no appends at a for 2 minutes", runbook_url: "https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#group-uncertain"}}]
+      - {eval_time: 1m30s, alertname: PipberryGroupHalted}
+      - eval_time: 3m
+        alertname: PipberryGroupHalted
+        exp_alerts: [{exp_labels: {severity: critical, instance: a, cg: orders.g1, state: halted}, exp_annotations: {summary: "orders.g1 is stopped at a", runbook_url: "https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#group-halted"}}]
+
+  - name: groups that nobody takes over
+    interval: 15s
+    input_series:
+      # b saw the crash later. Only what all agree on counts.
+      - {series: 'pipberry_cluster_groups{instance="a",owned="false"}', values: '0x3 4x20'}
+      - {series: 'pipberry_cluster_groups{instance="b",owned="false"}', values: '0x5 4x20'}
+      - {series: 'up{job="pipberry",instance="c"}', values: '1x3 0x20'}
+    alert_rule_test:
+      - {eval_time: 3m, alertname: PipberryGroupsWithoutOwner}
+      - eval_time: 4m
+        alertname: PipberryGroupsWithoutOwner
+        exp_alerts: [{exp_labels: {severity: critical}, exp_annotations: {summary: "4 groups have no agent that is up", runbook_url: "https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#groups-without-an-owner"}}]
+      - {eval_time: 1m30s, alertname: PipberryAgentDown}
+      - eval_time: 3m
+        alertname: PipberryAgentDown
+        exp_alerts: [{exp_labels: {severity: warning, job: pipberry, instance: c}, exp_annotations: {summary: "c does not answer", runbook_url: "https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#agent-down"}}]
+
+  - name: failing and slow appends, a failing store and a full buffer
+    interval: 15s
+    input_series:
+      - {series: 'pipberry_appends_total{instance="a",result="committed"}', values: '0+80x100'}
+      - {series: 'pipberry_appends_total{instance="a",result="unavailable"}', values: '0+10x100'}
+      - {series: 'pipberry_appends_total{instance="a",result="gave_up"}', values: '0+10x100'}
+      - {series: 'pipberry_append_latency_seconds_bucket{instance="a",stage="all",le="1"}', values: '0+98x100'}
+      - {series: 'pipberry_append_latency_seconds_bucket{instance="a",stage="all",le="1.5"}', values: '0+100x100'}
+      - {series: 'pipberry_append_latency_seconds_bucket{instance="a",stage="all",le="+Inf"}', values: '0+100x100'}
+      - {series: 'pipberry_store_requests_total{instance="a",outcome="ok"}', values: '0+90x100'}
+      - {series: 'pipberry_store_requests_total{instance="a",outcome="ambiguous"}', values: '0+10x100'}
+      - {series: 'pipberry_buffer_bytes{job="pipberry",instance="a",scope="agent"}', values: '900x100'}
+      - {series: 'pipberry_buffer_limit_bytes{job="pipberry",instance="a",scope="agent"}', values: '1000x100'}
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PipberryAppendsFailing
+        exp_alerts: [{exp_labels: {severity: critical, instance: a}, exp_annotations: {summary: "20% of the appends to a fail", runbook_url: "https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#appends-fail"}}]
+      - {eval_time: 9m, alertname: PipberryAppendsSlow}
+      - eval_time: 15m
+        alertname: PipberryAppendsSlow
+        exp_alerts: [{exp_labels: {severity: warning}, exp_annotations: {summary: "One of a hundred appends takes more than a second", runbook_url: "https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#appends-are-slow"}}]
+      - {eval_time: 4m, alertname: PipberryStoreFailing}
+      - eval_time: 10m
+        alertname: PipberryStoreFailing
+        exp_alerts: [{exp_labels: {severity: warning, instance: a}, exp_annotations: {summary: "10% of the store requests of a fail", runbook_url: "https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#store-failing"}}]
+      - eval_time: 2m
+        alertname: PipberryBufferFull
+        exp_alerts: [{exp_labels: {severity: warning, job: pipberry, instance: a}, exp_annotations: {summary: "a is about to refuse appends, its buffer is 90% full", runbook_url: "https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#buffer-full"}}]
+
+  - name: a group that two agents take from each other
+    interval: 1m
+    input_series:
+      - {series: 'pipberry_takeovers_total{instance="a",cg="orders.g0",reason="takeover"}', values: '0+1x4 4x60'}
+      - {series: 'pipberry_takeovers_total{instance="b",cg="orders.g0",reason="takeover"}', values: '0+1x4 4x60'}
+      - {series: 'pipberry_takeovers_total{instance="b",cg="orders.g1",reason="takeover"}', values: '0+1x2 2x60'}
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: PipberryGroupKeepsMoving
+        exp_alerts: [{exp_labels: {severity: warning, cg: orders.g0}, exp_annotations: {summary: "orders.g0 was taken over 8 times within an hour", runbook_url: "https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#groups-keep-moving"}}]
+
+  - name: the budget of the month
+    interval: 15s
+    input_series:
+      - {series: 'pipberry_budget_used_ratio{instance="a",provider="cloudflare-r2",billing_class="class_a",window="month"}', values: '0.81x10'}
+      - {series: 'pipberry_budget_used_ratio{instance="b",provider="cloudflare-r2",billing_class="class_a",window="month"}', values: '0.8x10'}
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: PipberryBudgetHigh
+        exp_alerts: [{exp_labels: {severity: warning, provider: cloudflare-r2, billing_class: class_a, window: month}, exp_annotations: {summary: "81% of the class_a requests of the month on cloudflare-r2 are used", runbook_url: "https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#budget-high"}}]
+
+  - name: garbage nobody collects
+    interval: 4m
+    input_series:
+      - {series: 'pipberry_gc_last_success_timestamp_seconds{instance="gc"}', values: '0x750'}
+      - {series: 'pipberry_orphan_segments{instance="gc",class="open_slot"}', values: '0+0.4x750'}
+      - {series: 'pipberry_orphan_segments{instance="gc",class="unreadable"}', values: '0+0.2x750'}
+    alert_rule_test:
+      - {eval_time: 48h, alertname: PipberryCollectorStale}
+      - eval_time: 49h
+        alertname: PipberryCollectorStale
+        exp_alerts: [{exp_labels: {severity: warning, instance: gc}, exp_annotations: {summary: "The last collection that got through was 2d 1h 0m 0s ago", runbook_url: "https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#garbage-grows"}}]
+      - eval_time: 30h
+        alertname: PipberryOrphansGrowing
+        exp_alerts: [{exp_labels: {severity: warning, instance: gc, class: open_slot}, exp_annotations: {summary: "144 more open_slot segments without a commit than a day ago", runbook_url: "https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#garbage-grows"}}]

@@ -501,7 +501,7 @@ func (a *Agent) Produce(ctx context.Context, p writer.Produce) (writer.Result, e
 func (a *Agent) route(ctx context.Context, p writer.Produce) (res writer.Result, endpoint string, err error) {
 	began := time.Now()
 	defer func() {
-		a.meters.appended(res, time.Since(began))
+		a.meters.appended(res, err, time.Since(began))
 		if res.Attempt != nil && !res.Code.Succeeded() {
 			res.Reason += " (attempt " + res.Attempt.ID + ")"
 		}

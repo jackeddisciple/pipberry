@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"flag"
 	"maps"
 	"net/http"
@@ -53,9 +54,11 @@ func example(t testing.TB) []metrics.Source {
 		}
 	}
 	at := writer.Attempt{ID: "a", Segment: "seg/x", Sealed: 250 * time.Millisecond, Stored: 262 * time.Millisecond, Decided: 271 * time.Millisecond, Outcome: writer.Committed}
-	m.appended(writer.Result{Code: core.Committed, Accepted: 130 * time.Millisecond, Attempt: &at}, 142*time.Millisecond)
+	m.appended(writer.Result{Code: core.Committed, Accepted: 130 * time.Millisecond, Attempt: &at}, nil, 142*time.Millisecond)
 	lost := writer.Attempt{ID: "b", Sealed: 250 * time.Millisecond, Stored: 250 * time.Millisecond, ReadBack: 2250 * time.Millisecond, Decided: 2258 * time.Millisecond, Outcome: writer.ReadBackOurs}
-	m.appended(writer.Result{Code: core.Committed, Attempt: &lost}, 2259*time.Millisecond)
+	m.appended(writer.Result{Code: core.Committed, Attempt: &lost}, nil, 2259*time.Millisecond)
+	m.appended(writer.Result{Code: core.Unavailable}, nil, time.Minute)
+	m.appended(writer.Result{}, context.Canceled, time.Second)
 	m.fetched(reader.Cached, reader.Result{Code: core.OK, Records: make([]reader.Record, 1), Waited: time.Second}, 1003*time.Millisecond)
 	m.fetched(reader.Fresh, reader.Result{Code: core.OK, Records: make([]reader.Record, 1)}, 9*time.Millisecond)
 	m.alerts[core.AlertUncertain].Add(1)

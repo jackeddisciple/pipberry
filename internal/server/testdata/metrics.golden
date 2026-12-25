@@ -1,6 +1,18 @@
 # HELP pipberry_agent_info Which agent this is. Always 1.
 # TYPE pipberry_agent_info gauge
 pipberry_agent_info{agent="agent-a",cluster="c1",version="0.0.0"} 1
+# HELP pipberry_appends_total Appends by what the client heard.
+# TYPE pipberry_appends_total counter
+pipberry_appends_total{result="committed"} 2
+pipberry_appends_total{result="duplicate"} 0
+pipberry_appends_total{result="not_owner"} 0
+pipberry_appends_total{result="unknown_result"} 0
+pipberry_appends_total{result="unavailable"} 1
+pipberry_appends_total{result="out_of_order_sequence"} 0
+pipberry_appends_total{result="unknown_producer"} 0
+pipberry_appends_total{result="invalid_request"} 0
+pipberry_appends_total{result="topic_not_found"} 0
+pipberry_appends_total{result="gave_up"} 1
 # HELP pipberry_append_latency_seconds Time committed appends spent in each stage, and all in all.
 # TYPE pipberry_append_latency_seconds histogram
 pipberry_append_latency_seconds_bucket{stage="wait",le="0.001"} 0

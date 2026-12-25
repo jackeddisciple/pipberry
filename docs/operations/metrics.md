@@ -8,10 +8,20 @@ one. A scrape asks nothing of the object store. The collector serves its own wit
 
 | Metric | Type | Labels | |
 |---|---|---|---|
+| `pipberry_appends_total` | counter | `result` | Appends by what the client heard. One that is forwarded counts at both agents |
 | `pipberry_append_latency_seconds` | histogram | `stage` | Time committed appends spent in each stage |
 | `pipberry_commit_outcomes_total` | counter | `outcome` | How tries to fill a slot of a log went |
 | `pipberry_buffer_bytes` | gauge | `scope`, `cg` | Appends without an answer yet, of the agent and of each group |
 | `pipberry_buffer_limit_bytes` | gauge | `scope` | What they may add up to. Past that appends are refused |
+
+| `result` | |
+|---|---|
+| `committed`, `duplicate` | In the log, now or since an earlier try |
+| `unavailable` | Not in the log. The store or the agent could not take it |
+| `unknown_result` | Perhaps in the log. The client has to repeat it |
+| `gave_up` | The client was gone before there was an answer |
+| `not_owner` | Another agent has the group, and the client was told which |
+| `out_of_order_sequence`, `unknown_producer`, `invalid_request`, `topic_not_found` | The request was wrong |
 
 An append goes through these stages, and `all` is the whole way from request to answer:
 
@@ -57,7 +67,7 @@ An append goes through these stages, and `all` is the whole way from request to 
 | Metric | Type | Labels | |
 |---|---|---|---|
 | `pipberry_fetch_latency_seconds` | histogram | `mode` | Time fetches took that brought records, without the wait for new ones |
-| `pipberry_cache_hits_total`, `pipberry_cache_misses_total` | counter | | Blocks found in the [read cache](../protocols/read.md#serving-a-fetch), and those that took a GET |
+| `pipberry_cache_hits_total`, `pipberry_cache_misses_total` | counter | | Blocks that fetches found in the [read cache](../protocols/read.md#serving-a-fetch), and those that were not there yet. Fetches that want the same one at once share a GET |
 | `pipberry_cache_bytes`, `pipberry_cache_limit_bytes` | gauge | | Memory it takes and may take |
 | `pipberry_cache_evictions_total` | counter | | Blocks it let go of for others |
 
@@ -73,6 +83,14 @@ An append goes through these stages, and `all` is the whole way from request to 
 
 `prefix_class` says what a request was for: `commit`, `segment`, `checkpoint`, `hint`, `heartbeat`,
 `topic`, `offset` or `cluster`.
+
+| `outcome` | |
+|---|---|
+| `ok` | |
+| `not_found`, `precondition_failed` | The answer agents asked for: is there a next record, is this slot still empty |
+| `ambiguous` | No complete answer, so a write may have happened or not |
+| `throttled`, `transient`, `conflict` | The store said to try again |
+| `fatal` | It said no: credentials, a policy or a missing bucket |
 
 ## Garbage
 

@@ -1,0 +1,121 @@
+groups:
+  - name: pipberry
+    rules:
+      # Appends fail or may be lost sight of: somebody has to look now.
+      - alert: PipberryImpossibleCommit
+        expr: increase(pipberry_commit_outcomes_total{outcome="impossible"}[1h]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.instance }} found a record in a log that the protocol cannot have put there"
+          runbook_url: https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#impossible-commit
+
+      - alert: PipberryCorruptChain
+        expr: increase(pipberry_alerts_total{code=~"corrupt_chain|read_after_write_violated|impossible_state"}[1h]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.instance }} cannot trust what is stored: {{ $labels.code }}"
+          runbook_url: https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#corrupt-chain
+
+      - alert: PipberryGroupHalted
+        expr: pipberry_group_state{state="halted"} == 1
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.cg }} is stopped at {{ $labels.instance }}"
+          runbook_url: https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#group-halted
+
+      # A group that is looking for the outcome of a commit goes back and forth
+      # between uncertain and recovering.
+      - alert: PipberryGroupUncertain
+        expr: max by (instance, cg) (pipberry_group_state{state=~"uncertain|recovering"}) == 1
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.cg }} has taken no appends at {{ $labels.instance }} for 2 minutes"
+          runbook_url: https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#group-uncertain
+
+      - alert: PipberryAppendsFailing
+        expr: |
+          sum by (instance) (rate(pipberry_appends_total{result=~"unavailable|unknown_result|gave_up"}[5m]))
+            / sum by (instance) (rate(pipberry_appends_total[5m])) > 0.05
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the appends to {{ $labels.instance }} fail"
+          runbook_url: https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#appends-fail
+
+      - alert: PipberryGroupsWithoutOwner
+        expr: min(pipberry_cluster_groups{owned="false"}) > 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $value }} groups have no agent that is up"
+          runbook_url: https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#groups-without-an-owner
+
+      - alert: PipberryAgentDown
+        expr: up{job="pipberry"} == 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.instance }} does not answer"
+          runbook_url: https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#agent-down
+
+      # Appends work, but not as they should.
+      - alert: PipberryAppendsSlow
+        expr: histogram_quantile(0.99, sum by (le) (rate(pipberry_append_latency_seconds_bucket{stage="all"}[5m]))) > 1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "One of a hundred appends takes more than a second"
+          runbook_url: https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#appends-are-slow
+
+      - alert: PipberryStoreFailing
+        expr: |
+          sum by (instance) (rate(pipberry_store_requests_total{outcome=~"ambiguous|transient|throttled|conflict|fatal"}[5m]))
+            / sum by (instance) (rate(pipberry_store_requests_total[5m])) > 0.05
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the store requests of {{ $labels.instance }} fail"
+          runbook_url: https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#store-failing
+
+      - alert: PipberryBufferFull
+        expr: pipberry_buffer_bytes{scope="agent"} / on (instance, job) pipberry_buffer_limit_bytes{scope="agent"} > 0.8
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.instance }} is about to refuse appends, its buffer is {{ $value | humanizePercentage }} full"
+          runbook_url: https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#buffer-full
+
+      # A crash moves a group once. One that keeps moving has two agents that
+      # both think the other is gone.
+      - alert: PipberryGroupKeepsMoving
+        expr: sum by (cg) (increase(pipberry_takeovers_total{reason="takeover"}[1h])) > 4
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.cg }} was taken over {{ $value | printf \"%.0f\" }} times within an hour"
+          runbook_url: https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#groups-keep-moving
+
+      # Nothing is wrong yet.
+      - alert: PipberryBudgetHigh
+        expr: max by (provider, billing_class, window) (pipberry_budget_used_ratio) > 0.8
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the {{ $labels.billing_class }} requests of the {{ $labels.window }} on {{ $labels.provider }} are used"
+          runbook_url: https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#budget-high
+
+      - alert: PipberryCollectorStale
+        expr: time() - pipberry_gc_last_success_timestamp_seconds > 2 * 86400
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "The last collection that got through was {{ $value | humanizeDuration }} ago"
+          runbook_url: https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#garbage-grows
+
+      - alert: PipberryOrphansGrowing
+        expr: delta(pipberry_orphan_segments[1d]) > 100
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} more {{ $labels.class }} segments without a commit than a day ago"
+          runbook_url: https://github.com/jackeddisciple/pipberry/blob/main/docs/operations/runbooks.md#garbage-grows
