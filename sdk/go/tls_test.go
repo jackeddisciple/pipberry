@@ -52,8 +52,24 @@ func TestClientsOverTLS(t *testing.T) {
 			t.Errorf("%s: routed to %s, the owner is at %s", topic, to, b.url)
 		}
 	}
-	if _, err := Dial(testCtx(t), a.url, WithTLS(&tls.Config{RootCAs: own.RootCAs})); err == nil {
-		t.Error("nobody asked for a certificate")
+}
+
+// The agent turns a client without a certificate away once the client takes
+// the connection for established. However that fails, it has to say why.
+func TestAClientWithoutACertificateLearnsWhy(t *testing.T) {
+	secure, own := bothSides(t)
+	a := startLive(t, memory.New(memory.Config{}), "agent-a", server.HTTPConfig{TLS: secure})
+	for i := range 100 {
+		opts := []Option{WithTLS(&tls.Config{RootCAs: own.RootCAs})}
+		if i%2 == 1 {
+			opts = append(opts, WithGRPC())
+		}
+		if _, err := Dial(testCtx(t), a.url, opts...); err == nil || !strings.Contains(err.Error(), "certificate required") {
+			t.Fatalf("try %d: %v", i, err)
+		}
+	}
+	if _, err := Dial(testCtx(t), a.url, WithTLS(&tls.Config{Certificates: own.Certificates, GetClientCertificate: own.GetClientCertificate})); err == nil || strings.Contains(err.Error(), "certificate required") {
+		t.Fatalf("with a certificate, but no CA to trust: %v", err)
 	}
 }
 

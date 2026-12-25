@@ -108,6 +108,8 @@ func TestAResultSurvivesItsFile(t *testing.T) {
 func TestTheReport(t *testing.T) {
 	r := made(5 * time.Hour)
 	r.Findings, r.Found = []string{"orders/1: record 3 of writer 0 was acknowledged at offset 9 and is not there"}, 7
+	uncounted := &r.Samples[len(r.Samples)/2-1]
+	uncounted.Objects, uncounted.Bytes = nil, 0
 	page, charts, err := r.Report("results/minio.json", "b15")
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +120,7 @@ func TestTheReport(t *testing.T) {
 		"| Records lost, doubled, changed or out of order, and everything else that must not happen | 0 | 7 | **failed** |",
 		"the first 1 of 7:", "- `orders/1: record 3 of writer 0 was acknowledged",
 		"![Memory of the agents and the collector](b15/memory.svg)", "![Objects in the bucket](b15/bucket.svg)",
-		"| 5 hours | 100 MiB | 80 | 12,345 | 9 | 0 | 1 | 0 |",
+		"| 5 hours | 100 MiB | 80 | 12,345 | 9 | 0 | 1 | 0 |", "| 2.5 hours | 100 MiB | 80 | ? | ? | ? | ? | 0 |",
 		"found nothing wrong", "Generated from `results/minio.json`",
 	} {
 		if !strings.Contains(page, want) {

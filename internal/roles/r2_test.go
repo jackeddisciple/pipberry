@@ -73,6 +73,9 @@ func TestCredentialsThatCannotBeSigned(t *testing.T) {
 			return SignR2(policies.Agent, "k", "", account, "b", "p", time.Now(), time.Hour)
 		},
 		"no time": func() (Credentials, error) { return SignR2(policies.Agent, "k", "s", account, "b", "p", time.Now(), 0) },
+		"more time than R2 gives": func() (Credentials, error) {
+			return SignR2(policies.Agent, "k", "s", account, "b", "p", time.Now(), 7*24*time.Hour+time.Second)
+		},
 		"the lab": func() (Credentials, error) {
 			return SignR2(policies.Lab, "k", "s", account, "b", "p", time.Now(), time.Hour)
 		},

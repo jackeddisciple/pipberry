@@ -87,7 +87,7 @@ upload, so it stays open and takes more records until the commit ahead of it is 
 | 412, then the read-back is 404 | Provider violates C2, unless the slot was [pruned](retention.md#pruning) | Halt, mark the profile violated; if pruned, recover | `UNKNOWN_RESULT` |
 | 409 | Unexpected for log keys | Treat as ambiguous, read back | pending |
 | Timeout, reset, 5xx, 503 | Ambiguous | Retry identical bytes with jittered backoff; on 412, read back | pending |
-| 403 / 400 / missing bucket | Configuration error | Halt, alert | `UNAVAILABLE` |
+| 403 / 400 / missing bucket | Configuration error, unless the credentials were at their end, which counts as no answer | Halt, alert | `UNAVAILABLE` |
 | Still ambiguous after the commit deadline (60 s) | Cannot decide now | Enter Uncertain, stop serving, recover | `UNKNOWN_RESULT` |
 | Budget refuses the first attempt | Nothing was sent | Halt the group, alert `budget_exhausted` | `UNAVAILABLE` |
 | Budget refuses a retry after an ambiguous attempt | Must not spend | Halt, alert, read back from the reserve until decided or the deadline | `COMMITTED`, `NOT_OWNER` or `UNKNOWN_RESULT` |

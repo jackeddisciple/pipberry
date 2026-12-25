@@ -24,6 +24,7 @@ import (
 type server struct {
 	objects map[string][]byte
 	page    int
+	twice   bool // list every object twice in a row
 	fault   func(w http.ResponseWriter, r *http.Request) bool
 	sent    atomic.Int64
 }
@@ -59,16 +60,20 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if q.Get("list-type") == "2" {
 		after := max(q.Get("start-after"), q.Get("continuation-token"))
 		var out listing
+		n := 0
 		for _, k := range slices.Sorted(maps.Keys(s.objects)) {
 			if !strings.HasPrefix(k, q.Get("prefix")) || k <= after {
 				continue
 			}
-			if len(out.Contents) == s.page {
+			if n == s.page {
 				out.IsTruncated, out.Next = true, after
 				break
 			}
-			after = k
+			n, after = n+1, k
 			out.Contents = append(out.Contents, entry{url.QueryEscape(k), len(s.objects[k])})
+			if s.twice {
+				out.Contents = append(out.Contents, out.Contents[len(out.Contents)-1])
+			}
 		}
 		_ = xml.NewEncoder(w).Encode(out)
 		return
@@ -125,27 +130,30 @@ func keys(t *testing.T, b *Bucket, prefix, after string, most int) []string {
 	return out
 }
 
+// MinIO lists some objects twice in a row while others are written.
 func TestListing(t *testing.T) {
-	s := &server{objects: map[string][]byte{"p/a": []byte("1"), "p/b/1": nil, "p/b/2": []byte("22"), "p/b 3+é": nil, "p/c": nil, "px": nil, "q": nil}}
-	b := open(t, s, Config{Prefix: "/p/"})
-	for _, c := range []struct {
-		prefix, after string
-		most          int
-		want          []string
-	}{
-		{"", "", 0, []string{"a:1", "b 3+é:0", "b/1:0", "b/2:2", "c:0"}},
-		{"b/", "", 0, []string{"b/1:0", "b/2:2"}},
-		{"", "b/1", 0, []string{"b/2:2", "c:0"}},
-		{"", "b/\U0010FFFF", 0, []string{"c:0"}},
-		{"", "", 1, []string{"a:1"}},
-		{"x", "", 0, nil},
-	} {
-		if got := keys(t, b, c.prefix, c.after, c.most); !slices.Equal(got, c.want) {
-			t.Errorf("%+v: %q", c, got)
+	for _, twice := range []bool{false, true} {
+		s := &server{objects: map[string][]byte{"p/a": []byte("1"), "p/b/1": nil, "p/b/2": []byte("22"), "p/b 3+é": nil, "p/c": nil, "px": nil, "q": nil}, twice: twice}
+		b := open(t, s, Config{Prefix: "/p/"})
+		for _, c := range []struct {
+			prefix, after string
+			most          int
+			want          []string
+		}{
+			{"", "", 0, []string{"a:1", "b 3+é:0", "b/1:0", "b/2:2", "c:0"}},
+			{"b/", "", 0, []string{"b/1:0", "b/2:2"}},
+			{"", "b/1", 0, []string{"b/2:2", "c:0"}},
+			{"", "b/\U0010FFFF", 0, []string{"c:0"}},
+			{"", "", 1, []string{"a:1"}},
+			{"x", "", 0, nil},
+		} {
+			if got := keys(t, b, c.prefix, c.after, c.most); !slices.Equal(got, c.want) {
+				t.Errorf("twice %v: %+v: %q", twice, c, got)
+			}
 		}
-	}
-	if u := b.Requests(); u.ClassA != 3+1+1+1+1+1 || u.ClassB != 0 || int64(u.ClassA) != s.sent.Load() {
-		t.Errorf("counted %+v of %d", u, s.sent.Load())
+		if u := b.Requests(); u.ClassA != 3+1+1+1+1+1 || u.ClassB != 0 || int64(u.ClassA) != s.sent.Load() {
+			t.Errorf("counted %+v of %d", u, s.sent.Load())
+		}
 	}
 }
 
@@ -252,10 +260,12 @@ func TestAuditOverHTTPMatchesTheFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mode := range []verifier.Mode{verifier.Quick, verifier.Standard, verifier.Deep} {
-		b := open(t, s, Config{Prefix: "p"})
-		got, want := verifier.Run(t.Context(), b, verifier.Options{Mode: mode}), verifier.Run(t.Context(), root, verifier.Options{Mode: mode})
-		if got.Summary != want.Summary || len(got.Findings) != 0 || !got.Complete || got.Requests != b.Requests() || got.Requests.ClassB < got.ObjectsRead {
-			t.Errorf("%s: %+v", mode, got)
+		for _, s.twice = range []bool{true, false} {
+			b := open(t, s, Config{Prefix: "p"})
+			got, want := verifier.Run(t.Context(), b, verifier.Options{Mode: mode}), verifier.Run(t.Context(), root, verifier.Options{Mode: mode})
+			if got.Summary != want.Summary || len(got.Findings) != 0 || !got.Complete || got.Requests != b.Requests() || got.Requests.ClassB < got.ObjectsRead {
+				t.Errorf("%s, twice %v: %+v", mode, s.twice, got)
+			}
 		}
 	}
 	b := open(t, s, Config{Prefix: "p", Budget: verifier.Requests{ClassB: 5}})

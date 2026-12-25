@@ -26,7 +26,10 @@ import (
 type Server struct {
 	*httptest.Server
 	// Store holds the objects and takes faults.
-	Store   *memory.Store
+	Store *memory.Store
+	// Twice lists every object twice in a row, as MinIO does with some while
+	// others are written.
+	Twice   bool
 	arrived store.Counter
 }
 
@@ -125,6 +128,9 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 			key = url.QueryEscape(key)
 		}
 		page.Contents = append(page.Contents, entry{key, o.Size, o.ETag, now})
+		if s.Twice {
+			page.Contents = append(page.Contents, entry{key, o.Size, o.ETag, now})
+		}
 		if res.Truncated {
 			page.NextContinuationToken = o.Key
 		}

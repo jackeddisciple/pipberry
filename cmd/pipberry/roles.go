@@ -81,7 +81,7 @@ credential_process.`,
 			return c.printJSON(got)
 		},
 	}
-	credentials.Flags().DurationVar(&ttl, "ttl", 24*time.Hour, "how long they are good for")
+	credentials.Flags().DurationVar(&ttl, "ttl", 24*time.Hour, "how long they are good for, a week at most")
 	rights := &cobra.Command{
 		Use:   "rights <agent|collector|verifier>",
 		Short: "Try what a role must not be able to do, with the credentials at hand",

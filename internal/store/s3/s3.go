@@ -107,6 +107,7 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 	opts := []func(*config.LoadOptions) error{
 		config.WithRegion(cfg.Region),
 		config.WithHTTPClient(cfg.HTTPClient),
+		config.WithCredentialsCacheOptions(func(o *aws.CredentialsCacheOptions) { o.ExpiryWindow = renewBefore }),
 		config.WithRetryer(func() aws.Retryer {
 			return retry.NewStandard(func(o *retry.StandardOptions) {
 				o.MaxAttempts = cfg.ReadAttempts
@@ -125,13 +126,16 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 	}
 	// Loading put AWS_CA_BUNDLE into the client, and gave it to whoever fetches
 	// credentials. Those requests are not the store's.
-	awsCfg.HTTPClient = countingClient{inner: awsCfg.HTTPClient, usage: st.usage, meter: cfg.Meter, tally: cfg.Tally}
+	sign := &signer{}
+	awsCfg.HTTPClient = countingClient{inner: awsCfg.HTTPClient, usage: st.usage, meter: cfg.Meter, tally: cfg.Tally, signer: sign}
+	awsCfg.Credentials = supplier{awsCfg.Credentials, cfg.Tally}
 	st.client = s3.NewFromConfig(awsCfg, func(o *s3.Options) {
 		if cfg.Endpoint != "" {
 			o.BaseEndpoint = aws.String(cfg.Endpoint)
 			o.EndpointResolverV2 = ownEndpoint{s3.NewDefaultEndpointResolverV2()}
 		}
 		o.UsePathStyle = cfg.PathStyle
+		o.HTTPSignerV4 = sign
 		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 	})
@@ -337,11 +341,17 @@ func (s *Store) List(ctx context.Context, req store.ListRequest) store.Result {
 		return classify(err)
 	}
 	r := store.Result{Outcome: store.OK, Status: 200, Truncated: aws.ToBool(out.IsTruncated)}
+	last := req.StartAfter
 	for _, o := range out.Contents {
 		key, ok := strings.CutPrefix(aws.ToString(o.Key), s.prefix)
 		if !ok {
 			return store.Result{Outcome: store.Fatal, Code: "ListOutsidePrefix", Err: fmt.Errorf("s3: listed %q outside prefix %q", aws.ToString(o.Key), s.prefix)}
 		}
+		// MinIO lists some objects twice in a row while others are written.
+		if key == last {
+			continue
+		}
+		last = key
 		r.Objects = append(r.Objects, store.ObjectInfo{Key: key, Size: aws.ToInt64(o.Size), ETag: aws.ToString(o.ETag)})
 	}
 	return r
@@ -388,10 +398,11 @@ func classify(err error) store.Result {
 // countingClient counts each request as it is sent, so SDK retries and
 // failed attempts are billed exactly as the provider would bill them.
 type countingClient struct {
-	inner aws.HTTPClient
-	usage *store.Counter
-	meter *store.Meter
-	tally *store.Tally
+	inner  aws.HTTPClient
+	usage  *store.Counter
+	meter  *store.Meter
+	tally  *store.Tally
+	signer *signer
 }
 
 // purpose travels with a request's context to the client that counts it.
@@ -430,6 +441,12 @@ func (c countingClient) Do(req *http.Request) (*http.Response, error) {
 		}
 	}
 	x.Outcome = store.Classify(x.Status, "")
+	// Groups halt over a refusal, but new credentials may come at any time.
+	if x.Outcome == store.Fatal && c.signer.outdated(req) {
+		_ = res.Body.Close()
+		res, err = nil, errOutdated
+		x.Outcome, x.Err = store.Ambiguous, err
+	}
 	c.tally.Saw(x)
 	return res, err
 }

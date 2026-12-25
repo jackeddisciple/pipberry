@@ -20,13 +20,19 @@ func open(t testing.TB, srv *s3test.Server, meter *store.Meter) *s3.Store {
 	return s
 }
 
-// The stand in passes what a real bucket has to pass.
+// The stand in passes what a real bucket has to pass, and the adapter makes up
+// for one that lists objects twice.
 func TestTheServerKeepsTheContract(t *testing.T) {
-	storetest.Suite{New: func(storetest.T) storetest.Fixture {
-		srv := s3test.New()
-		t.Cleanup(srv.Close)
-		return storetest.Fixture{Store: open(t, srv, nil)}
-	}}.Run(t)
+	for name, twice := range map[string]bool{"once": false, "twice": true} {
+		t.Run(name, func(t *testing.T) {
+			storetest.Suite{New: func(storetest.T) storetest.Fixture {
+				srv := s3test.New()
+				srv.Twice = twice
+				t.Cleanup(srv.Close)
+				return storetest.Fixture{Store: open(t, srv, nil)}
+			}}.Run(t)
+		})
+	}
 }
 
 func TestWhatArrivesIsWhatTheMeterCounts(t *testing.T) {

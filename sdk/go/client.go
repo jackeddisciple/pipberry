@@ -143,6 +143,7 @@ func Dial(ctx context.Context, addr string, opts ...Option) (*Client, error) {
 	for _, opt := range opts {
 		opt(&o)
 	}
+	var wanted atomic.Bool
 	if o.httpClient == nil {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
 		// A request holds a connection while it waits for its commit. Those
@@ -150,6 +151,15 @@ func Dial(ctx context.Context, addr string, opts ...Option) (*Client, error) {
 		tr.MaxIdleConns, tr.MaxIdleConnsPerHost = 0, math.MaxInt
 		if o.tls != nil {
 			tr.TLSClientConfig = o.tls.Clone()
+		} else {
+			tr.TLSClientConfig = new(tls.Config)
+		}
+		if t := tr.TLSClientConfig; len(t.Certificates) == 0 && t.GetClientCertificate == nil {
+			// An agent refuses only after the handshake, and HTTP/2 may lose why.
+			t.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+				wanted.Store(true)
+				return new(tls.Certificate), nil
+			}
 		}
 		if o.grpc {
 			tr.Protocols = new(http.Protocols)
@@ -176,6 +186,9 @@ func Dial(ctx context.Context, addr string, opts ...Option) (*Client, error) {
 		}
 	}
 	if up == nil {
+		if wanted.Load() {
+			errs = append(errs, errors.New("certificate required: the client was asked for one and has none"))
+		}
 		return nil, fmt.Errorf("pipberry: no agent answered: %w", errors.Join(errs...))
 	}
 	c.asked = time.Now()

@@ -41,10 +41,10 @@ func NewHandler(a *Agent, cfg HTTPConfig) http.Handler {
 		s.fwd = newForwarder(a.ID(), cfg.TLS)
 	}
 	path, h := pipberryv1connect.NewLogServiceHandler(s,
-		connect.WithInterceptors(agentHeader(a.ID()), a.guard(cfg.Tokens)),
+		connect.WithInterceptors(agentHeader(a.ID()), a.logChanges()),
 		connect.WithReadMaxBytes(cfg.MaxRequestBytes),
 	)
-	mux.Handle(path, h)
+	mux.Handle(path, a.guard(cfg.Tokens, h))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set(AgentHeader, a.ID())
 		_, _ = w.Write([]byte("ok\n"))

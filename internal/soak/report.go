@@ -148,8 +148,11 @@ func (r *Result) Report(source, charts string) (text string, files map[string]st
 	say("| After | Memory of %s | Goroutines of %s | Commits | Segments | Offsets | MiB | Group behind by | p50 | p99 |\n|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|", agentName(witness), agentName(witness))
 	for _, s := range r.rows(12) {
 		u := s.Processes[agentName(witness)]
-		say("| %s | %s MiB | %d | %s | %s | %s | %s | %s | %v | %v |", hours(s.At.D()), figure(float64(u.Memory)/(1<<20)), u.Goroutines, count(uint64(s.Objects["commits"])), count(uint64(s.Objects["segments"])),
-			count(uint64(s.Objects["offsets"])), figure(float64(s.Bytes)/(1<<20)), count(s.Behind), short(s.P50.D()), short(s.P99.D()))
+		bucket := "? | ? | ? | ?"
+		if len(s.Objects) > 0 {
+			bucket = fmt.Sprintf("%s | %s | %s | %s", count(uint64(s.Objects["commits"])), count(uint64(s.Objects["segments"])), count(uint64(s.Objects["offsets"])), figure(float64(s.Bytes)/(1<<20)))
+		}
+		say("| %s | %s MiB | %d | %s | %s | %v | %v |", hours(s.At.D()), figure(float64(u.Memory)/(1<<20)), u.Goroutines, bucket, count(s.Behind), short(s.P50.D()), short(s.P99.D()))
 	}
 	say("\nThe collector deleted %s trimmed segments, %s that no commit names, and %s old commits and checkpoints.", total("deleted trimmed"), total("deleted orphan"), total("deleted pruned"))
 

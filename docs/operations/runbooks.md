@@ -74,8 +74,9 @@ Clients got `UNKNOWN_RESULT`, and should repeat the append with the same produce
 | `unknown_result` | A commit is [uncertain](#group-uncertain) |
 | `gave_up` | The client's own timeout was shorter than the store took |
 
-It is nearly always the store: see [store failing](#store-failing). Clients should repeat what failed
-with the same producer ID and sequence, as the SDKs do.
+It is nearly always the store: see [store failing](#store-failing). Without credentials nothing is
+sent to it, and the log has `store credentials` lines. Clients should repeat what failed with the same
+producer ID and sequence, as the SDKs do.
 
 ## Groups without an owner
 
@@ -110,7 +111,7 @@ and nothing is lost.
 
 | `outcome` | |
 |---|---|
-| `ambiguous` | No complete answer: a timeout or a dropped connection. The network, or a store that is overloaded |
+| `ambiguous` | No complete answer: a timeout or a dropped connection. The network, or a store that is overloaded. With `status` 403 the credentials ran out, and all goes on once they are renewed |
 | `throttled` | Too many requests. Raise `write.max_batch_delay` or set `write.shared_segments` |
 | `transient` | The store has a problem of its own |
 | `fatal` | Credentials, a policy or a missing bucket. Groups [halt](#group-halted) over it |

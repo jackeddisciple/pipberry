@@ -19,8 +19,8 @@ one takes it back, without a restart. A file with a mistake in it changes nothin
 | `metrics` | `GET /metrics`, of agents and of `gc run --listen` |
 | any but `metrics` | `ListTopics` and everything that starts with `Describe` |
 
-- A token of another scope gets `permission_denied`, and one nobody knows `unauthenticated`.
-  `pipberry_refused_calls_total` counts both.
+- A token of another scope gets `permission_denied`, and one nobody knows `unauthenticated`, both
+  before the agent reads more than the headers. `pipberry_refused_calls_total` counts them.
 - Every admin call is in the [log](logs.md) with the name of its token.
 - A line with nothing but a token in it is good for everything, and so are the tokens in
   `PIPBERRY_SERVER_TOKENS`. They are there for tests and for what was set up before scopes.
@@ -93,10 +93,11 @@ most of it as well, so that neither a bug nor a stolen key can do more. How far 
 | A collector deletes only what it collects | yes | no | yes |
 | A verifier only reads | yes | yes | yes |
 | Nobody reads, writes or deletes outside the prefix | yes | yes | yes |
-| Nobody lists outside the prefix | yes | not known | no |
+| Nobody lists outside the prefix | yes | yes | no |
 
-For MinIO that is tried by `make test-int`. For R2 and AWS it is what their documentation says. On AWS
-every role can see the names of all keys in a bucket, so give a cluster a bucket to itself there.
+For MinIO that is tried by `make test-int`, and for R2 it was tried by hand with the credentials below.
+For AWS it is what the documentation says. Every role can see the names of all keys in a bucket there,
+so give a cluster a bucket to itself.
 
 `pipberry storage rights` finds out what is true of the credentials at hand:
 
@@ -146,8 +147,9 @@ The agent takes them from `~/.aws/config`, with its own `PIPBERRY_S3_` variables
 credential_process = cat /etc/pipberry/r2-agent.json
 ```
 
-It reads the file again when the credentials run out, so replace it once a day. Taking the token back
-ends everything signed with it. A verifier can also have a token of its own that only reads.
+It reads the file again when they have five minutes left, so replace it once a day. If that comes too
+late, appends fail until it is done, and nothing has to be restarted. Taking the token back ends
+everything signed with it. A verifier can also have a token of its own that only reads.
 
 ## Checklist
 

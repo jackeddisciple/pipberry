@@ -1,6 +1,6 @@
 module github.com/jackeddisciple/pipberry/bench/kafka
 
-go 1.27.4
+go 1.27.5
 
 replace github.com/jackeddisciple/pipberry => ../..
 

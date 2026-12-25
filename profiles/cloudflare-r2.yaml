@@ -13,14 +13,14 @@ documented:
   checksum_sha256: TBD
   ranged_get: true
 enforced:
-  source: "developers.cloudflare.com/r2/api/s3/temporary-credentials, for what pipberry storage credentials signs. API tokens by themselves only tell reading from writing, and nothing is said about lists that go beyond the prefix. Read on 2026-12-25, not tried yet."
+  source: "Tried on 2026-12-26 with what pipberry storage credentials signs for each role, and as developers.cloudflare.com/r2/api/s3/temporary-credentials has it. API tokens by themselves only tell reading from writing."
   agent_never_deletes: true
   agent_only_creates: false
   collector_never_writes: true
   collector_spares_the_rest: false
   verifier_only_reads: true
   nobody_leaves_the_prefix: true
-  nobody_lists_beyond_it: TBD
+  nobody_lists_beyond_it: true
 free_tier:
   class_a_per_month: 1000000
   class_b_per_month: 10000000

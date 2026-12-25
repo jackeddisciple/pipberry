@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -9,9 +11,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	pipberryv1 "github.com/jackeddisciple/pipberry/api/gen/pipberry/v1"
+	"github.com/jackeddisciple/pipberry/api/gen/pipberry/v1/pipberryv1connect"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
 
@@ -100,6 +105,77 @@ func TestWhatEachTokenIsGoodFor(t *testing.T) {
 	got := scrape(t, sv.url, tokens[ScopeMetrics])
 	if a, b := got[`pipberry_refused_calls_total{reason="unauthenticated"}`], got[`pipberry_refused_calls_total{reason="permission_denied"}`]; a != 13 || b != 4*3+4*3+5+3 {
 		t.Errorf("counted %v without a token and %v with the wrong one", a, b)
+	}
+}
+
+// Who has no token for a call is turned away before an agent takes in what
+// they send, and hears why in their own protocol.
+func TestRefusedRequestsAreNotRead(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "tokens")
+	token, line := newToken(t, "reader", ScopeConsume)
+	writeTokens(t, file, line)
+	accepted, err := ReadTokens(file, nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sv := serve(t, memory.New(memory.Config{}), HTTPConfig{Tokens: accepted})
+	ask := func(client *http.Client, kind, auth string) (*http.Response, error) {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		never, w := io.Pipe()
+		context.AfterFunc(ctx, func() { _ = w.CloseWithError(ctx.Err()) })
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, sv.url+pipberryv1connect.LogServiceProduceProcedure, never)
+		req.ContentLength = 8 << 20
+		req.Header.Set("Content-Type", kind)
+		req.Header.Set("Authorization", auth)
+		res, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer res.Body.Close()
+		_, err = io.Copy(io.Discard, res.Body)
+		return res, err
+	}
+	var asked sync.WaitGroup
+	for _, kind := range []string{"application/json", "application/proto", "application/grpc", "application/grpc-web+proto"} {
+		for auth, want := range map[string]string{"": "401 16", "Bearer " + token: "403 7"} {
+			for version, client := range []*http.Client{{Transport: &http.Transport{}}, h2c()} {
+				asked.Go(func() {
+					res, err := ask(client, kind, auth)
+					if err != nil {
+						t.Errorf("%s, HTTP/%d: %v", kind, version+1, err)
+						return
+					}
+					got, agent := fmt.Sprintf("%d %s", res.StatusCode, want[4:]), res.Header.Get(AgentHeader)+res.Trailer.Get(AgentHeader)
+					if strings.Contains(kind, "grpc") {
+						got = want[:4] + res.Header.Get("Grpc-Status") + res.Trailer.Get("Grpc-Status")
+					}
+					if got != want || agent != "agent-a" {
+						t.Errorf("%s, HTTP/%d: %s from %q, want %s", kind, version+1, got, agent, want)
+					}
+				})
+			}
+		}
+	}
+	asked.Wait()
+}
+
+// What the API does not have is not there, whoever asks.
+func TestUnknownCalls(t *testing.T) {
+	for _, tokens := range []*Tokens{nil, everything(t, "secret")} {
+		sv := serve(t, memory.New(memory.Config{}), HTTPConfig{Tokens: tokens})
+		for _, auth := range []string{"", "Bearer secret"} {
+			req, _ := http.NewRequest(http.MethodPost, sv.url+"/pipberry.v1.LogService/DropEverything", strings.NewReader("{}"))
+			req.Header = http.Header{"Authorization": {auth}, "Content-Type": {"application/json"}}
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			if res.StatusCode != http.StatusNotFound {
+				t.Errorf("with %q: %d", auth, res.StatusCode)
+			}
+		}
 	}
 }
 

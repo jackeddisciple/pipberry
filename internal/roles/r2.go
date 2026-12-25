@@ -31,6 +31,10 @@ var r2Actions = map[string][]string{
 	policies.Verifier:  {"GetObject", "HeadObject", "ListObjectsV2"},
 }
 
+// longestR2 is how long Cloudflare's API makes temporary credentials last at
+// most.
+const longestR2 = 7 * 24 * time.Hour
+
 type r2Claims struct {
 	Bucket  string   `json:"bucket"`
 	Actions []string `json:"actions"`
@@ -67,8 +71,8 @@ func SignR2(role, accessKey, secretKey, endpoint, bucket, prefix string, now tim
 		return Credentials{}, fmt.Errorf("%s is no endpoint of Cloudflare R2", endpoint)
 	case accessKey == "" || secretKey == "":
 		return Credentials{}, errors.New("there is no key to sign with")
-	case ttl < time.Second:
-		return Credentials{}, fmt.Errorf("credentials that are good for %v", ttl)
+	case ttl < time.Second || ttl > longestR2:
+		return Credentials{}, fmt.Errorf("credentials are good for up to %v, not for %v", longestR2, ttl)
 	}
 	u, _ := url.Parse(endpoint)
 	account, _, _ := strings.Cut(u.Hostname(), ".")

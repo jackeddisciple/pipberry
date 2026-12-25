@@ -49,7 +49,7 @@ var (
 )
 
 // calls has the scopes each call takes, any one of them. One that is not here
-// is refused to every token.
+// does not exist.
 var calls = map[string][]Scope{
 	pipberryv1connect.LogServiceProduceProcedure:           toProduce,
 	pipberryv1connect.LogServiceFetchProcedure:             toConsume,
@@ -230,20 +230,40 @@ func (t *Tokens) admit(h http.Header, needs []Scope) (Grant, *connect.Error) {
 	return found, nil
 }
 
-// guard lets nobody do what their token is not good for, and logs who changed
-// what.
-func (a *Agent) guard(t *Tokens) connect.UnaryInterceptorFunc {
+type callerKey struct{}
+
+// guard lets nobody make a call their token is not good for. It decides by the
+// headers alone, before what is behind them is taken in.
+func (a *Agent) guard(t *Tokens, next http.Handler) http.Handler {
+	refuse := connect.NewErrorWriter()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		needs, exists := calls[r.URL.Path]
+		if !exists {
+			http.NotFound(w, r)
+			return
+		}
+		by, no := t.admit(r.Header, needs)
+		if no != nil {
+			a.meters.refuse(no.Code())
+			no.Meta().Set(AgentHeader, a.ID())
+			_ = refuse.Write(w, r, no)
+			return
+		}
+		if by.Name != "" {
+			r = r.WithContext(context.WithValue(r.Context(), callerKey{}, by.Name))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// logChanges logs who changed what.
+func (a *Agent) logChanges() connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-			call := req.Spec().Procedure
-			by, refused := t.admit(req.Header(), calls[call])
-			if refused != nil {
-				a.meters.refuse(refused.Code())
-				return nil, refused
-			}
 			res, err := next(ctx, req)
-			if slices.Equal(calls[call], toChange) {
-				a.logChange(path.Base(call), by.Name, req, res, err)
+			if call := req.Spec().Procedure; slices.Equal(calls[call], toChange) {
+				by, _ := ctx.Value(callerKey{}).(string)
+				a.logChange(path.Base(call), by, req, res, err)
 			}
 			return res, err
 		}

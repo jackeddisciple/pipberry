@@ -8,6 +8,7 @@ logged, at any level and in any encoding.
 |---|---|---|---|
 | `commit` | by outcome | How one try to fill a slot went | `cg`, `gen`, `epoch`, `attempt`, `kind`, `outcome`, `creates`, `requests`, `ms`, `segment` |
 | `store request` | debug, or warn if the store failed | One HTTP request | `op`, `key`, `outcome`, `status`, `ms`, `attempt`, `request_id`, `err` |
+| `store credentials` | warn | A request was not sent, as there were no credentials to be had | `key`, `attempt`, `err` |
 | `group state` | info | A group changed its [state](metrics.md#groups) | `cg`, `state`, `was`, `epoch`, `head`, `reason` |
 | `ownership` | info | A takeover or handoff was asked for | `cg`, `request`, `code`, `owner`, `epoch`, `reason` |
 | `admin call` | info | Somebody created or altered a topic or moved a partition | `call`, `by` (the name of the token), `code`, `request` |

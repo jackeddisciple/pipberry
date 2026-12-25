@@ -71,7 +71,8 @@ func KindOf(key string) Kind {
 }
 
 // Exchange is one request to the store and how it ended. Retries are
-// exchanges of their own.
+// exchanges of their own. Without an Op it was not sent, for want of
+// credentials.
 type Exchange struct {
 	Op      Op
 	Kind    Kind

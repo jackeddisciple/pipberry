@@ -35,9 +35,13 @@ prefixes.
 - An agent on MinIO or R2 could still overwrite a commit record if its code were wrong. Every write
   goes through the guard, which refuses anything but a create on such keys, and the verifier finds a
   record that was changed, as the next one has its hash.
-- What is said about R2 and AWS comes from their documentation until somebody runs the check there.
-  The profiles say that too.
-- Credentials for R2 run out. Whoever runs agents on it has to renew a file.
+- What is said about AWS comes from its documentation until somebody runs the check there. The
+  profile says that too. R2 was tried, and keeps lists to the prefix as well, which its documentation
+  leaves open.
+- Credentials for R2 run out. Whoever runs agents on it has to renew a file. All that one token signs
+  have its access key ID, and the AWS SDK keeps a signing key for as long as the ID is the same, so the
+  adapter signs with a new one when the secret changes. A refusal halts a group, but not one of
+  credentials that were due for renewal: the adapter takes that as no answer.
 
 ## Alternatives considered
 

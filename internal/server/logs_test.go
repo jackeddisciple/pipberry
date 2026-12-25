@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"regexp"
 	"strings"
@@ -237,5 +238,9 @@ func TestRequestsAreLoggedByHowTheyWent(t *testing.T) {
 	see(store.Exchange{Op: store.OpPut, Key: "k", Outcome: store.Throttled, Status: 429, Took: 1500 * time.Microsecond, ID: "R1", Attempt: "A1"})
 	if out := book.String(); !strings.Contains(out, `level=WARN msg="store request" op=put key=k outcome=throttled status=429 ms=1.5 attempt=A1 request_id=R1`) {
 		t.Errorf("%s", out)
+	}
+	see(store.Exchange{Key: "k", Outcome: store.Ambiguous, Attempt: "A2", Err: errors.New("no file")})
+	if out := book.String(); !strings.Contains(out, `level=WARN msg="store credentials" key=k attempt=A2 err="no file"`) {
+		t.Errorf("a request that could not be signed: %s", out)
 	}
 }

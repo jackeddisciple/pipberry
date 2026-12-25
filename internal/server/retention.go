@@ -58,7 +58,11 @@ func (a *Agent) enforceRetention() {
 		res, err := a.DescribeTopic(a.ctx, topic)
 		if err != nil || res.Outcome != topics.OK {
 			if a.ctx.Err() == nil {
-				a.log.Warn("retention skips a topic it cannot read", "topic", topic, "reason", res.Reason, "err", err)
+				why := res.Reason
+				if err != nil {
+					why = err.Error()
+				}
+				a.log.Warn("retention skips a topic it cannot read", "topic", topic, "reason", why)
 			}
 			continue
 		}

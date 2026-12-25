@@ -248,7 +248,8 @@ func (s *soak) look(ctx context.Context) {
 
 // sample adds how things are.
 func (s *soak) sample(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, patience)
+	// After a day the bucket is a few hundred pages long.
+	ctx, cancel := context.WithTimeout(ctx, 3*patience)
 	defer cancel()
 	objects := map[string]int{}
 	var bytes int64

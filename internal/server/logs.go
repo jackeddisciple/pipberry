@@ -47,7 +47,10 @@ func LogRequests(log *slog.Logger) func(store.Exchange) {
 		if !log.Enabled(context.Background(), level) {
 			return
 		}
-		attrs := []slog.Attr{slog.String("op", x.Op.String()), slog.String("key", x.Key), slog.String("outcome", x.Outcome.String()), slog.Int("status", x.Status), slog.Float64("ms", millis(x.Took))}
+		msg, attrs := "store request", []slog.Attr{slog.String("op", x.Op.String()), slog.String("key", x.Key), slog.String("outcome", x.Outcome.String()), slog.Int("status", x.Status), slog.Float64("ms", millis(x.Took))}
+		if !x.Op.Valid() {
+			msg, attrs = "store credentials", []slog.Attr{slog.String("key", x.Key)}
+		}
 		if x.Attempt != "" {
 			attrs = append(attrs, slog.String("attempt", x.Attempt))
 		}
@@ -57,7 +60,7 @@ func LogRequests(log *slog.Logger) func(store.Exchange) {
 		if x.Err != nil {
 			attrs = append(attrs, slog.String("err", x.Err.Error()))
 		}
-		log.LogAttrs(context.Background(), level, "store request", attrs...)
+		log.LogAttrs(context.Background(), level, msg, attrs...)
 	}
 }
 

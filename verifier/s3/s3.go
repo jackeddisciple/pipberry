@@ -83,6 +83,7 @@ func Open(ctx context.Context, cfg Config) (*Bucket, error) {
 			t.MaxIdleConnsPerHost = max(cfg.Connections, verifier.DefaultParallel)
 			t.MaxIdleConns = t.MaxIdleConnsPerHost
 		})),
+		config.WithCredentialsCacheOptions(func(o *aws.CredentialsCacheOptions) { o.ExpiryWindow = renewBefore }),
 		config.WithRetryer(func() aws.Retryer {
 			return retry.NewStandard(func(o *retry.StandardOptions) {
 				o.MaxAttempts, o.MaxBackoff, o.RateLimiter = attempts, 2*time.Second, ratelimit.None
@@ -105,6 +106,7 @@ func Open(ctx context.Context, cfg Config) (*Bucket, error) {
 			o.BaseEndpoint = aws.String(cfg.Endpoint)
 		}
 		o.UsePathStyle = cfg.PathStyle
+		o.HTTPSignerV4 = &signer{}
 		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 	})
 	return b, nil
@@ -120,6 +122,7 @@ func (b *Bucket) List(ctx context.Context, prefix, after string, visit func(veri
 	if after != "" {
 		in.StartAfter = aws.String(b.prefix + after)
 	}
+	last := b.prefix + after
 	for {
 		page, err := b.page(ctx, in)
 		if err != nil {
@@ -130,6 +133,11 @@ func (b *Bucket) List(ctx context.Context, prefix, after string, visit func(veri
 			if err != nil {
 				return fmt.Errorf("listing %s: key %q: %w", b.prefix+prefix, aws.ToString(o.Key), err)
 			}
+			// MinIO lists some objects twice in a row while others are written.
+			if key == last {
+				continue
+			}
+			last = key
 			if !visit(verifier.Object{Key: strings.TrimPrefix(key, b.prefix), Size: aws.ToInt64(o.Size)}) {
 				return nil
 			}
