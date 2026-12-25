@@ -1,0 +1,4 @@
+apiVersion: 1
+providers:
+  - name: pipberry
+    options: {path: $DASHBOARDS}

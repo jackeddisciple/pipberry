@@ -144,6 +144,23 @@ quorum-up: ## Start four MinIO nodes on 127.0.0.1:$(QUORUM_PORT) that can lose t
 quorum-down: ## Stop the four nodes and drop their data
 	@$(COMPOSE) --profile quorum rm -fsv quorum1 quorum2 quorum3 quorum4
 
+.PHONY: observe-up
+observe-up: ## Prometheus, Grafana and Jaeger for the agents on this machine
+	@$(COMPOSE) --profile observe up -d prometheus grafana jaeger
+	@for at in 19090/-/ready 13000/api/health 16686/; do \
+		for i in $$(seq 1 90); do curl -fs -o /dev/null http://127.0.0.1:$$at 2>/dev/null && continue 2; sleep 1; done; \
+		echo "nobody answers at $$at"; $(COMPOSE) --profile observe logs --tail 50; exit 1; \
+	done
+	@echo "dashboard http://127.0.0.1:13000/d/pipberry, alerts http://127.0.0.1:19090/alerts, traces http://127.0.0.1:16686"
+
+.PHONY: observe-down
+observe-down: ## Stop them and drop what they have seen
+	@$(COMPOSE) --profile observe rm -fsv prometheus grafana jaeger
+
+.PHONY: test-observe
+test-observe: observe-up ## A real agent is scraped, every query of the dashboard and the alerts works, and traces arrive
+	@PIPBERRY_OBSERVE=0.0.0.0:9090 $(GO) test -tags integration -count=1 -run TestIntegrationObserve ./cmd/pipberry/
+
 # Built from its pinned module and never linked in, so go.mod stays as it is.
 bin/toxiproxy-server:
 	@mkdir -p bin/_toxiproxy

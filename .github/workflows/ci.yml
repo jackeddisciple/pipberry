@@ -180,6 +180,21 @@ jobs:
         if: failure()
         run: docker compose -f deploy/docker-compose.yml logs minio
 
+  observe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.mod"
+      - name: a real agent on the dashboard, in the alerts and in the traces
+        run: make test-observe
+      - name: logs of the stack
+        if: failure()
+        run: docker compose -f deploy/docker-compose.yml --profile observe logs --tail 200
+
   provider-lab:
     runs-on: ubuntu-latest
     timeout-minutes: 20
