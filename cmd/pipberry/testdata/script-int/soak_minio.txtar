@@ -1,0 +1,27 @@
+# A minute of load and trouble around agents that hold their role's keys, and a
+# collector that prunes behind them, costs no record.
+runid RUN
+env PIPBERRY_STORAGE_ENDPOINT=$PIPBERRY_S3_ENDPOINT
+env PIPBERRY_STORAGE_BUCKET=pipberry-test
+env PIPBERRY_STORAGE_PREFIX=soak/$RUN
+minio-role agent soak-agent-$RUN soak/$RUN
+minio-role collector soak-gc-$RUN soak/$RUN
+env PIPBERRY_S3_ACCESS_KEY=soak-agent-$RUN
+env PIPBERRY_S3_SECRET_KEY=soak-agent-$RUN
+env PIPBERRY_GC_ACCESS_KEY=soak-gc-$RUN
+env PIPBERRY_GC_SECRET_KEY=soak-gc-$RUN
+exec pipberry bench soak --duration 60s --seed 9 --out soak.json --logs logs
+stdout -count=5 '^ok '
+! stdout FAILED
+exists logs/a.log logs/collector.yaml
+exec pipberry bench soak report soak.json --doc page.md
+exists page/memory.svg page/bucket.svg
+exec pipberry bench soak report soak.json --doc page.md --check
+stdout ''
+
+# It needs a prefix of its own, and a store that nobody bills for.
+! exec pipberry bench soak --duration 60s
+stderr 'there is a cluster in soak/.* already'
+env PIPBERRY_STORAGE_ENDPOINT=https://s3.example.com
+! exec pipberry bench soak
+stderr 'on a local S3 store only'

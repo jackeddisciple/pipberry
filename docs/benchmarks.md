@@ -79,6 +79,28 @@ that hits all of them can take it. Pipberry has it in the object store, where S3
 it is stored with redundancy, and no agent has to survive. That is what the longer wait pays for, so
 neither latency says much without the other half.
 
+## A soak
+
+Some things only show after hours: memory that is never given back, a chain nobody prunes, the one
+unlucky order of a kill and a late request. `make soak` (B-15) runs three agents and a collector for a
+day on MinIO, as processes that hold no more than [their roles'](operations/security.md) rights.
+About 90 records a second go to topics of all three kinds: groups of several partitions with records
+inline, groups of one, and large records. Every five minutes something goes wrong: a kill, a rolling
+restart, lost or late requests, an agent or everybody cut off from the store, or a store that is slow.
+One agent is never restarted, and its memory is what counts.
+
+Each record says who wrote it, which it is and what bytes follow from that. A consumer group reads
+every partition as it grows, and others start over from its beginning now and then. So whatever is
+lost, doubled, changed, moved or out of order is found while it runs. An append with an unknown result
+may be there once or not at all. In the end all agents die at once, everything is read again from what
+is in the bucket alone, and `pipberry-verify --deep` audits it.
+
+What is allowed is in the code and was set before the first run: no finding at all, 0.1% of appends
+that fail after all retries, and 10% more memory in the last hour than in the second. `make soak
+SOAK=10m` packs the same into less time, with trouble every few seconds, and the integration tests run
+one of a minute, and one on a store with stale reads that has to fail. The machine must stay awake;
+if it sleeps, that time does not count. `make soak-report` turns the result into a page.
+
 ## On a provider that bills
 
 `pipberry bench run bench/plans/b10.yaml --config r2.yaml --allow-spend` first says how many

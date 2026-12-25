@@ -1,0 +1,7 @@
+# A soak has to fail on a store whose reads are stale.
+localstore STORE stale-get
+env PIPBERRY_STORAGE_ENDPOINT=$STORE
+env PIPBERRY_STORAGE_PREFIX=soak
+! exec pipberry bench soak --duration 30s --seed 9 --out soak.json --logs logs
+stdout '^FAILED +alerts of agents that trouble does not explain '
+stderr 'the soak found something'

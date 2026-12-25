@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackeddisciple/pipberry/internal/detach"
 	"github.com/jackeddisciple/pipberry/internal/freeport"
 )
 
@@ -57,6 +58,7 @@ func Start(ctx context.Context, program string) (*Server, error) {
 	s := &Server{api: "http://127.0.0.1:" + port, cmd: exec.Command(program, "-host", "127.0.0.1", "-port", port), done: make(chan struct{})}
 	var log bytes.Buffer
 	s.cmd.Stdout, s.cmd.Stderr = &log, &log
+	detach.Command(s.cmd)
 	if err := s.cmd.Start(); err != nil {
 		return nil, fmt.Errorf("faultproxy: %w", err)
 	}

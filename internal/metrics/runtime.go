@@ -19,9 +19,10 @@ func Runtime(w *Writer) {
 	}
 	gauge("process_start_time_seconds", "When it started, in Unix time.", float64(started.UnixMilli())/1e3)
 	gauge("go_goroutines", "Goroutines there are.", float64(runtime.NumGoroutine()))
-	heap := []rtm.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
-	rtm.Read(heap)
-	gauge("go_heap_live_bytes", "Memory of objects that are in use or not swept yet.", float64(heap[0].Value.Uint64()))
+	mem := []rtm.Sample{{Name: "/memory/classes/heap/objects:bytes"}, {Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}}
+	rtm.Read(mem)
+	gauge("go_heap_live_bytes", "Memory of objects that are in use or not swept yet.", float64(mem[0].Value.Uint64()))
+	gauge("go_memory_bytes", "All memory the Go runtime has and did not give back, swapped out or not.", float64(mem[1].Value.Uint64()-mem[2].Value.Uint64()))
 	if n, ok := resident(); ok {
 		gauge("process_resident_memory_bytes", "Memory it has.", float64(n))
 	}

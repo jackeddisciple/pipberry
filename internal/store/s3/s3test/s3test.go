@@ -30,8 +30,11 @@ type Server struct {
 	arrived store.Counter
 }
 
-func New() *Server {
-	s := &Server{Store: memory.New(memory.Config{})}
+func New() *Server { return NewWith(memory.Config{}) }
+
+// NewWith is New for a store that may break its promises.
+func NewWith(cfg memory.Config) *Server {
+	s := &Server{Store: memory.New(cfg)}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	return s
 }

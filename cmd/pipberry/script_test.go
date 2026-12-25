@@ -20,6 +20,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/budget"
 	"github.com/jackeddisciple/pipberry/internal/faultproxy"
 	"github.com/jackeddisciple/pipberry/internal/freeport"
+	"github.com/jackeddisciple/pipberry/internal/store/memory"
 	"github.com/jackeddisciple/pipberry/internal/store/s3/s3test"
 	"github.com/jackeddisciple/pipberry/internal/tlstest"
 	pipberry "github.com/jackeddisciple/pipberry/sdk/go"
@@ -156,12 +157,19 @@ func minioRole(ts *testscript.TestScript, root string, neg bool, args []string) 
 
 type paidKey struct{}
 
-// localstore VAR starts an empty store and sets VAR to its endpoint.
+// localstore VAR starts an empty store and sets VAR to its endpoint. It may be
+// one that breaks its promises, such as nonatomic-create.
 func localstore(ts *testscript.TestScript, neg bool, args []string) {
-	if neg || len(args) != 1 {
-		ts.Fatalf("usage: localstore VAR")
+	if neg || len(args) == 0 || len(args) > 2 {
+		ts.Fatalf("usage: localstore VAR [profile]")
 	}
-	srv := s3test.New()
+	cfg := memory.Config{RaceWindow: time.Minute}
+	if len(args) == 2 {
+		var err error
+		cfg.Profile, err = memory.ParseProfile(args[1])
+		ts.Check(err)
+	}
+	srv := s3test.NewWith(cfg)
 	ts.Defer(srv.Close)
 	*ts.Value(paidKey{}).(**s3test.Server) = srv
 	ts.Setenv(args[0], srv.URL)

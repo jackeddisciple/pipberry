@@ -22,10 +22,10 @@ func (c *cli) benchCmd() *cobra.Command {
 		Short: "Predict and measure what a workload costs",
 		Args:  noArgs,
 		RunE: func(*cobra.Command, []string) error {
-			return usagef("Usage: pipberry bench cost|run|report")
+			return usagef("Usage: pipberry bench cost|run|report|soak")
 		},
 	}
-	cmd.AddCommand(c.benchCostCmd(), c.benchRunCmd(), c.benchReportCmd())
+	cmd.AddCommand(c.benchCostCmd(), c.benchRunCmd(), c.benchReportCmd(), c.benchSoakCmd())
 	return cmd
 }
 

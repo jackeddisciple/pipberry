@@ -16,6 +16,8 @@ pipberry status                                       every agent and every part
 pipberry bench cost [--partitions n] [--cg-size n] [--flush d] [--table] [--kafka]  what a workload costs a month
 pipberry bench run <plan>... [--config f] [--out d] [--only text] [--runs n] [--measure d] [--allow-spend]
 pipberry bench report [<results>...] [--plans d] [--doc f] [--check]
+pipberry bench soak [--duration 24h] [--config f] [--seed n] [--out f] [--logs d]  hours of load and trouble
+pipberry bench soak report <result> [--doc f] [--check]
 pipberry budget show|set|reset [--provider p] [--bucket b]  what paid stores were sent this month
 pipberry storage check [--config f | --memory p]      probe C1 to C7 and print a verdict
 pipberry storage policy <role> [--config f] [--collector arn]  what to tell MinIO or AWS a role may do

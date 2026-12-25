@@ -252,17 +252,24 @@ func (c *cli) benchReport(args []string, plans, doc string, check bool) error {
 		_, err := fmt.Fprint(c.stdout, rep.Text)
 		return err
 	}
-	files := map[string]string{doc: rep.Text}
-	for name, svg := range rep.Charts {
-		files[filepath.Join(charts, name)] = svg
+	return publish(doc, rep.Text, rep.Charts, check, "make bench-report")
+}
+
+// publish writes a page and its charts into the directory next to it, which
+// has no others then. With check it only finds out whether that is done.
+func publish(doc, text string, charts map[string]string, check bool, remake string) error {
+	dir := strings.TrimSuffix(doc, filepath.Ext(doc))
+	files := map[string]string{doc: text}
+	for name, svg := range charts {
+		files[filepath.Join(dir, name)] = svg
 	}
-	old, err := filepath.Glob(filepath.Join(charts, "*.svg"))
+	old, err := filepath.Glob(filepath.Join(dir, "*.svg"))
 	if err != nil {
 		return err
 	}
 	for _, name := range old {
 		if _, ok := files[name]; !ok && check {
-			return fmt.Errorf("%s belongs to no result, run make bench-report", name)
+			return fmt.Errorf("%s belongs to no result, run %s", name, remake)
 		} else if !ok {
 			if err := os.Remove(name); err != nil {
 				return err
@@ -275,7 +282,7 @@ func (c *cli) benchReport(args []string, plans, doc string, check bool) error {
 			continue
 		}
 		if check {
-			return fmt.Errorf("%s is out of date, run make bench-report", name)
+			return fmt.Errorf("%s is out of date, run %s", name, remake)
 		}
 		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 			return err

@@ -211,6 +211,17 @@ bench-kafka: ## B-13: the same load on three Kafka brokers in Docker, which go a
 bench-report: bin/pipberry ## Rewrite docs/evidence/benchmarks.md from bench/results
 	@bin/pipberry bench report bench/results --doc docs/evidence/benchmarks.md
 
+SOAK      ?= 24h
+SOAK_ARGS ?=
+
+.PHONY: soak
+soak: minio-up bin/pipberry bin/pipberry-verify bin/toxiproxy-server ## B-15: load, kills and faults for SOAK=24h on MinIO, into bench/results/soak
+	@PIPBERRY_MINIO_PORT=$(MINIO_PORT) scripts/soak.sh $(SOAK) bench/results/soak/minio.json $(SOAK_ARGS)
+
+.PHONY: soak-report
+soak-report: bin/pipberry ## Rewrite docs/evidence/b15-soak.md from bench/results/soak
+	@bin/pipberry bench soak report bench/results/soak/minio.json --doc docs/evidence/b15-soak.md
+
 ## ---- provider lab -----------------------------------------------------------
 
 LAB_OUT   ?= lab-out

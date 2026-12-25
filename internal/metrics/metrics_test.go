@@ -143,7 +143,7 @@ func TestAProcessKnowsWhatItHasNow(t *testing.T) {
 	for _, s := range samples {
 		got[s.Name] = s.Value
 	}
-	want := []string{"go_goroutines", "go_heap_live_bytes", "process_start_time_seconds"}
+	want := []string{"go_goroutines", "go_heap_live_bytes", "go_memory_bytes", "process_start_time_seconds"}
 	if runtime.GOOS == "linux" {
 		want = append(want, "process_resident_memory_bytes", "process_open_fds")
 	}

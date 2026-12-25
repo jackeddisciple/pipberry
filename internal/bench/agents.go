@@ -235,7 +235,7 @@ func (a *Agents) Totals(ctx context.Context) (Totals, error) {
 
 func (ag *agent) totals(ctx context.Context) (Totals, error) {
 	t := Totals{Sent: map[string]float64{}, Bytes: map[string]float64{}, Unclear: map[string]float64{}}
-	samples, err := scrape(ctx, ag.url)
+	samples, err := Scrape(ctx, ag.url)
 	if err != nil {
 		return t, err
 	}
@@ -262,7 +262,8 @@ func (ag *agent) totals(ctx context.Context) (Totals, error) {
 	return t, nil
 }
 
-func scrape(ctx context.Context, url string) ([]metrics.Sample, error) {
+// Scrape reads the metrics that are served at url.
+func Scrape(ctx context.Context, url string) ([]metrics.Sample, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/metrics", nil)
 	if err != nil {
 		return nil, err
