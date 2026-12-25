@@ -195,18 +195,27 @@ func (c *cli) collectorBucket(cmd *cobra.Command, f bucketFlags, opts *collect.O
 	if cfg.Storage.Provider == "memory" {
 		return nil, cfg, usagef("an in-memory store lives inside its agent; use --dir or an s3 config")
 	}
-	key, secret := c.getenv("PIPBERRY_GC_ACCESS_KEY", ""), c.getenv("PIPBERRY_GC_SECRET_KEY", "")
-	switch {
-	case (key == "") != (secret == ""):
-		return nil, cfg, usagef("set both PIPBERRY_GC_ACCESS_KEY and PIPBERRY_GC_SECRET_KEY, or neither")
-	case key != "":
-		c.environ = append([]string{"PIPBERRY_S3_ACCESS_KEY=" + key, "PIPBERRY_S3_SECRET_KEY=" + secret}, c.environ...)
+	if err := c.collectorKeys(); err != nil {
+		return nil, cfg, err
 	}
 	if !graceSet {
 		opts.Grace = cfg.GC.Grace.D()
 	}
 	b, err = c.openStore(cmd.Context(), cfg, access{allowSpend: f.allowSpend, allowUnsafe: f.allowUnsafe, needs: looking})
 	return b, cfg, err
+}
+
+// collectorKeys has the store opened with the keys of the collector, if it has
+// any of its own.
+func (c *cli) collectorKeys() error {
+	key, secret := c.getenv("PIPBERRY_GC_ACCESS_KEY", ""), c.getenv("PIPBERRY_GC_SECRET_KEY", "")
+	switch {
+	case (key == "") != (secret == ""):
+		return usagef("set both PIPBERRY_GC_ACCESS_KEY and PIPBERRY_GC_SECRET_KEY, or neither")
+	case key != "":
+		c.environ = append([]string{"PIPBERRY_S3_ACCESS_KEY=" + key, "PIPBERRY_S3_SECRET_KEY=" + secret}, c.environ...)
+	}
+	return nil
 }
 
 func (c *cli) collect(cmd *cobra.Command, s store.Store, uploads store.Uploads, opts collect.Options, m *collect.Meters) (out collect.Outcome, err error) {

@@ -69,3 +69,65 @@ the agents are. Give them the new addresses last.
 
 **To the bucket** the scheme of `storage.endpoint` decides. A store behind a private CA is named the
 way AWS tools do it, with `AWS_CA_BUNDLE=/path/to/ca.pem`, for agents and the verifier alike.
+
+## Roles in the bucket
+
+Each part of Pipberry gets by with less than the whole bucket. Give each its own credentials:
+
+| Role | May | May not |
+|---|---|---|
+| `agent` | read, list and create below the prefix, overwrite hints and heartbeats | delete, or overwrite anything else |
+| `collector` | read and list below the prefix, delete segments, commit records and checkpoints | write, or delete anything else |
+| `verifier` | read and list below the prefix | write or delete |
+| `lab` | everything, in a bucket that is there for tests | touch the bucket of a cluster |
+
+Pipberry's code keeps to this whatever the credentials are good for. The store can hold a role to
+most of it as well, so that neither a bug nor a stolen key can do more. How far that goes is in each
+[profile](../../profiles):
+
+| Held to it by the store | MinIO | Cloudflare R2 | AWS S3 |
+|---|---|---|---|
+| An agent never deletes | yes | no | yes |
+| An agent overwrites nothing but hints and heartbeats | no | no | yes |
+| A collector never writes | yes | no | yes |
+| A collector deletes only what it collects | yes | no | yes |
+| A verifier only reads | yes | yes | yes |
+| Nobody reads, writes or deletes outside the prefix | yes | no | yes |
+| Nobody lists outside the prefix | yes | no | no |
+
+For MinIO that is tried by `make test-int`. For R2 and AWS it is what their documentation says. On AWS
+every role can see the names of all keys in a bucket, so give a cluster a bucket to itself there.
+
+`pipberry storage rights` finds out what is true of the credentials at hand:
+
+```
+$ pipberry storage rights agent --config pipberry.yaml
+agent deletes nothing                              the store holds it to that
+agent overwrites nothing but hints and heartbeats  only Pipberry's own code does, put seg/rights-297bf7656ea9732b got through
+agent touches nothing outside its prefix           the store holds it to that
+agent lists nothing outside its prefix             the store holds it to that
+```
+
+It tries what the role must not do on keys nobody has, for the collector with the credentials of
+`gc run`. That changes nothing even where it gets through, so it is safe on a bucket in use. Exit
+status is 1 if the credentials are good for more than the profile says.
+
+**MinIO.** A user and a policy for each role:
+
+```sh
+pipberry storage policy agent --config pipberry.yaml > agent.json
+mc admin policy create minio pipberry-agent agent.json
+mc admin user add minio pipberry-agent "$SECRET"
+mc admin policy attach minio pipberry-agent --user pipberry-agent
+```
+
+**AWS S3.** `storage policy` prints the policy of an IAM role the same way. The bucket gets one too,
+which holds whatever other policies allow: authoritative keys are only ever created, nobody but the
+collector deletes, and nothing goes over plain HTTP.
+
+```sh
+pipberry storage policy bucket --config pipberry.yaml --collector arn:aws:iam::111122223333:role/pipberry-gc
+```
+
+**Cloudflare R2.** API tokens only tell reading from writing, so one that lets an agent write lets it
+delete as well. Give the verifier a token of its own that only reads.

@@ -1,0 +1,80 @@
+# The policy of a role has the bucket and prefix of the config in it.
+exec pipberry storage policy agent --config minio.yaml
+cmp stdout agent.golden
+exec pipberry storage policy verifier --config aws.yaml
+stdout '"Action": "s3:GetObject"'
+! stdout 'Put|Delete'
+exec pipberry storage policy bucket --config aws.yaml --collector arn:aws:iam::111122223333:role/pipberry-gc
+stdout 'arn:aws:s3:::logs/prod/a/cg/\*/log/\*'
+stdout '"Null": \{"s3:if-none-match": "true"\}'
+stdout '"aws:PrincipalArn": "arn:aws:iam::111122223333:role/pipberry-gc"'
+! exec pipberry storage policy bucket --config aws.yaml
+stderr 'needs the ARN of the collector'
+! exec pipberry storage policy bucket --config minio.yaml
+stderr 'minio has policies for agent, collector, lab, verifier, not for "bucket"'
+! exec pipberry storage policy agent --config r2.yaml
+stderr 'there are no policies for cloudflare-r2'
+
+# This store lets everybody do everything, and whoever asks finds out without
+# leaving anything behind.
+localstore STORE
+env PIPBERRY_STORAGE_ENDPOINT=$STORE
+! exec pipberry storage rights agent --config minio.yaml
+stdout '^agent deletes nothing +NOT with these credentials: delete seg/rights-[0-9a-f]+ got through$'
+stdout '^agent overwrites nothing but hints and heartbeats +only Pipberry''s own code does, put seg/rights-[0-9a-f]+ got through$'
+stdout '^agent touches nothing outside its prefix +NOT with these credentials: get rights-[0-9a-f]+ outside the prefix got through$'
+stderr 'good for more than the role of agent needs'
+empty
+! exec pipberry storage rights verifier --config minio.yaml --json
+stdout '"ok": false'
+stdout '"rule": "only reads"'
+empty
+! exec pipberry storage rights lab --config minio.yaml
+stderr '"lab" is no agent, collector or verifier'
+env PIPBERRY_STORAGE_ENDPOINT=
+
+# On a store somebody bills for it is a request like any other.
+! exec pipberry storage rights agent --config r2.yaml
+stderr 'may be billed, pass --allow-spend'
+! exec pipberry storage rights agent --config memory.yaml
+stderr 'an in-memory store has no roles'
+
+-- minio.yaml --
+storage:
+  bucket: logs
+  prefix: prod/a
+  profile: minio
+-- aws.yaml --
+storage:
+  bucket: logs
+  prefix: prod/a
+  profile: aws-s3
+  path_style: false
+-- r2.yaml --
+storage:
+  endpoint: https://account.r2.cloudflarestorage.com
+  bucket: logs
+  prefix: prod/a
+  profile: cloudflare-r2
+-- memory.yaml --
+storage:
+  provider: memory
+-- agent.golden --
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadAndWrite",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::logs/prod/a/*"
+    },
+    {
+      "Sid": "ListThePrefix",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::logs",
+      "Condition": {"StringLike": {"s3:prefix": "prod/a/*"}}
+    }
+  ]
+}

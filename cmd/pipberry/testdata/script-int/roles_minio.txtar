@@ -1,0 +1,56 @@
+# Every part of Pipberry gets by with the rights of its role, and MinIO refuses
+# it the rest.
+runid RUN
+freeport PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+env PIPBERRY_STORAGE_ENDPOINT=$PIPBERRY_S3_ENDPOINT
+env PIPBERRY_STORAGE_PREFIX=roles/$RUN
+minio-role agent agent-$RUN roles/$RUN
+minio-role collector collector-$RUN roles/$RUN
+minio-role verifier verifier-$RUN roles/$RUN
+
+# The keys of an administrator are good for more than any role needs.
+! exec pipberry storage rights verifier --config pipberry.yaml
+stdout '^verifier only reads +NOT with these credentials: put seg/rights-[0-9a-f]+ got through$'
+stdout '^verifier touches nothing outside its prefix +NOT '
+
+env PIPBERRY_S3_ACCESS_KEY=agent-$RUN
+env PIPBERRY_S3_SECRET_KEY=agent-$RUN
+exec pipberry storage rights agent --config pipberry.yaml
+stdout '^agent deletes nothing +the store holds it to that$'
+stdout '^agent overwrites nothing but hints and heartbeats +only Pipberry''s own code does, '
+stdout '^agent touches nothing outside its prefix +the store holds it to that$'
+exec pipberry server start --config pipberry.yaml --listen 127.0.0.1:$PORT &agent&
+waitfor $PIPBERRY_SERVER/healthz
+exec pipberry topic create orders --partitions 2 --retention-bytes 1
+exec pipberry produce orders --file examples/orders.jsonl
+exec pipberry produce orders --file examples/orders.jsonl
+exec pipberry consume orders --group billing
+eventually '^log start: +[1-9]' pipberry partition describe orders 0
+
+env PIPBERRY_GC_ACCESS_KEY=collector-$RUN
+env PIPBERRY_GC_SECRET_KEY=collector-$RUN
+exec pipberry storage rights collector --config pipberry.yaml
+stdout -count=4 'the store holds it to that$'
+exec pipberry gc run --config pipberry.yaml --grace 0s
+stdout '^deleted seg/.*, trimmed$'
+
+# An audit takes no more than the right to read, and that is all it gets.
+env PIPBERRY_S3_ACCESS_KEY=verifier-$RUN
+env PIPBERRY_S3_SECRET_KEY=verifier-$RUN
+exec pipberry storage rights verifier --config pipberry.yaml
+stdout -count=3 'the store holds it to that$'
+exec pipberry verify --config pipberry.yaml --deep --strict
+stdout '^result    ok$'
+exec pipberry storage rights agent --config pipberry.yaml --json
+stdout '"ok": true'
+
+-- pipberry.yaml --
+cluster: roles
+storage:
+  bucket: pipberry-test
+  profile: minio
+retention:
+  check_interval: 100ms
+server:
+  agent_id: roles-1

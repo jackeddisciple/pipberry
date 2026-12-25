@@ -12,6 +12,15 @@ documented:
   if_match: true
   checksum_sha256: true
   ranged_get: true
+enforced:
+  source: "AWS S3 user guide, enforcing conditional writes with bucket policies, and the reference of actions and condition keys, for deploy/policies/aws-s3 with the policy of the bucket. Read on 2026-12-25, never tried: AWS has no free requests."
+  agent_never_deletes: true
+  agent_only_creates: true
+  collector_never_writes: true
+  collector_spares_the_rest: true
+  verifier_only_reads: true
+  nobody_leaves_the_prefix: true
+  nobody_lists_beyond_it: false
 prices:
   class_a_per_million_usd: 5.00
   class_b_per_million_usd: 0.40

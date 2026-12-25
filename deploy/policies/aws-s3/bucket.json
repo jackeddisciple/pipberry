@@ -1,0 +1,36 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AuthoritativeKeysAreCreateIfAbsent",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": [
+        "arn:aws:s3:::BUCKET/PREFIX/cluster.json",
+        "arn:aws:s3:::BUCKET/PREFIX/topics/*",
+        "arn:aws:s3:::BUCKET/PREFIX/groups/*",
+        "arn:aws:s3:::BUCKET/PREFIX/seg/*",
+        "arn:aws:s3:::BUCKET/PREFIX/cg/*/log/*",
+        "arn:aws:s3:::BUCKET/PREFIX/cg/*/ckpt/*"
+      ],
+      "Condition": {"Null": {"s3:if-none-match": "true"}}
+    },
+    {
+      "Sid": "OnlyTheCollectorDeletes",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["s3:DeleteObject", "s3:DeleteObjectVersion"],
+      "Resource": "arn:aws:s3:::BUCKET/PREFIX/*",
+      "Condition": {"StringNotEquals": {"aws:PrincipalArn": "COLLECTOR"}}
+    },
+    {
+      "Sid": "TlsOnly",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:*",
+      "Resource": ["arn:aws:s3:::BUCKET", "arn:aws:s3:::BUCKET/*"],
+      "Condition": {"Bool": {"aws:SecureTransport": "false"}}
+    }
+  ]
+}

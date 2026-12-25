@@ -94,5 +94,9 @@ anything else. That check is a test, so the matrix cannot drift from the raw res
 - **experimental**: something in between, such as a single run.
 - **not tested**: no results. Documentation alone never earns more.
 
+What a store holds the credentials of a [role](operations/security.md#roles-in-the-bucket) to is the
+`enforced` part of a profile. The lab leaves that alone: people write it, and `make test-int` fails if
+MinIO does anything else.
+
 To publish results: run twice with different `--seed` values into
 `docs/evidence/providers/<provider>-<n>.json`, then `make provider-evidence`.

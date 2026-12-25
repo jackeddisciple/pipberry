@@ -31,10 +31,10 @@ type checkFlags struct {
 func (c *cli) storageCmd() *cobra.Command {
 	storage := &cobra.Command{
 		Use:   "storage",
-		Short: "Check that a bucket gives Pipberry the guarantees it needs",
+		Short: "Check a bucket, and who may do what in it",
 		Args:  noArgs,
 		RunE: func(*cobra.Command, []string) error {
-			return usagef("Usage: pipberry storage check [flags]")
+			return usagef("Usage: pipberry storage check|policy|rights [flags]")
 		},
 	}
 	var f checkFlags
@@ -61,6 +61,7 @@ func (c *cli) storageCmd() *cobra.Command {
 	fs.BoolVar(&f.dryRun, "dry-run", false, "print the projected requests and send nothing")
 	fs.Uint64Var(&f.seed, "seed", 1, "seed for --memory")
 	storage.AddCommand(check)
+	storage.AddCommand(c.roleCmds()...)
 	return storage
 }
 

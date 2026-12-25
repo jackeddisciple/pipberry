@@ -36,7 +36,7 @@ Operate:
   gc          Delete what nobody can read or need any more
   provider    Run the provider lab
   sim         Run deterministic simulations
-  storage     Check that a bucket gives Pipberry the guarantees it needs
+  storage     Check a bucket, and who may do what in it
   token       Make tokens for the API
   verify      Audit a bucket or snapshot from storage alone
 

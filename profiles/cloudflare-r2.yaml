@@ -12,6 +12,15 @@ documented:
   if_match: true
   checksum_sha256: TBD
   ranged_get: true
+enforced:
+  source: "developers.cloudflare.com/r2/api/tokens: an API token is for reading, or for reading and writing, in buckets of its choice. Read on 2026-12-25, not tried yet."
+  agent_never_deletes: false
+  agent_only_creates: false
+  collector_never_writes: false
+  collector_spares_the_rest: false
+  verifier_only_reads: true
+  nobody_leaves_the_prefix: false
+  nobody_lists_beyond_it: false
 free_tier:
   class_a_per_month: 1000000
   class_b_per_month: 10000000

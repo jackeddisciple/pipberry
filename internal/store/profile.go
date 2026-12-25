@@ -25,6 +25,7 @@ type Profile struct {
 	SuiteRevision string     `yaml:"suite_revision,omitempty"`
 	Measured      string     `yaml:"measured"`
 	Documented    Documented `yaml:"documented"`
+	Enforced      Enforced   `yaml:"enforced,omitempty"`
 	FreeTier      *FreeTier  `yaml:"free_tier,omitempty"`
 	Prices        *Prices    `yaml:"prices,omitempty"`
 	Observed      Observed   `yaml:"observed"`
@@ -39,6 +40,20 @@ type Documented struct {
 	IfMatch              Claim  `yaml:"if_match"`                // C5
 	ChecksumSHA256       Claim  `yaml:"checksum_sha256"`         // C6
 	RangedGet            Claim  `yaml:"ranged_get"`              // C7
+}
+
+// Enforced is which limits of a role the store holds its credentials to, if
+// they are made as docs/operations/security.md says. Where the answer is no,
+// Pipberry's own code is all there is.
+type Enforced struct {
+	Source                 string `yaml:"source,omitempty"`
+	AgentNeverDeletes      Claim  `yaml:"agent_never_deletes"`
+	AgentOnlyCreates       Claim  `yaml:"agent_only_creates"`
+	CollectorNeverWrites   Claim  `yaml:"collector_never_writes"`
+	CollectorSparesTheRest Claim  `yaml:"collector_spares_the_rest"`
+	VerifierOnlyReads      Claim  `yaml:"verifier_only_reads"`
+	NobodyLeavesThePrefix  Claim  `yaml:"nobody_leaves_the_prefix"`
+	NobodyListsBeyondIt    Claim  `yaml:"nobody_lists_beyond_it"`
 }
 
 // FreeTier limits are read by the request budget guard.
@@ -245,6 +260,9 @@ func (p *Profile) Validate() error {
 	}
 	if q := p.Prices; q != nil && (q.Source == "" || !(q.ClassAPerMillionUSD >= 0) || !(q.ClassBPerMillionUSD >= 0) || !(q.StorageGBMonthUSD >= 0)) {
 		return bad("prices need a source and the date it was checked, and cannot be negative")
+	}
+	if e := p.Enforced; e.Source == "" && e != (Enforced{}) {
+		return bad("enforced needs a source and the date it was checked")
 	}
 	o := p.Observed
 	switch {

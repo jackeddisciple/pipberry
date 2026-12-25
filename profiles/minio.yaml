@@ -13,6 +13,15 @@ documented:
   if_match: true
   checksum_sha256: true
   ranged_get: true
+enforced:
+  source: "Tried on 2026-12-25 with a user for each policy in deploy/policies/minio, and again by every make test-int. MinIO does not know the condition key s3:if-none-match."
+  agent_never_deletes: true
+  agent_only_creates: false
+  collector_never_writes: true
+  collector_spares_the_rest: true
+  verifier_only_reads: true
+  nobody_leaves_the_prefix: true
+  nobody_lists_beyond_it: true
 observed:
   create_if_absent: {trials: 2000, writers: 8, multiple_winners: 0}
   read_after_create: {trials: 2400, stale_reads: 0}

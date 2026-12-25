@@ -113,5 +113,6 @@ pipberry storage check --profile profiles/minio.yaml --bucket pipberry-test --pa
 
 It refuses non-local endpoints unless you pass `--allow-spend`, and providers whose profile says
 unsupported unless you pass `--allow-unsafe`. Credentials come from `PIPBERRY_S3_ACCESS_KEY` and
-`PIPBERRY_S3_SECRET_KEY`, or else the standard AWS chain. On MinIO, one run is 242 PUTs, 48 GETs,
+`PIPBERRY_S3_SECRET_KEY`, or else the standard AWS chain. Whether they are good for more than they
+should be is what [`storage rights`](operations/security.md#roles-in-the-bucket) finds out. On MinIO, one run is 242 PUTs, 48 GETs,
 9 HEADs, 62 LISTs and 83 DELETEs, exactly as projected.

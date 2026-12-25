@@ -18,6 +18,8 @@ pipberry bench run <plan>... [--config f] [--out d] [--only text] [--runs n] [--
 pipberry bench report [<results>...] [--plans d] [--doc f] [--check]
 pipberry budget show|set|reset [--provider p] [--bucket b]  what paid stores were sent this month
 pipberry storage check [--config f | --memory p]      probe C1 to C7 and print a verdict
+pipberry storage policy <role> [--config f] [--collector arn]  what to tell MinIO or AWS a role may do
+pipberry storage rights <role> [--config f] [--allow-spend]  what these credentials are good for
 pipberry provider suites                              the lab's suites and what each one sends
 pipberry provider test --profile p --bucket b [--dry-run] [--allow-spend usd] [--out f]
 pipberry provider report <results>... [--doc f] [--profiles d] [--check]

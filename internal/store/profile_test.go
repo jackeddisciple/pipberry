@@ -181,6 +181,18 @@ func TestCommittedProfilesParse(t *testing.T) {
 	}
 }
 
+func TestWhatAStoreEnforcesNeedsASource(t *testing.T) {
+	p, err := ParseProfile([]byte(r2Example + `enforced: {agent_never_deletes: true, agent_only_creates: false, source: "checked"}` + "\n"))
+	if err != nil || p.Enforced.AgentNeverDeletes != ClaimYes || p.Enforced.AgentOnlyCreates != ClaimNo || p.Enforced.VerifierOnlyReads != ClaimTBD {
+		t.Fatalf("%+v %v", p, err)
+	}
+	for _, bad := range []string{`{agent_never_deletes: true}`, `{agent_sometimes_deletes: true, source: x}`} {
+		if _, err := ParseProfile([]byte(r2Example + "enforced: " + bad + "\n")); err == nil {
+			t.Errorf("%s was taken", bad)
+		}
+	}
+}
+
 func TestCostStartsWhereTheFreeTierEnds(t *testing.T) {
 	p, err := ParseProfile([]byte(r2Example + `prices: {class_a_per_million_usd: 4.50, class_b_per_million_usd: 0.36, source: "checked"}` + "\n"))
 	if err != nil {

@@ -310,13 +310,21 @@ func (s *Store) Head(ctx context.Context, key string) store.Result {
 	return store.Result{Outcome: store.OK, Status: 200, ETag: aws.ToString(out.ETag), Size: aws.ToInt64(out.ContentLength)}
 }
 
+// some is nil for nothing, which leaves a parameter out.
+func some(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
 func (s *Store) List(ctx context.Context, req store.ListRequest) store.Result {
 	if err := req.Validate(); err != nil {
 		return store.Invalid(err)
 	}
 	in := &s3.ListObjectsV2Input{
 		Bucket:  aws.String(s.bucket),
-		Prefix:  aws.String(s.prefix + req.Prefix),
+		Prefix:  some(s.prefix + req.Prefix),
 		MaxKeys: aws.Int32(int32(req.Limit())),
 	}
 	if req.StartAfter != "" {
