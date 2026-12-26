@@ -39,35 +39,13 @@ func (r *Reader) expired(p Retain) (out []format.Trim, unseen bool) {
 	cutoff := r.env.Wall().UnixMilli() - p.Ms
 	for _, ref := range r.st.Partitions() {
 		pi := r.index[ref]
-		if pi == nil || len(pi.extents) == 0 {
+		if pi == nil || pi.len() == 0 {
 			unseen = unseen || p.Ms > 0 && r.confirmedMs < cutoff
 			continue
 		}
-		n := 0
-		if p.Bytes > 0 {
-			var kept int64
-			for n = len(pi.extents); n > 0; n-- {
-				kept += pi.extents[n-1].bytes()
-				if kept > p.Bytes && n < len(pi.extents) {
-					break
-				}
-			}
-		}
-		if p.Ms > 0 {
-			for n < len(pi.extents) && pi.extents[n].createdMs < cutoff {
-				n++
-			}
-		}
-		if n > 0 {
-			out = append(out, format.Trim{Topic: ref.Topic, Partition: ref.Partition, LogStart: pi.extents[n-1].last + 1})
+		if start := pi.expired(p, cutoff); start > 0 {
+			out = append(out, format.Trim{Topic: ref.Topic, Partition: ref.Partition, LogStart: start})
 		}
 	}
 	return out, unseen
-}
-
-func (e *extent) bytes() (n int64) {
-	for i := range e.blocks {
-		n += int64(e.blocks[i].ref.Size())
-	}
-	return n
 }

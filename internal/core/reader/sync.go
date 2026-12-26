@@ -3,7 +3,6 @@ package reader
 import (
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -153,9 +152,7 @@ func (r *Reader) letGo() int {
 	n := 0
 	//pipberry:orderless a sum
 	for _, pi := range r.index {
-		for i := range pi.extents {
-			n += len(pi.extents[i].blocks)
-		}
+		n += pi.len()
 	}
 	r.unlearn()
 	r.below, r.genesis, r.outruns, r.passed = 0, false, 0, 0
@@ -392,18 +389,7 @@ func (r *Reader) apply(raw []byte) bool {
 	return true
 }
 
-// partIndex maps a partition's committed offsets to blocks. Extents are
-// contiguous and ascending, one per commit that touched the partition.
-type partIndex struct {
-	extents []extent
-}
-
-type extent struct {
-	first, last uint64
-	createdMs   int64
-	blocks      []planned
-}
-
+// planned is a committed block that a fetch needs.
 type planned struct {
 	first, last uint64
 	gen         uint64
@@ -415,40 +401,8 @@ type planned struct {
 func (r *Reader) indexEntry(gen uint64, createdMs int64, e *format.Entry) {
 	pi := r.index[e.Ref()]
 	if pi == nil {
-		pi = &partIndex{}
-		r.index[e.Ref()] = pi
+		pi = &partIndex{ref: e.Ref()}
+		r.index[pi.ref] = pi
 	}
-	ext := extent{first: e.Offsets.First, last: e.Offsets.Last, createdMs: createdMs}
-	first := e.Offsets.First
-	for _, b := range e.Blocks {
-		last := first + uint64(b.Records) - 1
-		ext.blocks = append(ext.blocks, planned{first: first, last: last, gen: gen, createdMs: createdMs, ref: b, part: e.Ref()})
-		first = last + 1
-	}
-	pi.extents = append(pi.extents, ext)
-}
-
-// blocksFrom returns the blocks holding offset and those after it, up to
-// budget bytes and always at least one.
-func (pi *partIndex) blocksFrom(offset uint64, budget int) []planned {
-	i := sort.Search(len(pi.extents), func(i int) bool { return pi.extents[i].last >= offset })
-	var out []planned
-	for ; i < len(pi.extents); i++ {
-		for _, b := range pi.extents[i].blocks {
-			if b.last < offset {
-				continue
-			}
-			if len(out) > 0 && budget < b.ref.Size() {
-				return out
-			}
-			out = append(out, b)
-			budget -= b.ref.Size()
-		}
-	}
-	return out
-}
-
-func (pi *partIndex) trim(logStart uint64) {
-	i := sort.Search(len(pi.extents), func(i int) bool { return pi.extents[i].last >= logStart })
-	pi.extents = append(pi.extents[:0:0], pi.extents[i:]...)
+	pi.add(gen, createdMs, e)
 }
