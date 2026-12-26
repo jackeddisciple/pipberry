@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -21,7 +22,10 @@ import (
 
 	pipberryv1 "github.com/jackeddisciple/pipberry/api/gen/pipberry/v1"
 	"github.com/jackeddisciple/pipberry/api/gen/pipberry/v1/pipberryv1connect"
+	"github.com/jackeddisciple/pipberry/internal/core"
 	"github.com/jackeddisciple/pipberry/internal/core/topics"
+	"github.com/jackeddisciple/pipberry/internal/core/writer"
+	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
@@ -52,6 +56,32 @@ func h2c() *http.Client {
 
 func (s *served) client(opts ...connect.ClientOption) pipberryv1connect.LogServiceClient {
 	return pipberryv1connect.NewLogServiceClient(h2c(), s.url, opts...)
+}
+
+// Squeezing an acknowledgement makes it larger, and takes a megabyte of memory
+// for as long as it lasts.
+func TestOnlyLargeAnswersAreCompressed(t *testing.T) {
+	sv := serve(t, memory.New(memory.Config{}), HTTPConfig{})
+	mustCreate(t, sv.agent, "orders", 2)
+	for p, size := range []int{10, 10_000} {
+		mustProduce(t, sv.agent, writer.Produce{Topic: "orders", Partition: uint32(p), Producer: producerA, Records: []format.Record{{Value: bytes.Repeat([]byte("x"), size)}}}, core.Committed)
+		req, err := http.NewRequestWithContext(testCtx(t), http.MethodPost, sv.url+pipberryv1connect.LogServiceFetchProcedure, strings.NewReader(fmt.Sprintf(`{"topic":"orders","partition":%d}`, p)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept-Encoding", "gzip")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		want := map[bool]string{true: "gzip"}[size > 1000]
+		if got := res.Header.Get("Content-Encoding"); err != nil || res.StatusCode != http.StatusOK || got != want {
+			t.Errorf("a record of %d bytes came as %q in %d bytes, want %q: %d %v", size, got, len(body), want, res.StatusCode, err)
+		}
+	}
 }
 
 func TestEveryProtocolRoundTrips(t *testing.T) {

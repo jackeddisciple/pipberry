@@ -44,6 +44,7 @@ func NewHandler(a *Agent, cfg HTTPConfig) http.Handler {
 	path, h := pipberryv1connect.NewLogServiceHandler(s,
 		connect.WithInterceptors(agentHeader(a.ID()), a.logChanges()),
 		connect.WithReadMaxBytes(cfg.MaxRequestBytes),
+		connect.WithCompressMinBytes(1024),
 	)
 	mux.Handle(path, a.guard(cfg.Tokens, h))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
