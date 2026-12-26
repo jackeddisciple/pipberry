@@ -94,7 +94,9 @@ If anything does not fit, the log stays whole and the run says why. A record tha
 been pruned by another run, which may see newer checkpoints, so a run looks again and leaves the log
 to the other one if it has to. A record still missing at the next look is reported as lost. A log
 with no new records to prune costs a few requests. What a stopped run or a late create left behind
-goes with the next one, except for epoch changes: those stay, whoever wrote them.
+goes with the next one, except for epoch changes: those stay, whoever wrote them. No run has more than
+32 deletes of a log under way, so if more old records than that are left before one that is gone, the
+store lost it, and the log stays whole with a `corrupt_chain` alert.
 
 ## Running it
 

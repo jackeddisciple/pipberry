@@ -1,0 +1,63 @@
+{
+  "bundle": 1,
+  "id": "e6a13a91c311",
+  "build": {
+    "commit": "aa45e2038b95c2c79469aa7955599072ab28c72a",
+    "go": "go1.27.5",
+    "sim": "aa45e20",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-14",
+    "name": "swarm",
+    "file": "scenario.yaml",
+    "sha256": "ee6fde8316615d293140a06d8ceb0721b1b20af6b5aa31d20e8cb97f45f67e76",
+    "params": {
+      "active_ms": 15361,
+      "agents": 1,
+      "consumers": 2,
+      "features": [
+        "buggify.ckpt.now",
+        "buggify.owner.idle_probe",
+        "buggify.reader.rest",
+        "buggify.runtime.small_mailbox",
+        "buggify.writer.tiny_batches",
+        "chaos.disrupt",
+        "operator.gc",
+        "operator.join",
+        "operator.rolling",
+        "store.conflict_after",
+        "store.corrupt",
+        "store.delayed_apply",
+        "store.error_before",
+        "store.hang",
+        "store.spike",
+        "workload.admin",
+        "workload.rate_change"
+      ],
+      "groups": 0,
+      "partitions": 1,
+      "producers": 9,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0xb84657cd4db2",
+  "replay": "seed",
+  "expect": "clean",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 140,
+  "violation": {
+    "invariant": "ALERT",
+    "at_event": 5804,
+    "virtual_ms": 86902,
+    "detail": "gc prune-3 raised corrupt_chain at 15.801728423s: prune: orders.g0: record 4 is missing and pruning did not take it"
+  },
+  "events": 5804,
+  "virtual_ms": 86902,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "8fd6c46e1618d39498cf882c04607904c77e5b9f845505a7022f82ace7a085f7",
+  "minimized": null,
+  "note": "found by the swarm: two deletes of a pruner hung while later ones went through, and another run, which had fewer requests at once, took the two old records before the gap for the remains of a damaged log; fixed by a limit on the deletes under way that all runs share"
+}

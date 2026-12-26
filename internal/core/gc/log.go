@@ -90,6 +90,11 @@ type log struct {
 // window is how many requests one log may have in flight.
 func (p *Pruner) window() int { return max(p.cfg.Parallel/DefaultGroups, 1) }
 
+// unfinished is how many deletes of one log may be in flight, however many
+// requests a run may send. The next run, or one at the same time, goes by it:
+// if more records are left below one that is gone, the store lost that.
+const unfinished = 32
+
 func (p *Pruner) look(l *log) {
 	l.got, l.held, l.changes = map[uint64][]byte{}, map[uint64]*held{}, map[uint64]bool{}
 	p.issue(pruneOp{kind: askCheckpoints, l: l, key: "cg/" + l.cg + "/ckpt/"})
@@ -302,7 +307,7 @@ func (p *Pruner) sort(l *log) {
 	if n := len(l.stale); len(l.spans) > 1 && l.whole > 1 {
 		// Records go oldest first, so a run that stopped leaves few behind.
 		first := l.spans[0].last
-		if at, _ := slices.BinarySearch(l.stale, first+1); n > 0 && at > p.cfg.Parallel {
+		if at, _ := slices.BinarySearch(l.stale, first+1); n > 0 && at > unfinished {
 			why := fmt.Sprintf("record %d is missing and pruning did not take it", first+1)
 			p.alert(core.AlertCorruptChain, l, why)
 			p.keep(l, why)
@@ -606,7 +611,7 @@ func (p *Pruner) condemn(l *log) {
 // delete goes from the oldest record up and takes the checkpoints last, so
 // that a run that stops anywhere leaves a log the next one can vouch for.
 func (p *Pruner) delete(l *log) {
-	for l.failed == 0 && l.out < p.window() {
+	for l.failed == 0 && l.out < min(p.window(), unfinished) {
 		if l.next < len(l.stale) {
 			p.issue(pruneOp{kind: askDelete, l: l, key: format.LogKey(l.cg, l.stale[l.next])})
 			l.next++

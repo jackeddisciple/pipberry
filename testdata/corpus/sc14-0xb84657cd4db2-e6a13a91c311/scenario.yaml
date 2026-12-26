@@ -1,0 +1,82 @@
+id: SC-14
+name: swarm
+about: a random subset of every fault, chaos and buggify site at random intensities, drawn per seed so rare combinations come up
+invariants: [INV-01, INV-02, INV-04, INV-05, INV-06, INV-07, INV-08, INV-09, INV-10, INV-11, INV-12, INV-13, INV-14, INV-15]
+
+cluster:
+  agents: [1, 5]
+  topics:
+    - {name: orders, partitions: [1, 4], cg_size: [1, 2]}
+  retention: {every: [500ms, 3s], age: [1s, 20s], age_on: 50, bytes: [500, 20000], bytes_on: 50, on: 40}
+  prune: {stride: [2, 16], on: 40}
+
+workload:
+  producers: [2, 10]
+  consumers: [0, 3]
+  batches: {min: 3, max: [5, 25]}
+  records: {min: 1, max: [1, 6]}
+  value_bytes: {min: 8, max: [16, 512]}
+  think: [0s, 50ms]
+  rate_change: [0, 20]
+  groups: [0, 2]
+  members: {min: 1, max: [1, 3]}
+  member_crash: [0, 5]
+  admin: {every: [1s, 5s], topics: [0, 2], partitions: [1, 2], grow: [1, 2], cg_size: [1, 4], batches: [2, 6], retention: [1s, 1m]}
+
+active: [10s, 25s]
+
+liveness: {heartbeat: [300ms, 1s], listing: [500ms, 2s], lease: [2s, 5s], min_dwell: [1s, 10s], on: 50}
+
+store:
+  max_apply_delay: [5s, 120s]
+  faults:
+    - {kind: lost_reply, p: [1, 10], on: 50}
+    - {kind: delayed_apply, op: put, p: [1, 10], on: 50}
+    - {kind: error_before, p: [1, 10], on: 50}
+    - {kind: error_after, p: [1, 10], on: 50}
+    - {kind: conflict_before, op: put, p: [1, 10], on: 50}
+    - {kind: conflict_after, op: put, p: [1, 10], on: 50}
+    - {kind: hang, p: [1, 5], on: 50}
+    - {kind: corrupt, op: get, match: /ckpt/, p: [1, 10], on: 30}
+  windows:
+    - {kind: outage_fail, count: [1, 2], for: [1s, 10s], on: 30}
+    - {kind: outage_hang, count: [1, 2], for: [1s, 10s], on: 30}
+    - {kind: spike, count: [1, 2], for: [1s, 5s], factor: [2, 20], on: 30}
+    - {kind: burst, count: [1, 2], for: [1s, 5s], rate: [10, 50], on: 30}
+  budget: {class_a: [100, 600], class_b: [200, 1200], reserve: [4, 16], on: 15}
+
+network:
+  drop: [0, 5]
+  dup: [0, 5]
+  reorder: [0, 10]
+  on: 50
+
+buggify:
+  writer.tiny_batches: {on: 50, p: [1, 25]}
+  writer.delay_commit: {on: 50, p: [1, 25]}
+  hint.fail: {on: 50, p: 100}
+  ckpt.now: {on: 50, p: [1, 25]}
+  owner.idle_probe: {on: 50, p: [1, 25]}
+  reader.rest: {on: 50, p: [1, 25]}
+  runtime.small_mailbox: {on: 50, p: [1, 25]}
+  gc.eager: {on: 50, p: [1, 25]}
+
+writer:
+  checkpoint_every: [0, 20]
+  inline: {bytes: [100, 4000], on: 40}
+  shared: {linger: [1ms, 50ms], on: 40}
+
+chaos:
+  disrupt: {every: [500ms, 5s], down: [50ms, 3s], crash: 50, takeover: 35, handoff: 15, stay: 10, on: 50}
+  split_brain: {every: [2s, 8s], last: [1s, 6s], on: 30}
+  pause: {every: [3s, 10s], for: [5s, 30s], takeover: 50, on: 30}
+  clocks: {skew: [-10m, 10m], drift_ppm: [-100000, 100000], jump_every: [2s, 8s], jump: [-2m, 2m], on: 30}
+  slow: {every: [1s, 5s], for: [500ms, 3s], factor: [2, 20], on: 30}
+  deaths: {count: [1, 3], on: 30}
+
+operator:
+  rolling: [3s, 8s]
+  joins: [0, 1]
+  leaves: [0, 1]
+  gc: {every: [1s, 4s], grace: [0s, 5s]}
+  trim: {every: [1s, 5s], keep: [0, 100], on: 50}

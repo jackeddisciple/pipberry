@@ -369,6 +369,44 @@ func finishedByTheNext(t *testing.T, inline int) {
 	}
 }
 
+// However many requests a run may send, it leaves at most so many records
+// behind among younger ones that are gone that the next one, which may send
+// just one at a time, does not take them for the remains of a damaged log.
+func TestWhatABusierRunLeavesIsNoDamage(t *testing.T) {
+	full := history(t).s.Snapshot()
+	gone, _ := allowed(t, full)
+	for _, parallel := range []int{4, DefaultParallel, 64, 1 << 12} {
+		w := newWorld(t)
+		w.d.Crash("w", func(core.Effect) bool { return false })
+		for _, key := range slices.Sorted(maps.Keys(full)) {
+			w.put(key, full[key])
+		}
+		m, err := NewPruner(Config{Cluster: cluster, Stride: stride, Parallel: parallel})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.d.Add("busy", m, 1)
+		w.d.Call("busy", Prune{})
+		var deletes []core.Effect
+		for len(deletes) == 0 {
+			w.d.Step()
+			deletes = slices.DeleteFunc(w.d.Pending(), func(e core.Effect) bool { _, is := e.(core.StoreDelete); return !is })
+		}
+		if want := min(max(parallel/DefaultGroups, 1), unfinished); len(deletes) != want {
+			t.Fatalf("parallel %d: %d deletes under way, want %d", parallel, len(deletes), want)
+		}
+		w.d.Crash("busy", func(e core.Effect) bool { return e == deletes[len(deletes)-1] })
+		w.d.RunUntilIdle(time.Second)
+		if left := gensOf(w.s.Snapshot(), "log"); len(left) != len(gensOf(full, "log"))-1 || slices.Contains(left, gone[len(deletes)-1]) {
+			t.Fatalf("parallel %d: left %v", parallel, left)
+		}
+		r, told := w.prune(func(c *Config) { c.Parallel = 1 }, Prune{})
+		if a := w.d.Alerts(); r.Code != core.OK || r.Kept+r.Failed != 0 || r.Records != uint64(len(gone)-1) || len(a) != 0 {
+			t.Fatalf("after a run with parallel %d: %+v, told %+v, alerts %v", parallel, r, told, a)
+		}
+	}
+}
+
 func reseal(t *testing.T, raw []byte, change func(*format.Checkpoint)) []byte {
 	t.Helper()
 	ck, err := format.DecodeCheckpoint(raw)
@@ -415,7 +453,7 @@ func TestALogThatIsOffIsLeftAlone(t *testing.T) {
 		"the newest is cut":                 {func(b map[string][]byte) { b[format.CheckpointKey(cg, newest)] = []byte("{}") }, core.AlertCorruptCheckpoint},
 		"a manifest on the way lies":        {on(gensNear(cks, third), func(ck *format.Checkpoint) { ck.Manifest.Commits[0].CreatedMs++ }), ""},
 		"genesis is missing":                {drop(1), core.AlertCorruptChain},
-		"an old record is missing":          {drop(29), core.AlertCorruptChain},
+		"an old record is missing":          {drop(46), core.AlertCorruptChain},
 		"a record that has to stay is gone": {drop(third - 1), core.AlertCorruptChain},
 		"the record of the third is gone":   {drop(third), core.AlertCorruptChain},
 		"a record after it is gone":         {drop(second + 1), core.AlertCorruptChain},
