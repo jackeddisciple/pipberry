@@ -115,7 +115,10 @@ func TestAnAttemptIDLeadsFromAnErrorToTheRequestsBehindIt(t *testing.T) {
 func TestAHealthyAgentIsQuiet(t *testing.T) {
 	a, book := logged(t, memory.New(memory.Config{}), slog.LevelInfo, func(*AgentConfig) {})
 	mustCreate(t, a, "orders", 1)
-	eventually(t, "the group is open", func() bool { return len(book.lines(t, "group state")) > 0 })
+	eventually(t, "the group is open", func() bool {
+		states := book.lines(t, "group state")
+		return len(states) > 0 && states[len(states)-1]["state"] == "serving"
+	})
 	before := book.String()
 	for seq := range uint64(20) {
 		mustProduce(t, a, writer.Produce{Topic: "orders", Producer: producerA, Seq: seq, Records: recs("r", 1)}, core.Committed)

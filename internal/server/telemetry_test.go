@@ -23,6 +23,31 @@ func outcomeCount(o writer.Outcome) string {
 	return fmt.Sprintf(`pipberry_commit_outcomes_total{outcome=%q}`, o)
 }
 
+// shows waits until a scrape has the samples and nothing of what is gone: a
+// writer answers first and says where it stands right after.
+func shows(t *testing.T, who string, look func() map[string]float64, samples map[string]float64, gone ...string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		got, off := look(), ""
+		for name, want := range samples {
+			if v, ok := got[name]; !ok || v != want {
+				off += fmt.Sprintf("\n%s is %v (there: %t), want %v", name, v, ok, want)
+			}
+		}
+		for _, name := range gone {
+			if v, ok := got[name]; ok {
+				off += fmt.Sprintf("\n%s is still there and %v", name, v)
+			}
+		}
+		if off == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s:%s", who, off)
+		}
+	}
+}
+
 // Every append passes the same stages once, so on average they add up to what
 // the client waited for.
 func TestAppendsAreTimedByStage(t *testing.T) {
@@ -129,21 +154,14 @@ func TestAGroupIsShownWhereItIsAndWhereItWas(t *testing.T) {
 	b := startAgent(t, bucket, "agent-b")
 	mustCreate(t, s.agent, "orders", 1)
 	mustProduce(t, s.agent, writer.Produce{Topic: "orders", Producer: producerA, Seq: 0, Records: recs("r", 1)}, core.Committed)
-	at := func(a *Agent) map[string]float64 {
+	at := func(a *Agent) func() map[string]float64 {
 		srv := httptest.NewServer(NewHandler(a, HTTPConfig{}))
-		defer srv.Close()
-		return scrape(t, srv.URL, "")
+		t.Cleanup(srv.Close)
+		return func() map[string]float64 { return scrape(t, srv.URL, "") }
 	}
-	want := func(who string, got map[string]float64, samples map[string]float64) {
-		t.Helper()
-		for name, v := range samples {
-			if have, ok := got[name]; !ok || have != v {
-				t.Errorf("%s: %s is %v (there: %t), want %v", who, name, have, ok, v)
-			}
-		}
-	}
+	atA, atB := at(s.agent), at(b)
 	const cg = `{cg="orders.g0"}`
-	want("the first owner", at(s.agent), map[string]float64{
+	shows(t, "the first owner", atA, map[string]float64{
 		`pipberry_group_state{cg="orders.g0",state="serving"}`: 1, "pipberry_head_generation" + cg: 2, "pipberry_epoch" + cg: 1,
 		`pipberry_takeovers_total{cg="orders.g0",reason="takeover"}`: 0, `pipberry_stepdowns_total{cg="orders.g0",reason="fenced"}`: 0,
 		`pipberry_buffer_bytes{scope="group",cg="orders.g0"}`: 0, `pipberry_buffer_bytes{scope="agent"}`: 0, `pipberry_buffer_limit_bytes{scope="agent"}`: 512 << 20,
@@ -152,14 +170,9 @@ func TestAGroupIsShownWhereItIsAndWhereItWas(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	mustProduce(t, s.agent, writer.Produce{Topic: "orders", Producer: producerA, Seq: 1, Records: recs("r", 1)}, core.NotOwner)
-	was, is := at(s.agent), at(b)
-	want("who had it", was, map[string]float64{`pipberry_group_state{cg="orders.g0",state="fenced"}`: 1, `pipberry_stepdowns_total{cg="orders.g0",reason="fenced"}`: 1})
-	for _, gone := range []string{`pipberry_group_state{cg="orders.g0",state="serving"}`, "pipberry_head_generation" + cg, "pipberry_epoch" + cg} {
-		if v, ok := was[gone]; ok {
-			t.Errorf("who had it still says %s %v", gone, v)
-		}
-	}
-	want("who has it", is, map[string]float64{
+	shows(t, "who had it", atA, map[string]float64{`pipberry_group_state{cg="orders.g0",state="fenced"}`: 1, `pipberry_stepdowns_total{cg="orders.g0",reason="fenced"}`: 1},
+		`pipberry_group_state{cg="orders.g0",state="serving"}`, "pipberry_head_generation"+cg, "pipberry_epoch"+cg)
+	shows(t, "who has it", atB, map[string]float64{
 		`pipberry_group_state{cg="orders.g0",state="serving"}`: 1, "pipberry_head_generation" + cg: 3, "pipberry_epoch" + cg: 2,
 		`pipberry_takeovers_total{cg="orders.g0",reason="takeover"}`: 1, `pipberry_takeovers_total{cg="orders.g0",reason="handoff"}`: 0,
 	})
@@ -169,8 +182,8 @@ func TestAGroupIsShownWhereItIsAndWhereItWas(t *testing.T) {
 	if res, _, err := s.agent.TakeOver(testCtx(t), "orders", 0); err != nil || res.Code != core.OK {
 		t.Fatalf("%+v %v", res, err)
 	}
-	want("who gave it back", at(b), map[string]float64{`pipberry_stepdowns_total{cg="orders.g0",reason="handoff"}`: 1, `pipberry_stepdowns_total{cg="orders.g0",reason="fenced"}`: 0})
-	want("who got it back", at(s.agent), map[string]float64{"pipberry_epoch" + cg: 3, `pipberry_takeovers_total{cg="orders.g0",reason="handoff"}`: 1})
+	shows(t, "who gave it back", atB, map[string]float64{`pipberry_stepdowns_total{cg="orders.g0",reason="handoff"}`: 1, `pipberry_stepdowns_total{cg="orders.g0",reason="fenced"}`: 0})
+	shows(t, "who got it back", atA, map[string]float64{"pipberry_epoch" + cg: 3, `pipberry_takeovers_total{cg="orders.g0",reason="handoff"}`: 1})
 }
 
 func TestAHaltedGroupIsShown(t *testing.T) {
@@ -179,18 +192,13 @@ func TestAHaltedGroupIsShown(t *testing.T) {
 	mustCreate(t, s.agent, "orders", 1)
 	bucket.Inject(memory.Rule{Op: store.OpPut, Prefix: "cg/orders.g0/log/", Fault: memory.Fault{Reject: store.Fatal}})
 	mustProduce(t, s.agent, writer.Produce{Topic: "orders", Producer: producerA, Seq: 0, Records: recs("r", 1)}, core.Unavailable)
-	got := scrape(t, s.url, "")
-	for name, want := range map[string]float64{
+	shows(t, "a halted group", func() map[string]float64 { return scrape(t, s.url, "") }, map[string]float64{
 		`pipberry_group_state{cg="orders.g0",state="halted"}`:      1,
 		`pipberry_stepdowns_total{cg="orders.g0",reason="halted"}`: 1,
 		`pipberry_alerts_total{code="store_refused"}`:              1,
 		`pipberry_alerts_total{code="corrupt_chain"}`:              0,
 		`pipberry_commit_outcomes_total{outcome="refused"}`:        1,
-	} {
-		if v, ok := got[name]; !ok || v != want {
-			t.Errorf("%s is %v (there: %t), want %v", name, v, ok, want)
-		}
-	}
+	})
 }
 
 // An agent that dies takes its metrics with it, so the others have to say that
