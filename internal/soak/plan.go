@@ -121,13 +121,13 @@ func (p Plan) Troubles() []Trouble {
 	}
 	var out []Trouble
 	var deck []string
-	lease := p.Lease.D()
-	for at := p.Every.D(); at+5*lease < p.Duration.D(); at += p.Every.D() {
+	lease, late := p.Lease.D(), p.Every.D()/8
+	for at := p.Every.D(); at+late+5*lease < p.Duration.D(); at += p.Every.D() {
 		if len(deck) == 0 {
 			deck = slices.Clone(round)
 			r.Shuffle(len(deck), func(i, j int) { deck[i], deck[j] = deck[j], deck[i] })
 		}
-		t := Trouble{Kind: deck[0], At: config.Duration(at) + between(0, p.Every.D()/8), For: between(lease/2, 5*lease/2)}
+		t := Trouble{Kind: deck[0], At: config.Duration(at) + between(0, late), For: between(lease/2, 5*lease/2)}
 		deck = deck[1:]
 		// Agents may be cut off as they like, but only some may die.
 		who := r.IntN(p.Agents + 1)

@@ -53,6 +53,19 @@ func TestTroubles(t *testing.T) {
 	})
 }
 
+// The last trouble is over in time however long the soak is, to the second.
+func TestNoTroubleIsCutShort(t *testing.T) {
+	for d := 24 * time.Hour; d < 24*time.Hour+5*time.Minute; d += time.Second {
+		for seed := range uint64(20) {
+			p := NewPlan(seed, d)
+			all := p.Troubles()
+			if x := all[len(all)-1]; (x.At + x.For).D() > d-2*p.Lease.D() {
+				t.Fatalf("seed %d: %v goes on for too long, of %v", seed, x, d)
+			}
+		}
+	}
+}
+
 func TestEachKindOfTroubleIsExplained(t *testing.T) {
 	known := map[string]bool{}
 	for _, k := range NewPlan(1, time.Hour).kinds() {
