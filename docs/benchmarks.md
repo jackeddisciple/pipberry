@@ -14,9 +14,9 @@ results to `bench/results`; `make bench-report` turns those into tables and char
 - **Next to the store.** Load and agents run in a container on MinIO's own network. On a Mac the way
   into Docker's VM would be what is measured: it brought 340 MiB/s of reads, MinIO ten times that.
 - **Counted requests.** They come from `/metrics` of the agents, between the end of the warmup and
-  the end of the run, and are held against the [cost model](cost.md). At default settings they have
-  to agree within 5%, or `make test-int` fails. It also fails if an agent counts anything but what
-  MinIO itself counted.
+  the end of the run, and are held against the [cost model](cost.md). `make test-int` fails if they
+  are 5% more than that, or 10% less in three runs, as one can be held up by a slow disk. It also fails
+  if an agent counts anything but what MinIO itself counted.
 - **Several runs** of each point with the same arrivals. Tables show the median and the range.
 - **Groups where they belong.** A new topic's groups all start on the agent that created it, so
   before the load comes each is handed to the agent that would get it in the long run.

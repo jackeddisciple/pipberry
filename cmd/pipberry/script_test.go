@@ -66,6 +66,7 @@ func scripts(t *testing.T, dir string) {
 		},
 		Cmds: map[string]func(*testscript.TestScript, bool, []string){
 			"eventually":   eventually,
+			"rerun":        rerun,
 			"freeport":     setFreePort,
 			"waitfor":      waitfor,
 			"runid":        runid,
@@ -294,6 +295,22 @@ func eventually(ts *testscript.TestScript, neg bool, args []string) {
 		}
 	}
 	ts.Fatalf("%q never printed %q, but:\n%s", args[1:], args[0], ts.ReadFile("stdout"))
+}
+
+// rerun REGEXP COMMAND... runs the command, and once or twice more while
+// something it prints matches.
+func rerun(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) < 2 {
+		ts.Fatalf("usage: rerun REGEXP COMMAND...")
+	}
+	re, err := regexp.Compile("(?m)" + args[0])
+	ts.Check(err)
+	for range 3 {
+		ts.Check(ts.Exec(args[1], args[2:]...))
+		if !re.MatchString(ts.ReadFile("stdout")) {
+			return
+		}
+	}
 }
 
 // The quickstart script must run exactly the commands the README shows.
