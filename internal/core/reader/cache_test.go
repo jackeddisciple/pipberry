@@ -29,12 +29,19 @@ func TestTheCacheKeepsWhatWasReadLast(t *testing.T) {
 	}
 	for seed := range uint64(200) {
 		r := rand.New(rand.NewPCG(seed, 0xcac4e))
-		limit := int64(r.IntN(8000))
+		limit, steps := int64(r.IntN(8000)), 400
+		if seed%10 == 0 {
+			limit, steps = int64(r.IntN(400_000)), 4000
+		}
 		c := NewLRU(limit)
 		var model []entry
 		var want CacheUse
-		for range 400 {
+		for range steps {
 			k := BlockKey{object: fmt.Sprintf("seg/%d", r.IntN(3)), offset: uint64(r.IntN(6)), length: uint32(1 + r.IntN(900))}
+			// A batch that was sent twice has the same hash in two places.
+			if k.sha = format.SumSHA256(fmt.Append(nil, k.length)); k.length%50 == 0 {
+				k.sha = format.Hash{}
+			}
 			if len(model) > 0 && r.IntN(3) > 0 {
 				k = model[r.IntN(len(model))].key
 			}
@@ -121,11 +128,51 @@ func TestTheCacheCountsTheMemoryItTakes(t *testing.T) {
 	}
 }
 
+// inlineKey is that of the only block in the i-th commit of a log.
+func inlineKey(i, size int) BlockKey {
+	return BlockKey{object: format.LogKey(cg, uint64(i+1)), length: uint32(size), sha: format.SumSHA256(fmt.Append(nil, i))}
+}
+
+// An agent runs for months, and every block that is read or written passes
+// through its cache. What was there once must not be felt later.
+func TestTheCacheDoesNotGrowWithWhatPassedThrough(t *testing.T) {
+	const limit, size = 8 << 20, 150
+	c, puts := NewLRU(limit), 0
+	put := func() {
+		c.Put(inlineKey(puts, size), records(1, size))
+		puts++
+	}
+	before := heapInUse()
+	for c.Use().Evictions == 0 {
+		put()
+	}
+	full, once := heapInUse()-before, puts
+	for range 40 * once {
+		put()
+	}
+	if got := heapInUse() - before; got > full+full/50 {
+		t.Errorf("%.1f MiB when it was full, %.1f once its %d blocks were replaced 40 times", float64(full)/(1<<20), float64(got)/(1<<20), c.Use().Blocks)
+	}
+	runtime.KeepAlive(c)
+}
+
+func BenchmarkCachePut(b *testing.B) {
+	c, recs := NewLRU(64<<20), records(1, 150)
+	keys := make([]BlockKey, 1<<20)
+	for i := range keys {
+		keys[i] = inlineKey(i, 150)
+	}
+	b.ReportAllocs()
+	for i := range b.N {
+		c.Put(keys[i%len(keys)], recs)
+	}
+}
+
 func BenchmarkCacheHit(b *testing.B) {
 	c := NewLRU(DefaultCacheBytes)
 	keys := make([]BlockKey, 10_000)
 	for i := range keys {
-		keys[i] = BlockKey{object: fmt.Sprintf("seg/2026/12/24/10/agent-a-%020d.seg", i), length: 1000}
+		keys[i] = inlineKey(i, 1000)
 		c.Put(keys[i], records(10, 100))
 	}
 	b.ReportAllocs()

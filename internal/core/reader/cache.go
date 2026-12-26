@@ -1,7 +1,8 @@
 package reader
 
 import (
-	"container/list"
+	"hash/maphash"
+	"math/bits"
 	"reflect"
 
 	"github.com/jackeddisciple/pipberry/internal/format"
@@ -26,53 +27,118 @@ type CacheUse struct {
 // LRU is a Cache that lets go of the blocks nobody has read for longest. Its
 // limit is on the memory they take.
 type LRU struct {
-	use   CacheUse
-	order *list.List
-	items map[BlockKey]*list.Element
+	use CacheUse
+	// ring goes from the block that was read last to the one to let go of.
+	ring cached
+	// chains find a block by the hash of its key. A Go map takes ever more
+	// memory if keys come and go all day, in the end several times its need.
+	chains []*cached
+	seed   maphash.Seed
 }
 
 type cached struct {
-	key     BlockKey
-	records []format.Record
+	key        BlockKey
+	records    []format.Record
+	next, prev *cached
+	chained    *cached
 }
 
 func NewLRU(limit int64) *LRU {
-	return &LRU{use: CacheUse{Limit: limit}, order: list.New(), items: map[BlockKey]*list.Element{}}
+	c := &LRU{use: CacheUse{Limit: limit}, chains: make([]*cached, 1), seed: maphash.MakeSeed()}
+	c.ring.next, c.ring.prev = &c.ring, &c.ring
+	return c
 }
 
 func (c *LRU) Get(k BlockKey) ([]format.Record, bool) {
-	e, ok := c.items[k]
-	if !ok {
+	e := *c.find(&k)
+	if e == nil {
 		c.use.Misses++
 		return nil, false
 	}
 	c.use.Hits++
-	c.order.MoveToFront(e)
-	return e.Value.(*cached).records, true
+	e.leave()
+	c.lead(e)
+	return e.records, true
 }
 
 func (c *LRU) Put(k BlockKey, recs []format.Record) {
 	size := weight(k, recs)
-	if _, ok := c.items[k]; ok || size > c.use.Limit {
+	if size > c.use.Limit || *c.find(&k) != nil {
 		return
 	}
-	c.items[k] = c.order.PushFront(&cached{key: k, records: recs})
-	c.use.Bytes += size
-	for c.use.Bytes > c.use.Limit {
-		last := c.order.Back()
-		v := last.Value.(*cached)
-		c.order.Remove(last)
-		delete(c.items, v.key)
-		c.use.Bytes -= weight(v.key, v.records)
-		c.use.Evictions++
+	for c.use.Bytes+size > c.use.Limit {
+		c.evict()
 	}
-	c.use.Blocks = len(c.items)
+	if c.use.Blocks == len(c.chains) {
+		c.split()
+	}
+	e := &cached{key: k, records: recs}
+	c.chain(e)
+	c.lead(e)
+	c.use.Bytes += size
+	c.use.Blocks++
+}
+
+func (c *LRU) evict() {
+	e := c.ring.prev
+	e.leave()
+	*c.find(&e.key) = e.chained
+	c.use.Bytes -= weight(e.key, e.records)
+	c.use.Blocks--
+	c.use.Evictions++
+}
+
+func (c *LRU) lead(e *cached) {
+	e.prev, e.next = &c.ring, c.ring.next
+	e.prev.next, e.next.prev = e, e
+}
+
+func (e *cached) leave() { e.prev.next, e.next.prev = e.next, e.prev }
+
+// find returns the link to k, or the one at the end of the chain it is not in.
+func (c *LRU) find(k *BlockKey) **cached {
+	at := c.head(k)
+	for *at != nil && (*at).key != *k {
+		at = &(*at).chained
+	}
+	return at
+}
+
+func (c *LRU) chain(e *cached) {
+	at := c.head(&e.key)
+	e.chained, *at = *at, e
+}
+
+// head is where the chain of k starts. With n chains those from the last power
+// of two on are split off from the first ones, and the others still wait.
+func (c *LRU) head(k *BlockKey) **cached {
+	h, n := maphash.Comparable(c.seed, *k), uint64(len(c.chains))
+	mask := uint64(1)<<bits.Len64(n) - 1
+	if h&mask >= n {
+		mask >>= 1
+	}
+	return &c.chains[h&mask]
+}
+
+// split adds a chain, so that there is one for every block. Nobody has to wait
+// for all of them to move at once.
+func (c *LRU) split() {
+	n := len(c.chains)
+	from := n - 1<<(bits.Len(uint(n))-1)
+	e := c.chains[from]
+	c.chains[from] = nil
+	c.chains = append(c.chains, nil)
+	for e != nil {
+		next := e.chained
+		c.chain(e)
+		e = next
+	}
 }
 
 func (c *LRU) Use() CacheUse { return c.use }
 
-// entrySize is about what the list, the map and the key take per block.
-const entrySize = 400
+// entrySize is about what the entry, its chain and the key take per block.
+const entrySize = 200
 
 var (
 	recordSize = int64(reflect.TypeFor[format.Record]().Size())
