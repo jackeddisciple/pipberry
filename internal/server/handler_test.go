@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path"
 	"strings"
 	"testing"
 	"time"
@@ -216,6 +218,37 @@ func TestGivingUpIsNoMistakeOfTheAgent(t *testing.T) {
 	}
 	if calls := book.lines(t, "admin call"); len(calls) != 1 || calls[0]["code"] != "canceled" {
 		t.Errorf("logged as %v", calls)
+	}
+}
+
+// Whatever an agent on its way out is asked, it says that another one has to
+// answer.
+func TestAClosedAgentIsUnavailable(t *testing.T) {
+	a := startTuned(t, memory.New(memory.Config{}), func(c *AgentConfig) { c.Liveness = liveConfig("agent-a") })
+	if _, err := a.CreateTopic(testCtx(t), topics.Create{Name: "orders", Partitions: 1}); err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(a, HTTPConfig{})
+	a.Close()
+	id := base64.StdEncoding.EncodeToString(producerA[:])
+	for procedure := range calls {
+		body := `{"topic":"orders"}`
+		switch path.Base(procedure) {
+		case "Produce":
+			body = `{"topic":"orders","producerId":"` + id + `","records":[{}]}`
+		case "CommitOffset", "FetchOffset":
+			body = `{"topic":"orders","group":"billing"}`
+		case "CreateTopic", "AlterTopic", "DescribeTopic":
+			body = `{"name":"orders","partitions":2}`
+		}
+		req := httptest.NewRequestWithContext(testCtx(t), http.MethodPost, procedure, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		// Who it is, it still knows.
+		if known := path.Base(procedure) == "DescribeAgent"; known != (rec.Code == http.StatusOK && strings.Contains(rec.Body.String(), "agent-a")) || !known && !strings.Contains(rec.Body.String(), "agent is shutting down") {
+			t.Errorf("%s: %d %s", procedure, rec.Code, rec.Body)
+		}
 	}
 }
 

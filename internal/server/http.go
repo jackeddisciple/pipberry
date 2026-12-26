@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackeddisciple/pipberry/api/gen/pipberry/v1/pipberryv1connect"
 	"github.com/jackeddisciple/pipberry/internal/metrics"
+	"github.com/jackeddisciple/pipberry/internal/runtime"
 )
 
 // AgentHeader names the agent that answered, so clients can map owner hints
@@ -75,6 +76,8 @@ func coded(err error) *connect.Error {
 	switch {
 	case errors.As(err, &ce):
 		return ce
+	case errors.Is(err, runtime.ErrClosed):
+		return connect.NewError(connect.CodeUnavailable, errors.New("agent is shutting down"))
 	case errors.Is(err, context.DeadlineExceeded):
 		return connect.NewError(connect.CodeDeadlineExceeded, err)
 	case errors.Is(err, context.Canceled):
