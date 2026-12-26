@@ -298,7 +298,7 @@ func (a *Agent) logChange(call, by string, req connect.AnyRequest, res connect.A
 	}
 	code := "ok"
 	if err != nil {
-		code = connect.CodeOf(err).String()
+		code = coded(err).Code().String()
 	} else if r, is := res.Any().(interface{ GetResult() pipberryv1.Result }); is {
 		code = strings.ToLower(strings.TrimPrefix(r.GetResult().String(), "RESULT_"))
 	}

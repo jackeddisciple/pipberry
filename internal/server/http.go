@@ -58,15 +58,28 @@ func agentHeader(id string) connect.UnaryInterceptorFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 			res, err := next(ctx, req)
 			if err != nil {
-				var ce *connect.Error
-				if !errors.As(err, &ce) {
-					ce = connect.NewError(connect.CodeOf(err), err)
-				}
+				ce := coded(err)
 				ce.Meta().Set(AgentHeader, id)
 				return nil, ce
 			}
 			res.Header().Set(AgentHeader, id)
 			return res, nil
 		}
+	}
+}
+
+// coded is err as Connect knows it. A caller that ran out of time or hung up is
+// told so: that is no error of the agent.
+func coded(err error) *connect.Error {
+	var ce *connect.Error
+	switch {
+	case errors.As(err, &ce):
+		return ce
+	case errors.Is(err, context.DeadlineExceeded):
+		return connect.NewError(connect.CodeDeadlineExceeded, err)
+	case errors.Is(err, context.Canceled):
+		return connect.NewError(connect.CodeCanceled, err)
+	default:
+		return connect.NewError(connect.CodeUnknown, err)
 	}
 }

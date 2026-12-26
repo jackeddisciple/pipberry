@@ -13,11 +13,13 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 
 	pipberryv1 "github.com/jackeddisciple/pipberry/api/gen/pipberry/v1"
 	"github.com/jackeddisciple/pipberry/api/gen/pipberry/v1/pipberryv1connect"
+	"github.com/jackeddisciple/pipberry/internal/core/topics"
 	"github.com/jackeddisciple/pipberry/internal/store"
 	"github.com/jackeddisciple/pipberry/internal/store/memory"
 )
@@ -180,6 +182,40 @@ func TestAdminErrorsUseConnectCodes(t *testing.T) {
 	ag, err := c.DescribeAgent(ctx, connect.NewRequest(&pipberryv1.DescribeAgentRequest{}))
 	if err != nil || ag.Msg.AgentId != "agent-a" || ag.Msg.Mode != Mode || ag.Msg.Cluster != "c1" {
 		t.Fatalf("agent %+v %v", ag, err)
+	}
+}
+
+// Running out of time and hanging up are the caller's doing. Both used to come
+// back, and to be logged, as an unknown error of the agent.
+func TestGivingUpIsNoMistakeOfTheAgent(t *testing.T) {
+	a, book := logged(t, memory.New(memory.Config{}), slog.LevelInfo, func(*AgentConfig) {})
+	if _, err := a.CreateTopic(testCtx(t), topics.Create{Name: "orders", Partitions: 1}); err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(a, HTTPConfig{})
+	late, cancel := context.WithTimeout(testCtx(t), 50*time.Millisecond)
+	defer cancel()
+	gone, hangUp := context.WithCancel(testCtx(t))
+	hangUp()
+	for _, c := range []struct {
+		ctx        context.Context
+		call, body string
+		status     int
+		code       string
+	}{
+		{late, "Fetch", `{"topic":"orders","maxWaitMs":60000}`, http.StatusGatewayTimeout, "deadline_exceeded"},
+		{gone, "CreateTopic", `{"name":"payments","partitions":1}`, 499, "canceled"},
+	} {
+		req := httptest.NewRequestWithContext(c.ctx, http.MethodPost, "/pipberry.v1.LogService/"+c.call, strings.NewReader(c.body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != c.status || !strings.Contains(rec.Body.String(), `"code":"`+c.code+`"`) || rec.Header().Get(AgentHeader) != "agent-a" {
+			t.Errorf("%s: %d %s, want %d %s", c.call, rec.Code, rec.Body, c.status, c.code)
+		}
+	}
+	if calls := book.lines(t, "admin call"); len(calls) != 1 || calls[0]["code"] != "canceled" {
+		t.Errorf("logged as %v", calls)
 	}
 }
 
