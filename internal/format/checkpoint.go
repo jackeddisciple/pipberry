@@ -3,6 +3,7 @@ package format
 import (
 	"bytes"
 	"cmp"
+	"encoding/hex"
 	"errors"
 	"fmt"
 )
@@ -106,12 +107,14 @@ func EncodeCheckpoint(c *Checkpoint) ([]byte, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
-	sum, err := c.digest()
+	c.Digest = Hash{}
+	b, err := MarshalCanonical(c)
 	if err != nil {
 		return nil, err
 	}
-	c.Digest = sum
-	return MarshalCanonical(c)
+	c.Digest = SumSHA256(b)
+	hex.Encode(digestIn(b), c.Digest[:])
+	return b, nil
 }
 
 // DecodeCheckpoint accepts only canonical, valid checkpoints whose digest
@@ -124,24 +127,20 @@ func DecodeCheckpoint(b []byte) (*Checkpoint, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
-	sum, err := c.digest()
-	if err != nil {
-		return nil, err
-	}
-	if sum != c.Digest {
+	b = bytes.Clone(b)
+	copy(digestIn(b), Hash{}.String())
+	if sum := SumSHA256(b); sum != c.Digest {
 		return nil, fmt.Errorf("%w: digest %s, bytes hash to %s", ErrInvalidCheckpoint, c.Digest, sum)
 	}
 	return &c, nil
 }
 
-func (c *Checkpoint) digest() (Hash, error) {
-	z := *c
-	z.Digest = Hash{}
-	b, err := MarshalCanonical(&z)
-	if err != nil {
-		return Hash{}, err
-	}
-	return SumSHA256(b), nil
+// digestIn is the part of a checkpoint's canonical bytes with its digest. What
+// comes before cannot look the same, as quotes in strings are escaped.
+func digestIn(b []byte) []byte {
+	const name = `"digest":"`
+	at := bytes.Index(b, []byte(name)) + len(name)
+	return b[at : at+hex.EncodedLen(len(Hash{}))]
 }
 
 func (c *Checkpoint) Validate() error {

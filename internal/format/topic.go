@@ -181,16 +181,17 @@ func (c *ClusterInfo) Validate() error {
 // decodeVersioned accepts only canonical bytes of format 1 to newest that decode
 // strictly into v.
 func decodeVersioned(b []byte, what string, newest int, v any) error {
-	doc, err := parseCanonical(b)
+	members, err := parseCanonical(b)
 	if err != nil {
 		return err
 	}
-	if doc.kind != jsonObject {
+	if b[0] != '{' {
 		return fmt.Errorf("%w: a %s is an object", ErrInvalidJSON, what)
 	}
 	var version []byte
-	if i := slices.IndexFunc(doc.keys, func(k []byte) bool { return string(k) == "format" }); i >= 0 && doc.elems[i].kind == jsonInt {
-		version = doc.elems[i].text
+	if i := slices.IndexFunc(members, func(m member) bool { return string(m.key) == "format" }); i >= 0 {
+		version = b[members[i].start+len(`"format":`) : members[i].end]
+		version = version[:min(len(version), 20)]
 	}
 	if n, err := strconv.Atoi(string(version)); err != nil || n < 1 || n > newest {
 		return fmt.Errorf("%w: %s format %q", ErrUnsupportedFormat, what, version)

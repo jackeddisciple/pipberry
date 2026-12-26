@@ -26,12 +26,11 @@ const maxJSONDepth = 64
 
 // Canonicalize parses data and returns its canonical encoding.
 func Canonicalize(data []byte) ([]byte, error) {
-	p := parser{data: data}
-	v, err := p.parseDocument()
-	if err != nil {
+	p := parser{data: data, out: make([]byte, 0, len(data))}
+	if err := p.parseDocument(); err != nil {
 		return nil, err
 	}
-	return v.appendTo(make([]byte, 0, len(data))), nil
+	return p.out, nil
 }
 
 // CheckCanonical returns nil only if data is valid JSON already in canonical form.
@@ -40,13 +39,15 @@ func CheckCanonical(data []byte) error {
 	return err
 }
 
-func parseCanonical(data []byte) (jsonValue, error) {
-	p := parser{data: data}
-	v, err := p.parseDocument()
-	if err == nil && p.loose {
+// parseCanonical is CheckCanonical, and returns the members of data if it is an
+// object.
+func parseCanonical(data []byte) ([]member, error) {
+	p := parser{data: data, out: make([]byte, 0, len(data))}
+	err := p.parseDocument()
+	if err == nil && !bytes.Equal(p.out, data) {
 		err = ErrNotCanonical
 	}
-	return v, err
+	return p.members, err
 }
 
 // MarshalCanonical encodes v with encoding/json and returns the canonical form.
@@ -83,61 +84,6 @@ func unmarshalStrict(data []byte, v any) error {
 		return fmt.Errorf("%w: does not round-trip", ErrNotCanonical)
 	}
 	return nil
-}
-
-type jsonKind uint8
-
-const (
-	jsonNull jsonKind = iota
-	jsonTrue
-	jsonFalse
-	jsonInt
-	jsonString
-	jsonArray
-	jsonObject
-)
-
-// jsonValue shares memory with what it was parsed from.
-type jsonValue struct {
-	kind  jsonKind
-	text  []byte // integer literal or decoded string
-	keys  [][]byte
-	elems []jsonValue
-}
-
-func (v *jsonValue) appendTo(b []byte) []byte {
-	switch v.kind {
-	case jsonNull:
-		return append(b, "null"...)
-	case jsonTrue:
-		return append(b, "true"...)
-	case jsonFalse:
-		return append(b, "false"...)
-	case jsonInt:
-		return append(b, v.text...)
-	case jsonString:
-		return appendString(b, v.text)
-	case jsonArray:
-		b = append(b, '[')
-		for i := range v.elems {
-			if i > 0 {
-				b = append(b, ',')
-			}
-			b = v.elems[i].appendTo(b)
-		}
-		return append(b, ']')
-	default:
-		b = append(b, '{')
-		for i, k := range v.keys {
-			if i > 0 {
-				b = append(b, ',')
-			}
-			b = appendString(b, k)
-			b = append(b, ':')
-			b = v.elems[i].appendTo(b)
-		}
-		return append(b, '}')
-	}
 }
 
 const hexDigits = "0123456789abcdef"
@@ -208,32 +154,40 @@ func compareUTF16(a, b []byte) int {
 	}
 }
 
+// parser writes the canonical form of what it reads as it goes.
 type parser struct {
 	data  []byte
 	pos   int
 	depth int
-	// loose: canonical JSON would write something differently.
-	loose bool
+	out   []byte
+	// members are those of all objects that are open, and in the end those of
+	// the document.
+	members []member
+	moved   []byte
+}
+
+// member is what an object has under a key, and where in out that is.
+type member struct {
+	key        []byte
+	start, end int
 }
 
 func (p *parser) errorf(format string, args ...any) error {
 	return fmt.Errorf("%w at byte %d: %s", ErrInvalidJSON, p.pos, fmt.Sprintf(format, args...))
 }
 
-func (p *parser) parseDocument() (jsonValue, error) {
+func (p *parser) parseDocument() error {
 	if !utf8.Valid(p.data) {
-		return jsonValue{}, p.errorf("invalid UTF-8")
+		return p.errorf("invalid UTF-8")
 	}
-	p.skipSpace()
-	v, err := p.parseValue()
-	if err != nil {
-		return jsonValue{}, err
+	if err := p.parseValue(); err != nil {
+		return err
 	}
 	p.skipSpace()
 	if p.pos != len(p.data) {
-		return jsonValue{}, p.errorf("trailing data")
+		return p.errorf("trailing data")
 	}
-	return v, nil
+	return nil
 }
 
 func (p *parser) skipSpace() {
@@ -241,16 +195,16 @@ func (p *parser) skipSpace() {
 		switch p.data[p.pos] {
 		case ' ', '\t', '\n', '\r':
 			p.pos++
-			p.loose = true
 		default:
 			return
 		}
 	}
 }
 
-func (p *parser) parseValue() (jsonValue, error) {
+func (p *parser) parseValue() error {
+	p.skipSpace()
 	if p.pos >= len(p.data) {
-		return jsonValue{}, p.errorf("unexpected end of input")
+		return p.errorf("unexpected end of input")
 	}
 	switch c := p.data[p.pos]; {
 	case c == '{':
@@ -258,149 +212,134 @@ func (p *parser) parseValue() (jsonValue, error) {
 	case c == '[':
 		return p.parseArray()
 	case c == '"':
-		s, err := p.parseString()
-		return jsonValue{kind: jsonString, text: s}, err
+		_, err := p.parseString()
+		return err
 	case c == '-' || (c >= '0' && c <= '9'):
 		return p.parseInt()
-	case p.consume("null"):
-		return jsonValue{kind: jsonNull}, nil
-	case p.consume("true"):
-		return jsonValue{kind: jsonTrue}, nil
-	case p.consume("false"):
-		return jsonValue{kind: jsonFalse}, nil
+	case p.keep("null"), p.keep("true"), p.keep("false"):
+		return nil
 	default:
-		return jsonValue{}, p.errorf("unexpected character %q", c)
+		return p.errorf("unexpected character %q", c)
 	}
 }
 
 func (p *parser) consume(lit string) bool {
-	if bytes.HasPrefix(p.data[p.pos:], []byte(lit)) {
+	if len(p.data)-p.pos >= len(lit) && string(p.data[p.pos:p.pos+len(lit)]) == lit {
 		p.pos += len(lit)
 		return true
 	}
 	return false
 }
 
-func (p *parser) enter() error {
-	p.depth++
-	if p.depth > maxJSONDepth {
-		return p.errorf("nesting deeper than %d", maxJSONDepth)
+// keep is consume for what looks the same in canonical form.
+func (p *parser) keep(lit string) bool {
+	ok := p.consume(lit)
+	if ok {
+		p.out = append(p.out, lit...)
 	}
-	return nil
+	return ok
 }
 
-func (p *parser) parseObject() (jsonValue, error) {
-	if err := p.enter(); err != nil {
-		return jsonValue{}, err
+// open reads what an object or array starts with, and its end if it is empty.
+func (p *parser) open(start, end string) (empty bool, err error) {
+	if p.depth++; p.depth > maxJSONDepth {
+		return false, p.errorf("nesting deeper than %d", maxJSONDepth)
 	}
-	defer func() { p.depth-- }()
-	p.pos++
-	v := jsonValue{kind: jsonObject}
+	p.keep(start)
 	p.skipSpace()
-	if p.pos < len(p.data) && p.data[p.pos] == '}' {
-		p.pos++
-		return v, nil
-	}
-	for {
-		p.skipSpace()
-		if p.pos >= len(p.data) || p.data[p.pos] != '"' {
-			return jsonValue{}, p.errorf("expected object key")
-		}
-		k, err := p.parseString()
-		if err != nil {
-			return jsonValue{}, err
-		}
-		p.skipSpace()
-		if p.pos >= len(p.data) || p.data[p.pos] != ':' {
-			return jsonValue{}, p.errorf("expected ':'")
-		}
-		p.pos++
-		p.skipSpace()
-		e, err := p.parseValue()
-		if err != nil {
-			return jsonValue{}, err
-		}
-		v.keys = append(v.keys, k)
-		v.elems = append(v.elems, e)
-		p.skipSpace()
-		if p.pos >= len(p.data) {
-			return jsonValue{}, p.errorf("unterminated object")
-		}
-		if p.data[p.pos] == ',' {
-			p.pos++
-			continue
-		}
-		if p.data[p.pos] != '}' {
-			return jsonValue{}, p.errorf("expected ',' or '}'")
-		}
-		p.pos++
-		break
-	}
-	return v, p.sortMembers(&v)
+	return p.keep(end), nil
 }
 
-func (p *parser) sortMembers(v *jsonValue) error {
+// more reads what comes after a value in there: a comma or the end.
+func (p *parser) more(end string) (bool, error) {
+	p.skipSpace()
+	switch {
+	case p.keep(","):
+		return true, nil
+	case p.keep(end):
+		return false, nil
+	case p.pos == len(p.data):
+		return false, p.errorf("unexpected end of input")
+	default:
+		return false, p.errorf("expected ',' or '%s'", end)
+	}
+}
+
+func (p *parser) parseObject() error {
+	start, outer := len(p.out), len(p.members)
+	empty, err := p.open("{", "}")
+	for more := !empty; more && err == nil; {
+		if err = p.parseMember(); err == nil {
+			more, err = p.more("}")
+		}
+	}
+	if err == nil {
+		err = p.sortMembers(p.members[outer:], start+1)
+	}
+	if p.depth--; p.depth > 0 {
+		p.members = p.members[:outer]
+	}
+	return err
+}
+
+func (p *parser) parseMember() error {
+	p.skipSpace()
+	if p.pos == len(p.data) || p.data[p.pos] != '"' {
+		return p.errorf("expected object key")
+	}
+	start := len(p.out)
+	key, err := p.parseString()
+	if err != nil {
+		return err
+	}
+	p.skipSpace()
+	if !p.keep(":") {
+		return p.errorf("expected ':'")
+	}
+	err = p.parseValue()
+	p.members = append(p.members, member{key: key, start: start, end: len(p.out)})
+	return err
+}
+
+// sortMembers moves the members of the object that was just written, the first
+// of them at start, to where they belong.
+func (p *parser) sortMembers(members []member, start int) error {
+	order := func(a, b member) int { return compareUTF16(a.key, b.key) }
 	sorted := true
-	for i := 1; i < len(v.keys) && sorted; i++ {
-		sorted = compareUTF16(v.keys[i-1], v.keys[i]) < 0
+	for i := 1; i < len(members) && sorted; i++ {
+		sorted = order(members[i-1], members[i]) < 0
 	}
 	if sorted {
 		return nil
 	}
-	p.loose = true
-	idx := make([]int, len(v.keys))
-	for i := range idx {
-		idx[i] = i
-	}
-	slices.SortFunc(idx, func(a, b int) int { return compareUTF16(v.keys[a], v.keys[b]) })
-	keys := make([][]byte, len(idx))
-	elems := make([]jsonValue, len(idx))
-	for i, j := range idx {
-		keys[i], elems[i] = v.keys[j], v.elems[j]
-		if i > 0 && bytes.Equal(keys[i], keys[i-1]) {
-			return p.errorf("duplicate key %q", keys[i])
+	slices.SortFunc(members, order)
+	p.moved = append(p.moved[:0], p.out[start:]...)
+	p.out = p.out[:start]
+	for i, m := range members {
+		if i > 0 {
+			if bytes.Equal(m.key, members[i-1].key) {
+				return p.errorf("duplicate key %q", m.key)
+			}
+			p.out = append(p.out, ',')
 		}
+		p.out = append(p.out, p.moved[m.start-start:m.end-start]...)
 	}
-	v.keys, v.elems = keys, elems
+	p.out = append(p.out, '}')
 	return nil
 }
 
-func (p *parser) parseArray() (jsonValue, error) {
-	if err := p.enter(); err != nil {
-		return jsonValue{}, err
+func (p *parser) parseArray() error {
+	empty, err := p.open("[", "]")
+	for more := !empty; more && err == nil; {
+		if err = p.parseValue(); err == nil {
+			more, err = p.more("]")
+		}
 	}
-	defer func() { p.depth-- }()
-	p.pos++
-	v := jsonValue{kind: jsonArray}
-	p.skipSpace()
-	if p.pos < len(p.data) && p.data[p.pos] == ']' {
-		p.pos++
-		return v, nil
-	}
-	for {
-		p.skipSpace()
-		e, err := p.parseValue()
-		if err != nil {
-			return jsonValue{}, err
-		}
-		v.elems = append(v.elems, e)
-		p.skipSpace()
-		if p.pos >= len(p.data) {
-			return jsonValue{}, p.errorf("unterminated array")
-		}
-		if p.data[p.pos] == ',' {
-			p.pos++
-			continue
-		}
-		if p.data[p.pos] != ']' {
-			return jsonValue{}, p.errorf("expected ',' or ']'")
-		}
-		p.pos++
-		return v, nil
-	}
+	p.depth--
+	return err
 }
 
-func (p *parser) parseInt() (jsonValue, error) {
+func (p *parser) parseInt() error {
 	start := p.pos
 	if p.data[p.pos] == '-' {
 		p.pos++
@@ -411,30 +350,32 @@ func (p *parser) parseInt() (jsonValue, error) {
 	}
 	n := p.pos - digits
 	if n == 0 {
-		return jsonValue{}, p.errorf("expected digit")
+		return p.errorf("expected digit")
 	}
 	if n > 1 && p.data[digits] == '0' {
-		return jsonValue{}, p.errorf("leading zero")
+		return p.errorf("leading zero")
 	}
 	if p.pos < len(p.data) {
 		if c := p.data[p.pos]; c == '.' || c == 'e' || c == 'E' {
-			return jsonValue{}, p.errorf("non-integer number")
+			return p.errorf("non-integer number")
 		}
 	}
 	lit := p.data[start:p.pos]
 	if string(lit) == "-0" {
-		lit, p.loose = lit[1:], true
+		lit = lit[1:]
 	}
 	if lit[0] == '-' {
 		if _, err := strconv.ParseInt(string(lit), 10, 64); err != nil {
-			return jsonValue{}, p.errorf("integer %s out of range", lit)
+			return p.errorf("integer %s out of range", lit)
 		}
 	} else if _, err := strconv.ParseUint(string(lit), 10, 64); err != nil {
-		return jsonValue{}, p.errorf("integer %s out of range", lit)
+		return p.errorf("integer %s out of range", lit)
 	}
-	return jsonValue{kind: jsonInt, text: lit}, nil
+	p.out = append(p.out, lit...)
+	return nil
 }
 
+// parseString returns what the string says, which may share memory with data.
 func (p *parser) parseString() ([]byte, error) {
 	p.pos++
 	start := p.pos
@@ -445,11 +386,12 @@ func (p *parser) parseString() ([]byte, error) {
 	switch p.data[p.pos] {
 	case '"':
 		p.pos++
+		p.out = append(p.out, p.data[start-1:p.pos]...)
 		return p.data[start : p.pos-1], nil
 	case '\\':
 		s, err := p.parseEscapedString(start)
-		if err == nil && !bytes.Equal(appendString(nil, s), p.data[start-1:p.pos]) {
-			p.loose = true
+		if err == nil {
+			p.out = appendString(p.out, s)
 		}
 		return s, err
 	default:
