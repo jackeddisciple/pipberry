@@ -67,6 +67,13 @@ Measured on one Apple M1 laptop that runs the load, the agents and MinIO togethe
 | Appends that failed through 57 crashes | 0 of 1,134,624 |
 | An append on Cloudflare R2, over a home connection | p50 1.8 s, p99 3.7 s |
 
+**Running it**
+- Metrics, OpenTelemetry traces and JSON logs, where one attempt ID leads from a client's error to the
+  store requests behind it. A Grafana dashboard, fourteen tested alerts and
+  [runbooks](docs/operations/README.md).
+- TLS, tokens with scopes, and credentials for each role: an agent cannot delete and a verifier cannot
+  write, and the store itself sees to it where it can ([security](docs/operations/security.md)).
+
 **How it is tested**
 - Simulation: a whole cluster under virtual time with the real state machines, replayed exactly from
   one seed. Fifteen scenarios of store, network, process and clock faults, sixteen invariants, and
@@ -76,6 +83,9 @@ Measured on one Apple M1 laptop that runs the load, the agents and MinIO togethe
 - A bug zoo: 28 protocol mistakes planted on purpose, each caught within a median of 10 seeds or
   fewer ([results](docs/evidence/bug-zoo.md)). A failing run becomes a bundle that replays anywhere
   and shrinks to about a hundred events.
+- A soak: three agents under load for 24 hours while something broke every five minutes, 287 times
+  in all. None of 7.9 million appends failed, and nothing was lost, doubled or changed
+  ([report](docs/evidence/b15-soak.md)).
 - A provider lab of sixteen suites, from create races to chaos. MinIO and Cloudflare R2 are supported
   on that evidence, AWS S3 is not tested yet ([matrix](docs/evidence/providers.md)).
 
@@ -90,7 +100,7 @@ pipberry sim diff sim-out/bundles/sc11-0x35-f30ce8d8707b                  # afte
 
 ## Develop
 
-Requires Go 1.27+, [golangci-lint](https://golangci-lint.run) v2 and [Buf](https://buf.build).
+Requires Go 1.27.5+, [golangci-lint](https://golangci-lint.run) v2 and [Buf](https://buf.build).
 Docker is needed only for MinIO.
 
 ```sh
@@ -103,6 +113,8 @@ make sim-smoke    # a 2,000 seed campaign across every scenario
 make lab          # every provider suite on MinIO, four nodes that lose their quorum included
 make sim-real     # the simulator and MinIO side by side
 make bench        # measure bench/plans on MinIO, then make bench-report
+make soak         # a day of load and trouble on MinIO, then make soak-report
+make observe-up   # Prometheus, Grafana and Jaeger for the agents on this machine
 make corpus       # replay every failure bundle in testdata/corpus
 make verify-fixtures  # damage buckets in 71 ways, the verifier must name each
 make zoo          # how fast each planted bug is caught, into docs/evidence
@@ -119,6 +131,7 @@ make zoo          # how fast each planted bug is caught, into docs/evidence
 [Verifier](docs/verifier.md) ·
 [Formats](docs/formats.md) · [Storage](docs/storage.md) ·
 [Provider lab](docs/provider-lab.md) · [Cost](docs/cost.md) · [Benchmarks](docs/benchmarks.md) ·
+[Operations](docs/operations/README.md) · [Security](docs/operations/security.md) ·
 [Decisions](docs/adr) · [Changelog](CHANGELOG.md)
 
 ## License

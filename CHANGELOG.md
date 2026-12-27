@@ -6,6 +6,97 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-27
+
+You can now see what a cluster does, say who may do what in it, and read what 24 hours of trouble did to
+one. Agents say where the time of every append goes, who owns which group and what went wrong, in
+metrics, traces and logs, with a dashboard, tested alerts and a runbook for each. They speak TLS and know
+tokens by name and scope, and the store itself holds each part of Pipberry to its role where it can. In a
+soak on one laptop something broke 287 times under a steady load, from agents that were killed to a store
+that was gone: 7,856,531 appends, all of them acknowledged, every record read back and checked, nothing
+lost, doubled or changed, and 2.2% more memory in the last hour than in the second. Total spend: $0.
+Cloudflare R2 got 5,312 requests, all of them free.
+
+### Added
+
+**See what it does** ([operations](docs/operations/README.md))
+- [Metrics](docs/operations/metrics.md) for every stage of an append, how each commit ended, who has
+  which group and how often that changed, how long fetches and store requests take, and what the
+  collector deleted or left behind. `pipberry gc run --every 1h --listen :9091` keeps a collector up
+  and serves its own.
+- [Traces](docs/operations/traces.md) over OpenTelemetry (`telemetry.otlp_endpoint`): a span for each
+  stage of an append, for a tenth of those that go well and for all that do not.
+- [Logs](docs/operations/logs.md) in JSON. The attempt ID in a client's error leads to the commit and
+  to each of its store requests. No level ever has keys, values or headers of records.
+- Fourteen alerts, tested with promtool, and a [runbook](docs/operations/runbooks.md) for each kind.
+  A Grafana dashboard answers four questions: is every group owned and committing, how fast are
+  appends, what do they cost, and was anything ambiguous or fenced. `make observe-up` starts
+  Prometheus, Grafana and Jaeger with all of it in Docker.
+
+**Say who may do what** ([security](docs/operations/security.md))
+- TLS for the API, the metrics and between agents, with client certificates if you like. Renewed
+  files are picked up without a restart.
+- Tokens have a name and scopes: `produce`, `consume`, `admin`, `metrics`. `pipberry token new` makes
+  one, `server.tokens_file` keeps only hashes, and deleting a line takes it back at once.
+- Roles in the bucket. An agent cannot delete, a collector and a verifier cannot write. `pipberry
+  storage policy` prints the policies for MinIO and AWS, `storage credentials` signs temporary ones
+  for R2 on the spot, and `storage rights` tries what the credentials at hand are good for. Each
+  profile says what its store enforces and what only our own code does
+  ([ADR-043](docs/adr/043-stores-hold-roles-where-they-can.md)). MinIO and R2 were tried, AWS was not.
+
+**Know that it holds**
+- `make soak` runs a cluster for a day while something goes wrong every five minutes, checks every
+  single record and audits the bucket in the end ([how](docs/benchmarks.md#a-soak),
+  [result](docs/evidence/b15-soak.md)). The integration tests run one of a minute, and one on a store
+  with stale reads that has to fail.
+- The API in all its protocols and the tokens file are fuzzed along with every decoder, 24 targets,
+  half an hour a night on each of four machines. CI fails on known vulnerabilities.
+
+### Changed
+- Agents log JSON. `telemetry.log_format: text` brings the old lines back.
+- The policy files moved from `deploy/policies/` to `deploy/policies/minio/`, next to new ones for
+  AWS. They now keep listings to the prefix too.
+- A bare token in `server.tokens_file` still works and is good for everything. `pipberry token new`
+  makes better ones.
+- The index an agent keeps of a log takes 128 bytes of memory for each batch a producer sent, down
+  from 213 to 314.
+- An agent loads a log in half the time before it serves reads from it, and allocates less than a third
+  of the memory, as reading a checkpoint no longer builds a tree of its JSON. Writing one takes a
+  quarter of the time.
+- Answers under a kilobyte are not compressed anymore, which made most of them larger.
+- Go 1.27.5 is the oldest that builds it, as 1.27.4 has two known holes in `net/http`.
+
+### Fixed
+- With the standard `AWS_CA_BUNDLE` set, neither agents nor the verifier started.
+- Temporary credentials that were renewed under the same access key ID, as those of R2 are, were used
+  with the old secret and refused until midnight UTC. Now they are also renewed five minutes early, and
+  no group halts because they ran out: it goes on as soon as there are new ones.
+- MinIO lists some objects twice in a row while others are written. The verifier could take that for
+  missing records and topic revisions, and pruning could keep a checkpoint less than it should.
+- An agent kept the index of every log it ever served or read in memory until it was restarted. It now
+  forgets those that another agent serves once nobody has read them there for five minutes.
+- The read cache outgrew its limit after some hours of use: the map that finds its blocks took more
+  memory with every one that came and went, until 64 MiB were 85. Every block takes the same now.
+- Two collectors at work on the same log could raise a false `corrupt_chain` if one of them had a
+  smaller `--parallel`: it took what the other had not deleted yet for the remains of a damaged log.
+- A call whose caller ran out of time or hung up was answered with a 500 and logged as `unknown`, as if
+  the agent had failed. It says `deadline_exceeded` or `canceled` now. `DescribeCluster` on an agent
+  that shuts down says `unavailable`, like every other call, and no longer a 500 either.
+- A client never found an agent that came back at another address under its old ID. It asks for the
+  addresses every 30 s now.
+- An alert in the log could carry the records of an inline commit (since 0.1.7).
+- Requests for credentials counted as store requests, on the bill as well.
+
+### Known limits
+- Scopes are for a whole cluster, not for single topics.
+- On MinIO and R2 nothing but our own code keeps an agent from overwriting a record. The verifier
+  finds it if one was.
+- The offsets a consumer group commits are a chain that nothing prunes yet: 130,166 small objects after a
+  day in the soak.
+- An agent's memory follows the batches that are kept in the logs it serves or that are read from it
+  ([how much it needs](docs/operations/README.md#how-much-memory-an-agent-needs)).
+- The soak ran on one laptop, with MinIO on a single disk.
+
 ## [0.1.7] - 2026-12-25
 
 What it costs is now something you can look up, bound and measure. A cost model prices a workload
@@ -1428,7 +1519,8 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
-[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.1.7...HEAD
+[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.1.8...HEAD
+[0.1.8]: https://github.com/jackeddisciple/pipberry/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/jackeddisciple/pipberry/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/jackeddisciple/pipberry/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/jackeddisciple/pipberry/compare/v0.1.4...v0.1.5

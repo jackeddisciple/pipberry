@@ -17,6 +17,7 @@ func TestTheEvidenceIsUpToDate(t *testing.T) {
 	for _, args := range []string{
 		"provider report docs/evidence/providers --doc docs/evidence/providers.md --profiles profiles --check",
 		"bench report bench/results --doc docs/evidence/benchmarks.md --check",
+		"bench soak report bench/results/soak/minio.json --doc docs/evidence/b15-soak.md --check",
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := run(strings.Fields(args), &stdout, &stderr); code != 0 {

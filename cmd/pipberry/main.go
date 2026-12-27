@@ -18,7 +18,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/server"
 )
 
-var version = "0.1.7"
+var version = "0.1.8"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

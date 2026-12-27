@@ -1,9 +1,66 @@
 # Progress
 
 ## Current
-Version: 0.1.7
+Version: 0.1.8
 Spend to date: $0
-Next: spans, dashboards and alerts on top of the metrics, keys for each role and TLS, a day of soak.
+Next: signed releases to install (binaries, an image, a tap), a site for the docs and the evidence.
+
+## 0.1.8 (2026-12-27)
+Shipped: metrics for every stage of an append, every commit, group, fetch and store request, and for
+a collector that stays up (`gc run --every --listen`); JSON logs in which an attempt ID leads from an
+error to its requests (`internal/server/logs.go`); OpenTelemetry spans made afterwards from what
+writers tell (`internal/server/traces.go`); fourteen alerts tested with promtool, runbooks and a
+Grafana dashboard, with a Compose profile for all three (`make observe-up`); TLS with client
+certificates and renewal, for the API, the metrics and between agents (`internal/server/tls.go`);
+named tokens with scopes, hashed in their file (`pipberry token new`); policies for each role on MinIO
+and AWS and temporary credentials for R2 (`deploy/policies`, `internal/roles`, `pipberry storage
+policy|credentials|rights`), with what each store enforces in its profile; fuzz targets for the API
+and the tokens file, all targets on four machines every night, govulncheck in CI; a soak
+(`internal/soak`, `pipberry bench soak`, `make soak`) with a judge that checks every record in bounded
+memory.
+Fixed, found on the way: nothing started with `AWS_CA_BUNDLE` set; the SDK never found an agent that
+came back at another address; an alert's log line could carry the records of an inline commit;
+requests for credentials were billed as store requests; the module sums of `bench/kafka`. Two that
+only real stores show: the AWS SDK keeps its signing key per access key ID, which R2's temporary
+credentials never change, so renewed ones were refused (`internal/store/s3/credentials.go`), and MinIO
+lists objects twice in a row now and then under load, which the verifier took for missing records.
+And one that only hours show: an agent kept the index of every log it ever read. It forgets those that
+others serve now (`internal/server/rest.go`), and readers in the swarm forget at random (`reader.rest`).
+The last campaign found a false alarm in two of a million seeds: a pruner judged what another run had
+left behind by its own `--parallel`. In the same campaign the fuzzer sent a long poll that nobody
+waited for, and the agent called that an unknown error of its own.
+Changed after a first soak, stopped after ten hours and 3.4 million appends: none was lost, but the
+memory of an agent went up by a tenth. Each batch had an index entry of 213 to 314 bytes in several
+pieces; they are 128 bytes now, in chunks without pointers (`internal/core/reader/index.go`). And the
+read cache outgrew its limit, as a Go map splits over and over if its keys come and go, and never
+shrinks. It has chains of its own now, which take the same for every block
+(`internal/core/reader/cache.go`). Heap profiles of a cluster at twenty times the pace showed the map
+when a second soak was three hours in, which was stopped for the fix, and two more things to do better:
+gzip for answers of a few bytes, and a tree of JSON built three times for every checkpoint, which made
+loading a log twice as slow (`internal/format/canonical.go`). The soak that counts ran with all of that.
+Fixed before release: a client without a certificate often heard only that its connection failed, as
+TLS 1.3 refuses after the handshake (found by the race detector's timing); Go 1.27.4 has two holes in
+`net/http` that agents could be hit by, and the new check found them on its first run in CI, so all
+modules ask for 1.27.5; tokens were looked at only after up to 16 MiB of a request had been read; the
+first refusal after credentials ran out halted every group with load on it.
+Fixed in the soak before it counted: its last readers got their answers from the agents' memory, so
+damage in the bucket stayed unseen; now all agents are killed first and new ones read it all again.
+Decisions: ADR-042 (telemetry is made of what writers tell, the core knows nothing of it); ADR-043
+(stores hold roles where they can, and profiles say where they cannot). Limits of the soak, set before
+its first run: no finding at all, 0.1% of appends failing for good, 10% more memory in the last hour
+than in the second.
+Numbers: 24 hours on one laptop with MinIO, 7,856,531 appends of which none failed, through 287
+troubles (71 kills, 24 rolling restarts, 48 with lost replies, 48 with late requests, 48 with
+somebody cut off, 24 with a slow store, 24 without a store); 184 takeovers, 281 handoffs, 93 commits
+fenced, 142 found by reading back; p50 364.5ms, p99 1.44s, slowest 31.3s; the agent that was never
+restarted had 233 MiB in its second hour and 238 in its last. The integration tests pass on a MinIO
+that encrypts every object, too.
+Requests used: in-memory store and MinIO, and 5,312 on Cloudflare R2 (1,301 class A, 4,011 class B),
+all inside the free tier with allow spend at 0.
+Open issues: what AWS holds a role to is from its documentation, as nobody has tried it there;
+scopes are for the whole cluster, not for single topics; consumer offset chains are neither
+checkpointed away nor pruned; keys that the store really refuses halt a group until its agent is
+restarted; the index of a log is in memory as a whole, so an agent's memory follows the batches kept.
 
 ## 0.1.7 (2026-12-25)
 Shipped: a cost model (`internal/bench/cost`, `pipberry bench cost`) that counted requests agree with;

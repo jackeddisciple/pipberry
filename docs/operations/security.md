@@ -162,6 +162,7 @@ Before a cluster holds anything that matters:
 | Agents, the collector and the verifier have credentials of their own | `pipberry storage rights` ends with 0 for each of them |
 | The keys of the bucket's administrator are on none of these machines | the same |
 | The bucket is not public, and `storage.endpoint` is `https` | the provider's console |
+| The store encrypts what is on its disks | R2 and S3 always do. MinIO needs a key server first, and `mc encrypt info <bucket>` says if it does |
 | No lifecycle rule expires objects | the provider's console; one that aborts old uploads is fine |
 | Versioning is off | otherwise what the collector deletes stays, and is paid for |
 
