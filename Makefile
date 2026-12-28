@@ -92,6 +92,7 @@ golden: ## Regenerate golden files and trace hashes (review the diff before comm
 .PHONY: evidence
 evidence: ## Regenerate docs/evidence from the tests that hold it
 	@$(GO) test ./internal/core/writer/ -run TestBoundaryMatrixDocIsCurrent -update
+	@$(GO) test ./internal/evidence/ -update
 
 .PHONY: fuzz
 fuzz: ## Run every fuzz target for FUZZTIME each (default 1m), or a SHARD=i/n of them

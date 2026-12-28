@@ -93,22 +93,24 @@ Every fault at a store boundary, and what the client sees for it, has a test lis
 The simulator checks each of these while a cluster runs through faults, and a bug planted
 against each proves the check can fail ([checks](simulation.md#checks)).
 
-| Guarantee | Checked by |
-|---|---|
-| G1 | INV-01 every acknowledged record is in the log at its offset; INV-09 its bytes match |
-| G2 | INV-02 offsets are contiguous and never reused, nothing is trimmed that neither retention nor an operator asked for, and what retention lets go of goes |
-| G3, G5 | INV-03 each partition's history of appends and fresh reads is linearizable |
-| G4 | INV-04 reads return only what is committed; INV-05 in order, from where they asked |
-| G6 | INV-06 no sequence is committed twice |
-| G7 | INV-07 epochs never go back; INV-13 no two agents commit at one epoch |
-| G8 | INV-08 the chain links up; INV-11 recovery and INV-12 checkpoints equal replay |
-| G9 | INV-10 no segment is deleted while a record may still name it, and no record while it holds live data inline |
-| Liveness | INV-15 once faults stop, every group finds an owner unasked, takes a write, and every request is answered |
-| Consumer groups | INV-14 offset chains are contiguous and stay within the log, and members are told the truth about them |
-| C1, C2 | INV-16 nothing is acknowledged on a store that breaks them |
+| Guarantee | In the simulator | In the bucket |
+|---|---|---|
+| G1 | INV-01 every acknowledged record is in the log at its offset; INV-09 its bytes match | V-10, V-11, V-20 |
+| G2 | INV-02 offsets are contiguous and never reused, nothing is trimmed that neither retention nor an operator asked for, and what retention lets go of goes | V-08, V-09 |
+| G3, G5 | INV-03 each partition's history of appends and fresh reads is linearizable | |
+| G4 | INV-04 reads return only what is committed; INV-05 in order, from where they asked | |
+| G6 | INV-06 no sequence is committed twice | V-13 |
+| G7 | INV-07 epochs never go back; INV-13 no two agents commit at one epoch | V-06, V-07 |
+| G8 | INV-08 the chain links up; INV-11 recovery and INV-12 checkpoints equal replay | V-03, V-04, V-05, V-14 |
+| G9 | INV-10 no segment is deleted while a record may still name it, and no record while it holds live data inline | V-12, V-17, V-20 |
+| Liveness | INV-15 once faults stop, every group finds an owner unasked, takes a write, and every request is answered | |
+| Consumer groups | INV-14 offset chains are contiguous and stay within the log, and members are told the truth about them | V-15 |
+| C1, C2 | INV-16 nothing is acknowledged on a store that breaks them | |
 
-The same rules hold for what a run leaves in the bucket. The [verifier](verifier.md) checks them
-there, from the bytes alone and with code of its own.
+What a run leaves in the bucket has to hold up as well. The [verifier](verifier.md) checks it from the
+bytes alone and with code of its own. G3 to G5 are about what clients were told, which no bucket shows.
+The scenarios, planted bugs and tests behind each line are in the
+[traceability table](evidence/traceability.md).
 
 ## What exactly-once means here
 

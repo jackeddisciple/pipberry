@@ -12,6 +12,7 @@ export const sidebar: Sidebar = [
   group("Protocol", ["correctness", "protocols/commit", "protocols/read", "protocols/recovery", "protocols/liveness", "protocols/offsets", "protocols/retention", "formats"]),
   group("Test it", ["core", "simulation", "verifier", "provider-lab", "benchmarks"]),
   group("Evidence", [
+    "evidence/traceability",
     "evidence/bug-zoo",
     "evidence/boundary-matrix",
     "evidence/detection-matrix",
