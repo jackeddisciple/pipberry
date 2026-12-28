@@ -1,0 +1,91 @@
+name: install
+
+# What docs/install.md says, on machines that have never seen pipberry, as soon
+# as a release is out.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-26-intel]
+    steps:
+      - uses: actions/checkout@v7
+      - name: a release archive
+        run: |
+          eval "$(scripts/block.sh docs/install.md 'A release archive')"
+          scripts/install-check.sh
+
+  homebrew:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-26-intel]
+    steps:
+      - uses: actions/checkout@v7
+      - name: homebrew
+        run: |
+          [ "$RUNNER_OS" = macOS ] || eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          eval "$(scripts/block.sh docs/install.md Homebrew)"
+          brew test pipberry
+          scripts/install-check.sh
+
+  image:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v7
+      - name: the image, to anyone and without a login
+        run: scripts/install-check.sh --image ghcr.io/jackeddisciple/pipberry
+
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: go install
+        run: |
+          eval "$(scripts/block.sh docs/install.md 'From source')"
+          PATH="$(go env GOPATH)/bin:$PATH" scripts/install-check.sh
+
+  genuine:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: signatures, checksums, and the same bytes from another machine
+        run: |
+          block() { "$GITHUB_WORKSPACE/scripts/block.sh" "$GITHUB_WORKSPACE/docs/install.md" "$1" > "$RUNNER_TEMP/block"; }
+          mkdir "$RUNNER_TEMP/release" && cd "$RUNNER_TEMP/release"
+          block 'A release archive' && . "$RUNNER_TEMP/block"
+          block 'Is it the real one?' && . "$RUNNER_TEMP/block"
+          curl -fsSLO "https://github.com/jackeddisciple/pipberry/releases/download/v$version/pipberry_${version}_linux_amd64.tar.gz"
+          tar xzf "pipberry_${version}_linux_amd64.tar.gz"
+          block 'The same bytes' && cd "$GITHUB_WORKSPACE" && . "$RUNNER_TEMP/block"
+          cmp pipberry "$RUNNER_TEMP/release/pipberry_${version}_linux_amd64/pipberry"

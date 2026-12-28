@@ -1,5 +1,5 @@
-# The README quickstart, verbatim, on a free port, then a simulated run dumped
-# for the debug tools and audited by the verifier.
+# What the quickstart prints, to the letter, then a simulated run dumped for the
+# debug tools and audited by the verifier.
 freeport PORT
 env PIPBERRY_SERVER_LISTEN=127.0.0.1:$PORT
 env PIPBERRY_SERVER=http://127.0.0.1:$PORT
@@ -8,7 +8,8 @@ exec pipberry dev &
 waitfor $PIPBERRY_SERVER/healthz
 exec pipberry topic create orders --partitions 4
 cmp stdout create.golden
-exec pipberry produce orders --file examples/orders.jsonl
+stdin orders.jsonl
+exec pipberry produce orders
 cmp stdout produce.golden
 exec pipberry consume orders --partition 0 --group billing
 cmp stdout consume.golden
@@ -22,6 +23,19 @@ stdout 'genesis'
 exec pipberry verify ./snap --deep
 stdout '^result +ok$'
 
+-- orders.jsonl --
+{"key": "order-1", "value": {"qty": 1}}
+{"key": "order-2", "value": {"qty": 2}}
+{"key": "order-3", "value": {"qty": 3}}
+{"key": "order-4", "value": {"qty": 4}}
+{"key": "order-5", "value": {"qty": 5}}
+{"key": "order-6", "value": {"qty": 6}}
+{"key": "order-7", "value": {"qty": 7}}
+{"key": "order-8", "value": {"qty": 8}}
+{"key": "order-9", "value": {"qty": 9}}
+{"key": "order-10", "value": {"qty": 10}}
+{"key": "order-11", "value": {"qty": 11}}
+{"key": "order-12", "value": {"qty": 12}}
 -- create.golden --
 created topic orders with 4 partitions
 -- produce.golden --
@@ -31,9 +45,9 @@ produced 12 records to orders
   partition 2: 2 records at offsets 0..1
   partition 3: 3 records at offsets 0..2
 -- consume.golden --
-0	order-2	{"id":2,"item":"pen","qty":10,"cents":150}
-1	order-6	{"id":6,"item":"chair","qty":1,"cents":18900}
-2	order-11	{"id":11,"item":"headset","qty":1,"cents":5900}
+0	order-2	{"qty":2}
+1	order-6	{"qty":6}
+2	order-11	{"qty":11}
 -- describe.golden --
 topic:            orders
 partition:        0

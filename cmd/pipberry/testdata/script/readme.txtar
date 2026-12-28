@@ -1,0 +1,7 @@
+# The commands of the README as they stand, pasted at once, on a free port.
+freeport PORT
+env PIPBERRY_SERVER_LISTEN=127.0.0.1:$PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+exec bash $REPO/scripts/install-check.sh
+stdout '^Quickstart: ok$'
+stdout '^Find a bug: ok$'

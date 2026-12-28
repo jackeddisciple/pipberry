@@ -167,6 +167,72 @@ jobs:
           path: sim-out/
           if-no-files-found: ignore
 
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.mod"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: a release of this commit that goes nowhere
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.7
+          args: release --snapshot --clean --skip=sign,sbom
+      - name: pack what a clean machine gets
+        run: |
+          mkdir -p package/scripts
+          cp README.md dist/*.tar.gz dist/checksums.txt dist/metadata.json package/
+          cp scripts/{block,formula,install-check}.sh package/scripts/
+          for arch in amd64 arm64; do
+            docker save "ghcr.io/jackeddisciple/pipberry:latest-$arch" | gzip > "package/image-$arch.tar.gz"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: package/
+          if-no-files-found: error
+          retention-days: 3
+
+  # No checkout and no Go: a machine that has never seen pipberry.
+  install:
+    needs: package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-26-intel]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+      - name: the README as it stands, with an archive
+        run: |
+          os=$(uname -s | tr '[:upper:]' '[:lower:]') arch=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+          tar xzf pipberry_*_"${os}_${arch}".tar.gz
+          PATH="$(echo "$PWD"/pipberry_*_"${os}_${arch}"):$PATH" bash scripts/install-check.sh
+      - name: with a bottle
+        run: |
+          [ "$RUNNER_OS" = macOS ] || eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew tap-new pipberry/local --no-git
+          bash scripts/formula.sh "$(jq -r .version metadata.json)" checksums.txt "file://$PWD" > "$(brew --repository pipberry/local)/Formula/pipberry.rb"
+          brew style pipberry/local
+          brew install --formula pipberry/local/pipberry
+          brew test pipberry/local/pipberry
+          bash scripts/install-check.sh
+      - name: with the image
+        if: runner.os == 'Linux'
+        run: |
+          arch=$(dpkg --print-architecture)
+          docker load --input "image-$arch.tar.gz"
+          bash scripts/install-check.sh --image "ghcr.io/jackeddisciple/pipberry:latest-$arch"
+
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 15

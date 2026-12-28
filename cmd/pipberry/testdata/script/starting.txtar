@@ -1,0 +1,17 @@
+# Pasted at once, the quickstart asks for an agent before the one it has just
+# started is up. A client gives one on this machine a moment.
+freeport PORT
+env PIPBERRY_SERVER_LISTEN=127.0.0.1:$PORT
+env PIPBERRY_SERVER=http://127.0.0.1:$PORT
+
+exec pipberry topic create orders --partitions 1 &early&
+exec sleep 1
+exec pipberry dev &
+wait early
+stdout 'created topic orders'
+
+# Nobody there at all is still said, and soon.
+env PIPBERRY_SERVER=http://127.0.0.1:1
+! exec pipberry topic list
+stderr 'connection refused'
+stderr 'start an agent with pipberry dev'

@@ -330,6 +330,9 @@ func TestScriptsMatchTheREADME(t *testing.T) {
 		for line := range strings.Lines(block) {
 			line, _, _ = strings.Cut(line, "#")
 			line, _, _ = strings.Cut(line, ">")
+			if _, piped, ok := strings.Cut(line, " | pipberry "); ok {
+				line = "pipberry " + piped
+			}
 			if line = strings.TrimSpace(line); strings.HasPrefix(line, "pipberry ") {
 				want = append(want, strings.TrimSuffix(line, " &"))
 			}

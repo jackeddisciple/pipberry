@@ -1,4 +1,4 @@
-# The README's bug hunt, verbatim. The bundle names follow from the traces, so
+# The README's bug hunt, step by step. The bundle names follow from the traces, so
 # whatever changes those changes the README too.
 ! exec pipberry sim run --scenario SC-11 --seed 53 --plant gc-skips-slot-check
 stdout 'sim-out/bundles/sc11-0x35-a5bc32a7eaf5'

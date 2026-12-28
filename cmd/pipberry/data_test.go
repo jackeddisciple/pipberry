@@ -139,8 +139,22 @@ func TestClientCommandsWithoutAnAgent(t *testing.T) {
 	url := r.url
 	r.stop()
 	for _, args := range [][]string{{"topic", "list"}, {"status"}, {"consume", "orders"}, {"partition", "describe", "orders", "0"}} {
-		if got := pb(t, append(args, "--server", url)...); got.code != 1 || !strings.Contains(got.stderr, "start an agent with pipberry dev") {
-			t.Errorf("%v: %+v", args, got)
+		t.Run(args[0], func(t *testing.T) {
+			t.Parallel()
+			if got := pb(t, append(args, "--server", url)...); got.code != 1 || !strings.Contains(got.stderr, "start an agent with pipberry dev") {
+				t.Errorf("%v: %+v", args, got)
+			}
+		})
+	}
+}
+
+func TestOnlyAnAgentNearbyIsWaitedFor(t *testing.T) {
+	for urls, want := range map[string]bool{
+		"http://localhost:9090": true, "http://127.0.0.1:1": true, "https://[::1]:9090": true, "http://10.0.0.7:9090": false,
+		"http://agents.example.com": false, "http://localhost:9090,http://10.0.0.7:9090": false, "": false,
+	} {
+		if got := nearby(strings.Split(urls, ",")); got != want {
+			t.Errorf("%q: %v", urls, got)
 		}
 	}
 }

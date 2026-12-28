@@ -9,13 +9,20 @@ service.
 
 > Status: experimental, pre-alpha. Nothing here is production ready.
 
+## Install
+
+```sh
+brew install jackeddisciple/tap/pipberry
+```
+
+Or take a signed archive, the image or `go install`: [install](docs/install.md).
+
 ## Quickstart
 
 ```sh
-make build && export PATH=$PWD/bin:$PATH
 pipberry dev &                                   # one agent on :9090, in memory
 pipberry topic create orders --partitions 4
-pipberry produce orders --file examples/orders.jsonl
+seq 12 | sed 's/.*/{"key": "order-&", "value": {"qty": &}}/' | pipberry produce orders
 pipberry consume orders --partition 0 --group billing   # run it again: it resumes
 pipberry partition describe orders 0
 pipberry sim run --scenario delayed-apply --seed 42 --dump ./snap   # a simulated cluster
@@ -104,6 +111,7 @@ Requires Go 1.27.5+, [golangci-lint](https://golangci-lint.run) v2 and [Buf](htt
 Docker is needed only for MinIO.
 
 ```sh
+make build        # both programs into bin/
 make check        # gofmt, vet, lint, pipberrylint, buf, tidy, race tests
 make test-int     # storage, end to end, API, SDK and CLI suites on MinIO in Docker
 make acceptance   # append, read, kill -9, restart, read through the CLI on MinIO
@@ -122,7 +130,7 @@ make zoo          # how fast each planted bug is caught, into docs/evidence
 
 ## Docs
 
-[API](docs/api.md) · [CLI](docs/cli.md) · [Go SDK](docs/sdk.md) ·
+[Install](docs/install.md) · [API](docs/api.md) · [CLI](docs/cli.md) · [Go SDK](docs/sdk.md) ·
 [Correctness contract](docs/correctness.md) · [Commit protocol](docs/protocols/commit.md) ·
 [Read protocol](docs/protocols/read.md) · [Recovery](docs/protocols/recovery.md) ·
 [Liveness](docs/protocols/liveness.md) · [Consumer offsets](docs/protocols/offsets.md) ·

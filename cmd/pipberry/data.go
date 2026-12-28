@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 	"unicode/utf8"
@@ -38,11 +41,28 @@ func (c *cli) client(ctx context.Context) (*pipberry.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	cl, err := pipberry.Dial(ctx, urls[0], pipberry.WithToken(c.token), pipberry.WithTLS(secure), pipberry.WithEndpoints(urls[1:]...))
+	dial := func() (*pipberry.Client, error) {
+		return pipberry.Dial(ctx, urls[0], pipberry.WithToken(c.token), pipberry.WithTLS(secure), pipberry.WithEndpoints(urls[1:]...))
+	}
+	cl, err := dial()
+	for until := time.Now().Add(early); errors.Is(err, syscall.ECONNREFUSED) && nearby(urls) && time.Now().Before(until) && ctx.Err() == nil; cl, err = dial() {
+		time.Sleep(50 * time.Millisecond)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w\nstart an agent with pipberry dev, or point --server or PIPBERRY_SERVER at one", err)
 	}
 	return cl, nil
+}
+
+// early is how long an agent on this machine may take to come up: people start
+// one and go on in the same breath.
+const early = 3 * time.Second
+
+func nearby(urls []string) bool {
+	return !slices.ContainsFunc(urls, func(raw string) bool {
+		u, err := url.Parse(raw)
+		return err != nil || u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback()
+	})
 }
 
 func (c *cli) table() *tabwriter.Writer { return tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0) }
