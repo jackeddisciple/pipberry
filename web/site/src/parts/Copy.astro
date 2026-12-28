@@ -1,0 +1,21 @@
+---
+import { Copy, Tick } from "../icons.ts";
+import Icon from "./Icon.astro";
+import "../styles/copy.css";
+
+const { text } = Astro.props as { text: string };
+---
+
+<button type="button" class="copyable" data-copy={text} aria-label={`Copy: ${text}`}>
+  <code><span>$</span> {text}</code><Icon icon={Copy} size={16} class="copy" /><Icon icon={Tick} size={16} class="copied" />
+</button>
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
+    button.addEventListener("click", async () => {
+      await navigator.clipboard.writeText(button.dataset.copy ?? "");
+      button.dataset.done = "";
+      setTimeout(() => delete button.dataset.done, 1600);
+    });
+  }
+</script>

@@ -1,0 +1,77 @@
+---
+import { events, left, pieces } from "../../films/timing.ts";
+import { base } from "../address.ts";
+import { cast, shrunk } from "../demo.ts";
+import { bugs, damage, facts } from "../facts.ts";
+import { ArrowRight, Audit, Bucket, Dices, Microscope } from "../icons.ts";
+import { Bugs } from "../islands/Bugs.tsx";
+import Film from "../parts/Film.astro";
+import Icon from "../parts/Icon.astro";
+import Heading from "./Heading.astro";
+import "../styles/bugs.css";
+
+const stores = [
+  { name: "MinIO", verdict: "supported" },
+  { name: "Cloudflare R2", verdict: "supported" },
+  { name: "AWS S3", verdict: "not tested" },
+];
+
+const run = shrunk(cast);
+const number = (text: string) => Number(text.replaceAll(",", ""));
+const said = (text: string) => {
+  const [, minutes, seconds] = /^(?:(\d+)m)?([\d.]+)s$/.exec(text) ?? [];
+  if (!seconds) return Number(text).toLocaleString("en-US");
+  return minutes ? `${minutes} min ${Math.round(Number(seconds))} s` : `${Number(seconds).toFixed(1)} s`;
+};
+if (number(run[0]?.before ?? "") !== events || number(run[0]?.after ?? "") !== left) throw new Error("the film does not show the run of the recording");
+// The same clock as the film: what is left after each part that falls.
+let still = events;
+const track: [number, number][] = [[0, left], [0.05, left], [0.6, events]];
+for (const p of pieces) {
+  track.push([p.goes, still]);
+  still = Math.max(left, still - (p.to - p.from) * events);
+  track.push([p.goes + 0.3, still]);
+}
+---
+
+<section class="wrap block-space" id="evidence">
+  <Heading quiet={`We planted ${bugs.length} bugs.`} loud="None got away.">
+    <p>
+      Each is a mistake that a protocol like this invites. A whole cluster runs in virtual time from one seed, until an invariant breaks. Then the run is cut down to what
+      it takes.
+    </p>
+  </Heading>
+  <div><Bugs bugs={bugs} client:visible /></div>
+  <div class="cards proof" data-spot>
+    <article class="card clip" data-live>
+      <Film name="shrink" width={1600} height={800} label="A block of 43,549 small beads. Piece by piece it falls away, until 98 beads are left. They line up in two rows, and the last one is pink." />
+      <div class="clip-text">
+        <h3><a href={`${base}simulation/`}><Icon icon={Microscope} size={20} />Cut down to what matters</a></h3>
+        <p>Every bead is one event of a run that failed. Whatever the failure does not need is taken away, until nothing more can go. What is left can be read.</p>
+      </div>
+      <dl class="counts">
+        {run.map(({ name, before, after }, i) => (
+          <div><dt>{name === "virtual" ? "virtual time" : name}</dt><dd><span>{said(before)}</span>{i === 0 ? <b data-track={JSON.stringify(track)}>{said(after)}</b> : <b data-at="2.6">{said(after)}</b>}</dd></div>
+        ))}
+      </dl>
+      <span class="hint" aria-hidden="true"></span>
+    </article>
+    <article class="card">
+      <h3><a href={facts.seeds.href}><Icon icon={Dices} size={20} />{facts.seeds.value} seeds, nothing broke</a></h3>
+      <p>Before a release a million clusters crash, lose replies and get their clocks wrong. The digests to run them again are on the page.</p>
+      <span class="more">The campaigns<Icon icon={ArrowRight} size={16} /></span>
+    </article>
+    <article class="card">
+      <h3><a href={`${base}verifier/`}><Icon icon={Audit} size={20} />A verifier with code of its own</a></h3>
+      <p>It audits a bucket from its bytes alone, shares nothing with the engine, and names all {damage} kinds of damage it is tested with.</p>
+      <span class="more">How it checks<Icon icon={ArrowRight} size={16} /></span>
+    </article>
+    <article class="card">
+      <h3><a href={`${base}evidence/providers/`}><Icon icon={Bucket} size={20} />Stores, measured</a></h3>
+      <ul class="stores">
+        {stores.map((s) => <li class={s.verdict === "supported" ? "yes" : ""}>{s.name}<span>{s.verdict}</span></li>)}
+      </ul>
+      <span class="more">What each was seen to do<Icon icon={ArrowRight} size={16} /></span>
+    </article>
+  </div>
+</section>

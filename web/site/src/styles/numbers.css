@@ -1,0 +1,39 @@
+.numbers {
+  display: grid;
+  gap: 3rem 2rem;
+  padding-top: clamp(4.5rem, 9vw, 8rem);
+
+  a {
+    display: grid;
+    align-content: start;
+    gap: 0.875rem;
+    padding-top: 1.75rem;
+    border-top: 1px solid var(--line);
+    color: var(--quiet);
+    font-size: 0.9375rem;
+    line-height: 1.5;
+    text-decoration: none;
+    transition:
+      border-color 0.3s,
+      color 0.3s;
+
+    &:hover {
+      border-color: var(--line-strong);
+      color: var(--soft);
+    }
+  }
+  strong {
+    color: var(--text);
+    font-size: clamp(2.5rem, 4vw, 3.25rem);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.045em;
+    line-height: 1.1;
+  }
+  small {
+    color: var(--quiet);
+    font-size: 0.5em;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+  }
+}

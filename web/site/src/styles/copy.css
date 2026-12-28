@@ -1,0 +1,30 @@
+.copyable {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.875rem;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--quiet);
+  font-size: 0.875rem;
+  cursor: pointer;
+  transition: color 0.2s;
+
+  code {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  span {
+    color: var(--quiet);
+    user-select: none;
+  }
+  &:hover {
+    color: var(--text);
+  }
+}
+
+.lead .copyable {
+  margin-top: 1.5rem;
+}

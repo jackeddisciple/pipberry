@@ -1,0 +1,345 @@
+.stage {
+  margin-top: clamp(3rem, 6vw, 5rem);
+  border: 1px solid var(--line);
+  border-radius: 1.75rem;
+  background: linear-gradient(#0a0a0c, #050506);
+  overflow: hidden;
+}
+
+.scene {
+  position: relative;
+  height: 23.25rem;
+  overflow: hidden;
+  background: radial-gradient(rgb(255 255 255 / 0.09) 1px, transparent 1px) center / 24px 24px;
+
+  > [role="img"] {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    transition: opacity 0.6s;
+    mask: linear-gradient(90deg, transparent, #000 12%, #000 92%, transparent);
+  }
+  &.ready > [role="img"] {
+    opacity: 1;
+  }
+}
+
+.scene-label {
+  position: absolute;
+  z-index: 1;
+  top: 1.125rem;
+  left: 1.25rem;
+  right: 7rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  white-space: nowrap;
+  color: var(--soft);
+  font-size: 0.8125rem;
+
+  svg {
+    color: var(--quiet);
+  }
+  code {
+    margin-inline-start: 0.25rem;
+    overflow: hidden;
+    color: var(--quiet);
+    font-size: 0.75rem;
+    text-overflow: ellipsis;
+  }
+}
+
+.scene > .hint {
+  top: 1.125rem;
+  right: 1.25rem;
+}
+
+.glow {
+  position: absolute;
+  top: 1rem;
+  width: 34rem;
+  height: 16rem;
+  margin-left: -17rem;
+  background: radial-gradient(closest-side, rgb(255 255 255 / 0.07), transparent);
+}
+
+.agent {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 13.5rem;
+  margin-left: -6.75rem;
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 1.125rem;
+  background: #0c0c0e;
+  line-height: 1.3;
+  transition: border-color 0.4s;
+
+  strong {
+    display: block;
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+  small {
+    display: block;
+    color: var(--quiet);
+    font-size: 0.75rem;
+    white-space: nowrap;
+  }
+  &.owner {
+    border-color: rgb(255 255 255 / 0.34);
+
+    .tile {
+      color: var(--text);
+    }
+  }
+  &.stale {
+    border-style: dashed;
+    border-color: rgb(255 255 255 / 0.3);
+  }
+  &.gone {
+    filter: grayscale(1);
+  }
+}
+
+.slot,
+.block {
+  position: absolute;
+  display: grid;
+  place-content: center;
+  border-radius: 1rem;
+  text-align: center;
+}
+
+.slot {
+  transform: translateX(-50%);
+  border: 1.5px dashed rgb(255 255 255 / 0.2);
+  color: var(--quiet);
+  font: 500 1.0625rem var(--mono);
+  transition:
+    border-color 0.3s,
+    color 0.3s;
+
+  &.wanted {
+    border-color: rgb(255 255 255 / 0.5);
+    color: var(--soft);
+  }
+}
+
+.block {
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: linear-gradient(#1d1d20, #101012);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+  line-height: 1.25;
+  transition:
+    border-color 0.8s,
+    box-shadow 0.8s;
+
+  &::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    right: 100%;
+    width: 2rem;
+    height: 1px;
+    background: rgb(255 255 255 / 0.22);
+  }
+  b {
+    color: var(--text);
+    font: 500 1.125rem var(--mono);
+  }
+  small {
+    color: var(--quiet);
+    font-size: 0.6875rem;
+  }
+  &.epoch {
+    border-color: rgb(255 255 255 / 0.32);
+    background: linear-gradient(#303034, #1c1c1f);
+
+    small {
+      color: var(--soft);
+    }
+  }
+  &.fresh {
+    border-color: var(--pink);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.12),
+      0 0 0 4px rgb(255 92 147 / 0.1),
+      0 10px 36px rgb(255 92 147 / 0.22);
+  }
+}
+
+.beams {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  fill: none;
+}
+
+.beam {
+  stroke-width: 1.5;
+  stroke-linecap: round;
+
+  &.won {
+    stroke: var(--pink);
+  }
+  &:is(.refused, .silent) {
+    stroke: rgb(255 255 255 / 0.32);
+    stroke-dasharray: 3 7;
+  }
+}
+
+.comet {
+  stroke: var(--pink);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 8px rgb(255 92 147 / 0.7));
+}
+
+.answer {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: max-content;
+  height: 1.625rem;
+  margin: 1px auto;
+  padding-inline: 0.625rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: #0b0b0d;
+  color: var(--soft);
+  font: 500 0.75rem var(--mono);
+  white-space: nowrap;
+
+  &.won {
+    border-color: rgb(255 92 147 / 0.5);
+    background: #0b0b0d;
+    color: var(--text);
+  }
+  &.silent {
+    border-style: dashed;
+  }
+}
+
+@keyframes beat {
+  0% {
+    box-shadow: 0 0 0 0 rgb(255 255 255 / 0.4);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 0.5rem rgb(255 255 255 / 0);
+  }
+}
+
+.beat {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #d6d6dc;
+  animation: beat 1.6s infinite var(--run, paused);
+}
+
+.acts {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+
+  button {
+    display: grid;
+    align-content: start;
+    gap: 0.5rem;
+    width: 100%;
+    height: 100%;
+    padding: 0 1.5rem 1.75rem;
+    border: 0;
+    background: none;
+    color: var(--quiet);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    text-align: start;
+    cursor: pointer;
+    outline-offset: -4px;
+    transition: color 0.4s;
+
+    strong {
+      color: var(--soft);
+      font-size: 0.9375rem;
+      font-weight: 500;
+      transition: color 0.4s;
+    }
+    &:is(:hover, .on) {
+      color: var(--soft);
+
+      strong {
+        color: var(--text);
+      }
+    }
+  }
+  li + li {
+    border-top: 1px solid var(--line);
+  }
+}
+
+.act-time {
+  display: block;
+  height: 2px;
+  margin: -1px 0 1.375rem;
+
+  i {
+    display: block;
+    height: 100%;
+    background: var(--text);
+    transform-origin: 0 0;
+  }
+}
+
+@media (min-width: 60rem) {
+  .acts {
+    grid-template-columns: repeat(4, 1fr);
+
+    li + li {
+      border-top: 0;
+      border-left: 1px solid var(--line);
+    }
+  }
+}
+
+@media (max-width: 45rem) {
+  .scene {
+    height: 25rem;
+
+    > [role="img"] {
+      mask: linear-gradient(90deg, transparent, #000 3%, #000 97%, transparent);
+    }
+  }
+  .block::before {
+    width: 1.125rem;
+  }
+  .block b,
+  .slot {
+    font-size: 0.9375rem;
+  }
+  .agent {
+    display: grid;
+    justify-items: center;
+    gap: 0.375rem;
+    width: 6.75rem;
+    margin-left: -3.375rem;
+    text-align: center;
+
+    small {
+      min-height: 2.6em;
+      white-space: normal;
+    }
+  }
+  .answer span {
+    display: none;
+  }
+}

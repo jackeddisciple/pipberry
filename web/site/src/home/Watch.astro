@@ -1,0 +1,16 @@
+---
+import "asciinema-player/dist/bundle/asciinema-player.css";
+import { base, repo } from "../address.ts";
+import { cast, chapters, printed, script } from "../demo.ts";
+import { Demo } from "../islands/Demo.tsx";
+import Heading from "./Heading.astro";
+import "../styles/demo.css";
+
+---
+
+<section class="wrap block-space" id="demo">
+  <Heading quiet="Break it on purpose." loud="Watch it get caught.">
+    <p>Two minutes in a terminal, with real commands and real output. <a href={`${repo}/blob/main/scripts/demo.sh`}>The script</a> does the same on your machine.</p>
+  </Heading>
+  <div><Demo src={`${base}demo.cast`} chapters={chapters(cast, script)} lasts={printed(cast).lasts} client:visible /></div>
+</section>

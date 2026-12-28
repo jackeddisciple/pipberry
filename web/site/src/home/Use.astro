@@ -1,0 +1,37 @@
+---
+import { Code } from "@astrojs/starlight/components";
+import { base } from "../address.ts";
+import { quote } from "../facts.ts";
+import { ArrowRight } from "../icons.ts";
+import { Tabs } from "../islands/Tabs.tsx";
+import Icon from "../parts/Icon.astro";
+import Heading from "./Heading.astro";
+import "../styles/use.css";
+
+const go = quote("docs/sdk.md", /```go\n([\s\S]*?)\n```/);
+const shell = quote("README.md", /```sh\n(pipberry dev [\s\S]*?)\npipberry sim run/);
+const http = quote("docs/api.md", /```sh\n(curl [\s\S]*?)\ncurl -s [^\n]*CommitOffset/);
+const links = [
+  { label: "Go SDK", says: "Producers, consumers, groups", href: `${base}sdk/` },
+  { label: "CLI", says: "From the first agent to an audit", href: `${base}cli/` },
+  { label: "HTTP API", says: "Anything that can send JSON", href: `${base}api/` },
+];
+---
+
+<section class="wrap block-space" id="use">
+  <Heading quiet="Start an agent." loud="Write from anything.">
+    <p>It runs in memory to begin with and needs no account. Point it at a bucket when you mean it.</p>
+  </Heading>
+  <div class="use">
+    <div>
+      <Tabs client:visible>
+        <Code slot="go" code={go} lang="go" frame="none" />
+        <Code slot="shell" code={shell} lang="sh" frame="none" />
+        <Code slot="http" code={http} lang="sh" frame="none" />
+      </Tabs>
+    </div>
+    <ul class="links">
+      {links.map((l) => <li><a href={l.href}><span><strong>{l.label}</strong>{l.says}</span><Icon icon={ArrowRight} size={18} /></a></li>)}
+    </ul>
+  </div>
+</section>

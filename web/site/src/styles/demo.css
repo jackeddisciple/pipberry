@@ -1,0 +1,153 @@
+.demo {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.chapters {
+  display: flex;
+  gap: 0.125rem;
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+  list-style: none;
+  scrollbar-width: none;
+
+  time {
+    font: 500 0.75rem var(--mono);
+  }
+  button {
+    position: relative;
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.5625rem 0.875rem;
+    border: 0;
+    border-radius: 0.75rem;
+    background: none;
+    color: var(--quiet);
+    font-size: 0.9375rem;
+    white-space: nowrap;
+    text-align: start;
+    cursor: pointer;
+    outline-offset: -2px;
+    transition: color 0.2s;
+
+    > :not(.lit) {
+      position: relative;
+    }
+    &:is(:hover, [aria-current]) {
+      color: var(--text);
+    }
+    &[aria-current] time {
+      color: var(--text);
+    }
+  }
+}
+
+.screen {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  background: var(--raised);
+  overflow: hidden;
+
+  > div {
+    position: relative;
+    overflow-x: auto;
+  }
+}
+
+.player {
+  min-width: 42rem;
+
+  &:empty {
+    aspect-ratio: 1.47;
+  }
+
+  > p {
+    padding: 1.25rem;
+  }
+}
+
+.player .ap-overlay-start {
+  display: none;
+}
+
+.play {
+  position: absolute;
+  z-index: 11;
+  inset: 0;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: radial-gradient(rgb(0 0 0 / 0.55), rgb(0 0 0 / 0.2));
+  cursor: pointer;
+
+  span {
+    display: grid;
+    place-items: center;
+    width: 5rem;
+    height: 5rem;
+    border-radius: 50%;
+    background: var(--text);
+    color: #000;
+    transition: transform 0.5s var(--ease);
+  }
+  path {
+    fill: currentcolor;
+  }
+  &:hover span {
+    transform: scale(1.08);
+  }
+}
+
+.demo-says {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 3.5rem;
+  margin: 0;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.875rem;
+  line-height: 1.45;
+
+  svg {
+    flex-shrink: 0;
+    color: var(--quiet);
+  }
+}
+
+.asciinema-player-theme-pipberry {
+  --term-color-foreground: #d6d6dc;
+  --term-color-background: #0a0a0b;
+  --term-color-0: #1c1c1f;
+  --term-color-1: #e5806b;
+  --term-color-2: #5bd6a2;
+  --term-color-3: #ffd479;
+  --term-color-4: #8ab8ff;
+  --term-color-5: #c7c7cc;
+  --term-color-6: #a1a1a8;
+  --term-color-7: #d6d6dc;
+  --term-color-8: #6e6e73;
+  --term-color-9: #e5806b;
+  --term-color-10: #5bd6a2;
+  --term-color-11: #ffd479;
+  --term-color-12: #8ab8ff;
+  --term-color-13: #d6d6dc;
+  --term-color-14: #ffffff;
+  --term-color-15: #ffffff;
+}
+
+@media (min-width: 56rem) {
+  .demo {
+    grid-template-columns: 11rem 1fr;
+    gap: 2.5rem;
+  }
+  .chapters {
+    display: block;
+    margin-inline-start: -0.875rem;
+  }
+}

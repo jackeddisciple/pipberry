@@ -78,6 +78,8 @@ jobs:
         run: make ts-check
       - name: the site and every link on it
         run: make web
+      - name: the site in a browser
+        run: make web-use
       - name: known vulnerabilities
         run: pnpm audit --audit-level high
 

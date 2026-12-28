@@ -1,0 +1,54 @@
+.right-sidebar {
+  border-inline-start: 0;
+}
+
+.right-sidebar-panel {
+  h2 {
+    margin-bottom: 0.75rem;
+    color: var(--text);
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+  ul {
+    border-inline-start: 1px solid var(--line);
+
+    ul {
+      border: 0;
+    }
+  }
+  a {
+    position: relative;
+    padding-block: 0.25rem;
+    color: var(--quiet);
+    font-size: 0.8125rem;
+    transition: color 0.2s;
+
+    &:hover {
+      color: var(--text);
+    }
+    &[aria-current="true"] {
+      color: var(--text);
+
+      &::before {
+        content: "";
+        position: absolute;
+        inset: 0 auto 0 -1.5px;
+        width: 2px;
+        border-radius: 2px;
+        background: var(--pink);
+      }
+    }
+  }
+}
+
+mobile-starlight-toc nav {
+  border-color: var(--line);
+  background: rgb(0 0 0 / 0.8);
+  backdrop-filter: blur(20px);
+}
+
+mobile-starlight-toc .toggle {
+  border-color: var(--line);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.05);
+}

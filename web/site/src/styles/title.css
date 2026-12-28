@@ -1,0 +1,62 @@
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0;
+  color: var(--quiet);
+  font-size: 0.8125rem;
+
+  span {
+    color: var(--soft);
+  }
+}
+
+.title h1 {
+  margin: 0.625rem 0 0;
+  color: var(--text);
+  font-size: clamp(2rem, 5vw, var(--sl-text-h1));
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+.title-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1.25rem;
+}
+
+.ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.03);
+  color: var(--soft);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    border-color 0.2s,
+    color 0.2s;
+
+  &:hover {
+    border-color: var(--line-strong);
+    color: var(--text);
+  }
+}
+
+.copied,
+[data-done] > .copy {
+  display: none;
+}
+
+[data-done] > .copied {
+  display: block;
+  color: var(--text);
+}

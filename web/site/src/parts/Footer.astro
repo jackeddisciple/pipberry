@@ -1,0 +1,56 @@
+---
+import { base, repo } from "../address.ts";
+import { ArrowLeft, ArrowRight } from "../icons.ts";
+import { menus, project } from "../nav.ts";
+import Icon from "./Icon.astro";
+import Logo from "./Logo.astro";
+import "../styles/foot.css";
+import "../styles/turn.css";
+
+const { entry, pagination } = Astro.locals.starlightRoute;
+const { prev, next } = pagination;
+const front = Boolean(entry.data.hero);
+---
+
+{front ? (
+  <footer class="foot">
+    <div class="wrap foot-grid">
+      <div class="foot-brand">
+        <a class="brand" href={base}><Logo word height={34} /></a>
+        <p>A distributed log that lives in object storage. Open source under the MIT license, and experimental until 1.0.0.</p>
+      </div>
+      {menus.map((menu) => (
+        <nav aria-label={menu.label}>
+          <h2>{menu.label}</h2>
+          {menu.items.map((item) => <a href={item.href}>{item.label}</a>)}
+        </nav>
+      ))}
+      <nav aria-label="Project">
+        <h2>Project</h2>
+        {project.map((link) => <a href={link.href}>{link.label}</a>)}
+      </nav>
+    </div>
+  </footer>
+) : (
+  <footer class="doc-foot">
+    <nav class="turn print:hidden" aria-label="Next and previous page">
+      {prev && <a href={prev.href} rel="prev"><Icon icon={ArrowLeft} size={20} /><span><small>Previous</small>{prev.label}</span></a>}
+      {next && <a href={next.href} rel="next"><span><small>Next</small>{next.label}</span><Icon icon={ArrowRight} size={20} /></a>}
+    </nav>
+    <p class="fine">
+      <a href={repo}>MIT licensed</a>
+      <span>Icons by <a href="https://hugeicons.com">Hugeicons</a></span>
+    </p>
+  </footer>
+)}
+
+<script>
+  // A table that scrolls has to do so by keyboard too.
+  const look = new ResizeObserver((seen) => {
+    for (const { target } of seen) {
+      if (target.scrollWidth > target.clientWidth) target.setAttribute("tabindex", "0");
+      else target.removeAttribute("tabindex");
+    }
+  });
+  for (const table of document.querySelectorAll(".sl-markdown-content table")) look.observe(table);
+</script>

@@ -83,9 +83,11 @@ trusting it with anything.
 
 ## Break it yourself
 
-[`scripts/demo.sh`](../../scripts/demo.sh) takes a check out of the garbage collector and watches what
-happens. A run fails, replays, shrinks to what can be read line by line, and is held against the bucket it
-left behind. All of it takes two minutes. A released binary has a bug of its own to look for:
+The [recording on the front page](https://jackeddisciple.github.io/pipberry/#demo) takes a check out of
+the garbage collector and watches what happens. A run fails, replays, shrinks from 43,549 events to 98
+that can be read line by line, and is held against the bucket it left behind. All of it takes two
+minutes. [`scripts/demo.sh`](../../scripts/demo.sh) does the same on your machine, and a released binary
+has a bug of its own to look for:
 
 ```sh
 brew install jackeddisciple/tap/pipberry

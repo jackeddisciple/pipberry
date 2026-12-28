@@ -1,0 +1,51 @@
+.foot {
+  border-top: 1px solid var(--line);
+  padding-block: 4rem;
+  font-size: 0.875rem;
+
+  p {
+    max-width: 20rem;
+    margin: 1rem 0 0;
+    color: var(--quiet);
+  }
+  nav {
+    display: grid;
+    align-content: start;
+    gap: 0.625rem;
+  }
+  h2 {
+    margin: 0 0 0.25rem;
+    color: var(--text);
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+  nav a {
+    justify-self: start;
+    color: var(--quiet);
+    text-decoration: none;
+    transition: color 0.2s;
+
+    &:hover {
+      color: var(--text);
+    }
+  }
+}
+
+.foot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 2.5rem 1.5rem;
+}
+
+.foot-brand {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 64rem) {
+  .foot-grid {
+    grid-template-columns: 2fr repeat(4, 1fr);
+  }
+  .foot-brand {
+    grid-column: auto;
+  }
+}

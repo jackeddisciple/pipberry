@@ -6,17 +6,30 @@
     "dev": "astro dev",
     "build": "astro build && node tools/links.ts dist",
     "types": "astro check",
-    "test": "vitest run"
+    "test": "vitest run tests",
+    "use": "vitest run browser --testTimeout 60000 --hookTimeout 60000 --maxConcurrency 4"
   },
   "dependencies": {
+    "@astrojs/react": "7.1.11",
     "@astrojs/starlight": "0.43.4",
+    "@fontsource-variable/geist-mono": "5.3.1",
+    "@fontsource-variable/inter": "5.3.2",
+    "@hugeicons/core-free-icons": "4.5.1",
+    "@hugeicons/react": "1.1.11",
     "asciinema-player": "3.19.0",
     "astro": "7.5.3",
+    "motion": "15.0.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "sharp": "0.35.6"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
     "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "axe-core": "4.14.1",
+    "playwright-core": "1.66.1",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   }

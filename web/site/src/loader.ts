@@ -1,16 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
-import { docsLoader } from "@astrojs/starlight/loaders";
 import type { Loader } from "astro/loaders";
 import { files, page, repo, root } from "./docs.ts";
 
-/** Pages of the site's own, then those that live in the repository's docs. */
+/** The pages of the site are the docs of the repository. */
 export function repositoryDocs(): Loader {
   return {
     name: "repository-docs",
     async load(context) {
-      await docsLoader().load(context);
       const read = async (file: string) => {
         const path = join(root, file);
         const { id, title, description, body, wide } = page(file, await readFile(path, "utf8"));

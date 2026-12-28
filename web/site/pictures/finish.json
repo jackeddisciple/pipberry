@@ -1,0 +1,21 @@
+{
+  "scenario": "SC-05",
+  "seed": 2205,
+  "slot": "cg/orders.g1/log/00000000000000000021.json",
+  "writers": [
+    {
+      "agent": "agent-d",
+      "sent": 0,
+      "landed": 19649517,
+      "answered": 43909970,
+      "outcome": "ok"
+    },
+    {
+      "agent": "agent-a",
+      "sent": 6542306,
+      "landed": 19927653,
+      "answered": 42293978,
+      "outcome": "precondition_failed"
+    }
+  ]
+}

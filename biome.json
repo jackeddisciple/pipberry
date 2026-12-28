@@ -1,7 +1,8 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
-  "files": { "includes": ["package.json", "biome.json", "web/**"] },
+  "files": { "includes": ["package.json", "biome.json", "web/**", "!web/site/pictures"] },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 180 },
+  "html": { "experimentalFullSupportEnabled": true },
   "linter": { "rules": { "preset": "recommended" } }
 }

@@ -1,0 +1,32 @@
+---
+import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+import { base } from "../address.ts";
+import { start } from "../nav.ts";
+import "../styles/home.css";
+import "../styles/lost.css";
+import "../styles/stage.css";
+---
+
+<StarlightPage
+  frontmatter={{
+    title: "This slot is empty",
+    description: "There is no page at this address.",
+    template: "splash",
+    hero: {},
+    pagefind: false,
+    editUrl: false,
+    head: [{ tag: "meta", attrs: { name: "robots", content: "noindex" } }],
+  }}
+>
+  <div class="home not-content">
+    <section class="lost wrap">
+      <span class="slot wanted">404</span>
+      <h1 id="_top">This slot is empty.</h1>
+      <p>Nobody has written a page here, or it has moved.</p>
+      <div class="actions">
+        <a class="button primary" href={base}>Back to the start</a>
+        <a class="button" href={start}>Read the docs</a>
+      </div>
+    </section>
+  </div>
+</StarlightPage>

@@ -1,0 +1,13 @@
+---
+interface Props {
+  quiet: string;
+  loud: string;
+}
+
+const { quiet, loud } = Astro.props;
+---
+
+<header class="head">
+  <h2><span>{quiet}</span> {loud}</h2>
+  <div class="head-text"><slot /></div>
+</header>

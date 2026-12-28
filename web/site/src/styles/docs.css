@@ -1,0 +1,49 @@
+:root {
+  --sl-sidebar-width: 17.5rem;
+  --sl-content-width: 46rem;
+  --sl-text-body: 1rem;
+  --sl-line-height: 1.7;
+  --sl-text-h1: 2.75rem;
+  --sl-text-h2: 1.75rem;
+  --sl-text-h3: 1.25rem;
+  --sl-text-h4: 1.0625rem;
+}
+
+.content-panel + .content-panel {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.expressive-code .frame {
+  box-shadow: none;
+}
+
+.expressive-code .copy button {
+  border-radius: 0.5rem;
+
+  /* There all the time on a phone, so the code below must not shine through. */
+  @media (hover: none) {
+    width: 2rem;
+    height: 2rem;
+    opacity: 1;
+  }
+}
+
+.expressive-code pre {
+  scrollbar-width: thin;
+  scrollbar-color: #3a3a3c transparent;
+}
+
+@media (max-width: 49.99rem) {
+  .bar {
+    gap: 0.5rem;
+  }
+  [data-has-sidebar] .bar-tools {
+    padding-inline-end: 2.75rem;
+  }
+  .sl-menu-button {
+    background: none;
+    box-shadow: none;
+    color: var(--text);
+  }
+}

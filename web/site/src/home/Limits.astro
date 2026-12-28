@@ -1,0 +1,26 @@
+---
+import { base } from "../address.ts";
+import { ArrowRight, Cancel } from "../icons.ts";
+import Icon from "../parts/Icon.astro";
+import Heading from "./Heading.astro";
+import "../styles/limits.css";
+
+const limits = [
+  ["No transactions", "And no order across partitions. Records are delivered at least once."],
+  ["Not for low latency", "An append waits for a flush and for the store: tenths of a second next to it, seconds from afar."],
+  ["Not tested on AWS S3", "Its documentation promises what the contract asks for. No run has confirmed that yet."],
+  ["Measured on one laptop", "Load, agents and MinIO shared it. There is no benchmark of a real cluster."],
+  ["Not proven", "A million seeds without a failure are evidence. They are not a proof."],
+  ["Not stable", "Until 1.0.0 commands, settings and the API can change with any release."],
+];
+---
+
+<section class="wrap block-space" id="limits">
+  <Heading quiet="What it cannot do" loud="is written down too.">
+    <p>Pipberry is experimental. Read this before you trust it with anything. <a href={`${base}limitations/`}>All known limits</a></p>
+  </Heading>
+  <ul class="limits">
+    {limits.map(([what, why]) => <li><Icon icon={Cancel} size={18} /><p><strong>{what}</strong>{why}</p></li>)}
+  </ul>
+  <a class="more" href={`${base}correctness/`}>The contract, word by word<Icon icon={ArrowRight} size={16} /></a>
+</section>

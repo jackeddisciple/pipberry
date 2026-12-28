@@ -1,0 +1,14 @@
+---
+import Icon from "../../../../assets/pipberry-logo-files/pipberry-icon-on-dark.svg";
+import Word from "../../../../assets/pipberry-logo-files/pipberry-logo-on-dark.svg";
+
+interface Props {
+  height?: number;
+  /** With the name next to the berry. */
+  word?: boolean;
+}
+
+const { height = 32, word = false } = Astro.props;
+---
+
+{word ? <Word class="logo" width={(height * 355) / 102} height={height} /> : <Icon class="logo" width={height} height={height} role="presentation" aria-label={undefined} aria-hidden="true" />}

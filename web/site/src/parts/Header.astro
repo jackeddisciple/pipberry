@@ -1,0 +1,40 @@
+---
+import Search from "@astrojs/starlight/components/Search.astro";
+import { base, repo } from "../address.ts";
+import { Github } from "../icons.ts";
+import { Nav } from "../islands/Nav.tsx";
+import { Sheet } from "../islands/Sheet.tsx";
+import { start } from "../nav.ts";
+import Icon from "./Icon.astro";
+import Logo from "./Logo.astro";
+
+const { hasSidebar } = Astro.locals.starlightRoute;
+---
+
+<div class="bar">
+  <a class="brand" href={base}><Logo word height={34} /></a>
+  <Nav client:load />
+  <div class="bar-tools">
+    <Search />
+    <a class="round" href={repo} aria-label="Pipberry on GitHub"><Icon icon={Github} size={20} /></a>
+    <a class="button small" href={start}>Get started</a>
+    {!hasSidebar && <Sheet client:idle />}
+  </div>
+</div>
+
+<script>
+  const search = document.querySelector("site-search");
+  const results = search?.querySelector("#starlight__search");
+  // The button is called what is written on it, shortcut included.
+  const opener = search?.querySelector("[data-open-modal]");
+  opener?.setAttribute("aria-label", [...opener.querySelectorAll("span, kbd > kbd")].map((e) => e.textContent).join(" "));
+  // The search loads after the page. Whoever opened it before finds its field ready once it is there.
+  if (results) {
+    new MutationObserver((_, seen) => {
+      const field = results.querySelector("input");
+      if (!field) return;
+      seen.disconnect();
+      if (search?.querySelector("dialog")?.open) field.focus();
+    }).observe(results, { childList: true, subtree: true });
+  }
+</script>

@@ -1,0 +1,35 @@
+---
+import SidebarPersister from "@astrojs/starlight/components/SidebarPersister.astro";
+import SidebarRestorePoint from "@astrojs/starlight/components/SidebarRestorePoint.astro";
+import { repo } from "../address.ts";
+import { Caret, Command, Dices, Document, Github, Link, Microscope, News, Server } from "../icons.ts";
+import { plain } from "../nav.ts";
+import Icon from "./Icon.astro";
+import "../styles/sidebar.css";
+
+const { sidebar } = Astro.locals.starlightRoute;
+const icons = { "Use it": Command, "Run it": Server, Protocol: Link, "Test it": Dices, Evidence: Microscope, Decisions: Document } as Record<string, typeof Link>;
+---
+
+<SidebarPersister>
+  <div class="side">
+    {sidebar.map((entry) =>
+      entry.type === "link" ? (
+        <a class="side-top" href={entry.href} aria-current={entry.isCurrent ? "page" : undefined}><Icon icon={News} size={16} />{entry.label}</a>
+      ) : (
+        <details open={!entry.collapsed || entry.entries.some((e) => e.type === "link" && e.isCurrent)}>
+          <summary class="side-top"><Icon icon={icons[entry.label] ?? Document} size={16} />{entry.label}<Icon icon={Caret} size={14} class="caret" /></summary>
+          <SidebarRestorePoint />
+          <ul>
+            {entry.entries.map((e) => e.type === "link" && <li><a href={e.href} aria-current={e.isCurrent ? "page" : undefined}>{e.label}</a></li>)}
+          </ul>
+        </details>
+      ),
+    )}
+  </div>
+</SidebarPersister>
+
+<div class="side-foot md:sl-hidden">
+  <a href={repo}><Icon icon={Github} size={18} />GitHub</a>
+  {plain.map((link) => <a href={link.href}>{link.label}</a>)}
+</div>

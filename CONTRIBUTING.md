@@ -43,8 +43,15 @@ clarification.
 
 ## The site
 
-`make web` builds it from the docs into `web/site/dist` and follows every link. While you write,
-`corepack pnpm --filter @pipberry/site dev` shows what it looks like.
+`make web` builds it from the docs into `web/site/dist` and follows every link, and `make web-use` goes
+through the result in Chrome. While you write, `corepack pnpm --filter @pipberry/site dev` shows what it
+looks like.
+
+What was measured is read from the evidence when the front page is built, never typed. The events at its
+top are made up. Nothing moves until somebody points at it, and whatever moves comes to rest as a finished
+picture. The race for a slot is one that the simulator still runs: if it stops doing so, `make evidence`
+finds another. The film is code in `web/site/films`: `node films/render.ts shrink --draft` takes minutes,
+without `--draft` it takes a laptop a quarter of an hour.
 
 ## Another store
 

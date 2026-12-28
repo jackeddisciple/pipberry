@@ -1,0 +1,142 @@
+---
+import { base } from "../address.ts";
+import { facts } from "../facts.ts";
+import { finish } from "../finish.ts";
+import { Agreement, Api, Heartbeat, Layers, Recycle, Restore, Route, Users } from "../icons.ts";
+import { Failover } from "../islands/Failover.tsx";
+import Icon from "../parts/Icon.astro";
+import Logo from "../parts/Logo.astro";
+import Finish from "./Finish.astro";
+import Heading from "./Heading.astro";
+import "../styles/cards.css";
+import "../styles/drawings.css";
+import "../styles/failover.css";
+import "../styles/film.css";
+
+const seconds = (Number(facts.takeover.value.replace(",", "")) / 1000).toFixed(1);
+const spans = [
+  { name: "append", from: 0, ms: 142 },
+  { name: "batch", from: 0, ms: 120 },
+  { name: "segment upload", from: 120, ms: 12 },
+  { name: "commit create", from: 132, ms: 9 },
+];
+const clients = [
+  ["Go SDK", "CLI", "curl"],
+  ["Connect", "gRPC", "gRPC-Web"],
+];
+---
+
+<section class="wrap block-space" id="features">
+  <Heading quiet="Everything a log needs." loud="Nothing else to run.">
+    <p>One binary and a bucket. No disks to replicate, no ZooKeeper, no Raft cluster, no database on the side.</p>
+  </Heading>
+
+  <div class="cards" data-spot>
+    <article class="card clip" data-live>
+      <Finish />
+      <div class="clip-text">
+        <h3><a href={`${base}protocols/commit/`}><Icon icon={Agreement} size={20} />The bucket is the referee</a></h3>
+        <p>Two agents create the same record. The store takes the first and refuses the second. That answer stands in for a lock, a leader and a vote.</p>
+      </div>
+      <ol class="requests">
+        {[finish.first, finish.second].map((w) => (
+          <li class="cue" style={{ "--at": w.sent }}>
+            <b>{w.agent}</b><code>PUT …/log/{finish.file}</code><code class="if">If-None-Match: *</code>
+            <strong class:list={["cue", { won: w === finish.first }]} style={{ "--at": w.answered }}>{w.code} <span>{w.says}</span></strong>
+          </li>
+        ))}
+      </ol>
+      <span class="hint" aria-hidden="true"></span>
+    </article>
+    <article class="card two" data-live>
+      <div class="art"><Failover client:visible /></div>
+      <h3><a href={`${base}protocols/liveness/`}><Icon icon={Heartbeat} size={20} />Failover without a coordinator</a></h3>
+      <p>
+        Agents watch each other's heartbeats in the bucket. When one dies, the others claim its groups in the log itself, and the old owner is fenced. Writes go on
+        after <a href={facts.takeover.href}>{seconds} s</a>, at a lease of 10 s.
+      </p>
+    </article>
+
+    <article class="card" data-live>
+      <div class="art">
+        <svg class="drawing" viewBox="0 0 320 200" aria-hidden="true">
+          {Array.from({ length: 8 }, (_, i) => {
+            const y = 23 + i * 22;
+            const d = `M62 ${y}C140 ${y} 130 100 206 100`;
+            return (
+              <g>
+                <path d={d} class="wire" />
+                <path d={d} class="flow" style={`animation-delay:${-((i * 7) % 8) * 0.3}s`} pathLength="100" />
+                <rect x="24" y={y - 7} width="14" height="14" rx="4" class="solid" />
+                <rect x="44" y={y - 7} width="14" height="14" rx="4" class="solid" />
+              </g>
+            );
+          })}
+          <rect x="208" y="52" width="88" height="96" rx="16" class="solid lit-edge" />
+          {[0, 1, 2, 3, 4].map((i) => <rect x="222" y={67 + i * 14} width={[60, 44, 60, 52, 34][i]} height="6" rx="3" class="stripe" style={`animation-delay:${i * 0.14}s`} />)}
+        </svg>
+      </div>
+      <h3><a href={`${base}cost/`}><Icon icon={Layers} size={20} />One upload for many groups</a></h3>
+      <p>All groups of an agent can share a segment. With 16 busy ones a flush takes <a href={facts.shared.href}>{facts.shared.value} PUTs</a> instead of 32.</p>
+    </article>
+
+    <article class="card" data-live>
+      <div class="art">
+        <svg class="drawing" viewBox="0 0 320 200" aria-hidden="true">
+          {Array.from({ length: 34 }, (_, i) => <rect x={16 + i * 8.6} y={i === 22 ? 62 : 82} width="3" height={i === 22 ? 76 : 36} rx="1.5" class={i < 22 ? "past" : i === 22 ? "mark" : "tail"} style={i > 22 ? `animation-delay:${(i - 22) * 0.07}s` : undefined} />)}
+          <text x="206" y="48" text-anchor="middle">checkpoint</text>
+          <text x="301" y="146" text-anchor="end">head</text>
+        </svg>
+      </div>
+      <h3><a href={`${base}protocols/recovery/`}><Icon icon={Restore} size={20} />Back in half a second</a></h3>
+      <p>A restart reads the newest checkpoint and at most 1,000 records. Behind a million commits, that took <a href={facts.recovery.href}>{facts.recovery.value}</a>.</p>
+    </article>
+
+    <article class="card" data-live>
+      <div class="art">
+        <div class="readers" aria-hidden="true">
+          {["billing", "search", "audit"].map((name, i) => <p style={`--to:${[86, 64, 41][i]}%;--wait:${i * 0.18}s`}><code>{name}</code><span><i></i></span></p>)}
+        </div>
+      </div>
+      <h3><a href={`${base}protocols/offsets/`}><Icon icon={Users} size={20} />Consumers that resume</a></h3>
+      <p>Where a group is in a partition is a small chain of its own, served by any agent. Two members that clash are told so.</p>
+    </article>
+
+    <article class="card" data-live>
+      <div class="art">
+        <div class="belt" aria-hidden="true"><span>{Array.from({ length: 12 }, (_, i) => <i class={i % 4 === 3 ? "kept" : ""}></i>)}</span></div>
+      </div>
+      <h3><a href={`${base}protocols/retention/`}><Icon icon={Recycle} size={20} />Old data goes, live data stays</a></h3>
+      <p>Keep records by age or by size. A segment is only deleted once every slot that could still name it is taken.</p>
+    </article>
+
+    <article class="card" data-live>
+      <div class="art">
+        <div class="spans" aria-hidden="true">
+          {spans.map((s, i) => <p><code>{s.name}</code><span><i style={`left:${(s.from / 142) * 100}%;width:${(s.ms / 142) * 100}%;animation-delay:${i * 0.25}s`}></i></span><small>{s.ms} ms</small></p>)}
+        </div>
+      </div>
+      <h3><a href={`${base}operations/traces/`}><Icon icon={Route} size={20} />One ID, from error to request</a></h3>
+      <p>Logs and traces carry the ID of every attempt. It leads from what a client was told to the store requests behind it.</p>
+    </article>
+
+    <article class="card two" data-live>
+      <div class="art">
+        <div class="speaks" aria-hidden="true">
+          <svg viewBox="0 0 640 200" preserveAspectRatio="none" aria-hidden="true">
+            {[48, 100, 152].flatMap((y, i) => [`M60 ${y}C210 ${y} 200 100 320 100`, `M580 ${y}C430 ${y} 440 100 320 100`].map((d, j) => (
+              <>
+                <path d={d} class="wire" />
+                <path d={d} class="flow" pathLength="100" style={`animation-delay:${-(i * 2 + j) * 0.55}s`} />
+              </>
+            )))}
+          </svg>
+          {clients.map((names) => <ul>{names.map((name) => <li>{name}</li>)}</ul>)}
+          <span class="core"><Logo height={44} /></span>
+        </div>
+      </div>
+      <h3><a href={`${base}api/`}><Icon icon={Api} size={20} />Speaks what you speak</a></h3>
+      <p>Connect, gRPC, gRPC-Web and plain JSON on one port, a Go SDK with idempotent producers, and a CLI for everything else.</p>
+    </article>
+  </div>
+</section>

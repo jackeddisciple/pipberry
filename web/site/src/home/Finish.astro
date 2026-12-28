@@ -1,0 +1,73 @@
+---
+import { finish, type Writer } from "../finish.ts";
+import "../styles/finish.css";
+
+const { first, second, gap, command } = finish;
+const middle = (first.landed + second.landed) / 2;
+
+/** The ms from the left edge to the right one, and where the bucket is between the two agents, in % of the height. */
+const [from, to] = [-3, 47];
+const bucket = 44;
+const lanes = [
+  { ...first, y: 9, means: "created" },
+  { ...second, y: 79, means: "taken" },
+];
+
+/** Under the lens the two are this far apart, in % of its width, and come and go as steeply as on a wide screen. */
+const apart = 42;
+const steep = (ms: number) => 120 / (24 * ms);
+const under = (w: Writer, x: number, side: number) => ({ at: w.landed, x, side, comes: steep(w.landed - w.sent), goes: steep(w.answered - w.landed) });
+const lens = [under(first, 50 - apart / 2, -1), under(second, 50 + apart / 2, 1)];
+---
+
+<p class="finish-run">Simulated. Run it yourself: <code>{command}</code></p>
+<div
+  class="finish"
+  data-finish={JSON.stringify({ from, to, middle })}
+  style={{ "--from": from, "--span": to - from, "--first": first.landed, "--second": second.landed, "--middle": middle, "--gap": gap, "--apart": apart }}
+  role="img"
+  aria-label={`${first.agent} and ${second.agent} create the same record. One request reaches the store after ${first.landed.toFixed(3)} ms and is taken, the other ${gap.toFixed(3)} ms later and is refused.`}
+>
+  <svg viewBox={`${from} 0 ${to - from} 100`} preserveAspectRatio="none" aria-hidden="true">
+    {lanes.map((l, i) => (
+      <path class="lane" d={`M${from} ${l.y}H${to}`} />
+      <path d={`M${l.sent} ${l.y}L${l.landed} ${bucket}`} />
+      <path class={i ? "refused" : undefined} d={`M${l.landed} ${bucket}L${l.answered} ${l.y}`} />
+    ))}
+    <path class="free" d={`M${from} ${bucket}H${first.landed}`} />
+    <path class="taken" d={`M${first.landed} ${bucket}H${to}`} />
+  </svg>
+
+  {lanes.map((l, i) => (
+    <b class:list={{ below: i }} style={{ "--y": l.y }}>{l.agent}</b>
+    <i class="dot" style={{ "--at": l.sent, "--y": l.y }}></i>
+    <i class="dot" style={{ "--at": l.answered, "--y": l.y }}></i>
+    <span class:list={["reply", { below: i }]} style={{ "--at": l.answered, "--y": l.y }}>{l.code} {l.means}</span>
+    <i class="bead" style={{ "--sent": l.sent, "--landed": l.landed, "--answered": l.answered, "--y": l.y, "--way": bucket - l.y }}></i>
+  ))}
+
+  <b class="store" style={{ "--y": bucket }}>your bucket</b>
+  <div class="ruler">{[0, 10, 20, 30, 40].map((ms) => <span style={{ "--at": ms }}>{ms || "0 ms"}</span>)}</div>
+  <div class="now"><span data-clock></span></div>
+
+  <div class="lens" style={{ "--y": bucket }}>
+    <svg viewBox="0 0 100 100" aria-hidden="true">
+      {lens.map((l, i) => (
+        <path d={`M0 ${50 + l.side * l.x * l.comes}L${l.x} 50`} />
+        <path class={i ? "refused" : undefined} d={`M${l.x} 50L100 ${50 + l.side * (100 - l.x) * l.goes}`} />
+      ))}
+      <path class="free" d={`M0 50H${lens[0]?.x}`} />
+      <path class="taken" d={`M${lens[0]?.x} 50H100`} />
+    </svg>
+    <div class="now"></div>
+    <div class="gap" style={{ "--at": second.landed }}><span>{gap.toFixed(3)} ms</span></div>
+    {lens.map((l) => (
+      <i class="hit" style={{ "--at": l.at, "--hit": l.x }}></i>
+      <i class="bead" style={{ "--hit": l.x, "--side": l.side, "--comes": l.comes, "--goes": l.goes }}></i>
+    ))}
+  </div>
+</div>
+
+<script>
+  import "./clock.ts";
+</script>

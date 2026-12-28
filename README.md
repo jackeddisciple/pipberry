@@ -11,6 +11,7 @@
   A distributed log that lives in object storage.<br>
   <a href="https://jackeddisciple.github.io/pipberry/">Site</a> ·
   <a href="docs/install.md">Install</a> ·
+  <a href="https://jackeddisciple.github.io/pipberry/#demo">Two minute demo</a> ·
   <a href="docs/correctness.md">Contract</a> ·
   <a href="docs/limitations.md">Limits</a> ·
   <a href="CHANGELOG.md">Changelog</a>

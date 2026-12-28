@@ -1,0 +1,246 @@
+/* Everything is where it is at the time --t, in ms, which home/clock.ts turns. */
+.finish {
+  --x: calc((var(--t, 99) - var(--from)) / var(--span) * 100);
+
+  container-type: size;
+  position: relative;
+  grid-column: 1 / -1;
+  height: 19rem;
+  margin-inline: calc(var(--pad) * -1);
+  overflow: hidden;
+  color: var(--quiet);
+  font: 400 0.75rem / 1 var(--mono);
+
+  > *,
+  .lens > * {
+    position: absolute;
+  }
+  svg {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    clip-path: inset(0 calc(100% - var(--x) * 1%) 0 0);
+  }
+  path {
+    fill: none;
+    stroke: #d2d2d7;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+  }
+  .lane {
+    stroke: rgb(255 255 255 / 0.12);
+    stroke-width: 1;
+  }
+  .refused {
+    stroke: #6e6e73;
+    stroke-dasharray: 3 4;
+  }
+  .free {
+    stroke: rgb(255 255 255 / 0.3);
+    stroke-width: 1;
+    stroke-dasharray: 2 5;
+  }
+  .taken {
+    stroke: var(--pink);
+  }
+
+  b,
+  .reply {
+    top: calc(var(--y) * 1%);
+    margin-top: -1.375rem;
+    font-weight: 400;
+    white-space: nowrap;
+
+    &.below {
+      margin-top: 0.625rem;
+    }
+  }
+  b {
+    left: var(--pad);
+    color: var(--soft);
+
+    /* On a phone the lens leaves no room on the left. */
+    @container (max-width: 40rem) {
+      &.store {
+        z-index: 1;
+        left: auto;
+        right: var(--pad);
+      }
+    }
+  }
+  .reply {
+    right: var(--pad);
+    color: var(--text);
+
+    &.below {
+      color: var(--quiet);
+    }
+  }
+  .dot,
+  .reply {
+    opacity: clamp(0, (var(--t, 99) - var(--at)) * 2, 1);
+  }
+  .dot,
+  .ruler span {
+    left: calc((var(--at) - var(--from)) / var(--span) * 100%);
+  }
+  .dot {
+    top: calc(var(--y) * 1%);
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--soft);
+    translate: -50% -50%;
+  }
+
+  .bead {
+    --p: clamp(0, (var(--t, 99) - var(--sent)) / (var(--landed) - var(--sent)), 1);
+    --q: clamp(0, (var(--t, 99) - var(--landed)) / (var(--answered) - var(--landed)), 1);
+
+    top: 0;
+    left: 0;
+    width: 9px;
+    height: 9px;
+    margin: -4.5px;
+    border-radius: 50%;
+    background: #fff;
+    opacity: 0;
+    translate: calc(var(--x) * 1cqi) calc((var(--y) + var(--way) * (var(--p) - var(--q))) * 1cqb);
+    transition: opacity 0.3s;
+  }
+
+  .ruler {
+    inset: auto 0 0;
+    height: 1.75rem;
+    background:
+      repeating-linear-gradient(90deg, rgb(255 255 255 / 0.4) 0 1px, transparent 1px 20cqi) 6cqi 0 / 100% 7px no-repeat,
+      repeating-linear-gradient(90deg, rgb(255 255 255 / 0.18) 0 1px, transparent 1px 2cqi) 0 0 / 100% 4px no-repeat;
+
+    span {
+      position: absolute;
+      top: 0.875rem;
+      translate: -50% 0;
+    }
+  }
+  .now {
+    inset: 6% auto 1.75rem 0;
+    width: 1px;
+    background: linear-gradient(transparent, rgb(255 255 255 / 0.4) 20%);
+    opacity: 0;
+    translate: calc(var(--x) * 1cqi) 0;
+    transition: opacity 0.3s;
+
+    span {
+      position: absolute;
+      top: calc(100% + 0.25rem);
+      left: 0;
+      padding: 0.375rem 0.625rem;
+      border-radius: 1rem;
+      background: #2c2c2e;
+      color: #fff;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      translate: -50% 0;
+    }
+  }
+
+  .lens {
+    --open: clamp(0, (var(--t, 99) - 18.5) / 0.9, 1);
+    --u: calc(50 + (var(--t, 99) - var(--middle)) / var(--gap) * var(--apart));
+
+    container-type: size;
+    top: calc(var(--y) * 1%);
+    left: calc((var(--middle) - var(--from)) / var(--span) * 100%);
+    width: min(15rem, 60cqb, 48cqi);
+    aspect-ratio: 1;
+    border: 1px solid rgb(255 255 255 / 0.2);
+    border-radius: 50%;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 0, #232325, #0c0c0d 70%);
+    box-shadow: 0 1.5rem 4rem #000;
+    opacity: var(--open);
+    scale: calc(0.5 + 0.5 * var(--open));
+    translate: -50% -50%;
+
+    svg {
+      clip-path: inset(0 calc(100% - clamp(0, var(--u), 100) * 1%) 0 0);
+    }
+    path {
+      stroke-width: 2;
+    }
+    .now {
+      inset-block: 0;
+      background: rgb(255 255 255 / 0.25);
+      translate: calc(var(--u) * 1cqi) 0;
+    }
+    .bead {
+      width: 15px;
+      height: 15px;
+      margin: -7.5px;
+      translate: calc(var(--u) * 1cqi) calc((50 + var(--side) * (max(0, var(--hit) - var(--u)) * var(--comes) + max(0, var(--u) - var(--hit)) * var(--goes))) * 1cqi);
+    }
+  }
+  .hit {
+    --p: clamp(0, (var(--t, 99) - var(--at)) / 0.08, 1);
+
+    top: 50%;
+    left: calc(var(--hit) * 1%);
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    border: 1px solid #fff;
+    opacity: calc((1 - var(--p)) * 0.8);
+    scale: calc(var(--p) * 4);
+    translate: -50% -50%;
+  }
+  .gap {
+    top: 27%;
+    left: 29%;
+    width: 42%;
+    height: 23%;
+    border: solid rgb(255 255 255 / 0.3);
+    border-width: 1px 1px 0;
+    opacity: clamp(0, (var(--t, 99) - var(--at)) * 8, 1);
+
+    span {
+      position: absolute;
+      bottom: calc(100% + 0.5rem);
+      left: 50%;
+      color: #fff;
+      font: 500 1rem / 1 var(--sans);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      translate: -50% 0;
+    }
+  }
+}
+
+.card .finish-run {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding-top: var(--pad);
+  color: var(--quiet);
+  font-size: 0.75rem;
+  line-height: 1.5;
+
+  code {
+    display: inline-block;
+    color: var(--soft);
+    font: 400 min(0.75rem, 2.75vw) / 1.5 var(--mono);
+  }
+}
+
+[data-running] :is(.bead, .now) {
+  opacity: 1;
+}
+
+.cue {
+  opacity: clamp(0, (var(--t, 99) - var(--at)) * 2, 1);
+}
+
+@media (min-width: 64rem) {
+  .finish {
+    height: 25rem;
+  }
+}

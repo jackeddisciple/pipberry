@@ -1,0 +1,22 @@
+---
+import { base } from "../address.ts";
+import { bugs, damage, facts } from "../facts.ts";
+import "../styles/numbers.css";
+
+const million = (Number(facts.soak.value) / 1e6).toFixed(1);
+const numbers = [
+  { value: facts.seeds.value, says: "simulated clusters ran before the last release. Not one broke an invariant", href: facts.seeds.href },
+  { value: `${bugs.length}`, of: bugs.length, says: "planted protocol bugs were caught, each within ten seeds at the median", href: `${base}evidence/bug-zoo/` },
+  { value: `${damage}`, says: "kinds of damage to a bucket that the verifier calls by name", href: `${base}evidence/detection-matrix/` },
+  { value: "0", says: `of ${million} million appends failed in a day of crashes and lost replies`, href: facts.soak.href },
+];
+---
+
+<section class="numbers wrap" aria-label="In numbers">
+  {numbers.map((n) => (
+    <a href={n.href} data-live>
+      <strong><span data-count={n.value.replaceAll(",", "")}>{n.value}</span>{n.of && <small> of {n.of}</small>}</strong>
+      <span>{n.says}</span>
+    </a>
+  ))}
+</section>

@@ -1,0 +1,43 @@
+---
+import { Caret, Copy, Pencil, Tick } from "../icons.ts";
+import Icon from "./Icon.astro";
+import "../styles/title.css";
+
+const { entry, sidebar, editUrl } = Astro.locals.starlightRoute;
+const group = sidebar.find((e) => e.type === "group" && e.entries.some((c) => c.type === "link" && c.isCurrent));
+const source = `${Astro.url.pathname.replace(/\/$/, "")}.md`;
+---
+
+<div class="title">
+  {group && <p class="crumbs">{group.label}<Icon icon={Caret} size={12} /><span>{entry.data.title}</span></p>}
+  <h1 id="_top">{entry.data.title}</h1>
+  {editUrl && (
+    <div class="title-tools print:hidden">
+      <button type="button" class="ghost" data-copy-page={source}>
+        <Icon icon={Copy} size={15} class="copy" /><Icon icon={Tick} size={15} class="copied" /><span>Copy as Markdown</span>
+      </button>
+      <a class="ghost" href={editUrl}><Icon icon={Pencil} size={15} />Edit</a>
+    </div>
+  )}
+</div>
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy-page]")) {
+    const says = button.querySelector("span");
+    button.addEventListener("click", async () => {
+      const text = fetch(button.dataset.copyPage ?? "").then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.statusText))));
+      try {
+        // Safari only lets a page copy later if it promises to at once.
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) })]);
+        button.dataset.done = "";
+        if (says) says.textContent = "Copied";
+      } catch {
+        if (says) says.textContent = "Could not copy";
+      }
+      setTimeout(() => {
+        delete button.dataset.done;
+        if (says) says.textContent = "Copy as Markdown";
+      }, 1800);
+    });
+  }
+</script>

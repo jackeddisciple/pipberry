@@ -1,0 +1,72 @@
+---
+import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+import { base } from "../address.ts";
+import { release } from "../facts.ts";
+import Bill from "../home/Bill.astro";
+import Features from "../home/Features.astro";
+import Limits from "../home/Limits.astro";
+import Numbers from "../home/Numbers.astro";
+import Proof from "../home/Proof.astro";
+import Start from "../home/Start.astro";
+import Use from "../home/Use.astro";
+import Watch from "../home/Watch.astro";
+import { ArrowRight } from "../icons.ts";
+import { Relay } from "../islands/Relay.tsx";
+import { Stage } from "../islands/Stage.tsx";
+import { start } from "../nav.ts";
+import Copy from "../parts/Copy.astro";
+import Icon from "../parts/Icon.astro";
+import Logo from "../parts/Logo.astro";
+import "../styles/home.css";
+import "../styles/relay.css";
+import "../styles/stage.css";
+---
+
+<StarlightPage
+  frontmatter={{
+    title: "Pipberry, a log that lives in a bucket",
+    description: "A distributed log whose records and metadata both live in object storage, with evidence for every guarantee.",
+    template: "splash",
+    hero: {},
+    pagefind: false,
+    editUrl: false,
+  }}
+>
+  <div class="home not-content">
+    <section class="hero wrap">
+      <div class="hero-text">
+      <a class="pill" href={`${base}changelog/`}><span>v{release}</span>What is new<Icon icon={ArrowRight} size={14} /></a>
+      <h1 id="_top">
+        <span class="line">Your log lives</span>
+        <span class="line">in a bucket.</span>
+        <span class="line pink">And nowhere else.</span>
+      </h1>
+      <div class="lead">
+        <p>
+          Pipberry is a distributed log that keeps its records and its metadata in object storage. No disks to replicate, no metadata service to run, and evidence for
+          everything it promises.
+        </p>
+        <div class="actions">
+          <a class="button primary" href={start}>Get started</a>
+          <a class="button" href={`${base}evidence/bug-zoo/`}>See the evidence</a>
+        </div>
+        <Copy text="brew install jackeddisciple/tap/pipberry" />
+      </div>
+      </div>
+      <div data-live><Relay client:load><Logo height={44} /></Relay></div>
+      <Stage client:load />
+    </section>
+    <Numbers />
+    <Features />
+    <Proof />
+    <Watch />
+    <Use />
+    <Bill />
+    <Limits />
+    <Start />
+  </div>
+</StarlightPage>
+
+<script>
+  import "../home/live.ts";
+</script>

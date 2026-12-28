@@ -384,6 +384,10 @@ counterexamples: bin/pipberry ## Draw the run of each planted bug, and of each r
 web: node_modules counterexamples ## Build the site into web/site/dist and follow every link on it
 	@$(PNPM) run build
 
+.PHONY: web-use
+web-use: node_modules ## Go through web/site/dist in Chrome, with a pointer, a keyboard and a finger
+	@$(PNPM) run use
+
 .PHONY: clean
 clean: ## Remove build and coverage output
 	@$(GO) clean -testcache

@@ -1,0 +1,17 @@
+---
+import type { IconSvgElement } from "@hugeicons/react";
+
+interface Props {
+  icon: IconSvgElement;
+  size?: number;
+  class?: string;
+}
+
+const { icon, size = 18, class: name } = Astro.props;
+const kebab = (key: string) => key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+const shapes = icon.map(([Tag, { key, ...attrs }]) => ({ Tag, attrs: Object.fromEntries(Object.entries(attrs).map(([k, v]) => [kebab(k), v])) }));
+---
+
+<svg class:list={["icon", name]} width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  {shapes.map(({ Tag, attrs }) => <Tag {...attrs} />)}
+</svg>

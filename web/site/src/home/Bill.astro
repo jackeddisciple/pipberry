@@ -1,0 +1,19 @@
+---
+import { base } from "../address.ts";
+import { spend } from "../facts.ts";
+import { Cost } from "../islands/Cost.tsx";
+import Heading from "./Heading.astro";
+import "../styles/cost.css";
+
+const cost = `${base}cost/`;
+---
+
+<section class="wrap block-space" id="cost">
+  <Heading quiet="You pay per request." loud="Know the bill first.">
+    <p>
+      The worst case: 64 partitions with records in every flush, at the list prices of S3. <code>pipberry bench cost</code> works it out <a href={cost}>for your
+      workload</a>, storage and reads included.
+    </p>
+  </Heading>
+  <div><Cost spend={spend} client:visible /></div>
+</section>

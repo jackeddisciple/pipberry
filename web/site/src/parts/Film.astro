@@ -1,0 +1,22 @@
+---
+import { base } from "../address.ts";
+import "../styles/film.css";
+
+interface Props {
+  name: "shrink";
+  width: number;
+  height: number;
+  /** What is seen, for who cannot see it. */
+  label: string;
+}
+
+const { name, width, height, label } = Astro.props;
+const film = `${base}films/${name}`;
+---
+
+<div class={`film ${name}`} role="img" aria-label={label}>
+  <video {width} {height} poster={`${film}.webp`} preload="none" muted playsinline disablepictureinpicture aria-hidden="true" tabindex="-1">
+    <source src={`${film}.av1.mp4`} type='video/mp4; codecs="av01.0.08M.10"' />
+    <source src={`${film}.mp4`} type="video/mp4" />
+  </video>
+</div>
