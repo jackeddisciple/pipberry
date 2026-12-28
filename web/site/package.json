@@ -1,0 +1,23 @@
+{
+  "name": "@pipberry/site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "types": "astro check",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.4",
+    "asciinema-player": "3.19.0",
+    "astro": "7.5.3",
+    "sharp": "0.35.6"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@types/node": "24.19.5",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

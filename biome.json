@@ -1,0 +1,7 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": { "includes": ["package.json", "biome.json", "web/**"] },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 180 },
+  "linter": { "rules": { "preset": "recommended" } }
+}

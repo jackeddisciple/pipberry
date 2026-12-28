@@ -23,3 +23,8 @@ coverage.html
 # Local environment
 .env
 .env.*
+
+# Site and TypeScript
+node_modules/
+/web/site/dist/
+/web/site/.astro/

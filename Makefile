@@ -28,7 +28,7 @@ help: ## Show this help
 ## ---- everyday ---------------------------------------------------------------
 
 .PHONY: check
-check: fmt-check vet lint pipberrylint tidy-check proto-check test test-core test-planted ## Everything that must pass before a commit
+check: fmt-check vet lint pipberrylint tidy-check proto-check ts-check test test-core test-planted ## Everything that must pass before a commit
 
 .PHONY: fmt
 fmt: ## Format all Go code
@@ -342,12 +342,23 @@ verify-bench: minio-up bin/pipberry-verify ## B-11: objects/s, requests and cost
 gc-bench: minio-up bin/pipberry-verify ## B-16: what a collection on MinIO frees and what its requests cost, alone and with others
 	@$(GO) run ./tools/gcbench -endpoint http://127.0.0.1:$(MINIO_PORT)
 
-## ---- not built yet: these succeed so CI wiring can land first ------------------
+## ---- site ----------------------------------------------------------------------
 
-NOT_YET := ts-check web
-.PHONY: $(NOT_YET)
-$(NOT_YET): ## Placeholder until the subsystem exists
-	@echo "make $@: not yet implemented"
+# Only those who change pipberry need Node, never those who build or run it.
+NODE_WANTED := $(shell cat .nvmrc)
+PNPM        ?= $(if $(shell command -v corepack),corepack pnpm,pnpm)
+export COREPACK_ENABLE_DOWNLOAD_PROMPT := 0
+export ASTRO_TELEMETRY_DISABLED        := 1
+
+.PHONY: node_modules
+node_modules:
+	@node -e 'process.exit(parseInt(process.versions.node) < $(NODE_WANTED) ? 1 : 0)' 2>/dev/null || \
+		{ echo "node $(NODE_WANTED) or later needed, found $$(node --version 2>/dev/null || echo none): https://nodejs.org"; exit 1; }
+	@$(PNPM) install --frozen-lockfile --prefer-offline --loglevel error
+
+.PHONY: ts-check
+ts-check: node_modules ## Lint, types and tests of all TypeScript
+	@$(PNPM) run '/^(lint|types|test)$$/'
 
 .PHONY: clean
 clean: ## Remove build and coverage output
