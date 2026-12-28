@@ -25,9 +25,10 @@ const { hasSidebar } = Astro.locals.starlightRoute;
 <script>
   const search = document.querySelector("site-search");
   const results = search?.querySelector("#starlight__search");
-  // The button is called what is written on it, shortcut included.
+  // The button is called what is written on it, shortcut included, word by word.
   const opener = search?.querySelector("[data-open-modal]");
-  opener?.setAttribute("aria-label", [...opener.querySelectorAll("span, kbd > kbd")].map((e) => e.textContent).join(" "));
+  for (const key of opener?.querySelectorAll("kbd") ?? []) key.before(" ");
+  opener?.setAttribute("aria-label", opener.textContent.trim().split(/\s+/).join(" "));
   // The search loads after the page. Whoever opened it before finds its field ready once it is there.
   if (results) {
     new MutationObserver((_, seen) => {

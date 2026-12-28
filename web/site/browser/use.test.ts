@@ -17,6 +17,19 @@ const still = async (page: Page, what: string) => {
   await page.waitForTimeout(1000);
   return same(before, await take());
 };
+/** Keeps a record of what something says from now on. Some of it is gone before it can be asked for from here. */
+const listen = async (page: Page, what: string) => {
+  const said = await page
+    .locator(what)
+    .first()
+    .evaluateHandle((el) => {
+      const said = [el.textContent];
+      const note = () => el.textContent && el.textContent !== said.at(-1) && said.push(el.textContent);
+      new MutationObserver(note).observe(el, { subtree: true, childList: true, characterData: true });
+      return said;
+    });
+  return () => said.jsonValue();
+};
 /** The newest line of the bucket at the top of the page. */
 const newest = async (page: Page) => (await page.locator(".keep li.fresh > div > *").allTextContents()).join(" ").trim();
 /** How many ms the clock of the race shows. */
@@ -42,11 +55,13 @@ describe.concurrent("whoever points at something sees it move", () => {
     await page.waitForSelector(".relay.ready");
     context.expect(await newest(page)).toBe("Shipment left Singapore 4,218,908");
     await page.hover(".keep");
-    await context.expect.poll(() => newest(page), { timeout: 5000 }).toBe("Order placed $46,900 4,218,909");
-    context.expect(await text(page, "[data-way=out] small")).toBe("Freight billed");
+    await page.waitForFunction(() => {
+      const [line, reader] = [".keep li.fresh small", "[data-way=out] small"].map((what) => document.querySelector(what)?.textContent);
+      return line === "4,218,909" && reader === "Freight billed";
+    });
     await page.mouse.move(2, 500);
-    await context.expect.poll(() => page.locator("[data-way=out] small").allTextContents(), { timeout: 5000 }).toEqual(["Invoice opened", "Low risk", "+1 order"]);
-    await context.expect.poll(() => still(page, ".relay"), { timeout: 5000 }).toBe(true);
+    await context.expect.poll(() => page.locator("[data-way=out] small").allTextContents()).toEqual(["Invoice opened", "Low risk", "+1 order"]);
+    await context.expect.poll(() => still(page, ".relay")).toBe(true);
     await page.waitForTimeout(1000);
     context.expect(await still(page, ".relay")).toBe(true);
     context.expect(await newest(page)).toBe("Order placed $46,900 4,218,909");
@@ -56,17 +71,18 @@ describe.concurrent("whoever points at something sees it move", () => {
     const page = await open(context);
     await page.waitForSelector(".relay.ready");
     await page.hover('.app:has-text("Payments")');
-    await context.expect.poll(() => newest(page), { timeout: 5000 }).toBe("Payment settled $46,900 4,218,909");
+    await context.expect.poll(() => newest(page)).toBe("Payment settled $46,900 4,218,909");
   });
 
   test("a service that is writing already is not asked again", async (context) => {
     const page = await open(context);
     await page.waitForSelector(".relay.ready");
+    const payments = await listen(page, '.app:has-text("Payments") small');
     await page.hover(".keep");
-    await context.expect.poll(() => text(page, '.app:has-text("Payments") small'), { timeout: 8000 }).toBe("Writing");
+    await context.expect.poll(payments).toContain("Writing");
     await page.hover('.app:has-text("Payments")');
-    await context.expect.poll(() => newest(page), { timeout: 5000 }).toBe("Payment settled $46,900 4,218,910");
-    await context.expect.poll(() => newest(page), { timeout: 5000 }).toBe("Shipment left Hamburg 4,218,911");
+    await context.expect.poll(() => newest(page)).toBe("Payment settled $46,900 4,218,910");
+    await context.expect.poll(() => newest(page)).toBe("Shipment left Hamburg 4,218,911");
   });
 
   test("a server that is lost takes nothing with it", async (context) => {
@@ -74,16 +90,16 @@ describe.concurrent("whoever points at something sees it move", () => {
     await page.waitForSelector(".relay.ready");
     const lines = () => page.locator(".keep li small").allTextContents();
     const before = await lines();
+    const [server, bucket] = [await listen(page, ".hub-name"), await listen(page, ".keep-bar > span")];
     await page.hover(".hub");
-    await context.expect.poll(() => text(page, ".hub-name"), { timeout: 5000 }).toBe("Server lost");
-    await context.expect.poll(() => text(page, ".keep-bar .says"), { timeout: 1000 }).toBe("All 4,218,908 still here");
-    context.expect(await lines()).toEqual(before);
+    await context.expect.poll(server).toContain("Server lost");
     const { x, y, width, height } = (await page.locator(".hub-name").boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
     await page.mouse.move(x + width / 2, y + height / 2, { steps: 8 });
     await page.mouse.move(2, 500);
-    await context.expect.poll(() => text(page, ".hub-name"), { timeout: 5000 }).toBe("Pipberry");
+    await context.expect.poll(async () => (await server()).at(-1)).toBe("Pipberry");
     await page.waitForTimeout(600);
-    context.expect(await text(page, ".hub-name")).toBe("Pipberry");
+    context.expect(await server()).toEqual(["Pipberry", "Server lost", "Replaced", "Pipberry"]);
+    context.expect(await bucket()).toEqual(["4,218,908 events", "All 4,218,908 still here", "4,218,908 events"]);
     context.expect(await lines()).toEqual(before);
   });
 
@@ -94,14 +110,16 @@ describe.concurrent("whoever points at something sees it move", () => {
     await page.waitForLoadState("networkidle");
     await page.waitForTimeout(700);
     const before = await page.locator(".finish").screenshot();
+    const times = await listen(page, "[data-clock]");
     await page.hover(card);
-    await context.expect.poll(() => clock(page), { timeout: 5000 }).toBeLessThan(5);
-    await context.expect.poll(() => page.isVisible(`${card}[data-running]`)).toBe(true);
+    await page.waitForSelector(`${card}[data-running]`);
     await page.mouse.move(2, 2);
-    await context.expect.poll(() => clock(page), { timeout: 15_000 }).toBe(47);
-    await context.expect.poll(async () => same(before, await page.locator(".finish").screenshot()), { timeout: 5000 }).toBe(true);
+    await context.expect.poll(() => clock(page)).toBe(47);
+    const [, ...shown] = await times();
+    context.expect(Math.min(...shown.map(Number.parseFloat))).toBeLessThan(5);
+    await context.expect.poll(async () => same(before, await page.locator(".finish").screenshot())).toBe(true);
     await page.hover(card);
-    await context.expect.poll(() => clock(page), { timeout: 5000 }).toBeLessThan(47);
+    await context.expect.poll(() => clock(page)).toBeLessThan(47);
   });
 
   test("a film plays to its end, once each time", async (context) => {
@@ -111,31 +129,23 @@ describe.concurrent("whoever points at something sees it move", () => {
     await page.waitForLoadState("networkidle");
     context.expect(await film(page, card)).toEqual({ at: 0, plays: false, ended: false });
     await page.hover(card);
-    await context.expect.poll(async () => (await film(page, card)).at, { timeout: 10_000 }).toBeGreaterThan(0.3);
+    await context.expect.poll(async () => (await film(page, card)).at).toBeGreaterThan(0.3);
     await page.mouse.move(2, 2);
-    await context.expect.poll(async () => (await film(page, card)).ended, { timeout: 30_000 }).toBe(true);
+    await context.expect.poll(async () => (await film(page, card)).ended).toBe(true);
     await page.hover(card);
-    await context.expect.poll(async () => (await film(page, card)).plays, { timeout: 5000 }).toBe(true);
+    await context.expect.poll(async () => (await film(page, card)).plays).toBe(true);
   });
 
   test("the text next to a film goes along", async (context) => {
     const page = await open(context);
-    const card = page.locator("#evidence .clip");
-    const left = card.locator("[data-track]").first();
-    await show(page, "#evidence .clip");
-    const [end, seen] = [await left.textContent(), new Set<string | null>()];
-    await card.hover();
-    await context.expect
-      .poll(
-        async () => {
-          seen.add(await left.textContent());
-          return (await film(page, "#evidence .clip")).ended;
-        },
-        { timeout: 30_000, interval: 100 },
-      )
-      .toBe(true);
-    context.expect(seen.size).toBeGreaterThan(3);
-    await context.expect.poll(() => left.textContent()).toBe(end);
+    const card = "#evidence .clip";
+    await show(page, card);
+    const events = await listen(page, `${card} [data-track]`);
+    const [end] = await events();
+    await page.hover(card);
+    await context.expect.poll(async () => (await film(page, card)).ended).toBe(true);
+    context.expect(new Set(await events()).size).toBeGreaterThan(3);
+    await context.expect.poll(async () => (await events()).at(-1)).toBe(end);
   });
 
   test("an act of the story plays, and ends in a picture that stays", async (context) => {
@@ -143,9 +153,9 @@ describe.concurrent("whoever points at something sees it move", () => {
     await show(page, ".stage");
     context.expect(await act(page)).toBeUndefined();
     await page.hover('.acts button:has-text("Takeover")');
-    await context.expect.poll(() => act(page), { timeout: 5000 }).toBe("Takeover");
+    await context.expect.poll(() => act(page)).toBe("Takeover");
     await page.waitForTimeout(3000);
-    await context.expect.poll(() => still(page, ".scene"), { timeout: 20_000 }).toBe(true);
+    await context.expect.poll(() => still(page, ".scene")).toBe(true);
     await page.waitForTimeout(3000);
     context.expect(await still(page, ".scene")).toBe(true);
     context.expect(await act(page)).toBe("Takeover");
@@ -165,22 +175,22 @@ describe.concurrent("without a pointer", () => {
     const page = await open(context, "", phone);
     const card = "#evidence .clip";
     await show(page, card);
-    await context.expect.poll(async () => (await film(page, card)).ended, { timeout: 30_000 }).toBe(true);
+    await context.expect.poll(async () => (await film(page, card)).ended).toBe(true);
     await page.waitForTimeout(500);
     context.expect((await film(page, card)).ended).toBe(true);
     await page.tap(`${card} video`);
-    await context.expect.poll(async () => (await film(page, card)).plays, { timeout: 5000 }).toBe(true);
+    await context.expect.poll(async () => (await film(page, card)).plays).toBe(true);
   });
 
   test("a finger makes a service write", async (context) => {
     const page = await open(context, "", phone);
     await page.waitForSelector(".relay.ready");
     await show(page, ".relay");
-    await context.expect.poll(() => newest(page), { timeout: 10_000 }).toContain("4,218,909");
-    await context.expect.poll(() => still(page, ".relay"), { timeout: 15_000 }).toBe(true);
+    await context.expect.poll(() => newest(page)).toContain("4,218,909");
+    await context.expect.poll(() => still(page, ".relay")).toBe(true);
     const [, n] = /4,218,9(\d\d)$/.exec(await newest(page)) ?? [];
     await page.tap('.app:has-text("Logistics")');
-    await context.expect.poll(() => newest(page), { timeout: 5000 }).toMatch(new RegExp(`^Shipment left .* 4,218,9${Number(n) + 1}$`));
+    await context.expect.poll(() => newest(page)).toMatch(new RegExp(`^Shipment left .* 4,218,9${Number(n) + 1}$`));
   });
 
   test("a keyboard makes a service write", async (context) => {
@@ -188,7 +198,8 @@ describe.concurrent("without a pointer", () => {
     await page.waitForSelector(".relay.ready");
     await page.focus('.app:has-text("Logistics")');
     await page.keyboard.press("Enter");
-    await context.expect.poll(() => newest(page), { timeout: 5000 }).toBe("Shipment left Hamburg 4,218,909");
+    // Whoever has the focus is looked on by the story too, so another service may have begun. Unasked, this one comes third.
+    await context.expect.poll(() => newest(page)).toMatch(/^Shipment left Hamburg 4,218,9(09|10)$/);
   });
 
   test("a keyboard makes a card move, and opens and closes the menus", async (context) => {
@@ -240,7 +251,7 @@ describe.concurrent("without a pointer", () => {
     await show(page, ".stage");
     await page.hover('.acts button:has-text("Fenced")');
     await context.expect.poll(() => act(page)).toBe("Fenced");
-    await context.expect.poll(() => still(page, ".stage"), { timeout: 10_000 }).toBe(true);
+    await context.expect.poll(() => still(page, ".stage")).toBe(true);
   });
 
   test("a page without scripts is all there", async (context) => {
@@ -267,7 +278,7 @@ describe.concurrent("what can be pressed", () => {
     await page.click('.pick label:has-text("25 ms")');
     await page.click('.pick label:has-text("64")');
     const dollars = `$${spend.dollars["25ms"]?.[0]?.toLocaleString("en-US")}`;
-    await context.expect.poll(() => text(page, ".price b"), { timeout: 5000 }).toBe(dollars);
+    await context.expect.poll(() => text(page, ".price b")).toBe(dollars);
   });
 
   test("the recording goes to the chapter", async (context) => {
@@ -276,7 +287,7 @@ describe.concurrent("what can be pressed", () => {
     await page.waitForSelector(".player .ap-player");
     const shrink = chapters(cast, script).find((c) => c.name === "Shrink it");
     await page.click('.chapters button:has-text("Shrink it")');
-    await context.expect.poll(() => text(page, ".demo-says"), { timeout: 10_000 }).toContain(shrink?.says);
+    await context.expect.poll(() => text(page, ".demo-says")).toContain(shrink?.says);
   });
 
   test("a tab shows its code", async (context) => {

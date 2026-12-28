@@ -25,6 +25,8 @@ export async function open({ expect, onTestFinished }: TestContext, path = "", h
   const context = await chrome.newContext(how);
   context.setDefaultTimeout(15_000);
   const page = await context.newPage();
+  // A Mac writes the shortcut of the search shorter than everybody else does.
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "Linux x86_64" }));
   const wrong: string[] = [];
   page.on("console", (m) => ["error", "warning"].includes(m.type()) && wrong.push(m.text()));
   page.on("pageerror", (e) => wrong.push(e.message));
