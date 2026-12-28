@@ -6,8 +6,6 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/google/go-cmp/cmp"
-
 	"github.com/jackeddisciple/pipberry/internal/check/refmodel"
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/format"
@@ -246,7 +244,7 @@ func (l *ledger) agrees(cg string, gen uint64, what string, got refmodel.State) 
 	if reflect.DeepEqual(want, got) {
 		return ""
 	}
-	return fmt.Sprintf("%s at head %d differs from replay (-replay +%s):\n%s", what, gen, what, cmp.Diff(want, got))
+	return fmt.Sprintf("%s at head %d differs from replay: %s", what, gen, refmodel.Diff(want, got))
 }
 
 // ackProblem says what is wrong with an acknowledgement, if anything: the

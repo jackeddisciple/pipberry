@@ -54,6 +54,8 @@ func forbiddenImport(path string) string {
 		return path + " does network I/O: return effects and let the driver run them"
 	case path == "syscall", under("golang.org/x/sys"):
 		return path + " calls the operating system: return effects and let the driver run them"
+	case under("github.com/google/go-cmp"):
+		return "go-cmp words a difference in one of two ways, by the second the process started in: write the words yourself"
 	case path == "unsafe":
 		return "unsafe can read memory layout and addresses, which differ between runs"
 	}

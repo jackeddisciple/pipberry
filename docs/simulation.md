@@ -303,9 +303,10 @@ Fix the bug with a unit test that fails first, then copy the bundle into the cor
 `internal/sim` follows the core's rules, and pipberrylint enforces them: no wall clock, no
 global randomness, no goroutines, channels, select, sync, os, net or syscall, and no map
 ranged over unless its keys are sorted or the loop is marked `//pipberry:orderless` with a
-reason. Campaigns run seeds on parallel workers, one world each. `make sim-double` runs the
-same seeds twice under different GOMAXPROCS in one process and in two, and
-`testdata/sim/hashes.txt` holds 100 trace hashes that must match on every machine; CI checks
-them on Linux, and `make golden` rewrites them when a change means to alter traces.
+reason. go-cmp is out too: it words the same difference in another way in the next process, on
+purpose, and what a check says is part of the trace. Campaigns run seeds on parallel workers, one
+world each. `make sim-double` runs the same seeds twice under different GOMAXPROCS in one process
+and in two, and `testdata/sim/hashes.txt` holds 100 trace hashes that must match on every machine;
+CI checks them on Linux, and `make golden` rewrites them when a change means to alter traces.
 
 Throughput (B-12) is in [evidence/b12-simulator.md](evidence/b12-simulator.md).

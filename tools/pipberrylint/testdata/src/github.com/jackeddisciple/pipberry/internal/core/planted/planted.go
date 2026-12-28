@@ -6,7 +6,11 @@ import (
 	randv2 "math/rand/v2"
 	"time"
 	. "time"
+
+	"github.com/google/go-cmp/cmp" // want `go-cmp words a difference in one of two ways`
 )
+
+var _ = cmp.Diff
 
 func clocks() {
 	_ = time.Now()                   // want `time.Now depends on the real clock: use env.Now\(\)`
