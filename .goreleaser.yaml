@@ -1,0 +1,60 @@
+version: 2
+
+project_name: pipberry
+
+before:
+  hooks:
+    - scripts/release-check.sh {{ if .IsSnapshot }}--any{{ else }}{{ .Version }}{{ end }}
+
+# The same commit gives the same bytes: no paths, no cgo and the commit's time.
+builds:
+  - id: pipberry
+    main: ./cmd/pipberry
+    binary: pipberry
+    env: [CGO_ENABLED=0]
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+  - id: pipberry-verify
+    dir: verifier
+    main: ./cmd/pipberry-verify
+    binary: pipberry-verify
+    env: [CGO_ENABLED=0]
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - ids: [pipberry, pipberry-verify]
+    formats: [tar.gz]
+    name_template: "pipberry_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    wrap_in_directory: true
+    builds_info: &built
+      owner: root
+      group: root
+      mtime: "{{ .CommitDate }}"
+    files:
+      - {src: LICENSE, info: *built}
+      - {src: README.md, info: *built}
+      - {src: CHANGELOG.md, info: *built}
+      - {src: examples/orders.jsonl, info: *built}
+      - {src: examples/pipberry.yaml, info: *built}
+
+sboms:
+  - artifacts: archive
+
+checksum:
+  name_template: checksums.txt
+
+# Notes are written by hand from the changelog, so what is there stays.
+release:
+  mode: keep-existing
+  draft: true
+  use_existing_draft: true
+
+changelog:
+  disable: true
