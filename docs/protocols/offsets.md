@@ -1,6 +1,6 @@
 # Consumer offsets
 
-Where a consumer group is in a partition is a chain of its own,
+Version 1.0. Where a consumer group is in a partition is a chain of its own,
 `groups/<group>/<topic>/<partition>/log/<gen>.json`. The record is described in
 [formats](../formats.md#consumer-offsets), the reasons in
 [ADR-036](../adr/036-consumer-offsets-are-chains.md). The machine is `internal/core/offsets`.

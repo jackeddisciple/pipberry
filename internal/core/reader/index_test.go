@@ -2,7 +2,10 @@ package reader
 
 import (
 	"fmt"
+	"os"
+	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -51,6 +54,20 @@ func TestTheIndexIsSmall(t *testing.T) {
 		t.Errorf("%d bytes for the 1000 appends that are left", got)
 	}
 	runtime.KeepAlive(r)
+}
+
+func TestTheDocsKnowHowLargeABlockOfTheIndexIs(t *testing.T) {
+	for file, says := range map[string]string{
+		"protocols/read.md": "%d bytes for each block", "operations/README.md": "%d bytes for each batch",
+	} {
+		page, err := os.ReadFile("../../../docs/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if says := fmt.Sprintf(says, reflect.TypeFor[block]().Size()); !strings.Contains(strings.Join(strings.Fields(string(page)), " "), says) {
+			t.Errorf("%s does not say %q", file, says)
+		}
+	}
 }
 
 // listed is a partition's commits, one after the other.

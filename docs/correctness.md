@@ -1,8 +1,8 @@
 # Correctness contract
 
-Version 0.1. This contract is written before the engine. It states the system model, what
-Pipberry needs from object storage, what it guarantees, and what it deliberately does not.
-Every guarantee is a target until simulation, the verifier and provider evidence back it.
+Version 1.0. This is what Pipberry guarantees, what it needs from object storage for that, the
+failures it was built for, and what it deliberately leaves out. What checks each guarantee is
+[at the end](#how-the-guarantees-are-checked).
 
 Requirement keywords MUST, SHOULD and MAY follow RFC 2119.
 
@@ -29,8 +29,8 @@ Requirement keywords MUST, SHOULD and MAY follow RFC 2119.
 | C7 | Ranged GET | Reading some blocks of a segment | Required for reads |
 
 A provider that fails C1 or C2 in the provider lab is unsupported for authoritative mode,
-whatever its documentation says. Pipberry refuses to start against such a profile unless an
-explicit unsafe flag is set, and then labels every write as unsafe.
+whatever its documentation says. Pipberry refuses to start against such a profile unless
+`--allow-unsafe` is given. It warns when it starts that way, and guarantees nothing from then on.
 
 ## Guarantees
 
@@ -52,6 +52,7 @@ Guarantees hold per partition (offsets and order) and per commit group (ownershi
 
 | Result | Meaning | Committed? | Client action |
 |---|---|---|---|
+| `OK` | A read, a lookup or an offset commit was served | | Done |
 | `COMMITTED` | Commit object created, or our own earlier attempt found by read-back | Yes | Done |
 | `DUPLICATE` | Same producer ID and sequence already committed within the window | Yes, once | Treat as success |
 | `NOT_OWNER` | This agent does not own the group, or stepped down after losing its slot | Not by this attempt | Retry at the hinted owner, same ID and sequence |
@@ -59,6 +60,8 @@ Guarantees hold per partition (offsets and order) and per commit group (ownershi
 | `UNAVAILABLE` | Store unavailable, buffer full, or request budget exhausted (the reason starts with `BUDGET_EXHAUSTED`) | No | Back off and retry |
 | `OUT_OF_ORDER_SEQUENCE`, `UNKNOWN_PRODUCER` | Producer session inconsistent or expired | No | Start a new producer |
 | `INVALID_REQUEST`, `TOPIC_NOT_FOUND` | Request cannot be served | No | Fix the request |
+| `OFFSET_OUT_OF_RANGE` | A fetch before the log start, or an offset commit past the end of the log | No | Go on at the log start in the answer, or commit an offset the log has |
+| `OFFSET_CONFLICT` | Another member of the consumer group committed first | No | Read the offset, go on only if the partition is still yours |
 
 ## Not guaranteed
 

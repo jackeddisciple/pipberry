@@ -1,6 +1,6 @@
 # Liveness
 
-Version 0.1. The liveness layer decides who *should* own each group. Who *may* write is decided
+Version 1.0. The liveness layer decides who *should* own each group. Who *may* write is decided
 by the chain alone ([commit protocol](commit.md)). A wrong guess here costs an epoch and a short
 stall, never data ([ADR-035](../adr/035-heartbeats-suggest-the-chain-decides.md)).
 
@@ -13,9 +13,11 @@ Every agent overwrites [`agents/<id>.json`](../formats.md#heartbeat) every 2 s. 
 groups is announced sooner, after an eighth of that. A failed write is not retried: the next
 heartbeat says the same and more. Each is written with `If-Match` on the one before, so one that
 lands late replaces nothing. An agent whose heartbeat is refused reads what is there and writes
-again on top of it. At start an agent first reads the heartbeat it left behind and
-opens the groups in it, so a quick restart takes back what it had before anybody else moves. It
-keeps trying to read it before it writes one, since that may be all that names those groups.
+again on top of it. After three refusals in a row that nothing it reads explains, it takes the
+store for one that cannot do this and writes without a condition. At start an agent first reads the
+heartbeat it left behind and opens the groups in it, so a quick restart takes back what it had
+before anybody else moves. It keeps trying to read it before it writes one, since that may be all
+that names those groups.
 
 ## Membership
 

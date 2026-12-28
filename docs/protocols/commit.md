@@ -1,6 +1,6 @@
 # Commit protocol
 
-Version 0.2 (draft). The chain is the coordinator: appends, ownership changes and trims are all
+Version 1.0. The chain is the coordinator: appends, ownership changes and trims are all
 records in one chain per commit group, and each generation is created exactly once.
 
 ## Key layout
@@ -160,9 +160,8 @@ into, so a producer that expires in between gets `UNKNOWN_PRODUCER`. See
 
 Expiry is part of the chain rules: whether a sequence is valid depends on whether its producer's
 state had expired at that commit's time. The writer, every reader and the verifier must
-therefore use the same window and expiry, or a reader rejects a valid chain. Until topic
-configuration records them, they stay at the defaults (5 batches, 7 days). A reader that
-rejects a record on a producer rule says that these settings may differ.
+therefore use the same window and expiry, or a reader rejects a valid chain. The first
+[revision of a topic](../formats.md#topic-revisions) records them, and no later one may change them.
 
 ## Writer states
 
@@ -270,7 +269,8 @@ Only Serving and Committing accept or acknowledge writes. The writer reports the
   since a batch uploaded ahead names the slot it would take, and no batch is sealed while it
   waits. Trims that wait together share a record. One that would move nothing writes nothing,
   but the slot past the head is read before it is answered: an owner that was replaced knows
-  neither what the log holds nor where it starts. Nothing in the server asks for trims yet.
+  neither what the log holds nor where it starts. An agent asks for what the topic's
+  [retention](retention.md) lets go of.
 - **Checkpoints.** With `CheckpointEvery` (1,000 in an agent) the owner writes a checkpoint at
   its head after that many commits, with `CheckpointBlocks` (16,384) once they hold that many
   appends, and with `CheckpointInterval` (5 min) that long after the first commit since the last

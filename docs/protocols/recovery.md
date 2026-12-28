@@ -1,6 +1,6 @@
 # Recovery protocol
 
-Version 0.1. Recovery rebuilds a commit group's state from its chain alone: head generation
+Version 1.0. Recovery rebuilds a commit group's state from its chain alone: head generation
 and hash, epoch and owner, seal status, each partition's next offset and log start, and the
 producer table. `internal/core/recovery` implements it as a sans-I/O run that a writer embeds
 and a standalone machine that answers `Recover` requests.

@@ -1,6 +1,6 @@
 # Formats
 
-Version 1. Everything Pipberry persists is either canonical JSON metadata or a binary segment.
+Version 1.0. Everything Pipberry persists is either canonical JSON metadata or a binary segment.
 Every object carries a format number, and readers MUST reject unknown versions rather than
 guess. Fields are never reinterpreted: a change adds a version, golden vectors and an ADR.
 

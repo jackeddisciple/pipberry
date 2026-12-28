@@ -1,6 +1,6 @@
 # Retention and garbage collection
 
-Version 0.1. Retention moves log starts. Garbage collection deletes the segments nobody can read
+Version 1.0. Retention moves log starts. Garbage collection deletes the segments nobody can read
 any more, and those no commit ever named. The two never talk: the chain is all they share.
 
 ## Retention
