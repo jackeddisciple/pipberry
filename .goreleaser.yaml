@@ -50,6 +50,22 @@ sboms:
 checksum:
   name_template: checksums.txt
 
+dockers_v2:
+  - images: [ghcr.io/jackeddisciple/pipberry]
+    tags: ["{{ .Version }}", latest]
+    dockerfile: deploy/docker/Dockerfile
+    ids: [pipberry, pipberry-verify]
+    platforms: [linux/amd64, linux/arm64]
+    annotations: &about
+      org.opencontainers.image.title: pipberry
+      org.opencontainers.image.description: A log that lives in object storage and nowhere else
+      org.opencontainers.image.source: https://github.com/jackeddisciple/pipberry
+      org.opencontainers.image.licenses: MIT
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.created: "{{ .CommitDate }}"
+    labels: *about
+
 # Notes are written by hand from the changelog, so what is there stays.
 release:
   mode: keep-existing
