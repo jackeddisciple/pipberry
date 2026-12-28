@@ -12,7 +12,13 @@ export function repositoryDocs(): Loader {
       const read = async (file: string) => {
         const path = join(root, file);
         const { id, title, description, body, wide } = page(file, await readFile(path, "utf8"));
-        const data = await context.parseData({ id, data: { title, description, editUrl: `${repo}/edit/main/${file}`, ...(wide && { tableOfContents: false }) }, filePath: path });
+        // The changelog has all of it already, and a search is for the docs.
+        const old = file.startsWith("docs/releases/") && { pagefind: false };
+        const data = await context.parseData({
+          id,
+          data: { title, description, editUrl: `${repo}/edit/main/${file}`, ...(wide && { tableOfContents: false }), ...old },
+          filePath: path,
+        });
         const rendered = await context.renderMarkdown(body, { fileURL: pathToFileURL(path) });
         context.store.set({ id, data, body, filePath: `src/content/docs/${id}.md`, digest: context.generateDigest({ data, body }), rendered });
       };

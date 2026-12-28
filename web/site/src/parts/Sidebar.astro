@@ -2,13 +2,13 @@
 import SidebarPersister from "@astrojs/starlight/components/SidebarPersister.astro";
 import SidebarRestorePoint from "@astrojs/starlight/components/SidebarRestorePoint.astro";
 import { repo } from "../address.ts";
-import { Caret, Command, Dices, Document, Github, Link, Microscope, News, Server } from "../icons.ts";
+import { Caret, Command, Dices, Document, Github, Link, Microscope, News, Server, Tag } from "../icons.ts";
 import { plain } from "../nav.ts";
 import Icon from "./Icon.astro";
 import "../styles/sidebar.css";
 
 const { sidebar } = Astro.locals.starlightRoute;
-const icons = { "Use it": Command, "Run it": Server, Protocol: Link, "Test it": Dices, Evidence: Microscope, Decisions: Document } as Record<string, typeof Link>;
+const icons = { "Use it": Command, "Run it": Server, Protocol: Link, "Test it": Dices, Evidence: Microscope, Decisions: Document, Releases: Tag } as Record<string, typeof Link>;
 ---
 
 <SidebarPersister>

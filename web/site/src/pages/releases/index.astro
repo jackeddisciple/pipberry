@@ -1,0 +1,26 @@
+---
+import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+import { base, repo } from "../../address.ts";
+import { ArrowRight } from "../../icons.ts";
+import Icon from "../../parts/Icon.astro";
+import { day, releases } from "../../releases.ts";
+import "../../styles/releases.css";
+---
+
+<StarlightPage
+  frontmatter={{ title: "Releases", description: "What each version of Pipberry brought, the newest first." }}
+  headings={releases.map(({ version }) => ({ depth: 2, slug: `v${version}`, text: `v${version}` }))}
+>
+  <p>What each version brought, the newest first. Downloads are on <a href={`${repo}/releases`}>GitHub</a>, and every single change is in the <a href={`${base}changelog/`}>changelog</a>.</p>
+  <ol class="releases not-content">
+    {releases.map((r) => (
+      <li>
+        <p class="release-when"><strong>v{r.version}</strong><time datetime={r.date}>{day(r.date)}</time></p>
+        <div>
+          <h2 id={`v${r.version}`}><a href={`${base}${r.id}/`}>{r.name}<Icon icon={ArrowRight} size={18} /></a></h2>
+          <p>{r.about}</p>
+        </div>
+      </li>
+    ))}
+  </ol>
+</StarlightPage>

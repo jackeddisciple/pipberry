@@ -41,6 +41,7 @@ export { default as Shield } from "@hugeicons/core-free-icons/SecurityCheckIcon"
 export { default as Server } from "@hugeicons/core-free-icons/ServerStack03Icon";
 export { default as Cart } from "@hugeicons/core-free-icons/ShoppingCart02Icon";
 export { default as Source } from "@hugeicons/core-free-icons/SourceCodeIcon";
+export { default as Tag } from "@hugeicons/core-free-icons/Tag01Icon";
 export { default as Tick } from "@hugeicons/core-free-icons/Tick02Icon";
 export { default as Users } from "@hugeicons/core-free-icons/UserGroup02Icon";
 export { default as Workflow } from "@hugeicons/core-free-icons/WorkflowSquare01Icon";

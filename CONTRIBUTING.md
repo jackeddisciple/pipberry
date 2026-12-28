@@ -72,13 +72,14 @@ was built on a laptop.
 1. `gh workflow run sim-nightly.yml -f seeds=1000000`, and wait for it to come back clean. After that
    only documentation and the two version strings may change.
 2. `make campaign-evidence RUN=<its id> FOR=<version>`, set the version in `cmd/pipberry/main.go` and
-   `verifier/cmd/pipberry-verify/main.go`, and give it an entry in the changelog.
-   `scripts/release-check.sh <version>` says if one of them was forgotten.
+   `verifier/cmd/pipberry-verify/main.go`, and give it an entry in the changelog and notes in
+   `docs/releases`, which the site shows. `scripts/release-check.sh <version>` says what was forgotten.
 3. `gh workflow run release.yml` builds and signs everything without publishing it.
-4. Write the notes: `gh release create v<version> --draft --title v<version> --notes-file <notes>`.
+4. Make a draft with the same notes: `scripts/release-notes.sh <version> | gh release create v<version>
+   --draft --title v<version> --notes-file -`.
 5. Push the tag `v<version>`. The workflow refuses it unless CI passed on that commit, then puts signed
    archives, SBOMs and bottles into the draft and the image on ghcr.io.
 6. Check who signed what is in the draft, [as anybody can](docs/install.md#is-it-the-real-one).
 7. `scripts/formula.sh <version> checksums.txt` writes the formula for
    [the tap](https://github.com/jackeddisciple/homebrew-tap).
-8. Publish the draft. `install.yml` then installs it on machines that have never seen Pipberry.
+8. Name the draft and publish it. `install.yml` then installs it on machines that have never seen Pipberry.

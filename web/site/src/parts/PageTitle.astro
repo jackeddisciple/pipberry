@@ -1,22 +1,34 @@
 ---
-import { Caret, Copy, Pencil, Tick } from "../icons.ts";
+import { repo } from "../address.ts";
+import { Caret, Copy, Github, Pencil, Tick } from "../icons.ts";
+import { day, releases } from "../releases.ts";
 import Icon from "./Icon.astro";
 import "../styles/title.css";
 
 const { entry, sidebar, editUrl } = Astro.locals.starlightRoute;
 const group = sidebar.find((e) => e.type === "group" && e.entries.some((c) => c.type === "link" && c.isCurrent));
+const release = releases.find((r) => r.id === entry.id);
 const source = `${Astro.url.pathname.replace(/\/$/, "")}.md`;
 ---
 
 <div class="title">
-  {group && <p class="crumbs" data-pagefind-ignore>{group.label}<Icon icon={Caret} size={12} /><span>{entry.data.title}</span></p>}
-  <h1 id="_top">{entry.data.title}</h1>
+  {group && group.label !== entry.data.title && (
+    <p class="crumbs" data-pagefind-ignore>
+      {group.label}<Icon icon={Caret} size={12} /><span>{release ? `v${release.version}` : entry.data.title}</span>
+      {release && <time datetime={release.date}>{day(release.date)}</time>}
+    </p>
+  )}
+  <h1 id="_top">{release?.name ?? entry.data.title}</h1>
   {editUrl && (
     <div class="title-tools print:hidden" data-pagefind-ignore>
       <button type="button" class="ghost" data-copy-page={source}>
         <Icon icon={Copy} size={15} class="copy" /><Icon icon={Tick} size={15} class="copied" /><span>Copy as Markdown</span>
       </button>
-      <a class="ghost" href={editUrl}><Icon icon={Pencil} size={15} />Edit</a>
+      {release ? (
+        <a class="ghost" href={`${repo}/releases/tag/v${release.version}`}><Icon icon={Github} size={15} />On GitHub</a>
+      ) : (
+        <a class="ghost" href={editUrl}><Icon icon={Pencil} size={15} />Edit</a>
+      )}
     </div>
   )}
 </div>

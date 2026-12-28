@@ -9,6 +9,9 @@
   span {
     color: var(--soft);
   }
+  time {
+    margin-inline-start: 0.5rem;
+  }
 }
 
 .title h1 {

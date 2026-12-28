@@ -241,9 +241,6 @@ site-search dialog #starlight__search {
   .bar .button.small {
     display: inline-flex;
   }
-  .bar .sheet-toggle {
-    display: none;
-  }
   site-search button[data-open-modal] {
     width: 11.5rem;
     border: 1px solid var(--line);
@@ -272,6 +269,21 @@ site-search dialog #starlight__search {
 @media (min-width: 64rem) {
   .nav {
     display: flex;
+  }
+  .bar .sheet-toggle {
+    display: none;
+  }
+}
+
+/* Next to all of the menu there is no room for the shortcut yet. */
+@media (min-width: 64rem) and (max-width: 71.99rem) {
+  site-search button[data-open-modal] {
+    width: auto;
+    padding-inline-end: 0.875rem;
+
+    > kbd {
+      display: none;
+    }
   }
 }
 

@@ -53,6 +53,7 @@ export const menus: Menu[] = [
 ];
 
 export const plain = [
+  { label: "Releases", href: `${base}releases/` },
   { label: "Changelog", href: `${base}changelog/` },
   { label: "Blog", href: `${base}blog/two-of-a-million/` },
 ];
@@ -61,7 +62,6 @@ export const start = `${base}install/`;
 
 export const project = [
   { label: "GitHub", href: repo },
-  { label: "Releases", href: `${repo}/releases` },
   ...plain,
   { label: "Decisions", href: `${base}adr/001-go-engine/` },
   { label: "Contributing", href: `${repo}/blob/main/CONTRIBUTING.md` },

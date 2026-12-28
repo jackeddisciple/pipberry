@@ -1,5 +1,6 @@
 import type { StarlightUserConfig } from "@astrojs/starlight/types";
 import { files, slug } from "./docs.ts";
+import { releases } from "./releases.ts";
 
 type Sidebar = NonNullable<StarlightUserConfig["sidebar"]>;
 
@@ -28,6 +29,7 @@ export const sidebar: Sidebar = [
     "evidence/b16-gc",
   ]),
   group("Decisions", decisions.map(slug), true),
+  { label: "Releases", collapsed: true, items: [{ label: "All releases", link: "/releases/" }, ...releases.map((r) => ({ label: `v${r.version}`, slug: r.id }))] },
   { slug: "changelog" },
   group("Blog", ["blog/two-of-a-million"]),
 ];

@@ -4,8 +4,6 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/). Everything before 1.0.0 is experimental.
 
-## [Unreleased]
-
 ## [0.1.8] - 2026-12-27
 
 You can now see what a cluster does, say who may do what in it, and read what 24 hours of trouble did to
@@ -1519,7 +1517,6 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
-[Unreleased]: https://github.com/jackeddisciple/pipberry/compare/v0.1.8...HEAD
 [0.1.8]: https://github.com/jackeddisciple/pipberry/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/jackeddisciple/pipberry/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/jackeddisciple/pipberry/compare/v0.1.5...v0.1.6

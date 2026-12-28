@@ -53,7 +53,7 @@ export function page(file: string, text: string, tree: Tree = disk): Page {
   const [, heading, rest] = /^# (.+)\n([\s\S]*)$/.exec(text) ?? [];
   if (heading === undefined || rest === undefined) throw new Error(`${file} does not start with a heading`);
   const title = plain(heading);
-  return { id: slug(file), title, description: about(rest) || title, body: relink(file, rest, tree), wide: /^\|(?:[^|\n]*\|){8,}$/m.test(rest) };
+  return { id: slug(file), title, description: about(rest) || title, body: signed(relink(file, rest, tree)), wide: /^\|(?:[^|\n]*\|){8,}$/m.test(rest) };
 }
 
 export const code = /^```[\s\S]*?^```[^\n]*$|`(?:[^`\n]|\n(?!\n))*`/;
@@ -80,7 +80,12 @@ export function address(file: string, to: string, tree: Tree = disk): string {
   return `${repo}/blob/main/${target}${at}`;
 }
 
-function plain(text: string): string {
+/** Release notes end with who made it, a name that GitHub knows how to link. */
+function signed(text: string): string {
+  return text.replace(/\n@([\w-]+)\s*$/, "\n[@$1](https://github.com/$1)\n");
+}
+
+export function plain(text: string): string {
   return text
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/[`*]/g, "")

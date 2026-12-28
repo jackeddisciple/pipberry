@@ -25,6 +25,41 @@ func TestAReleaseIsCalledTheSameEverywhere(t *testing.T) {
 	}
 }
 
+// GitHub shows the notes of the site, one level further down, and never a
+// comment of a shell script as a heading.
+func TestGitHubGetsTheNotesOfTheSite(t *testing.T) {
+	notes := func(v string) (string, error) {
+		out, err := exec.Command("bash", "../../scripts/release-notes.sh", v).Output()
+		return string(out), err
+	}
+	files, err := filepath.Glob("../../docs/releases/v*.md")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no notes: %v", err)
+	}
+	for _, file := range files {
+		text, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(file), "v"), ".md")
+		got, err := notes(v)
+		if err != nil {
+			t.Fatalf("%s: %v", v, err)
+		}
+		_, body, _ := strings.Cut(string(text), "\n\n")
+		_, shown, found := strings.Cut(got, "# What's New\n\n")
+		if back := strings.ReplaceAll("\n"+shown, "\n###", "\n##"); !found || back != "\n"+body {
+			t.Errorf("%s says something else on GitHub:\n%s", v, got)
+		}
+		if strings.Contains(shown, "\n## ") || !strings.HasSuffix(got, "\n@jackeddisciple\n") {
+			t.Errorf("%s: headings as large as the title, or nobody who signs", v)
+		}
+	}
+	if out, err := notes("9.9.9"); err == nil || out != "" {
+		t.Errorf("a version without notes has %q", out)
+	}
+}
+
 // The formula has the archive of each platform, and there is none without all.
 func TestTheFormulaTakesEveryArchive(t *testing.T) {
 	archives := []string{

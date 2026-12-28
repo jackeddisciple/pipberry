@@ -14,6 +14,8 @@ const pages = {
   "a page with links in tables": "evidence/bug-zoo/",
   "a long page": "changelog/",
   "the post": "blog/two-of-a-million/",
+  "all releases": "releases/",
+  "the notes of a release": "releases/v0.1.8/",
 };
 
 describe.each(Object.entries(pages))("%s", (_, path) => {
@@ -26,5 +28,14 @@ describe.each(Object.entries(pages))("%s", (_, path) => {
     const options = { resultTypes: ["violations"], rules: { "landmark-unique": { enabled: false } } };
     const found = (await page.evaluate(`axe.run(document, ${JSON.stringify(options)})`)) as AxeResults;
     context.expect(found.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+  });
+});
+
+describe.each(["", "releases/"])("the bar of /%s", (path) => {
+  test.concurrent.for([360, 820, 1024, 1152])("has room for all it has and leads everywhere at %i pixels", async (width, context) => {
+    const page = await open(context, path, { ...desk, viewport: { width, height: 850 } });
+    const ends = await page.locator(".page > .header :is(a, button)").evaluateAll((all) => all.map((el) => el.getBoundingClientRect().right));
+    context.expect(Math.max(...ends)).toBeLessThanOrEqual(width);
+    context.expect(await page.locator('.nav, .side, button:is([aria-label="Menu"], .sl-menu-button)').filter({ visible: true }).count()).toBeGreaterThan(0);
   });
 });
