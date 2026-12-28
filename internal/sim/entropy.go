@@ -17,6 +17,8 @@ type Entropy struct {
 	decisions []Decision
 	count     uint64
 	driven    map[DecisionKey]uint64
+	// struck counts what Decide let happen, by site.
+	struck map[string]int
 }
 
 // Decision is a draw that changed behavior, such as a fault that fired or a
@@ -48,7 +50,7 @@ func (d Decision) Choice() bool { return d.Site == siteApplyDelay || d.Site == s
 func (d Decision) Key() DecisionKey { return DecisionKey{d.Stream, d.Site, d.N} }
 
 func NewEntropy(seed uint64) *Entropy {
-	return &Entropy{seed: seed, streams: map[string]*Stream{}}
+	return &Entropy{seed: seed, streams: map[string]*Stream{}, struck: map[string]int{}}
 }
 
 func (e *Entropy) Seed() uint64 { return e.seed }
@@ -193,6 +195,7 @@ func (s *Stream) Decide(site string, p Prob) bool {
 		_, hit = s.driven(site, n)
 	}
 	if hit {
+		s.e.struck[site]++
 		s.e.decide(s, site, n, 1)
 	}
 	return hit

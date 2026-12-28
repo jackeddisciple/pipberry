@@ -33,6 +33,7 @@ pipberry sim run --scenario id | --file f [--seed n] [--latency p] [--cg-size n]
 pipberry sim run --scenario id|all --seeds n [--from n] [--parallel n]
 pipberry sim campaign --scenario id|all | --file f --seeds n [--shard i/n] [--plant p]
                       [--latency p] [--cg-size n] [--bundles d] [--report f] [--verify n]
+pipberry sim report <dir> [--doc f] [--check]
 pipberry sim replay --bundle d [--mode seed|decisions] [--allow-build-mismatch] [--trace]
 pipberry sim replay --corpus d
 pipberry sim minimize <bundle> [--out d] [--runs n]
@@ -268,6 +269,10 @@ campaign    2000 seeds, shard 1/1, 0 failed in 16.8s on darwin/arm64 with 8 work
 throughput  893 seeds/min/core, 47338 events/s/core
 digest      12ac195e9e87d1e3a8665a587525ef8806f3a25c10815928b3716a1dd65d5916
 ```
+
+`sim report <dir>` makes a page of the reports in `<dir>/<version>/`: what each campaign ran, what it
+went through and the commands that have to give the same digests again. That is
+[evidence/campaigns.md](evidence/campaigns.md).
 
 `sim replay --bundle` reruns a bundle by its seed or its decision log and checks it: the
 same violation (or a clean run, for a fixed bug) and, on the same build, the same trace

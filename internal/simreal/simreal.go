@@ -112,7 +112,7 @@ func Simulate(cfg sim.Config) (Side, error) {
 	if !r.OK() {
 		return Side{}, fmt.Errorf("seed %d breaks %v", cfg.Seed, r.Violations[0])
 	}
-	out := Side{Batches: r.Batches, Throttled: int(st.Faults())}
+	out := Side{Batches: r.Batches, Throttled: st.Faults()}
 	for _, op := range r.History {
 		// The simulator probes every group at the end, as nobody does here.
 		if op.Kind == history.Append && op.Outcome == history.OK && strings.HasPrefix(op.Client, "producer") {

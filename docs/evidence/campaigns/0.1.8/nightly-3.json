@@ -1,0 +1,68 @@
+{
+  "build": {
+    "commit": "92ecbb4c7c8840c509ae6ca289bc96274efeb26e",
+    "go": "go1.27.5",
+    "sim": "92ecbb4",
+    "dirty": false
+  },
+  "machine": {
+    "os": "linux",
+    "arch": "amd64",
+    "cpus": 4,
+    "gomaxprocs": 4,
+    "go": "go1.27.5",
+    "ci": true
+  },
+  "plan": {
+    "scenarios": [
+      "SC-14"
+    ],
+    "seeds": 1000000,
+    "from": 202612270000000,
+    "shard": "3/4",
+    "parallel": 4,
+    "verify": 19
+  },
+  "seeds": 250000,
+  "failed": 0,
+  "verified": 13158,
+  "damaged": 0,
+  "events": 1808025703,
+  "faults": 26678859,
+  "takeovers": 1387915,
+  "history": {
+    "operations": 30000025,
+    "inconclusive": 0,
+    "largest_partition": 1027,
+    "slowest_check_ns": 44730652,
+    "cached_reads": 11953608,
+    "stale_reads": 54819,
+    "stalest_ns": 88051175
+  },
+  "seconds": 3375.311767156,
+  "seeds_per_min_core": 1111.008481198674,
+  "events_per_second": 133915.45935054633,
+  "digest": "9b857f9df5ea021dc50a443d6fceb89e46ba826238529629025c0192aeecd467",
+  "scenario_summaries": [
+    {
+      "id": "SC-14",
+      "name": "swarm",
+      "seeds": 250000,
+      "failed": 0,
+      "events": 1808025703,
+      "faults": 26678859,
+      "takeovers": 1387915,
+      "history": {
+        "operations": 30000025,
+        "inconclusive": 0,
+        "largest_partition": 1027,
+        "slowest_check_ns": 44730652,
+        "cached_reads": 11953608,
+        "stale_reads": 54819,
+        "stalest_ns": 88051175
+      }
+    }
+  ],
+  "failing_combos": [],
+  "failures": []
+}

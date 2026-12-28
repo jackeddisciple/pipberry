@@ -260,6 +260,7 @@ CG_SIZES     ?= 1 4 16
 SIM_ARGS     ?=
 SHARD        ?= 1/1
 SEEDS        ?= 100000
+SCENARIO     ?= swarm
 DOUBLE_SEEDS ?= 1000
 SIM_OUT      ?= sim-out
 
@@ -291,9 +292,14 @@ sim-campaign: build ## 1,000 seeds per scenario, or its SHARD=i/n, a tenth audit
 	@bin/pipberry sim campaign --scenario all --seeds 15000 --shard $(SHARD) --verify 10 --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/campaign.json
 
 .PHONY: sim-nightly
-sim-nightly: build ## SEEDS (100,000) swarm seeds of today's own, or their SHARD=i/n, every 19th audited, changed by SIM_ARGS
+sim-nightly: build ## SEEDS (100,000) seeds of today's own for SCENARIO (swarm), or their SHARD=i/n, every 19th audited, changed by SIM_ARGS
 	@mkdir -p $(SIM_OUT)
-	@bin/pipberry sim campaign --scenario swarm --seeds $(SEEDS) --from $$(date -u +%Y%m%d)0000000 --shard $(SHARD) --verify 19 --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/nightly.json $(SIM_ARGS)
+	@bin/pipberry sim campaign --scenario $(SCENARIO) --seeds $(SEEDS) --from $$(date -u +%Y%m%d)0000000 --shard $(SHARD) --verify 19 --bundles $(SIM_OUT)/bundles --report $(SIM_OUT)/nightly.json $(SIM_ARGS)
+
+.PHONY: campaign-evidence
+campaign-evidence: ## docs/evidence/campaigns.md, after adding the reports of nightly run RUN for release FOR if they are given
+	@if [ -n "$(RUN)" ]; then scripts/campaigns.sh "$(RUN)" "$(FOR)"; fi
+	@$(GO) run ./cmd/pipberry sim report docs/evidence/campaigns --doc docs/evidence/campaigns.md
 
 .PHONY: sim-double
 sim-double: bin/pipberry ## DOUBLE_SEEDS (1,000) seeds twice in one process and in two, GOMAXPROCS 1 then more: traces must agree

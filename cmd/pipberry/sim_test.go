@@ -98,6 +98,7 @@ func TestSimRunUsage(t *testing.T) {
 		{[]string{"sim", "campaign", "--scenario", "all", "--seeds", "4", "--shard", "3/2"}, "want i/n"},
 		{[]string{"sim", "campaign", "--scenario", "all", "--seeds", "4", "--shard", "x"}, "want i/n"},
 		{[]string{"sim", "campaign", "--scenario", "all", "--seeds", "4", "--plant", "gremlin"}, "unknown plant"},
+		{[]string{"sim", "report"}, "name the directory of the reports"},
 		{[]string{"sim", "frobnicate"}, `unexpected argument "frobnicate"`},
 	} {
 		var stdout, stderr bytes.Buffer

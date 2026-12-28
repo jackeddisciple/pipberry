@@ -74,6 +74,32 @@ jobs:
           path: sim-out/
           if-no-files-found: ignore
 
+  scenarios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.mod"
+      - name: a tenth as many seeds again, spread over every scenario
+        env:
+          SEEDS: ${{ inputs.seeds || '100000' }}
+        run: make sim-nightly SCENARIO=all SEEDS=$((SEEDS / 10))
+      - name: minimize what failed
+        if: failure()
+        run: |
+          for b in sim-out/bundles/*/; do
+            bin/pipberry sim minimize "$b" --out sim-out/minimized || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sim-scenarios
+          path: sim-out/
+          if-no-files-found: ignore
+
   fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 120

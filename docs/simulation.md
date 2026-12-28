@@ -218,8 +218,9 @@ unless the scenario sets `allow_unsafe`.
 
 `pipberry sim campaign` spreads seeds round robin over the scenarios on every core.
 `--shard i/n` runs every n-th seed, so n machines cover a campaign between them. The report
-records the build, the machine, throughput, the fault mixes that failed and a digest over
-every run's trace hash: equal digests mean equal campaigns, whatever the parallelism.
+records the build, the machine, throughput, how many seeds had each fault on and how often it struck,
+the fault mixes that failed and a digest over every run's trace hash: equal digests mean equal
+campaigns, whatever the parallelism.
 
 | Campaign | Seeds | When |
 |---|---|---|
@@ -229,8 +230,12 @@ every run's trace hash: equal digests mean equal campaigns, whatever the paralle
 | `make corpus` | every bundle in `testdata/corpus` | every pull request |
 | `make sim-nightly` | 100,000 swarm seeds, others every day, four shards, one in 19 audited so that each shard gets its share, failures minimized | nightly |
 | the same with `SIM_ARGS='--cg-size n'` | 25,000 swarm seeds at 1, 4 and 16 partitions in a group | nightly |
+| the same with `SCENARIO=all` | 10,000 seeds over all scenarios | nightly |
 | `make sim-double` | 1,000 seeds twice, GOMAXPROCS 1 and more, one process and two | nightly |
-| release | 1,000,000 swarm seeds (`seeds` input of the nightly workflow) | before a release |
+| release | 1,000,000 swarm seeds and 100,000 over all scenarios (`seeds` input of the nightly workflow) | before a release |
+
+What ran before each release is in [evidence/campaigns.md](evidence/campaigns.md). `make campaign-evidence
+RUN=<run> FOR=<version>` fetches the reports of a nightly run and adds them.
 
 `--verify n` hands the bucket that every n-th seed of each scenario leaves behind to
 [`pipberry-verify`](verifier.md) for a deep audit. It shares no code with the engine, so it also

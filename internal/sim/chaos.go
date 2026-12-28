@@ -336,6 +336,24 @@ func (c Config) Features() []string {
 	return out
 }
 
+// feature is what Features calls that which decides at site.
+func feature(site string) string {
+	switch site {
+	case "chaos.split":
+		return "chaos.split_brain"
+	case "chaos.death":
+		return "chaos.deaths"
+	case "chaos.skew", "chaos.drift", "chaos.jump":
+		return "chaos.clocks"
+	case "producer.rate":
+		return "workload.rate_change"
+	case "member.crash":
+		return "workload.groups"
+	default:
+		return site
+	}
+}
+
 // Params summarizes what a seed drew, for reports and bundles.
 func (c Config) Params() map[string]any {
 	c = c.withDefaults()

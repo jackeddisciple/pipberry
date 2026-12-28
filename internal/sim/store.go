@@ -68,7 +68,8 @@ type Store struct {
 	tr       *Trace
 	inflight int
 	n        uint64
-	injected uint64
+	// struck counts requests that a fault changed, by its kind.
+	struck map[string]int
 	// created holds every key a put created, deleted since or not.
 	created map[string]bool
 
@@ -89,7 +90,7 @@ func NewStore(s *Scheduler, e *Entropy, tr *Trace, cfg StoreConfig) *Store {
 		cfg.Timeout = DefaultStoreConfig().Timeout
 	}
 	mem := memory.New(memory.Config{Profile: cfg.Profile, Clock: s, Seed: e.Stream("store/semantics").Uint64(), MaxLag: cfg.MaxLag})
-	st := &Store{cfg: cfg, s: s, mem: mem, lat: e.Stream("store/latency"), fs: e.Stream("store/faults"), tr: tr, created: map[string]bool{}}
+	st := &Store{cfg: cfg, s: s, mem: mem, lat: e.Stream("store/latency"), fs: e.Stream("store/faults"), tr: tr, created: map[string]bool{}, struck: map[string]int{}}
 	st.SetFaults(cfg.Faults)
 	return st
 }
@@ -107,7 +108,13 @@ func (st *Store) Ops() uint64 { return st.n }
 func (st *Store) Has(key string) bool { return st.created[key] }
 
 // Faults counts requests a fault changed.
-func (st *Store) Faults() uint64 { return st.injected }
+func (st *Store) Faults() int {
+	n := 0
+	for _, kind := range core.SortedKeys(st.struck) {
+		n += st.struck[kind]
+	}
+	return n
+}
 
 var errTimeout = errors.New("sim: request timed out")
 
@@ -174,7 +181,7 @@ func (st *Store) send(q *request, lat Latency, up int) {
 func (st *Store) arrive(q *request, lat Latency) {
 	name, e, out := st.fault(q)
 	if e != normal {
-		st.injected++
+		st.struck[name]++
 		st.tr.Line("store", "fault").S("kind", name).U("n", q.n).End()
 	}
 	switch e {

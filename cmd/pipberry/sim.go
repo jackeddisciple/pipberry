@@ -25,10 +25,10 @@ func (c *cli) simCmd() *cobra.Command {
 		Short: "Run deterministic simulations",
 		Args:  noArgs,
 		RunE: func(*cobra.Command, []string) error {
-			return usagef("Usage: pipberry sim scenarios | run | campaign | replay | minimize | inspect | diff")
+			return usagef("Usage: pipberry sim scenarios | run | campaign | report | replay | minimize | inspect | diff")
 		},
 	}
-	cmd.AddCommand(c.simScenariosCmd(), c.simRunCmd(), c.simCampaignCmd(), c.simReplayCmd(), c.simMinimizeCmd(), c.simZooCmd(), c.simInspectCmd(), c.simDiffCmd())
+	cmd.AddCommand(c.simScenariosCmd(), c.simRunCmd(), c.simCampaignCmd(), c.simReportCmd(), c.simReplayCmd(), c.simMinimizeCmd(), c.simZooCmd(), c.simInspectCmd(), c.simDiffCmd())
 	return cmd
 }
 

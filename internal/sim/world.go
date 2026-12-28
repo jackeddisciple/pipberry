@@ -718,10 +718,13 @@ type Result struct {
 	Takeovers int
 	Deleted   int
 	// Nodes counts the agents and the workload's clients.
-	Nodes      int
-	Decisions  uint64
-	Buggified  map[string]int
-	Features   []string
+	Nodes     int
+	Decisions uint64
+	Buggified map[string]int
+	Features  []string
+	// Struck is how often each of the features did something to the run, for
+	// those that can be counted.
+	Struck     map[string]int
 	Alerts     []NodeAlert
 	Violations []Violation
 	// History is what every client asked and heard.
@@ -748,12 +751,25 @@ func (w *World) ackedBatches() int {
 	return n
 }
 
+func (w *World) struck() map[string]int {
+	out := map[string]int{}
+	for _, site := range core.SortedKeys(w.e.struck) {
+		out[feature(site)] += w.e.struck[site]
+	}
+	// Outages, bursts and throttling take requests without a draw for each.
+	for _, kind := range core.SortedKeys(w.st.struck) {
+		out["store."+kind] = w.st.struck[kind]
+	}
+	return out
+}
+
 func (w *World) result(stop Stop) *Result {
 	r := &Result{
 		Seed: w.cfg.Seed, Events: w.s.Fired(), Virtual: w.s.Now(), Stop: stop, Acked: w.ackedBatches(), Unknown: w.unknowns,
-		Read: len(w.obs), StoreOps: w.st.Ops(), Faults: int(w.st.Faults()), Takeovers: w.takeovers, Decisions: w.e.DecisionCount(), Buggified: w.fired, Alerts: w.alerts, Violations: w.violations, History: w.history,
+		Read: len(w.obs), StoreOps: w.st.Ops(), Faults: w.st.Faults(), Takeovers: w.takeovers, Decisions: w.e.DecisionCount(), Buggified: w.fired, Alerts: w.alerts, Violations: w.violations, History: w.history,
 	}
 	r.Batches, r.Features, r.Nodes = w.batches(), w.cfg.Features(), len(w.agents)+len(w.clientNames())
+	r.Struck = w.struck()
 	if w.gc != nil {
 		r.Deleted = w.gc.deleted
 	}

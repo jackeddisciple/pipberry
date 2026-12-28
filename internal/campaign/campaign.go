@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"os"
 	"runtime"
 	"slices"
@@ -96,6 +97,7 @@ type Run struct {
 	Faults     int             `json:"faults"`
 	Takeovers  int             `json:"takeovers"`
 	Features   []string        `json:"features"`
+	Struck     []int           `json:"struck"` // how often each of Features did something
 	Violations []sim.Violation `json:"violations,omitempty"`
 	History    linear.Summary  `json:"history"`
 	Verified   bool            `json:"verified,omitempty"`
@@ -126,6 +128,14 @@ type ScenarioSummary struct {
 	// History sums the linearizability checks. An inconclusive one ran out
 	// of budget, and is neither a failure nor a pass.
 	History linear.Summary `json:"history"`
+}
+
+// Coverage is how many seeds had a fault, chaos or workload on, and how often
+// it did something to them if that can be counted.
+type Coverage struct {
+	Feature string `json:"feature"`
+	Seeds   int    `json:"seeds"`
+	Times   int    `json:"times,omitempty"`
 }
 
 // Combo counts failures by the faults and workloads a seed had on.
@@ -180,6 +190,7 @@ type Report struct {
 	// sorted: equal digests mean equal campaigns, whatever the parallelism.
 	Digest    string            `json:"digest"`
 	Scenarios []ScenarioSummary `json:"scenario_summaries"`
+	Coverage  []Coverage        `json:"coverage,omitempty"`
 	Combos    []Combo           `json:"failing_combos"`
 	Failures  []Failure         `json:"failures"`
 	Runs      []Run             `json:"-"`
@@ -214,7 +225,11 @@ func Execute(ctx context.Context, p Plan, progress func(done, total int)) (*Repo
 				}
 				w := sim.NewWorld(cfg)
 				r, hist := check.Run(w)
-				runs[i] = Run{Scenario: sc.ID, Seed: u.Seed, TraceHash: r.TraceHash, Events: r.Events, Faults: r.Faults, Takeovers: r.Takeovers, Features: r.Features, Violations: r.Violations, History: hist.Summary()}
+				struck := make([]int, len(r.Features))
+				for k, f := range r.Features {
+					struck[k] = r.Struck[f]
+				}
+				runs[i] = Run{Scenario: sc.ID, Seed: u.Seed, TraceHash: r.TraceHash, Events: r.Events, Faults: r.Faults, Takeovers: r.Takeovers, Features: r.Features, Struck: struck, Violations: r.Violations, History: hist.Summary()}
 				if p.verifies(u) {
 					found, err := p.Audit(ctx, w)
 					if err != nil {
@@ -268,7 +283,7 @@ func summarize(p Plan, runs []Run, took time.Duration) *Report {
 	for i, sc := range p.Scenarios {
 		index[sc.ID] = i
 	}
-	combos := map[string]*Combo{}
+	combos, covered := map[string]*Combo{}, map[string]*Coverage{}
 	lines := make([]string, 0, len(runs))
 	for _, r := range runs {
 		s := &rep.Scenarios[index[r.Scenario]]
@@ -282,6 +297,15 @@ func summarize(p Plan, runs []Run, took time.Duration) *Report {
 		rep.Faults += r.Faults
 		rep.Takeovers += r.Takeovers
 		lines = append(lines, fmt.Sprintf("%s %d %s", r.Scenario, r.Seed, r.TraceHash))
+		for k, f := range r.Features {
+			c := covered[f]
+			if c == nil {
+				c = &Coverage{Feature: f}
+				covered[f] = c
+			}
+			c.Seeds++
+			c.Times += r.Struck[k]
+		}
 		key := strings.Join(r.Features, " ")
 		c := combos[key]
 		if c == nil {
@@ -319,6 +343,9 @@ func summarize(p Plan, runs []Run, took time.Duration) *Report {
 		rep.Combos = append(rep.Combos, *combos[k])
 	}
 	slices.SortStableFunc(rep.Combos, func(a, b Combo) int { return b.Failed - a.Failed })
+	for _, f := range slices.Sorted(maps.Keys(covered)) {
+		rep.Coverage = append(rep.Coverage, *covered[f])
+	}
 	if workers := min(p.Parallel, runtime.NumCPU(), max(len(runs), 1)); took > 0 {
 		rep.SeedsPerMinCore = float64(len(runs)) / took.Minutes() / float64(workers)
 		rep.EventsPerSecond = float64(rep.Events) / took.Seconds() / float64(workers)
