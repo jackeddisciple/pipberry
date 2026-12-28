@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { pace } from "../src/home/pace.ts";
-import { after, before, event, lasts, readers, type Step, writers } from "../src/islands/relay.ts";
+import { after, before, event, lasts, readers, type Step, writers } from "../src/islands/events.ts";
 
 const turns = Array.from({ length: 24 }, (_, i) => i);
 const from = (step: Step): Step[] => {

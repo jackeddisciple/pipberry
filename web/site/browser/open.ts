@@ -14,7 +14,8 @@ let chrome: Browser;
 beforeAll(async () => {
   [server, chrome] = await Promise.all([
     preview({ root: fileURLToPath(new URL("..", import.meta.url)), server: { port: 0 }, logLevel: "error" }),
-    chromium.launch({ channel: "chrome" }),
+    // A graphics card draws some parts of a page and the processor others, not the same ones each time.
+    chromium.launch({ channel: "chrome", args: ["--disable-gpu-rasterization"] }),
   ]);
 });
 afterAll(() => Promise.all([chrome?.close(), server?.stop()]));

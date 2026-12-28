@@ -216,6 +216,7 @@ describe.concurrent("without a pointer", () => {
     await context.expect.poll(() => page.evaluate(() => document.activeElement?.matches("#starlight__search input"))).toBe(true);
     await page.keyboard.type("fenced writer");
     await page.waitForSelector(".pagefind-ui__result-link");
+    context.expect(await page.locator(".pagefind-ui__results").innerText()).not.toContain("Copy as Markdown");
     await page.locator(".pagefind-ui__result-link").first().click();
     await page.waitForURL(/\/pipberry\/.+\//);
   });

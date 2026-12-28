@@ -9,10 +9,10 @@ const source = `${Astro.url.pathname.replace(/\/$/, "")}.md`;
 ---
 
 <div class="title">
-  {group && <p class="crumbs">{group.label}<Icon icon={Caret} size={12} /><span>{entry.data.title}</span></p>}
+  {group && <p class="crumbs" data-pagefind-ignore>{group.label}<Icon icon={Caret} size={12} /><span>{entry.data.title}</span></p>}
   <h1 id="_top">{entry.data.title}</h1>
   {editUrl && (
-    <div class="title-tools print:hidden">
+    <div class="title-tools print:hidden" data-pagefind-ignore>
       <button type="button" class="ghost" data-copy-page={source}>
         <Icon icon={Copy} size={15} class="copy" /><Icon icon={Tick} size={15} class="copied" /><span>Copy as Markdown</span>
       </button>

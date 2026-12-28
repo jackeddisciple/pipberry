@@ -1,11 +1,11 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, type MotionStyle } from "motion/react";
 import * as m from "motion/react-m";
-import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Analytics, Bucket, Card, Cart, Invoice, Shield, Truck } from "../icons.ts";
+import { after, before, count, EVERY, type Event, event, lasts, readers, SEEN, type Step, writers } from "./events.ts";
 import { useLive, useStill } from "./live.ts";
 import { ease, Motion } from "./Motion.tsx";
-import { after, before, count, EVERY, type Event, event, lasts, readers, SEEN, type Step, writers } from "./relay.ts";
 
 const writes = [Cart, Card, Truck];
 const reads = [Invoice, Shield, Analytics];
@@ -148,7 +148,7 @@ export function Relay({ children }: { children?: ReactNode }) {
                   <m.li
                     key={e.n}
                     className={y === 0 ? "fresh" : ""}
-                    style={{ "--row": y } as CSSProperties}
+                    style={{ "--row": y } as MotionStyle}
                     initial={{ y: "0rem", scale: 1 }}
                     animate={{ y: `${y * 3.125}rem`, scale: 1 - y * 0.025 }}
                     exit={{ opacity: 0 }}
