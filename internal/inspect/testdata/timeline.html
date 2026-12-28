@@ -52,6 +52,7 @@ tr.routine td.what { color: var(--muted); }
 <dt>run</dt><dd>SC-11 retention-and-gc seed 0x2a, plant gc-skips-slot-check</dd>
 <dt>violation</dt><dd>INV-10 at event 31, 505ms: a segment was deleted while orders.g0 record 2 references it</dd>
 <dt>size</dt><dd>44 events over 5.2s, 3 faults, minimized from 7311 events</dd>
+<dt>note</dt><dd>BZ-07 the gc deletes segments whose intent slots are still open</dd>
 </dl>
 <ul class="legend">
 <li><i class="m violation">✗</i> violation</li>

@@ -1,0 +1,52 @@
+{
+  "bundle": 1,
+  "id": "32ece61c0e65",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-03",
+    "name": "ambiguous-commit",
+    "file": "scenario.yaml",
+    "sha256": "87c32c1cddc5f59ef7c98e1a51b748fe1314b81494aedb42bde6a59e076ba5f3",
+    "params": {
+      "active_ms": 140,
+      "agents": 1,
+      "consumers": 0,
+      "features": [
+        "store.error_before"
+      ],
+      "groups": 0,
+      "partitions": 2,
+      "producers": 1,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x2",
+  "plant": "ack-on-timeout",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 1,
+  "violation": {
+    "invariant": "INV-01",
+    "at_event": 52,
+    "virtual_ms": 146,
+    "detail": "producer-0 seq 0 was acked by agent-a and is not in the log"
+  },
+  "events": 52,
+  "virtual_ms": 146,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "21737311f46821ca75f2884e3f966b103d622ef108baa13a9d1ce243b665cbec",
+  "minimized": {
+    "events": 52,
+    "faults": 1,
+    "from_events": 3616
+  },
+  "note": "BZ-01 a commit that timed out is acknowledged"
+}

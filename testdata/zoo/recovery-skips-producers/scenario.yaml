@@ -1,0 +1,16 @@
+id: SC-12
+name: checkpoint-churn
+about: checkpoints written every few commits and mid takeover, some read back corrupt, so recovery falls back while owners keep changing
+invariants: [INV-11, INV-12]
+cluster:
+  agents: 1
+  topics: [{name: orders, partitions: 1, cg_size: 1}]
+workload:
+  producers: 1
+  batches: [0, 1]
+  records: 1
+active: 415ms
+buggify:
+  ckpt.now: 25.8203
+chaos:
+  disrupt: {every: 187.5ms, crash: 60, takeover: 30, handoff: 10}

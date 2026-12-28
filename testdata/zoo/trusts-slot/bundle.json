@@ -1,0 +1,54 @@
+{
+  "bundle": 1,
+  "id": "b85d6e35c52b",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-15",
+    "name": "pruned-chains",
+    "file": "scenario.yaml",
+    "sha256": "11e84287c5e5ad733da7f20b3399fd552d811a4cfc812d037cad516c11afd5f0",
+    "params": {
+      "active_ms": 3642,
+      "agents": 4,
+      "consumers": 0,
+      "features": [
+        "buggify.writer.slow_takeover",
+        "chaos.disrupt",
+        "operator.gc"
+      ],
+      "groups": 0,
+      "partitions": 2,
+      "producers": 3,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x1",
+  "plant": "trusts-slot",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 3,
+  "violation": {
+    "invariant": "INV-12",
+    "at_event": 574,
+    "virtual_ms": 3641,
+    "detail": "cg/orders.g0/ckpt/99999999999999999994.json at head 5 differs from replay: head hash 9925398098b3dc6b, not 19de473402e543d3; epoch 2, not 1; owner \"agent-a\", not \"agent-b\"; orders/0 next offset 3, not 4; producer 257c7e86-f3a1-660b-60fd-9d2bda340a84 of orders/0 is missing"
+  },
+  "events": 574,
+  "virtual_ms": 3641,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "038660e7caf1ae0177342ababe49cbdfaeefc036eccd97b292b078cd082446ca",
+  "minimized": {
+    "events": 574,
+    "faults": 3,
+    "from_events": 24415
+  },
+  "note": "a takeover that landed in a pruned slot is believed"
+}

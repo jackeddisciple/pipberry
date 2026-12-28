@@ -60,7 +60,11 @@ tr.routine td.what { color: var(--muted); }
 {{- if .Violation}}
 <p><a href="#violation">Go to the violation</a></p>
 {{- end}}
+{{- if .Left}}
+<p>This run has {{.Left}} routine entries: reads of the store, messages and machine steps. They are only in the page that <code>--all</code> writes.</p>
+{{- else}}
 <input type="checkbox" id="routine"{{if .All}} checked{{end}}> <label for="routine">Show routine entries: reads of the store, messages and machine steps</label>
+{{- end}}
 <table>
 <thead><tr><th>seconds</th><th><div class="lanes">{{range .Lanes}}<span>{{.}}</span>{{end}}</div></th><th>lane</th><th>what happened</th></tr></thead>
 <tbody>

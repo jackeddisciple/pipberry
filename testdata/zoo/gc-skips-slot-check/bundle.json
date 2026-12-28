@@ -1,0 +1,53 @@
+{
+  "bundle": 1,
+  "id": "786dd66cbbfd",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-11",
+    "name": "retention-and-gc",
+    "file": "scenario.yaml",
+    "sha256": "f3f3d4cee11dccb754eb3bf258c1beb3236a0d7103efda9bf2c33aea9fc3bc0d",
+    "params": {
+      "active_ms": 596,
+      "agents": 1,
+      "consumers": 0,
+      "features": [
+        "operator.gc",
+        "store.delayed_apply"
+      ],
+      "groups": 0,
+      "partitions": 1,
+      "producers": 1,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x2",
+  "plant": "gc-skips-slot-check",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 1,
+  "violation": {
+    "invariant": "INV-10",
+    "at_event": 59,
+    "virtual_ms": 595,
+    "detail": "seg/2026/01/01/00/agent-a-1-01KDVDNA359GQN4G3HK9WXCTZW.seg deleted while its intent (orders.g0, 2) was open"
+  },
+  "events": 59,
+  "virtual_ms": 595,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "22b3a1f6bc354f2894094a5c8f1211fec6449e316198e1bcedbcd5220a360e1f",
+  "minimized": {
+    "events": 59,
+    "faults": 1,
+    "from_events": 7325
+  },
+  "note": "BZ-07 the gc deletes segments whose intent slots are still open"
+}

@@ -6,6 +6,7 @@ package zoo
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -29,7 +30,8 @@ type Options struct {
 	Trials, Limit int
 	From          uint64
 	Parallel      int
-	// Out, if set, is where the minimized counterexamples are written.
+	// Out, if set, is where the minimized counterexamples are written, each
+	// under the name of its bug.
 	Out   string
 	Build bundle.Build
 }
@@ -138,7 +140,8 @@ func measure(ctx context.Context, o Options, p sim.Plant) (Result, error) {
 	res.Before, res.After, res.Reruns = small.Before, small.After, small.Runs
 	if o.Out != "" {
 		small.Bundle.Manifest.Note = strings.TrimSpace(p.Zoo + " " + p.About)
-		if res.Bundle, err = bundle.Save(o.Out, small.Bundle); err != nil {
+		res.Bundle = filepath.Join(o.Out, p.Name)
+		if err := bundle.Replace(res.Bundle, small.Bundle); err != nil {
 			return res, err
 		}
 	}

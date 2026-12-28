@@ -1,0 +1,54 @@
+{
+  "bundle": 1,
+  "id": "4e249438913d",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-15",
+    "name": "pruned-chains",
+    "file": "scenario.yaml",
+    "sha256": "7e587b022a0f213b60fea987213b761d0206bb3bc532090d083facff833eaf7d",
+    "params": {
+      "active_ms": 1357,
+      "agents": 1,
+      "consumers": 0,
+      "features": [
+        "buggify.writer.tiny_batches",
+        "operator.gc",
+        "writer.inline"
+      ],
+      "groups": 0,
+      "partitions": 1,
+      "producers": 1,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x6",
+  "plant": "prunes-inline",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 3,
+  "violation": {
+    "invariant": "INV-10",
+    "at_event": 158,
+    "virtual_ms": 995,
+    "detail": "orders.g0 record 3 deleted while it holds orders/0 up to 1"
+  },
+  "events": 158,
+  "virtual_ms": 995,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "c22a8fafa06a6f09025ac029f0216a771198ff20a0c336ebe101d458484d7f66",
+  "minimized": {
+    "events": 158,
+    "faults": 3,
+    "from_events": 18108
+  },
+  "note": "pruning deletes records that hold live data inline"
+}

@@ -1,0 +1,13 @@
+id: SC-05
+name: takeover-storm
+about: owners crashing every few seconds, some for good, while the survivors replace them and operator takeovers and handoffs race them
+invariants: [INV-07, INV-11, INV-13, INV-15]
+cluster:
+  agents: 3
+  topics: [{name: orders, partitions: 1, cg_size: 1}]
+workload:
+  records: 1
+active: 648.054211ms
+chaos:
+  deaths: {count: 2}
+liveness: {heartbeat: 954.31364ms, listing: 516.055146ms, lease: 1.90862728s, min_dwell: 8.669986515s}

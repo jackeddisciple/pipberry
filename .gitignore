@@ -27,4 +27,5 @@ coverage.html
 # Site and TypeScript
 node_modules/
 /web/site/dist/
+/web/site/public/counterexamples/
 /web/site/.astro/

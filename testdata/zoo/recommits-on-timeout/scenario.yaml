@@ -1,0 +1,14 @@
+id: SC-03
+name: ambiguous-commit
+about: lost replies, 500s, 409s and hangs on commit creates, applied or not, with commits held back between segment and create
+invariants: [INV-01, INV-06]
+cluster:
+  agents: 1
+  topics: [{name: orders, partitions: 2, cg_size: 1}]
+workload:
+  producers: 4
+  batches: [0, 1]
+  records: 1
+active: 195ms
+store:
+  faults: [{kind: conflict_after, op: put, match: /log/, p: 13.9211}]

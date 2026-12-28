@@ -35,7 +35,7 @@ jobs:
         run: make vet
       - name: golangci-lint
         run: |
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}
+          go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"
           make lint
       - name: pipberrylint
         run: make pipberrylint
@@ -66,6 +66,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.mod"
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -238,7 +242,8 @@ jobs:
           [ "$RUNNER_OS" = macOS ] || eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
           brew tap-new pipberry/local --no-git
           bash scripts/formula.sh "$(jq -r .version metadata.json)" checksums.txt "file://$PWD" > "$(brew --repository pipberry/local)/Formula/pipberry.rb"
-          brew style pipberry/local
+          # Homebrew has no shellcheck for Intel Macs and would build one, GHC first.
+          [ "$RUNNER_OS" = macOS ] || brew style pipberry/local
           brew install --formula pipberry/local/pipberry
           brew test pipberry/local/pipberry
           bash scripts/install-check.sh

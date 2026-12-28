@@ -1,0 +1,12 @@
+id: SC-01
+name: single-writer-happy-path
+about: one agent on a strong store with no faults, every batch acked and every record read back
+invariants: [INV-01, INV-02, INV-03, INV-04, INV-05]
+strict: true
+cluster:
+  agents: 1
+  topics: [{name: orders, partitions: 1, cg_size: 1}]
+workload:
+  producers: 1
+  records: 1
+active: 151ms

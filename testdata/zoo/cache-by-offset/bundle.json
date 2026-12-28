@@ -1,0 +1,50 @@
+{
+  "bundle": 1,
+  "id": "66ec558cea63",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-01",
+    "name": "single-writer-happy-path",
+    "file": "scenario.yaml",
+    "sha256": "6c9c1219c90943cef9b8aa9b805440d518d2995f8efb9229f56931c414852701",
+    "params": {
+      "active_ms": 1,
+      "agents": 1,
+      "consumers": 1,
+      "features": null,
+      "groups": 0,
+      "partitions": 1,
+      "producers": 1,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x1",
+  "plant": "cache-by-offset",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 0,
+  "violation": {
+    "invariant": "INV-04",
+    "at_event": 115,
+    "virtual_ms": 413,
+    "detail": "agent-a answered consumer-0 a record at 3 of {orders 0} that is not the one committed there"
+  },
+  "events": 115,
+  "virtual_ms": 413,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "df47b25cdc3e21a57b5b23c78a0571983b2c49e79a2e6be46f0963d0832fab44",
+  "minimized": {
+    "events": 115,
+    "faults": 0,
+    "from_events": 1712
+  },
+  "note": "the block cache forgets which segment a block came from"
+}

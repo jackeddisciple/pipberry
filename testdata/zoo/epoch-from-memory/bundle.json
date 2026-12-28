@@ -1,0 +1,52 @@
+{
+  "bundle": 1,
+  "id": "edfdc4b4c3b8",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-04",
+    "name": "delayed-apply",
+    "file": "scenario.yaml",
+    "sha256": "93a12188718af43a433f3ebba003c8db33c44ed51a7dc2935d753d80f1fcbc31",
+    "params": {
+      "active_ms": 5669,
+      "agents": 2,
+      "consumers": 0,
+      "features": [
+        "chaos.disrupt"
+      ],
+      "groups": 0,
+      "partitions": 1,
+      "producers": 0,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x3",
+  "plant": "epoch-from-memory",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 3,
+  "violation": {
+    "invariant": "INV-13",
+    "at_event": 107,
+    "virtual_ms": 5668,
+    "detail": "orders.g0 record 4: agent-b and agent-a both committed at epoch 3"
+  },
+  "events": 107,
+  "virtual_ms": 5668,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "1bcfbaefa9ff277f970b22d36e178d14b8a5f9d43e1b42c061929fc3fc9a9693",
+  "minimized": {
+    "events": 107,
+    "faults": 3,
+    "from_events": 18312
+  },
+  "note": "BZ-11 a takeover counts on from the last epoch the writer had itself"
+}

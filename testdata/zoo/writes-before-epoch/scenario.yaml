@@ -1,0 +1,14 @@
+id: SC-04
+name: delayed-apply
+about: writes that land up to two minutes after their caller timed out, across crashes and takeovers
+invariants: [INV-07, INV-10]
+cluster:
+  agents: 3
+  topics: [{name: orders, partitions: 1, cg_size: 1}]
+workload:
+  consumers: 2
+  records: 1
+active: 5.184433694s
+chaos:
+  disrupt: {every: [1s, 1.25s], down: [100ms, 187.5ms], crash: 50, takeover: 40, handoff: 10}
+writer: {inline: {bytes: 1034}}

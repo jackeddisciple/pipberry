@@ -122,7 +122,7 @@ func TestACounterexampleIsSavedAndReplays(t *testing.T) {
 	dir := t.TempDir()
 	rep := run(t, Options{Bugs: pick(t, sim.PlantOffsetsPastLog), Trials: 1, Limit: 100, From: 1, Parallel: 4, Out: dir})
 	r := rep.Results[0]
-	if r.Bundle == "" || filepath.Dir(r.Bundle) != dir || r.After.Events*10 > r.Before.Events {
+	if r.Bundle != filepath.Join(dir, sim.PlantOffsetsPastLog) || r.After.Events*10 > r.Before.Events {
 		t.Fatalf("%+v", r)
 	}
 	b, err := bundle.Read(r.Bundle)
@@ -135,6 +135,50 @@ func TestACounterexampleIsSavedAndReplays(t *testing.T) {
 	}
 	if err := o.Check(b.Manifest); err != nil {
 		t.Fatal(err)
+	}
+	var doc bytes.Buffer
+	if rep.WriteDoc(&doc); !strings.Contains(doc.String(), "](https://jackeddisciple.github.io/pipberry/counterexamples/offsets-past-log.html)") {
+		t.Errorf("the page does not lead to it:\n%s", &doc)
+	}
+	// Measuring again replaces it.
+	run(t, Options{Bugs: pick(t, sim.PlantOffsetsPastLog), Trials: 1, Limit: 100, From: 1, Parallel: 4, Out: dir})
+}
+
+// What the page leads to is in the repository, and still breaks what it is
+// there to break, event by event as it was recorded. All but a few need a
+// build tagged planted.
+func TestPlantedCounterexamplesStillFail(t *testing.T) {
+	root := filepath.Join("..", "..", "testdata", "zoo")
+	for _, p := range sim.AllPlants() {
+		t.Run(p.Name, func(t *testing.T) {
+			t.Parallel()
+			b, err := bundle.Read(filepath.Join(root, p.Name))
+			if err != nil {
+				t.Fatalf("%v: run make zoo", err)
+			}
+			if m := b.Manifest; m.Plant != p.Name || m.Violation.Invariant != p.Invariant || m.Minimized == nil {
+				t.Fatalf("a bundle of %q that breaks %s", m.Plant, m.Violation.Invariant)
+			}
+			o, err := bundle.Replay(b, "", build, true)
+			if sim.CheckPlant(p.Name) != nil {
+				if err == nil || !strings.Contains(err.Error(), "-tags planted") {
+					t.Errorf("replayed by a build that does not have the bug: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := o.Check(b.Manifest); err != nil {
+				t.Errorf("%v: run make zoo", err)
+			} else if !o.HashMatch {
+				t.Errorf("another run than the one recorded, trace %s: run make zoo", o.Result.TraceHash)
+			}
+		})
+	}
+	dirs, err := os.ReadDir(root)
+	if err != nil || len(dirs) != len(sim.AllPlants()) {
+		t.Errorf("%d counterexamples of %d bugs, %v", len(dirs), len(sim.AllPlants()), err)
 	}
 }
 
@@ -182,6 +226,9 @@ func TestThePublishedPageCoversEveryBug(t *testing.T) {
 			return strings.HasPrefix(l, "| "+p.Zoo) && strings.Contains(l, "`"+p.Name+"`") && strings.Contains(l, "| "+p.Invariant+" | "+p.Scenario+" |")
 		}) {
 			t.Errorf("%s %s has no row: run make zoo", p.Zoo, p.Name)
+		}
+		if !strings.Contains(string(raw), "/counterexamples/"+p.Name+".html)") {
+			t.Errorf("no link to the counterexample of %s: run make zoo", p.Name)
 		}
 	}
 	if strings.Contains(string(raw), "not caught") {

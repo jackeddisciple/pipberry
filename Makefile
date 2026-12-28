@@ -316,9 +316,9 @@ sim-bench: ## B-12: seeds/min and events/s for each scenario on one core
 	@GOMAXPROCS=1 $(GO) test -run '^$$' -bench BenchmarkSimulator -benchtime 200x -cpu 1 ./internal/sim/
 
 .PHONY: zoo
-zoo: ## Seeds to detection and minimized size of every planted bug, into docs/evidence/bug-zoo.md
+zoo: ## Seeds to detection and smallest counterexample of every planted bug, into docs/evidence/bug-zoo.md and testdata/zoo
 	@$(GO) build -tags planted -trimpath -ldflags '$(LDFLAGS)' -o bin/pipberry-planted ./cmd/pipberry
-	@bin/pipberry-planted sim zoo --bugs all --out $(SIM_OUT)/zoo --doc docs/evidence/bug-zoo.md
+	@bin/pipberry-planted sim zoo --bugs all --out testdata/zoo --doc docs/evidence/bug-zoo.md
 
 .PHONY: corpus
 corpus: ## Replay every bundle in testdata/corpus: planted bugs still caught, fixed ones still fixed
@@ -367,8 +367,16 @@ node_modules:
 ts-check: node_modules ## Lint, types and tests of all TypeScript
 	@$(PNPM) run '/^(lint|types|test)$$/'
 
+COUNTEREXAMPLES := web/site/public/counterexamples
+
+.PHONY: counterexamples
+counterexamples: bin/pipberry ## Draw the run of each planted bug, and of each real one that is fixed, for the site
+	@mkdir -p $(COUNTEREXAMPLES)
+	@for b in $$(ls -d testdata/zoo/*) $$(dirname $$(grep -l '"expect": "clean"' testdata/corpus/*/bundle.json)); do \
+	  bin/pipberry sim inspect --html $$b > $(COUNTEREXAMPLES)/$$(basename $$b).html || exit 1; done
+
 .PHONY: web
-web: node_modules ## Build the site into web/site/dist and follow every link on it
+web: node_modules counterexamples ## Build the site into web/site/dist and follow every link on it
 	@$(PNPM) run build
 
 .PHONY: clean

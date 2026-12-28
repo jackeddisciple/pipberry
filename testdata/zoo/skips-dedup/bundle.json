@@ -1,0 +1,53 @@
+{
+  "bundle": 1,
+  "id": "04578f3d32a7",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-04",
+    "name": "delayed-apply",
+    "file": "scenario.yaml",
+    "sha256": "bafdaa6753645fb6a4caf6c3cc5c3ee8603bad4d67193eb42cbec20920074ee9",
+    "params": {
+      "active_ms": 167,
+      "agents": 3,
+      "consumers": 0,
+      "features": [
+        "store.lost_reply",
+        "writer.inline"
+      ],
+      "groups": 0,
+      "partitions": 1,
+      "producers": 1,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x4",
+  "plant": "skips-dedup",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 1,
+  "violation": {
+    "invariant": "INV-06",
+    "at_event": 108,
+    "virtual_ms": 5371,
+    "detail": "orders.g0 record 3: refmodel: producer sequence already committed: gen 3 (append): orders/0 producer 27124477-ef23-3417-81d9-76a30f03149c seq 0"
+  },
+  "events": 108,
+  "virtual_ms": 5371,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "ebaa8c7c8f591b66910c18f01e663c01da777927d46de994c7163d094af80c4d",
+  "minimized": {
+    "events": 108,
+    "faults": 1,
+    "from_events": 31709
+  },
+  "note": "a retried batch is committed again"
+}

@@ -1,0 +1,54 @@
+{
+  "bundle": 1,
+  "id": "b065a69c755d",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-11",
+    "name": "retention-and-gc",
+    "file": "scenario.yaml",
+    "sha256": "4e3f8e1e5f37e6cbb88e366ced8d87a1146e014c677b95a8e1dd62e372f62309",
+    "params": {
+      "active_ms": 10127,
+      "agents": 1,
+      "consumers": 0,
+      "features": [
+        "operator.gc",
+        "workload.admin",
+        "writer.shared"
+      ],
+      "groups": 0,
+      "partitions": 3,
+      "producers": 3,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x2",
+  "plant": "collects-for-one",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 0,
+  "violation": {
+    "invariant": "INV-10",
+    "at_event": 461,
+    "virtual_ms": 4530,
+    "detail": "seg/2026/01/01/00/agent-a-1-01KDVDNA6KWEPDNK6V492P3BTJ.seg deleted while orders.g0 record 3 references it"
+  },
+  "events": 461,
+  "virtual_ms": 4530,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "9b8539b34691ef192e34663456e10879cfaedae3634ab3864bc7447592109da9",
+  "minimized": {
+    "events": 461,
+    "faults": 0,
+    "from_events": 7379
+  },
+  "note": "the gc deletes a shared segment once its first group is done with it"
+}

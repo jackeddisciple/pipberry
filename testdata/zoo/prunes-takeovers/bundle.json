@@ -1,0 +1,53 @@
+{
+  "bundle": 1,
+  "id": "660ba1e21f74",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-15",
+    "name": "pruned-chains",
+    "file": "scenario.yaml",
+    "sha256": "d0a46fbc9f10715d1351b5ebb8f3ef021973f83a0cbc12ed6ab99ff99dca2411",
+    "params": {
+      "active_ms": 2040,
+      "agents": 4,
+      "consumers": 0,
+      "features": [
+        "chaos.disrupt",
+        "operator.gc"
+      ],
+      "groups": 0,
+      "partitions": 2,
+      "producers": 4,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x1",
+  "plant": "prunes-takeovers",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 1,
+  "violation": {
+    "invariant": "INV-08",
+    "at_event": 679,
+    "virtual_ms": 2039,
+    "detail": "orders.g0 record 11 deleted, which began an epoch"
+  },
+  "events": 679,
+  "virtual_ms": 2039,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "3623f8c6dbba70371b78e59d4139ad2f2502939d79119948ad88bb3f4d6a4c81",
+  "minimized": {
+    "events": 679,
+    "faults": 1,
+    "from_events": 20507
+  },
+  "note": "pruning deletes epoch changes like any other record"
+}

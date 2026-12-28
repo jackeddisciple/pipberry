@@ -9,6 +9,9 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/sim"
 )
 
+// Pages is where the site shows each counterexample.
+const Pages = "https://jackeddisciple.github.io/pipberry/counterexamples/"
+
 // WriteDoc renders the evidence page. It holds nothing that depends on the
 // machine or the day, so the same code gives the same page.
 func (r *Report) WriteDoc(w io.Writer) {
@@ -19,8 +22,9 @@ Twelve protocol mistakes, planted behind a build tag to test the tests. Each is 
 the scenario meant to provoke it, and seeds run in order until the simulator has caught it %d
 times, by the invariant it is meant to break. "Median" is how many seeds that takes, "worst" the
 longest wait, and "fail" how many of all the seeds broke anything. A bug counts as caught if the
-median is within %s seeds. The first failure is then
-[minimized](../adr/034-minimizing-failures.md).
+median is within %s seeds. The first failure is then [minimized](../adr/034-minimizing-failures.md),
+and the name of the bug leads to what is left of it, drawn as a timeline. For bugs that nobody
+planted see [what the simulator found](found-bugs.md).
 
 `, r.Trials, group(r.Limit))
 	table(w, in, true)
@@ -38,12 +42,14 @@ the ones above.
 ## Try it
 
 `+"```sh"+`
-make zoo          # measures all of them again and rewrites this page
-bin/pipberry-planted sim inspect sim-out/zoo/<bundle>
+pipberry sim inspect testdata/zoo/ack-on-timeout
+make zoo          # measures all of them again and rewrites this page and testdata/zoo
+bin/pipberry-planted sim replay --bundle testdata/zoo/ack-on-timeout --allow-build-mismatch
 `+"```"+`
 
 The numbers are a function of the code and the seeds (from %d), not of the machine. `+"`make check`"+`
-runs a shorter version, and fails if a bug is not found or does not shrink by 90%%.
+runs a shorter version, and fails if a bug is not found, does not shrink by 90%%, or if one of the
+counterexamples above no longer breaks what it broke.
 `, r.From)
 }
 
@@ -71,7 +77,7 @@ func table(w io.Writer, rs []Result, numbered bool) {
 		if numbered {
 			id = r.Bug.Zoo + " | "
 		}
-		fmt.Fprintf(w, "| %s`%s` | %s | %s | %s | ", id, r.Bug.Name, r.Bug.About, r.Bug.Invariant, r.Bug.Scenario)
+		fmt.Fprintf(w, "| %s%s | %s | %s | %s | ", id, r.name(), r.Bug.About, r.Bug.Invariant, r.Bug.Scenario)
 		if r.Found == 0 {
 			fmt.Fprintf(w, "not caught in %s | | | | | | |\n", group(r.Seeds))
 			continue
@@ -93,6 +99,13 @@ func caught(rs []Result) int {
 		}
 	}
 	return n
+}
+
+func (r Result) name() string {
+	if r.Found == 0 {
+		return "`" + r.Bug.Name + "`"
+	}
+	return fmt.Sprintf("[`%s`](%s%s.html)", r.Bug.Name, Pages, r.Bug.Name)
 }
 
 func (r Result) median() string {

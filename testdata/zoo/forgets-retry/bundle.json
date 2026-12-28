@@ -1,0 +1,52 @@
+{
+  "bundle": 1,
+  "id": "7f4b96ea5835",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-03",
+    "name": "ambiguous-commit",
+    "file": "scenario.yaml",
+    "sha256": "e3ae2df9a8dda1e176f75850b69703527e5f7727f3e4c0faf6b9b5d7c18ff77a",
+    "params": {
+      "active_ms": 165,
+      "agents": 1,
+      "consumers": 0,
+      "features": [
+        "store.error_after"
+      ],
+      "groups": 0,
+      "partitions": 1,
+      "producers": 0,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x1",
+  "plant": "forgets-retry",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 1,
+  "violation": {
+    "invariant": "INV-15",
+    "at_event": 114,
+    "virtual_ms": 122427,
+    "detail": "probe-orders.g0 seq 0 took 2m2.249483103s to decide after the world went quiet"
+  },
+  "events": 114,
+  "virtual_ms": 122427,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "3a5172594474f3e0ab934f525be141f264bd4d34deba2f947cd18e875fc436c4",
+  "minimized": {
+    "events": 114,
+    "faults": 1,
+    "from_events": 31815
+  },
+  "note": "a commit that timed out is never looked at again"
+}

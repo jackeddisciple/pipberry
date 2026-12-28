@@ -298,14 +298,16 @@ bundle      sim-out/bundles/sc11-0x35-dcd4312858ca
 
 `sim zoo` turns on each of the twelve bugs of the [zoo](evidence/bug-zoo.md) in the scenario meant
 to provoke it and counts the seeds until it is caught, `--trials` times over (default 25). It
-prints the median and minimizes the first failure into `--out` (default `sim-out/zoo`).
+prints the median and minimizes the first failure into `--out` (default `sim-out/zoo`), under the
+name of the bug.
 `--bugs all` adds the other planted bugs, and `--doc` writes the page. Most need a build with
 `-tags planted`, as `make zoo` makes. Exit status is 1 when a median is above `--limit`.
 
 `sim inspect <bundle>` prints a bundle's trace as a timeline with a lane per agent, client and
 the store. `--all` adds reads of the store, messages and machine steps, `--lane a,b` keeps some
 lanes, and `--from` and `--until` take virtual times such as `1.5s`. `--html` writes a page to
-stdout that needs no scripts and no network.
+stdout that needs no scripts and no network. It leaves routine entries out if there are more than
+10,000 of them, unless asked for with `--all`.
 
 `sim diff <bundle> [<bundle or trace>]` aligns two runs and shows what only one of them has, with
 the same filters. With one bundle it compares the recorded run with a replay by this build.

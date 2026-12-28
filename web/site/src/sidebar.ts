@@ -15,6 +15,7 @@ export const sidebar: Sidebar = [
     "evidence/traceability",
     "evidence/campaigns",
     "evidence/bug-zoo",
+    "evidence/found-bugs",
     "evidence/boundary-matrix",
     "evidence/detection-matrix",
     "evidence/providers",

@@ -1,0 +1,12 @@
+id: SC-02
+name: concurrent-producers
+about: many producers per partition in shared commit groups, with bursts and rate changes, so batches from many producers ride each commit and many groups each segment
+invariants: [INV-02, INV-06]
+cluster:
+  agents: 2
+  topics: [{name: orders, partitions: 1, cg_size: 1}]
+workload:
+  producers: 3
+  batches: [0, 1]
+  records: 1
+active: 113ms

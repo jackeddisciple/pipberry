@@ -1,0 +1,53 @@
+{
+  "bundle": 1,
+  "id": "925a52d2735f",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-15",
+    "name": "pruned-chains",
+    "file": "scenario.yaml",
+    "sha256": "63ccd530f325f8737d783f00eeddd0a1b66047025c9639dcd45e89c1f276c728",
+    "params": {
+      "active_ms": 1622,
+      "agents": 2,
+      "consumers": 0,
+      "features": [
+        "operator.gc",
+        "store.delayed_apply"
+      ],
+      "groups": 0,
+      "partitions": 2,
+      "producers": 3,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x1",
+  "plant": "trusts-missing",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 1,
+  "violation": {
+    "invariant": "INV-11",
+    "at_event": 242,
+    "virtual_ms": 1661,
+    "detail": "agent-a's writer recovered orders.g0 up to 2, and it held 6 records when that began"
+  },
+  "events": 242,
+  "virtual_ms": 1661,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "0c6724f4b4464eaf1a5887eaeaf14b0affcb3531fb351101869053eac31ccc77",
+  "minimized": {
+    "events": 242,
+    "faults": 1,
+    "from_events": 21030
+  },
+  "note": "a pruned record is taken for the end of the chain"
+}

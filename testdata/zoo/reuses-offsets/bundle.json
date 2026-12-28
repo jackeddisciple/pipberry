@@ -1,0 +1,53 @@
+{
+  "bundle": 1,
+  "id": "07aa7cd71aaa",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-04",
+    "name": "delayed-apply",
+    "file": "scenario.yaml",
+    "sha256": "0a4932b2cba40251f25130cc085eae5c89644411ac7e7b6a77902c881818c722",
+    "params": {
+      "active_ms": 10614,
+      "agents": 3,
+      "consumers": 0,
+      "features": [
+        "chaos.disrupt",
+        "store.delayed_apply"
+      ],
+      "groups": 0,
+      "partitions": 4,
+      "producers": 2,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x1",
+  "plant": "reuses-offsets",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 5,
+  "violation": {
+    "invariant": "INV-02",
+    "at_event": 547,
+    "virtual_ms": 10928,
+    "detail": "orders.g1 record 8: refmodel: offsets do not start at the next offset: gen 8 (append): orders/1 first 1, next 2"
+  },
+  "events": 547,
+  "virtual_ms": 10928,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "1d91b1eb3b324ec1450b1fbec9aeb0b533fe80c3f2c1a8f16d92f15acab60b1a",
+  "minimized": {
+    "events": 547,
+    "faults": 5,
+    "from_events": 34993
+  },
+  "note": "BZ-03 a batch that lost its slot keeps the offsets it had there"
+}

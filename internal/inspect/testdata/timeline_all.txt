@@ -2,6 +2,7 @@ bundle      0123456789ab
 run         SC-11 retention-and-gc seed 0x2a, plant gc-skips-slot-check
 violation   INV-10 at event 31, 505ms: a segment was deleted while orders.g0 record 2 references it
 size        44 events over 5.2s, 3 faults, minimized from 7311 events
+note        BZ-07 the gc deletes segments whose intent slots are still open
 shown       45 of 48 trace lines
 marks       ✗ violation  ◆ new epoch  ■ commit  □ write  ✓ ack  ! fault  ▲ node  ● other
 

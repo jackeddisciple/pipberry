@@ -1,0 +1,52 @@
+{
+  "bundle": 1,
+  "id": "b877da0af161",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-03",
+    "name": "ambiguous-commit",
+    "file": "scenario.yaml",
+    "sha256": "7eeac92da3cf0a6704ceb6313e6e0dff02c9a85eab186334879767a1277d0f1a",
+    "params": {
+      "active_ms": 169,
+      "agents": 1,
+      "consumers": 1,
+      "features": [
+        "store.lost_reply"
+      ],
+      "groups": 0,
+      "partitions": 1,
+      "producers": 1,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x2",
+  "plant": "reads-from-listing",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 1,
+  "violation": {
+    "invariant": "INV-04",
+    "at_event": 89,
+    "virtual_ms": 440,
+    "detail": "agent-a answered consumer-0 offset 1 of {orders 0}, which commits only 1"
+  },
+  "events": 89,
+  "virtual_ms": 440,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "e9792234ebc41d1d535a129609832dbc41e90b0653099223f85632d9cbde0eef",
+  "minimized": {
+    "events": 89,
+    "faults": 1,
+    "from_events": 3743
+  },
+  "note": "BZ-08 a fetch at the head is answered from the newest segment in seg/"
+}

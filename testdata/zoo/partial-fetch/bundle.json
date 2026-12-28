@@ -1,0 +1,50 @@
+{
+  "bundle": 1,
+  "id": "09fcb855198e",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-01",
+    "name": "single-writer-happy-path",
+    "file": "scenario.yaml",
+    "sha256": "48267bf92a49aac754c87ad198dd0312fa4c5bc97bca3744da1356327887d09f",
+    "params": {
+      "active_ms": 82,
+      "agents": 1,
+      "consumers": 1,
+      "features": null,
+      "groups": 0,
+      "partitions": 1,
+      "producers": 1,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x2",
+  "plant": "partial-fetch",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 0,
+  "violation": {
+    "invariant": "INV-05",
+    "at_event": 95,
+    "virtual_ms": 248,
+    "detail": "agent-a answered consumer-0 offset 2 of {orders 0} where 0 was due"
+  },
+  "events": 95,
+  "virtual_ms": 248,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "f07894fd3a53e75b1f5a61b2172bcff3ccda8b2f242b445d47ffb305b568bb69",
+  "minimized": {
+    "events": 95,
+    "faults": 0,
+    "from_events": 1470
+  },
+  "note": "a fetch answers before all its blocks arrived"
+}

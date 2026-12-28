@@ -1,0 +1,52 @@
+{
+  "bundle": 1,
+  "id": "5cb5a3b5409f",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-03",
+    "name": "ambiguous-commit",
+    "file": "scenario.yaml",
+    "sha256": "72c66f267a79b98931bc52480511ffd153a28ecc84374d5a3b03d85e1c465252",
+    "params": {
+      "active_ms": 195,
+      "agents": 1,
+      "consumers": 0,
+      "features": [
+        "store.conflict_after"
+      ],
+      "groups": 0,
+      "partitions": 2,
+      "producers": 4,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x1",
+  "plant": "recommits-on-timeout",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 1,
+  "violation": {
+    "invariant": "INV-06",
+    "at_event": 86,
+    "virtual_ms": 246,
+    "detail": "orders.g1 record 3: refmodel: producer sequence already committed: gen 3 (append): orders/1 producer 07875cf8-17c0-f8b8-8f75-85d85c41daf0 seq 0"
+  },
+  "events": 86,
+  "virtual_ms": 246,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "128dd29df64ad087b41eae369bc50687d5482f0caa8b9d7ec5aef5dc30727bb2",
+  "minimized": {
+    "events": 86,
+    "faults": 1,
+    "from_events": 15327
+  },
+  "note": "BZ-02 a commit that timed out is committed again in the next slot"
+}

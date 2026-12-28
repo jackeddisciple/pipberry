@@ -1,0 +1,21 @@
+id: SC-15
+name: pruned-chains
+about: logs pruned close behind their checkpoints while owners freeze and lose their groups, creates land late in slots that were pruned, and checkpoints read back corrupt
+invariants: [INV-01, INV-08, INV-10, INV-11, INV-12, INV-13]
+cluster:
+  agents: 4
+  topics: [{name: orders, partitions: 2, cg_size: 1}]
+  prune: {stride: 2}
+workload:
+  producers: 3
+  batches: [0, 4]
+  records: 1
+  value_bytes: [2, 3]
+active: 3.642s
+buggify:
+  writer.slow_takeover: 65.9008
+chaos:
+  disrupt: {every: [200ms, 500ms], down: [100ms, 125ms], crash: 10, takeover: 80, handoff: 10}
+operator:
+  gc: {every: [200ms, 1s], grace: 2.242010703s}
+writer: {checkpoint_every: 3}

@@ -1,0 +1,52 @@
+{
+  "bundle": 1,
+  "id": "cb872e4185d3",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-02",
+    "name": "concurrent-producers",
+    "file": "scenario.yaml",
+    "sha256": "fbca3f2198610f0b5ae71beec9e1df4f86a75e74ea2b352348cab65faeb2255d",
+    "params": {
+      "active_ms": 156,
+      "agents": 1,
+      "consumers": 0,
+      "features": [
+        "buggify.writer.tiny_batches"
+      ],
+      "groups": 0,
+      "partitions": 1,
+      "producers": 3,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x1",
+  "plant": "offsets-at-seal",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 1,
+  "violation": {
+    "invariant": "INV-02",
+    "at_event": 44,
+    "virtual_ms": 155,
+    "detail": "orders.g0 record 3: refmodel: offsets do not start at the next offset: gen 3 (append): orders/0 first 0, next 1"
+  },
+  "events": 44,
+  "virtual_ms": 155,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "d1374c840645e04c3e92f8de249b61c71f3e6ab32db79059b65b556d58eb7f7c",
+  "minimized": {
+    "events": 44,
+    "faults": 1,
+    "from_events": 29317
+  },
+  "note": "offsets are assigned before the commit ahead lands"
+}

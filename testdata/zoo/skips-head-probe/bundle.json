@@ -1,0 +1,50 @@
+{
+  "bundle": 1,
+  "id": "a083ea47ed81",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-04",
+    "name": "delayed-apply",
+    "file": "scenario.yaml",
+    "sha256": "b2539eeb39597e46d113b7a087f03ce60a7fdcd55803e8cef0e7be1168be1e5d",
+    "params": {
+      "active_ms": 1,
+      "agents": 2,
+      "consumers": 2,
+      "features": null,
+      "groups": 0,
+      "partitions": 1,
+      "producers": 1,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x11",
+  "plant": "skips-head-probe",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 0,
+  "violation": {
+    "invariant": "INV-03",
+    "at_event": 252,
+    "virtual_ms": 702,
+    "detail": "consumer-1 was told orders/0 ends at 5, after producer-0 was given offsets 5..5"
+  },
+  "events": 252,
+  "virtual_ms": 702,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "525ba7ed1fafce0521132162ef1fc3d1b3508744e435eae9c4a98c8225ede1cb",
+  "minimized": {
+    "events": 252,
+    "faults": 0,
+    "from_events": 4303
+  },
+  "note": "BZ-12 a fresh fetch is answered from a cached head"
+}

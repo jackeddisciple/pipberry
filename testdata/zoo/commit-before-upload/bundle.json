@@ -1,0 +1,50 @@
+{
+  "bundle": 1,
+  "id": "8933b0e4c8c9",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-02",
+    "name": "concurrent-producers",
+    "file": "scenario.yaml",
+    "sha256": "6cc037ee0e84059230f082f8d890f7470a470d74e70f0c1defb6394f303c9c4b",
+    "params": {
+      "active_ms": 113,
+      "agents": 2,
+      "consumers": 0,
+      "features": null,
+      "groups": 0,
+      "partitions": 1,
+      "producers": 3,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x1",
+  "plant": "commit-before-upload",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 0,
+  "violation": {
+    "invariant": "INV-09",
+    "at_event": 46,
+    "virtual_ms": 122,
+    "detail": "orders.g0 record 2: refmodel: referenced segment is unknown: gen 2 (append): seg/2026/01/01/00/agent-a-1-01KDVDNA3EMDRADYD3BXP3CT1W.seg"
+  },
+  "events": 46,
+  "virtual_ms": 122,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "4c7d598bf6bf815e98303bcb1151e4a13bd03008f8ff04206cbee7653b2b6552",
+  "minimized": {
+    "events": 46,
+    "faults": 0,
+    "from_events": 2735
+  },
+  "note": "a commit does not wait for its segment"
+}

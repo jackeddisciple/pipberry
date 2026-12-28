@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -44,6 +45,7 @@ func sample(t *testing.T) *bundle.Bundle {
 		ID: "0123456789ab", Scenario: bundle.Scenario{ID: "SC-11", Name: "retention-and-gc"}, Seed: "0x2a", Plant: "gc-skips-slot-check",
 		Violation: &bundle.Violation{Invariant: "INV-10", AtEvent: 31, VirtualMs: 505, Detail: "a segment was deleted while orders.g0 record 2 references it"},
 		Events:    44, VirtualMs: 5200, Minimized: &bundle.Minimized{Events: 44, Faults: 3, FromEvents: 7311},
+		Note: "BZ-07 the gc deletes segments whose intent slots are still open",
 	}}
 }
 
@@ -111,6 +113,26 @@ func TestGoldenHTML(t *testing.T) {
 	tl.Entries[0].Text = `<script>alert(1)</script>`
 	if page := html(t, tl, true); strings.Contains(page, "<script") || !strings.Contains(page, `id="routine" checked`) {
 		t.Error("a trace can inject markup, or all is not honored")
+	}
+}
+
+func TestALongPageLeavesRoutineOut(t *testing.T) {
+	tl := timeline(t)
+	for range most {
+		tl.Entries = append(tl.Entries, Entry{Lane: "store", Text: "nothing new", Detail: true})
+	}
+	routine := 0
+	for _, e := range tl.Entries {
+		if e.Detail {
+			routine++
+		}
+	}
+	page := html(t, tl, false)
+	if n := strings.Count(page, "<tr"); n != len(tl.Entries)-routine+1 || !strings.Contains(page, strconv.Itoa(routine)+" routine entries") || strings.Contains(page, `id="routine"`) {
+		t.Errorf("%d rows for %d entries, %d of them routine", n, len(tl.Entries), routine)
+	}
+	if n := strings.Count(html(t, tl, true), "<tr"); n != len(tl.Entries)+1 {
+		t.Errorf("%d rows for %d entries with all of them", n, len(tl.Entries))
 	}
 }
 

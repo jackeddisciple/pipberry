@@ -84,6 +84,9 @@ func OfBundle(b *bundle.Bundle) (*Timeline, error) {
 		size += fmt.Sprintf(", %s, minimized from %d events", count(int64(s.Faults), "fault"), s.FromEvents)
 	}
 	t.Facts = append(t.Facts, Fact{"size", size})
+	if m.Note != "" {
+		t.Facts = append(t.Facts, Fact{"note", m.Note})
+	}
 	return t, nil
 }
 

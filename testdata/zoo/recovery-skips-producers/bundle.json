@@ -1,0 +1,53 @@
+{
+  "bundle": 1,
+  "id": "f0703bc84b35",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-12",
+    "name": "checkpoint-churn",
+    "file": "scenario.yaml",
+    "sha256": "b053ee6b782be5f106debde1b67830f3b46f38dd09cf53455269bd0188bfc05e",
+    "params": {
+      "active_ms": 415,
+      "agents": 1,
+      "consumers": 0,
+      "features": [
+        "buggify.ckpt.now",
+        "chaos.disrupt"
+      ],
+      "groups": 0,
+      "partitions": 1,
+      "producers": 1,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x1",
+  "plant": "recovery-skips-producers",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 2,
+  "violation": {
+    "invariant": "INV-11",
+    "at_event": 59,
+    "virtual_ms": 414,
+    "detail": "agent-a's writer at head 2 differs from replay: producer 8369b1fa-d512-de84-c7eb-d57a921f4ae5 of orders/0 is missing"
+  },
+  "events": 59,
+  "virtual_ms": 414,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "e628fb0644a9bc4973e35ec0275155cb38d718c43a5d4e3006ff5eb8a69db8e8",
+  "minimized": {
+    "events": 59,
+    "faults": 2,
+    "from_events": 4287
+  },
+  "note": "BZ-06 recovery drops the checkpoint's producer table"
+}

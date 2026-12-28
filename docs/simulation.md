@@ -208,8 +208,9 @@ fails the command: it is not a pass.
 **The bug zoo.** Twelve of them, BZ-01 to BZ-12, are the mistakes a protocol like this invites:
 acknowledging a timeout, committing again after one, reusing offsets, deleting by age and so on.
 `pipberry sim zoo` runs each in its scenario until it has been caught 25 times, takes the median
-number of seeds between finds and minimizes the first. `make zoo` does that for every planted
-bug and writes [evidence/bug-zoo.md](evidence/bug-zoo.md). `make test-planted` runs a short one.
+number of seeds between finds and minimizes the first. `make zoo` does that for every planted bug,
+writes [evidence/bug-zoo.md](evidence/bug-zoo.md) and keeps the counterexamples in `testdata/zoo`.
+`make test-planted` runs a short one and replays those.
 
 **Unsafe stores.** A store profile that breaks C1 or C2 is refused, in a run as by `server start`,
 unless the scenario sets `allow_unsafe`.
@@ -296,7 +297,7 @@ A segment is deleted while the delayed commit that names it is still on its way:
 ```
 
 Fix the bug with a unit test that fails first, then copy the bundle into the corpus with
-`"expect": "clean"` and a note.
+`"expect": "clean"` and a note, and give it a row among the [bugs found](evidence/found-bugs.md).
 
 ## Determinism
 

@@ -1,0 +1,52 @@
+{
+  "bundle": 1,
+  "id": "241c04578d49",
+  "build": {
+    "commit": "c104644708e2bd877e10517b7095e8af47e38a63",
+    "go": "go1.27.5",
+    "sim": "v0.1.8-12-gc104644",
+    "dirty": false
+  },
+  "scenario": {
+    "id": "SC-02",
+    "name": "concurrent-producers",
+    "file": "scenario.yaml",
+    "sha256": "fbca3f2198610f0b5ae71beec9e1df4f86a75e74ea2b352348cab65faeb2255d",
+    "params": {
+      "active_ms": 156,
+      "agents": 1,
+      "consumers": 0,
+      "features": [
+        "buggify.writer.tiny_batches"
+      ],
+      "groups": 0,
+      "partitions": 1,
+      "producers": 3,
+      "profile": "s3-strong",
+      "topics": 1
+    }
+  },
+  "profile": "s3-strong",
+  "seed": "0x1",
+  "plant": "link-at-seal",
+  "replay": "decisions",
+  "expect": "violation",
+  "decisions": "decisions.jsonl.zst",
+  "decision_count": 1,
+  "violation": {
+    "invariant": "INV-08",
+    "at_event": 44,
+    "virtual_ms": 155,
+    "detail": "orders.g0 record 3: refmodel: prev hash does not match the head: gen 3 (append): prev 9313e655db28273da9207764edaf34647668e63fd3f0e908c4a25e9385f0313b, head 3c781dffa2c27e56c3bb2a0cb63a02eedd6cfdcfd09432d0d0384bb3c9b84af5"
+  },
+  "events": 44,
+  "virtual_ms": 155,
+  "trace": "trace.jsonl.zst",
+  "trace_sha256": "7d42c57e7af5b32bd313ec1b4ba2108091a3b947116256bf40f01d5869a0d9f3",
+  "minimized": {
+    "events": 44,
+    "faults": 1,
+    "from_events": 29317
+  },
+  "note": "a commit links to a head that has moved"
+}

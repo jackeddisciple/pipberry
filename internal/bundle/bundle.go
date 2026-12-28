@@ -250,10 +250,15 @@ func Write(dir string, b *Bundle) error {
 // from an earlier build say, is replaced.
 func Save(root string, b *Bundle) (string, error) {
 	dir := filepath.Join(root, b.Dir())
+	return dir, Replace(dir, b)
+}
+
+// Replace is Write for a dir that may hold a bundle already.
+func Replace(dir string, b *Bundle) error {
 	if err := os.Remove(filepath.Join(dir, ManifestFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		return err
 	}
-	return dir, Write(dir, b)
+	return Write(dir, b)
 }
 
 // Read loads and checks a bundle: the manifest against the schema, the
@@ -344,8 +349,8 @@ func (m *Manifest) Validate() error {
 	if _, err := ParseSeed(m.Seed); err != nil {
 		bad("%v", err)
 	}
-	if err := sim.CheckPlant(m.Plant); err != nil {
-		bad("%v", err)
+	if m.Plant != "" && !slices.ContainsFunc(sim.AllPlants(), func(p sim.Plant) bool { return p.Name == m.Plant }) {
+		bad("unknown plant %q", m.Plant)
 	}
 	if m.Replay != ReplaySeed && m.Replay != ReplayDecisions {
 		bad("replay %q: want seed or decisions", m.Replay)
@@ -456,6 +461,9 @@ func (b *Bundle) Config(mode string) (sim.Config, error) {
 	sc, seed, err := b.Load()
 	if err != nil {
 		return sim.Config{}, err
+	}
+	if err := sim.CheckPlant(m.Plant); err != nil {
+		return sim.Config{}, fmt.Errorf("bundle %s: %w", m.ID, err)
 	}
 	cfg := sc.Build(seed)
 	if got, want := roundTrip(cfg.Params()), m.Scenario.Params; !equalJSON(got, want) {
