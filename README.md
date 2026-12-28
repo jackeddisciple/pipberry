@@ -14,6 +14,7 @@
   <a href="https://jackeddisciple.github.io/pipberry/#demo">Two minute demo</a> ·
   <a href="docs/correctness.md">Contract</a> ·
   <a href="docs/limitations.md">Limits</a> ·
+  <a href="https://jackeddisciple.github.io/pipberry/releases/">Releases</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
@@ -83,7 +84,7 @@ Measured on one Apple M1 laptop that runs the load, the agents and MinIO togethe
 ## How it is tested
 
 - **Simulation.** The real state machines run as a whole cluster under virtual time, replayed exactly
-  from one seed. [No seed of 1,075,000](docs/evidence/campaigns.md) broke an invariant before 0.1.8.
+  from one seed. [No seed of 1,175,000](docs/evidence/campaigns.md) broke an invariant before 0.1.9.
 - **Planted bugs.** 28 protocol mistakes were put in on purpose, and each is caught within a median of
   [10 seeds or fewer](docs/evidence/bug-zoo.md). A failing run becomes a bundle that replays anywhere and
   shrinks to what can be read.

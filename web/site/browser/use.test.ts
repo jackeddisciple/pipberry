@@ -297,3 +297,35 @@ describe.concurrent("what can be pressed", () => {
     await context.expect.poll(() => page.isVisible('.panels .on:has-text("LogService/Produce")')).toBe(true);
   });
 });
+
+describe.concurrent("the list of pages shows where somebody is", () => {
+  const here = (page: Page) =>
+    page.locator("#starlight__sidebar [aria-current]").evaluate((el) => {
+      const [link, list] = [el.getBoundingClientRect(), el.closest("#starlight__sidebar")?.getBoundingClientRect()];
+      return list && link.height > 0 && link.top >= list.top && link.bottom <= list.bottom && el.textContent;
+    });
+
+  test("who came by the menu at the top", async (context) => {
+    const page = await open(context, "install/");
+    context.expect(await here(page)).toBe("Install");
+    await page.click('.nav > a:has-text("Releases")');
+    await page.waitForURL("**/releases/");
+    context.expect(await here(page)).toBe("All releases");
+  });
+
+  test("who has a phone", async (context) => {
+    const page = await open(context, "releases/v0.0.1/", phone);
+    await page.tap(".sl-menu-button");
+    await context.expect.poll(() => here(page)).toBe("v0.0.1");
+  });
+
+  test("but it stays where it was left", async (context) => {
+    const page = await open(context, "install/");
+    const list = page.locator("#starlight__sidebar");
+    await list.evaluate((el) => el.scrollTo(0, 300));
+    const link = page.locator("#starlight__sidebar li a", { hasText: "Read protocol" });
+    await link.click();
+    await page.waitForURL("**/protocols/read/");
+    context.expect(await list.evaluate((el) => el.scrollTop)).toBe(300);
+  });
+});

@@ -1,9 +1,44 @@
 # Progress
 
 ## Current
-Version: 0.1.8
+Version: 0.1.9
 Spend to date: $0
-Next: signed releases to install (binaries, an image, a tap), a site for the docs and the evidence.
+Next: a TypeScript SDK, and an inspector that steps through a run in the browser.
+
+## 0.1.9 (2026-12-28)
+Shipped: releases made by a workflow from a tag (`.goreleaser.yaml`, `.github/workflows/release.yml`):
+archives for four platforms with both programs, SBOMs, checksums and an image signed without a key,
+bottles and a formula for the tap (`scripts/formula.sh`), the same bytes for the same commit; the README's
+commands run on machines that never saw Pipberry (`scripts/install-check.sh`, `install.yml`) and in a fresh
+clone (`scripts/reproduce-check.sh`, `make bench-quick`); a site made of `docs` with a front page of its own
+(`web/site`, Astro and Starlight, `make web`, `make web-use`), every link followed when it is built; a table
+from each guarantee to its tests (`docs/evidence/traceability.md`); the specification at version 1.0, with a
+lock on its pages and its numbers held to the code (`internal/evidence/spec_test.go`, `docs/spec.sum`);
+campaign evidence with fault coverage (`pipberry sim report`, `make campaign-evidence`); the smallest
+counterexample of every planted bug in `testdata/zoo`, drawn on the site next to the six real ones; a page
+of known limits, a post, a demo that is a recording of a script (`scripts/demo.sh`); numbers in the README,
+the limits and the post are held to the pages they link to (`internal/evidence/claims_test.go`);
+the notes of all releases in `docs/releases`, which the site shows and GitHub gets
+(`scripts/release-notes.sh`); CONTRIBUTING, a security policy and issue forms.
+Fixed, found on the way: a run that broke INV-11 or INV-12 had another trace hash in every process, as
+go-cmp words its diffs by the second it started in (`internal/check/refmodel/diff.go` says it itself now, and
+`pipberrylint` keeps go-cmp out); six sentences of the contract and the protocols that the code had outgrown;
+a quarter of the quickstarts failed when pasted at once, as the client asked before the agent listened.
+Decisions: ADR-044 (the name stays), ADR-045 (what version 1.0 of the specification means). On the site
+nothing moves until somebody points at it, and what was measured is read from the evidence when it is built.
+The photo finish on it is a run of SC-05 that `internal/evidence/finish_test.go` repeats. A Mac takes
+`relay.ts` and `Relay.tsx` for one file and the compiler then checks only one of them, so no two sources
+in a folder may share a name (`web/site/tests/names.test.ts`).
+New dependencies, all of them of the site alone: React and Motion for what moves, Hugeicons for the icons,
+asciinema-player for the recording, sharp for icons and posters; for its tests and films playwright-core,
+which drives the Chrome that is there, and axe-core, which finds what a keyboard or a screen reader cannot
+use. Nothing new in Go.
+Numbers: 1,175,000 new seeds on GitHub's runners (a million of the swarm, 100,000 spread over every
+scenario, 25,000 each with one, four and sixteen partitions in a group), 8.3 billion events, 116 million
+store faults, 6.3 million takeovers, no broken invariant, and nothing found in 61,843 audited buckets; 24
+fuzz targets for ten minutes each without a crash; 14,003 links on 136 pages of the site, none broken.
+Requests used: in-memory store and MinIO only.
+Open issues: AWS S3 is still untested.
 
 ## 0.1.8 (2026-12-27)
 Shipped: metrics for every stage of an append, every commit, group, fetch and store request, and for

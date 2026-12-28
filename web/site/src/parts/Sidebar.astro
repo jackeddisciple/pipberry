@@ -29,6 +29,22 @@ const icons = { "Use it": Command, "Run it": Server, Protocol: Link, "Test it": 
   </div>
 </SidebarPersister>
 
+<script is:inline>
+  // The list comes back the way it was left, so the page may be in a group that was closed, or out of sight.
+  {
+    const list = document.getElementById("starlight__sidebar");
+    const link = list.querySelector("[aria-current]");
+    const find = () => {
+      const group = link?.closest("details");
+      if (group) group.open = true;
+      const [at, seen] = [link?.getBoundingClientRect(), list.getBoundingClientRect()];
+      if (at && (at.top < seen.top || at.bottom > seen.bottom)) list.scrollTop += at.top - seen.top - seen.height / 3;
+    };
+    find();
+    list.addEventListener("toggle", find);
+  }
+</script>
+
 <div class="side-foot md:sl-hidden">
   <a href={repo}><Icon icon={Github} size={18} />GitHub</a>
   {plain.map((link) => <a href={link.href}>{link.label}</a>)}

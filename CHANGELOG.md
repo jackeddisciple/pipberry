@@ -4,6 +4,84 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/). Everything before 1.0.0 is experimental.
 
+## [0.1.9] - 2026-12-28
+
+Pipberry can now be installed, looked at and checked by people who have never seen it. Releases are signed
+archives, bottles for Homebrew and an image, all made from a tag by a workflow and never on a laptop. The
+documentation has [a site](https://jackeddisciple.github.io/pipberry/), with a front page that shows how
+the log works and leads from each result to what measured it. What is claimed has something behind it that
+anybody can run: every guarantee leads to its tests, every planted bug has the smallest run that shows it,
+and the commands of the README are run by CI in a fresh clone and on machines without Pipberry. The formats
+and protocols are version 1.0 and did not change, so nothing has to be migrated. Total spend: $0.
+
+### Added
+
+**Install it** ([how](docs/install.md))
+- Archives for macOS and Linux on amd64 and arm64 with both programs, a formula with bottles in
+  `jackeddisciple/tap`, and an image on ghcr.io, a download of 17 MB, without a shell and with a user
+  without rights.
+- Checksums and images are signed with cosign, without a key that could leak: the signature says which
+  workflow of which repository made them, for which tag. Each archive has an SBOM, and the same commit
+  gives the same bytes on any machine.
+- A tag is refused if it does not match the programs and this file, or if CI did not pass on its commit.
+- The commands of the README run as they stand on four kinds of machines that never saw Pipberry, from an
+  archive, a bottle and the image.
+
+**Read it** ([the site](https://jackeddisciple.github.io/pipberry/))
+- All of `docs` as a site, read from the files when it is built, with search, a Markdown twin of every page
+  and an `llms.txt`. Each link is followed when it is built, down to the heading, and CI goes through it in
+  Chrome with a pointer, a keyboard and a finger.
+- [The notes of every release](https://jackeddisciple.github.io/pipberry/releases/) next to this changelog.
+  They are files in `docs/releases`, and GitHub gets the same text from them.
+- A front page: events on their way from some services through the bucket to others, an append, a takeover
+  and a fenced writer to step through, two agents that reach the store 0.278 ms apart in a simulated run
+  that anybody can repeat, the 28 planted bugs with what is left of each, what a month costs by flush
+  interval and groups, and the known limits right there. Nothing moves until you point at it, and nothing at
+  all if your system asks for less motion.
+- [A demo](https://jackeddisciple.github.io/pipberry/#demo) in two minutes, recorded from
+  `scripts/demo.sh`: a check goes missing from the garbage collector, and the bug is found, replayed, cut
+  down, read, seen in the bucket and fixed.
+- [Known limits](docs/limitations.md) on a page of their own, and
+  [a post](docs/blog/two-of-a-million.md) on a bug that takes a million seeds to show itself twice.
+
+**Check it**
+- [Traceability](docs/evidence/traceability.md): from every guarantee to its invariants, scenarios, planted
+  bugs, verifier checks and tests. It is made from the code, and `make check` fails if one has nothing
+  behind it.
+- [Campaigns](docs/evidence/campaigns.md): which faults a million seeds had, how often each struck, and the
+  digest to run them again. `pipberry sim report` makes such a page from the reports of `sim campaign`.
+- [The smallest counterexample](docs/evidence/bug-zoo.md) of every planted bug is kept, replayed by
+  `make check` and drawn, next to [the six bugs](docs/evidence/found-bugs.md) that nobody planted.
+- The [contract](docs/correctness.md), the [formats](docs/formats.md) and the protocols carry version 1.0
+  ([ADR-045](docs/adr/045-version-one-of-the-specification.md)). A page cannot change under the version it
+  had, and its numbers have to be those of the code.
+- Numbers in the README, the limits and the post have to be in a page they link to, or `make check` fails.
+- `make bench-quick` measures the first of the targets in half a minute.
+- [CONTRIBUTING](CONTRIBUTING.md), a [security policy](SECURITY.md) and forms for bugs and for runs on other
+  stores.
+
+### Changed
+- `pipberry produce` and `consume` wait three seconds for an agent on the same machine that is still
+  starting. Pasted at once, a quarter of the quickstarts had failed.
+- `pipberry sim inspect` opens a bundle that any other build has written, not only its own. Pages from
+  `--html` are black on a screen now, whatever the system prefers, and still light on paper.
+- `pipberry produce` says `1 record at offset 0` when it wrote one record.
+- The nightly campaign covers every scenario, with one, four and sixteen partitions in a group, and not
+  the swarm alone.
+
+### Fixed
+- A run that broke INV-11 or INV-12 had another trace hash in the next process, so its bundle did not
+  replay as the same run (since 0.1.0). The words for what differed came from a library that changes them
+  with the second it was started in.
+- Six sentences of the contract and the protocols said what the code had done some releases ago. They were
+  found by reading both next to each other.
+
+### Known limits
+- AWS S3 is still not tested, and no store has throttled Pipberry yet.
+- Homebrew no longer builds for Intel Macs. The bottle for them works as long as Homebrew lets it, and the
+  archive does not depend on that.
+- [The others](docs/limitations.md) have a page now.
+
 ## [0.1.8] - 2026-12-27
 
 You can now see what a cluster does, say who may do what in it, and read what 24 hours of trouble did to
@@ -1517,6 +1595,7 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
+[0.1.9]: https://github.com/jackeddisciple/pipberry/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/jackeddisciple/pipberry/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/jackeddisciple/pipberry/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/jackeddisciple/pipberry/compare/v0.1.5...v0.1.6

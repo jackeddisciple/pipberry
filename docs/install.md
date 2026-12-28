@@ -10,7 +10,8 @@ Keep them next to each other or on `PATH`.
 brew install jackeddisciple/tap/pipberry
 ```
 
-The formula installs a bottle of the release, on Linux too. Nothing is compiled.
+Homebrew asks before it takes a formula that is not one of its own. This one installs a bottle of the
+release, on Linux too, so nothing is compiled.
 
 ## A release archive
 
