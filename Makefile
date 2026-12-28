@@ -360,6 +360,10 @@ node_modules:
 ts-check: node_modules ## Lint, types and tests of all TypeScript
 	@$(PNPM) run '/^(lint|types|test)$$/'
 
+.PHONY: web
+web: node_modules ## Build the site into web/site/dist and follow every link on it
+	@$(PNPM) run build
+
 .PHONY: clean
 clean: ## Remove build and coverage output
 	@$(GO) clean -testcache

@@ -61,6 +61,22 @@ jobs:
       - name: build
         run: make build && ./bin/pipberry version && ./bin/pipberry-verify version
 
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: corepack enable
+      - name: lint, types and tests of the typescript
+        run: make ts-check
+      - name: the site and every link on it
+        run: make web
+      - name: known vulnerabilities
+        run: pnpm audit --audit-level high
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 25
