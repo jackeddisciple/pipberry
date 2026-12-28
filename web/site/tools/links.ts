@@ -1,10 +1,10 @@
 import { existsSync, globSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { base, origin } from "../src/address.ts";
+import { address, code } from "../src/docs.ts";
 
-const origin = "https://jackeddisciple.github.io";
-const base = "/pipberry/";
-const github = /^https:\/\/github\.com\/jackeddisciple\/pipberry\/(?:blob|tree|edit)\/main\/([^#?]*)/;
+const github = /^https:\/\/github\.com\/jackeddisciple\/pipberry\/(?:blob|tree|edit)\/main\/([^#?]*)(?:#(.+))?/;
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
 export interface Result {
@@ -13,9 +13,9 @@ export interface Result {
   broken: string[];
 }
 
-/** Follows every link and image of a built site that leads into the site or
- * into the repository, headings included. */
-export function check(dir: string): Result {
+/** Follows every link and image of a built site that leads into the site or into the repository, headings
+ * included, and those of Markdown files that only GitHub shows. */
+export function check(dir: string, markdown: Record<string, string> = {}): Result {
   const pages = globSync("**/*.html", { cwd: dir }).sort();
   const html = new Map(pages.map((p) => [p, readFileSync(join(dir, p), "utf8")]));
   const ids = new Map<string, Set<string>>();
@@ -26,13 +26,24 @@ export function check(dir: string): Result {
     for (const [, raw = ""] of text.matchAll(/<(?:a|img|script|link|source|iframe)\b[^>]*?\s(?:href|src)="([^"]*)"/g)) {
       const to = decode(raw);
       if (page === "404.html" && to === `${origin}${base}404/`) continue;
-      const why = to.startsWith("https://github.com/") ? inRepository(to) : inSite(to, here);
-      if (why === undefined) continue;
-      links++;
-      if (why !== "") broken.push(`${page}: ${to} ${why}`);
+      follow(page, to, to.startsWith("https://github.com/") ? inRepository(to) : inSite(to, here));
     }
   }
-  return { pages: pages.length, links, broken };
+  for (const [file, text] of Object.entries(markdown)) {
+    for (const [, inText, inTag] of text.replace(new RegExp(code.source, "gm"), "").matchAll(/\]\(([^)\s]+)\)|\s(?:href|src|srcset)="([^"]+)"/g)) {
+      const raw = inText ?? inTag ?? "";
+      const to = /^([a-z]+:|#)/.test(raw) ? raw : address(file, raw);
+      if (to.startsWith("#")) follow(file, to, slugs(text).has(to.slice(1)) ? "" : "has no such heading");
+      else follow(file, to, to.startsWith("https://github.com/") ? inRepository(to) : inSite(to, new URL(base, origin)));
+    }
+  }
+  return { pages: pages.length + Object.keys(markdown).length, links, broken };
+
+  function follow(from: string, to: string, why: string | undefined) {
+    if (why === undefined) return;
+    links++;
+    if (why !== "") broken.push(`${from}: ${to} ${why}`);
+  }
 
   function inSite(to: string, here: URL): string | undefined {
     const url = new URL(to, here);
@@ -56,9 +67,25 @@ export function check(dir: string): Result {
 }
 
 function inRepository(to: string): string | undefined {
-  const path = github.exec(to)?.[1];
+  const [, path, id] = github.exec(to) ?? [];
   if (path === undefined) return undefined;
-  return existsSync(join(root, decodeURIComponent(path))) ? "" : "is not in the repository";
+  const file = join(root, decodeURIComponent(path));
+  if (!existsSync(file)) return "is not in the repository";
+  return id && file.endsWith(".md") && !slugs(readFileSync(file, "utf8")).has(id) ? "has no such heading" : "";
+}
+
+/** What GitHub calls the headings of a file. */
+function slugs(text: string): Set<string> {
+  const headings = text.replace(/^```[\s\S]*?^```/gm, "").matchAll(/^#+ +(.+)$/gm);
+  return new Set(
+    [...headings].map(([, h = ""]) =>
+      h
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+        .trim()
+        .replace(/\s/g, "-"),
+    ),
+  );
 }
 
 function isFile(path: string): boolean {
@@ -76,7 +103,8 @@ function decode(text: string): string {
 }
 
 if (import.meta.main) {
-  const { pages, links, broken } = check(process.argv[2] ?? "dist");
+  const outside = ["README.md", "CONTRIBUTING.md", "SECURITY.md"].map((f) => [f, readFileSync(join(root, f), "utf8")]);
+  const { pages, links, broken } = check(process.argv[2] ?? "dist", Object.fromEntries(outside));
   for (const b of broken) console.error(b);
   console.log(`${links} links on ${pages} pages, ${broken.length} broken`);
   if (broken.length > 0 || pages === 0) process.exit(1);

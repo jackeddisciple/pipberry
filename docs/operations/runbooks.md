@@ -43,7 +43,7 @@ it said before. Agents never skip a record, so the group stays closed.
 `PipberryGroupHalted`. An agent stopped a group over an error it cannot get past. `code` says which:
 `jq -c 'select(.msg == "alert")' agent.log`
 
-| `code` | |
+| `code` | What it means |
 |---|---|
 | `store_refused` | The store said no for good: credentials, a policy or a missing bucket |
 | `budget_exhausted` | [The budget](#budget-high) is spent |
@@ -68,7 +68,7 @@ Clients got `UNKNOWN_RESULT`, and should repeat the append with the same produce
 
 `PipberryAppendsFailing`. More than one of twenty appends got an error or no answer in time.
 
-| `result` | |
+| `result` | What it means |
 |---|---|
 | `unavailable` | Nothing was committed. The store did not take the blocks within `storage.commit_deadline`, the buffer is [full](#buffer-full), or the group is [halted](#group-halted) |
 | `unknown_result` | A commit is [uncertain](#group-uncertain) |
@@ -109,7 +109,7 @@ the time goes to, and a [trace](traces.md) the same for one append.
 `PipberryStoreFailing`. More than one of twenty requests failed. Agents retry, so appends take longer
 and nothing is lost.
 
-| `outcome` | |
+| `outcome` | What it means |
 |---|---|
 | `ambiguous` | No complete answer: a timeout or a dropped connection. The network, or a store that is overloaded. With `status` 403 the credentials ran out, and all goes on once they are renewed |
 | `throttled` | Too many requests. Raise `write.max_batch_delay` or set `write.shared_segments` |
@@ -154,7 +154,7 @@ agents send nothing more and groups halt, rather than run up a bill.
 storage and breaks nothing. `pipberry gc run --config pipberry.yaml --dry-run` reports what would go
 and why the rest stays:
 
-| `class` | |
+| `class` | What it means |
 |---|---|
 | `collectable` | A delete failed. The collector needs a role that [may delete](../storage.md) |
 | `open_slot` | A commit could still name it, until its group gets the next append. A group nobody writes to keeps a few |

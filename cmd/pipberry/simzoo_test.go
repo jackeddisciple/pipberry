@@ -18,7 +18,7 @@ func TestSimZooMeasuresABug(t *testing.T) {
 		t.Fatalf("exit %d: %s%s", code, out, errs)
 	}
 	page, err := os.ReadFile(doc)
-	if err != nil || !strings.Contains(string(page), "| BZ-07 | `gc-skips-slot-check` |") {
+	if err != nil || !strings.Contains(string(page), "| BZ-07 | [`gc-skips-slot-check`](") {
 		t.Fatalf("%v\n%s", err, page)
 	}
 

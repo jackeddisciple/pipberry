@@ -12,6 +12,7 @@ export const sidebar: Sidebar = [
   group("Protocol", ["correctness", "protocols/commit", "protocols/read", "protocols/recovery", "protocols/liveness", "protocols/offsets", "protocols/retention", "formats"]),
   group("Test it", ["core", "simulation", "verifier", "provider-lab", "benchmarks"]),
   group("Evidence", [
+    "limitations",
     "evidence/traceability",
     "evidence/campaigns",
     "evidence/bug-zoo",
@@ -28,6 +29,7 @@ export const sidebar: Sidebar = [
   ]),
   group("Decisions", decisions.map(slug), true),
   { slug: "changelog" },
+  group("Blog", ["blog/two-of-a-million"]),
 ];
 
 export function slugs(entries: Sidebar = sidebar): string[] {

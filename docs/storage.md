@@ -77,7 +77,8 @@ group from the store alone.
 
 ## S3 adapter
 
-`internal/store/s3` runs on aws-sdk-go-v2 and works with MinIO, Cloudflare R2 and AWS S3.
+`internal/store/s3` runs on aws-sdk-go-v2. It is tested on MinIO and Cloudflare R2. AWS S3 is documented,
+and [no run has confirmed it yet](limitations.md#where-it-was-tested-and-where-not).
 
 - Writes make exactly one attempt. An SDK retry of a create whose first attempt landed would
   return 412 and hide the ambiguity, so the caller always sees each outcome.

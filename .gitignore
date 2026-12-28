@@ -9,6 +9,7 @@
 **/testdata/rapid/
 /sim-out/
 /lab-out/
+/bench-out/
 /bench/results/soak/*-logs/
 
 # Coverage

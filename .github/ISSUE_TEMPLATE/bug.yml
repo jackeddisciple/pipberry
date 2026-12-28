@@ -1,0 +1,43 @@
+name: A bug
+description: Something does not do what the docs say
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what should have
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How to see it happen
+      description: Commands are best. If the simulator found it, attach the bundle as an archive.
+      render: sh
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: What `pipberry version` prints
+    validations:
+      required: true
+  - type: dropdown
+    id: store
+    attributes:
+      label: Where the bucket is
+      options:
+        - In memory, with pipberry dev
+        - MinIO
+        - Cloudflare R2
+        - AWS S3
+        - Another store
+        - Only in the simulator
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The lines around it. Keys and values of records are never in there, but please look before you paste.
+      render: json

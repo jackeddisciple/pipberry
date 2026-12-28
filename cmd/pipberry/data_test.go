@@ -57,7 +57,7 @@ func TestDataCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	out = pb(t, "produce", "orders", "--file", events, srv).ok(t).stdout
-	if out != "produced 3 records to orders\n  partition 0: 2 records at offsets 0..1\n  partition 3: 1 records at offsets 0..0\n" {
+	if out != "produced 3 records to orders\n  partition 0: 2 records at offsets 0..1\n  partition 3: 1 record at offset 0\n" {
 		t.Fatalf("produce: %q", out)
 	}
 	if out := pb(t, "consume", "orders", "--partition", "0", "--from", "beginning", srv).ok(t).stdout; out != "0\torder-2\t{\"id\":2}\n1\torder-6\tplain text\n" {
@@ -129,7 +129,7 @@ func TestProduceChecksEveryLineFirst(t *testing.T) {
 	if r := pb(t, "produce", "nope", "-f", f, srv); r.code != 1 || !strings.Contains(r.stderr, "topic not found") {
 		t.Fatalf("missing topic: %+v", r)
 	}
-	if r := pb(t, "produce", "orders", "-f", f, "--partition", "9", srv); r.code != 1 || !strings.Contains(r.stderr, "--partition 9: orders has 1 partitions") {
+	if r := pb(t, "produce", "orders", "-f", f, "--partition", "9", srv); r.code != 1 || !strings.Contains(r.stderr, "--partition 9: orders has 1 partition\n") {
 		t.Fatalf("missing partition: %+v", r)
 	}
 }

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A vulnerability
+    url: https://github.com/jackeddisciple/pipberry/security/advisories/new
+    about: Please report it in private.
+  - name: What Pipberry does not do
+    url: https://jackeddisciple.github.io/pipberry/limitations/
+    about: The known limits, before you report one of them.

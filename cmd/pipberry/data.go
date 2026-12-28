@@ -154,7 +154,7 @@ func (c *cli) topicCmd() *cobra.Command {
 				return c.printJSON(map[string]any{"topic": t, "created": created})
 			}
 			if created {
-				fmt.Fprintf(c.stdout, "created topic %s with %d partitions\n", t.Name, t.Partitions)
+				fmt.Fprintf(c.stdout, "created topic %s with %s\n", t.Name, count(int(t.Partitions), "partition"))
 			} else {
 				fmt.Fprintf(c.stdout, "topic %s already exists with this configuration\n", t.Name)
 			}
@@ -270,7 +270,7 @@ func (c *cli) topicCmd() *cobra.Command {
 				return c.printJSON(map[string]any{"topic": t, "changed": changed})
 			}
 			if changed {
-				fmt.Fprintf(c.stdout, "altered topic %s: revision %d, %d partitions\n", t.Name, t.Revision, t.Partitions)
+				fmt.Fprintf(c.stdout, "altered topic %s: revision %d, %s\n", t.Name, t.Revision, count(int(t.Partitions), "partition"))
 			} else {
 				fmt.Fprintf(c.stdout, "topic %s unchanged\n", t.Name)
 			}
@@ -403,11 +403,11 @@ before anything is sent.`,
 			}
 			fixed := cmd.Flags().Changed("partition")
 			if fixed && partition >= topic.Partitions {
-				return fmt.Errorf("--partition %d: %s has %d partitions", partition, a[0], topic.Partitions)
+				return fmt.Errorf("--partition %d: %s has %s", partition, a[0], count(int(topic.Partitions), "partition"))
 			}
 			for _, r := range recs {
 				if !fixed && r.partition != nil && *r.partition >= topic.Partitions {
-					return fmt.Errorf("line %d: partition %d, %s has %d partitions", r.line, *r.partition, a[0], topic.Partitions)
+					return fmt.Errorf("line %d: partition %d, %s has %s", r.line, *r.partition, a[0], count(int(topic.Partitions), "partition"))
 				}
 			}
 			// Close flushes, so batches wait for it rather than a timer.
@@ -451,9 +451,13 @@ before anything is sent.`,
 					return err
 				}
 			} else {
-				fmt.Fprintf(c.stdout, "produced %d records to %s\n", ok, a[0])
+				fmt.Fprintf(c.stdout, "produced %s to %s\n", count(ok, "record"), a[0])
 				for _, pr := range parts {
-					fmt.Fprintf(c.stdout, "  partition %d: %d records at offsets %d..%d\n", pr.Partition, pr.Records, pr.First, pr.Last)
+					at := fmt.Sprintf("offsets %d..%d", pr.First, pr.Last)
+					if pr.First == pr.Last {
+						at = fmt.Sprintf("offset %d", pr.First)
+					}
+					fmt.Fprintf(c.stdout, "  partition %d: %s at %s\n", pr.Partition, count(pr.Records, "record"), at)
 				}
 			}
 			if len(failed) > 0 {

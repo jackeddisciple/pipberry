@@ -1,13 +1,27 @@
-# pipberry
+<p align="center">
+  <a href="https://jackeddisciple.github.io/pipberry/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/pipberry-logo-files/pipberry-logo-on-dark.svg">
+      <img src="assets/pipberry-logo-files/pipberry-logo-colour.svg" alt="pipberry" height="80">
+    </picture>
+  </a>
+</p>
 
-A simulation-first, object-storage-native distributed log.
+<p align="center">
+  A distributed log that lives in object storage.<br>
+  <a href="https://jackeddisciple.github.io/pipberry/">Site</a> ·
+  <a href="docs/install.md">Install</a> ·
+  <a href="docs/correctness.md">Contract</a> ·
+  <a href="docs/limitations.md">Limits</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
-Records and authoritative metadata both live in object storage. Each commit group is a chain
-of numbered objects, and generation `g+1` is created exactly once with `If-None-Match: *`.
-That single primitive gives ordering, fencing and crash recovery without a separate metadata
-service.
+Records, their order and who may write them are all kept in one bucket. Each commit group is a chain of
+numbered objects, and generation `g+1` is created exactly once with `If-None-Match: *`. That one request
+gives ordering, fencing and crash recovery, without disks to replicate or a metadata service to run.
 
-> Status: experimental, pre-alpha. Nothing here is production ready.
+> **Experimental.** Commands, settings and the API can change until 1.0.0. Read the
+> [known limits](docs/limitations.md) before you trust it with anything.
 
 ## Install
 
@@ -38,27 +52,20 @@ p := client.Producer("orders", pipberry.ProducerOptions{})
 offset, err := p.Send(ctx, pipberry.Record{Key: []byte("order-42"), Value: body}).Wait(ctx)
 ```
 
-## What works
+## What it does
 
-**The log**
-- One writer per commit group with pipelined commits and idempotent producers. A reply that never
-  came is settled by the chain, with an identical retry or a read-back, never by a guess.
-- Commit groups of one partition or many, small batches inside the commit record, and one segment
-  for all groups of an agent: three knobs that cut requests and change no guarantee.
-- Failover without a coordinator. Agents watch each other's heartbeats in the bucket, the groups of
-  a dead one are served again after about 10 s, and one that stops hands them over first. Heartbeats only
-  suggest an owner: every move is an epoch change in the chain, and a stale owner is fenced.
-- Recovery from the newest checkpoint and at most 1,000 records, however long the log is.
-- Readers that find the head from the chain alone, a shared block cache, long poll, fresh mode.
-- Consumer groups, retention by age and size, garbage collection with keys of its own, and pruning
-  of old commit records.
-- A Connect API (Connect, gRPC, gRPC-Web, JSON), a CLI and a Go SDK.
-
-**What it costs**
-- `pipberry bench cost` prices a workload on S3 and R2, next to Kafka if you like. `/metrics` has the
-  running bill, and a monthly ledger keeps paid stores inside their free tier.
-- `pipberry bench run` measures latency, throughput, takeover and recovery under open loop load and
-  counts every request ([results](docs/evidence/benchmarks.md)).
+- **Commits that settle.** One writer per group, idempotent producers, and a reply that never came is
+  looked up in the chain, never guessed.
+- **Failover without a coordinator.** The groups of a dead agent are taken over by others through the
+  chain itself, and a stale owner is fenced.
+- **Fast recovery** from the newest checkpoint and [at most 1,000 records](docs/protocols/recovery.md),
+  however long the log is.
+- **Consumer groups, retention, garbage collection** and pruning, with credentials of their own.
+- **Knobs for the bill.** Shared segments, small batches inside the commit record and bigger groups cut
+  requests and change no guarantee. `pipberry bench cost` [prices a workload](docs/cost.md) first.
+- **Connect, gRPC, gRPC-Web and JSON** on one port, a [CLI](docs/cli.md) and a [Go SDK](docs/sdk.md).
+- **Built to be run.** Metrics, traces and logs share one ID per attempt. A dashboard, tested alerts,
+  [runbooks](docs/operations/README.md), TLS and [scoped tokens](docs/operations/security.md) come along.
 
 Measured on one Apple M1 laptop that runs the load, the agents and MinIO together
 ([all results](docs/evidence/benchmarks.md), [how](docs/benchmarks.md)):
@@ -67,34 +74,27 @@ Measured on one Apple M1 laptop that runs the load, the agents and MinIO togethe
 |---|---|
 | Append of 1 KiB at the defaults, a flush every 250 ms | p50 139 ms, p99 262 ms |
 | The same with a flush every 50 ms | p50 33 ms, p99 58 ms |
-| The most one agent takes | 339 MiB/s, with 2 cores and 764 MiB of memory |
+| The most one agent takes | 339 MiB/s |
 | No commits after an agent died, at a lease of 10 s | 10.7 s, at most 11.6 s |
 | From process start to first commit, on a log of 1,000,000 | 463 ms, p99 496 ms |
-| Requests sent, against the cost model | within 1% at 1,000 appends a second, 3% at 50 to 200 MiB/s |
-| Appends that failed through 57 crashes | 0 of 1,134,624 |
 | An append on Cloudflare R2, over a home connection | p50 1.8 s, p99 3.7 s |
 
-**Running it**
-- Metrics, OpenTelemetry traces and JSON logs, where one attempt ID leads from a client's error to the
-  store requests behind it. A Grafana dashboard, fourteen tested alerts and
-  [runbooks](docs/operations/README.md).
-- TLS, tokens with scopes, and credentials for each role: an agent cannot delete and a verifier cannot
-  write, and the store itself sees to it where it can ([security](docs/operations/security.md)).
+## How it is tested
 
-**How it is tested**
-- Simulation: a whole cluster under virtual time with the real state machines, replayed exactly from
-  one seed. Fifteen scenarios of store, network, process and clock faults, sixteen invariants, and
-  every client history checked for linearizability.
-- A verifier that shares no code with the engine audits a bucket, even a live one. It names all 71
-  kinds of damage it is tested with ([matrix](docs/evidence/detection-matrix.md)).
-- A bug zoo: 28 protocol mistakes planted on purpose, each caught within a median of 10 seeds or
-  fewer ([results](docs/evidence/bug-zoo.md)). A failing run becomes a bundle that replays anywhere
-  and shrinks to about a hundred events.
-- A soak: three agents under load for 24 hours while something broke every five minutes, 287 times
-  in all. None of 7.9 million appends failed, and nothing was lost, doubled or changed
-  ([report](docs/evidence/b15-soak.md)).
-- A provider lab of sixteen suites, from create races to chaos. MinIO and Cloudflare R2 are supported
-  on that evidence, AWS S3 is not tested yet ([matrix](docs/evidence/providers.md)).
+- **Simulation.** The real state machines run as a whole cluster under virtual time, replayed exactly
+  from one seed. [No seed of 1,075,000](docs/evidence/campaigns.md) broke an invariant before 0.1.8.
+- **Planted bugs.** 28 protocol mistakes were put in on purpose, and each is caught within a median of
+  [10 seeds or fewer](docs/evidence/bug-zoo.md). A failing run becomes a bundle that replays anywhere and
+  shrinks to what can be read.
+- **[Real bugs](docs/evidence/found-bugs.md).** Six that nobody planted, each with the run that showed it.
+- **A verifier** that shares no code with the engine audits a bucket, even a live one, and names all
+  [71 kinds of damage](docs/evidence/detection-matrix.md) it is tested with.
+- **A soak.** Three agents under load for 24 hours, with something broken every five minutes.
+  [None of 7.9 million appends](docs/evidence/b15-soak.md) failed, and nothing was lost, doubled or changed.
+- **A provider lab** of sixteen suites. [MinIO and Cloudflare R2](docs/evidence/providers.md) are supported
+  on that evidence. AWS S3 has not been tested.
+
+[A table](docs/evidence/traceability.md) leads from every guarantee to what checks it.
 
 ## Find a bug
 
@@ -105,43 +105,25 @@ pipberry sim inspect --html sim-out/bundles/sc11-0x35-f30ce8d8707b > bug.html
 pipberry sim diff sim-out/bundles/sc11-0x35-f30ce8d8707b                  # after a fix: what changed
 ```
 
-## Develop
+## Check it yourself
 
-Requires Go 1.27.5+, [golangci-lint](https://golangci-lint.run) v2 and [Buf](https://buf.build).
-Docker is needed only for MinIO.
+Go 1.27.5 and Docker are enough. The first two commands build it and replay a kept failure to the very
+event, the third measures the first row of the table above for half a minute:
 
 ```sh
-make build        # both programs into bin/
-make check        # gofmt, vet, lint, pipberrylint, buf, tidy, race tests
-make test-int     # storage, end to end, API, SDK and CLI suites on MinIO in Docker
-make acceptance   # append, read, kill -9, restart, read through the CLI on MinIO
-make evidence     # regenerate docs/evidence from the tests
-make fuzz         # every fuzz target, 1m each
-make sim-smoke    # a 2,000 seed campaign across every scenario
-make lab          # every provider suite on MinIO, four nodes that lose their quorum included
-make sim-real     # the simulator and MinIO side by side
-make bench        # measure bench/plans on MinIO, then make bench-report
-make soak         # a day of load and trouble on MinIO, then make soak-report
-make observe-up   # Prometheus, Grafana and Jaeger for the agents on this machine
-make corpus       # replay every failure bundle in testdata/corpus
-make verify-fixtures  # damage buckets in 71 ways, the verifier must name each
-make zoo          # how fast each planted bug is caught, into docs/evidence
+git clone https://github.com/jackeddisciple/pipberry && cd pipberry && make build
+bin/pipberry sim replay --bundle testdata/zoo/gc-skips-slot-check --allow-build-mismatch
+make bench-quick
 ```
 
-## Docs
+`make corpus` replays every failure that is kept, `make bench` measures all of it, and `make help` lists
+the rest.
 
-[Install](docs/install.md) · [API](docs/api.md) · [CLI](docs/cli.md) · [Go SDK](docs/sdk.md) ·
-[Correctness contract](docs/correctness.md) · [Commit protocol](docs/protocols/commit.md) ·
-[Read protocol](docs/protocols/read.md) · [Recovery](docs/protocols/recovery.md) ·
-[Liveness](docs/protocols/liveness.md) · [Consumer offsets](docs/protocols/offsets.md) ·
-[Retention and GC](docs/protocols/retention.md) ·
-[Core and runtime](docs/core.md) · [Simulation](docs/simulation.md) ·
-[Verifier](docs/verifier.md) ·
-[Formats](docs/formats.md) · [Storage](docs/storage.md) ·
-[Provider lab](docs/provider-lab.md) · [Cost](docs/cost.md) · [Benchmarks](docs/benchmarks.md) ·
-[Operations](docs/operations/README.md) · [Security](docs/operations/security.md) ·
-[Decisions](docs/adr) · [Changelog](CHANGELOG.md)
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has what you need to change something, and to
+[try another store](CONTRIBUTING.md#another-store). Vulnerabilities go [in private](SECURITY.md).
 
 ## License
 
-MIT
+[MIT](LICENSE)

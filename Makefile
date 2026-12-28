@@ -199,6 +199,11 @@ bench: minio-up ## Measure the plans in bench/plans on MinIO, BENCH_PLANS=... fo
 		-e PIPBERRY_S3_ACCESS_KEY=pipberry -e PIPBERRY_S3_SECRET_KEY=pipberry-local-only -e PIPBERRY_STORAGE_ENDPOINT=http://127.0.0.1:9000 \
 		$(MINIO_IMAGE) bench run $(BENCH_PLANS) --out bench/results --where '$(MINIO_IMAGE), $(BENCH_WHERE)' $(BENCH_ARGS)
 
+.PHONY: bench-quick
+bench-quick: ## The first of the targets alone, for half a minute, into bench-out
+	@$(MAKE) --no-print-directory bench BENCH_PLANS=bench/plans/b00.yaml \
+		BENCH_ARGS='--only appends --runs 1 --warmup 5s --measure 20s --out bench-out'
+
 # The same plan on pipberry is make bench BENCH_PLANS=bench/plans/b13.yaml.
 .PHONY: bench-kafka
 bench-kafka: ## B-13: the same load on three Kafka brokers in Docker, which go again afterwards

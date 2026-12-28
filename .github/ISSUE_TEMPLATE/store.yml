@@ -1,0 +1,36 @@
+name: A run on another store
+description: What the provider lab measured on a store that is not in the matrix yet
+labels: [store]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [The provider lab](https://jackeddisciple.github.io/pipberry/provider-lab/) sends some ten thousand
+        requests. Look at `--dry-run` first if they cost you money, and keep the bucket empty but for the lab.
+  - type: input
+    id: store
+    attributes:
+      label: Store, version and region
+      placeholder: Ceph 20.2.1 on three nodes, or the name of the provider and the region
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: What `pipberry version` prints
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: The command, without credentials
+      render: sh
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: The file from `--out`
+      description: Drag it in here. It holds no credentials, but it names the endpoint.
+    validations:
+      required: true

@@ -284,6 +284,21 @@ jobs:
         if: failure()
         run: docker compose -f deploy/docker-compose.yml --profile observe logs --tail 200
 
+  # What somebody does who has read the README and does not believe it.
+  reproduce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.mod"
+      - name: a kept failure and a benchmark in a fresh clone
+        run: scripts/reproduce-check.sh
+      - name: the demo, without the typing
+        run: scripts/demo.sh --fast
+
   provider-lab:
     runs-on: ubuntu-latest
     timeout-minutes: 20

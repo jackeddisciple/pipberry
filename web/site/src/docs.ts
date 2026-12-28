@@ -1,10 +1,18 @@
 import { existsSync, globSync, statSync } from "node:fs";
 import { dirname, join, normalize } from "node:path/posix";
 import { fileURLToPath } from "node:url";
+import { base, repo } from "./address.ts";
 
-export const base = "/pipberry/";
-export const repo = "https://github.com/jackeddisciple/pipberry";
-export const root = fileURLToPath(new URL("../../../", import.meta.url));
+export { base, repo };
+
+/** The repository, from wherever a build puts this file. */
+export const root = above(dirname(fileURLToPath(import.meta.url)), "go.mod");
+
+function above(dir: string, file: string): string {
+  if (existsSync(join(dir, file))) return dir;
+  if (dirname(dir) === dir) throw new Error(`no directory up from here has a ${file}`);
+  return above(dirname(dir), file);
+}
 
 export interface Page {
   id: string;
@@ -48,7 +56,7 @@ export function page(file: string, text: string, tree: Tree = disk): Page {
   return { id: slug(file), title, description: about(rest) || title, body: relink(file, rest, tree), wide: /^\|(?:[^|\n]*\|){8,}$/m.test(rest) };
 }
 
-const code = /^```[\s\S]*?^```[^\n]*$|`(?:[^`\n]|\n(?!\n))*`/;
+export const code = /^```[\s\S]*?^```[^\n]*$|`(?:[^`\n]|\n(?!\n))*`/;
 const link = /(?<image>!?)\[(?<label>(?:[^[\]]|\[[^\]]*\])*)\]\((?<to>[^)\s]+)\)/;
 const either = new RegExp(`${code.source}|${link.source}`, "gm");
 
@@ -60,7 +68,8 @@ function relink(file: string, text: string, tree: Tree): string {
   });
 }
 
-function address(file: string, to: string, tree: Tree): string {
+/** Where a link of a file leads to: a page of the site, or else GitHub. */
+export function address(file: string, to: string, tree: Tree = disk): string {
   const [path = "", heading] = to.split("#");
   const target = normalize(join(dirname(file), path)).replace(/\/$/, "");
   const at = heading ? `#${heading}` : "";
