@@ -8,7 +8,8 @@ before:
 
 # The same commit gives the same bytes: no paths, no cgo and the commit's time.
 builds:
-  - id: pipberry
+  - &engine
+    id: pipberry
     main: ./cmd/pipberry
     binary: pipberry
     env: [CGO_ENABLED=0]
@@ -17,7 +18,8 @@ builds:
     flags: [-trimpath]
     ldflags: ["-s -w -X main.version={{ .Version }}"]
     mod_timestamp: "{{ .CommitTimestamp }}"
-  - id: pipberry-verify
+  - &verifier
+    id: pipberry-verify
     dir: verifier
     main: ./cmd/pipberry-verify
     binary: pipberry-verify
@@ -28,8 +30,16 @@ builds:
     ldflags: ["-s -w -X main.version={{ .Version }}"]
     mod_timestamp: "{{ .CommitTimestamp }}"
 
+  - <<: *engine
+    id: bottled
+    binary: bin/pipberry
+  - <<: *verifier
+    id: bottled-verify
+    binary: bin/pipberry-verify
+
 archives:
-  - ids: [pipberry, pipberry-verify]
+  - id: archives
+    ids: [pipberry, pipberry-verify]
     formats: [tar.gz]
     name_template: "pipberry_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     wrap_in_directory: true
@@ -43,9 +53,27 @@ archives:
       - {src: CHANGELOG.md, info: *built}
       - {src: examples/orders.jsonl, info: *built}
       - {src: examples/pipberry.yaml, info: *built}
+  # Homebrew takes a formula without bottles for one to compile, and refuses
+  # where Apple's compilers are old or missing. The tag is the oldest system.
+  - id: bottles
+    ids: [bottled, bottled-verify]
+    formats: [tar.gz]
+    name_template: >-
+      pipberry-{{ .Version }}.
+      {{- if eq .Os "darwin" }}{{ if eq .Arch "arm64" }}arm64_sonoma{{ else }}sonoma{{ end }}
+      {{- else }}{{ if eq .Arch "arm64" }}arm64_linux{{ else }}x86_64_linux{{ end }}{{ end }}.bottle
+    wrap_in_directory: "pipberry/{{ .Version }}"
+    builds_info: *built
+    files:
+      - {src: LICENSE, info: *built}
+      - {src: README.md, info: *built}
+      - {src: CHANGELOG.md, info: *built}
+      - {src: examples/orders.jsonl, dst: share/pipberry/examples/orders.jsonl, info: *built}
+      - {src: examples/pipberry.yaml, dst: share/pipberry/examples/pipberry.yaml, info: *built}
 
 sboms:
   - artifacts: archive
+    ids: [archives]
 
 checksum:
   name_template: checksums.txt
