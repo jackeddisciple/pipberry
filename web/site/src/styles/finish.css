@@ -1,3 +1,17 @@
+:where(.finish, .lens) > svg {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  clip-path: inset(0 calc(100% - var(--x) * 1%) 0 0);
+
+  path {
+    fill: none;
+    stroke: #d2d2d7;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+  }
+}
+
 /* Everything is where it is at the time --t, in ms, which home/clock.ts turns. */
 .finish {
   --x: calc((var(--t, 99) - var(--from)) / var(--span) * 100);
@@ -14,18 +28,6 @@
   > *,
   .lens > * {
     position: absolute;
-  }
-  svg {
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    clip-path: inset(0 calc(100% - var(--x) * 1%) 0 0);
-  }
-  path {
-    fill: none;
-    stroke: #d2d2d7;
-    stroke-width: 1.5;
-    vector-effect: non-scaling-stroke;
   }
   .lane {
     stroke: rgb(255 255 255 / 0.12);
@@ -162,22 +164,32 @@
     scale: calc(0.5 + 0.5 * var(--open));
     translate: -50% -50%;
 
-    svg {
+    > svg {
       clip-path: inset(0 calc(100% - clamp(0, var(--u), 100) * 1%) 0 0);
-    }
-    path {
-      stroke-width: 2;
+
+      path {
+        stroke-width: 2;
+      }
     }
     .now {
       inset-block: 0;
       background: rgb(255 255 255 / 0.25);
       translate: calc(var(--u) * 1cqi) 0;
     }
-    .bead {
-      width: 15px;
-      height: 15px;
-      margin: -7.5px;
-      translate: calc(var(--u) * 1cqi) calc((50 + var(--side) * (max(0, var(--hit) - var(--u)) * var(--comes) + max(0, var(--u) - var(--hit)) * var(--goes))) * 1cqi);
+    /* From up close it is two berries. One lands on the line and stays, the other one runs into it from below. */
+    .racer {
+      --before: max(0, var(--hit) - var(--u));
+
+      top: 0;
+      left: 0;
+      width: 2.5rem;
+      height: 2.5rem;
+      margin: -2.4375rem -1.25rem;
+      translate: calc((var(--hit) - var(--before)) * 1cqi) calc((50 + var(--from) * var(--before)) * 1cqi);
+
+      &.late {
+        margin-top: 0;
+      }
     }
   }
   .hit {
@@ -233,6 +245,86 @@
 
 [data-running] :is(.bead, .now) {
   opacity: 1;
+}
+
+.late:not([data-now]) {
+  visibility: hidden;
+}
+
+[data-now="comes"] {
+  --leaf: 22deg;
+}
+
+/* What follows on landing goes by the time of whoever looks on, and not by that of the race. */
+[data-now="landed"] {
+  .berry {
+    transform-origin: 50% 97%;
+    animation: lands 0.55s;
+  }
+  &:has(~ [data-now="landed"]) .berry {
+    animation: jolts 0.45s 0.04s;
+  }
+}
+.late[data-now="landed"] .berry {
+  transform-origin: 50% 5%;
+  animation: tumbles 1s linear forwards;
+}
+
+@keyframes lands {
+  0% {
+    scale: 1.12 0.92;
+  }
+  18% {
+    scale: 1.3 0.68;
+    --leaf: -30deg;
+  }
+  48% {
+    scale: 0.92 1.1;
+    --leaf: 16deg;
+  }
+  74% {
+    scale: 1.05 0.96;
+  }
+}
+
+@keyframes jolts {
+  30% {
+    translate: 0 -0.625rem;
+    scale: 0.95 1.07;
+    --leaf: -14deg;
+    animation-timing-function: cubic-bezier(0.33, 0, 0.67, 0.33);
+  }
+  66% {
+    translate: 0;
+    scale: 1.1 0.9;
+    --leaf: 18deg;
+  }
+}
+
+@keyframes tumbles {
+  0% {
+    scale: 1;
+    filter: none;
+    --leaf: 22deg;
+  }
+  12% {
+    scale: 1.36 0.6;
+    filter: grayscale(0.4) brightness(0.9);
+    --leaf: 62deg;
+  }
+  24% {
+    translate: 0;
+    rotate: 0deg;
+    scale: 1;
+    filter: grayscale(1) brightness(0.7);
+    animation-timing-function: cubic-bezier(0.33, 0, 0.67, 0.33);
+  }
+  100% {
+    translate: 0.75rem 11rem;
+    rotate: 150deg;
+    filter: grayscale(1) brightness(0.7);
+    --leaf: -30deg;
+  }
 }
 
 .cue {

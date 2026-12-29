@@ -422,12 +422,26 @@ describe.concurrent("whoever points at something sees it move", () => {
     await turn(context, page, card);
     const before = await page.locator(".finish").screenshot();
     const times = await listen(page, "[data-clock]");
+    const late = await page.locator(card).evaluateHandle((el) => {
+      const late: number[] = [];
+      const [clock, racer] = ["[data-clock]", ".late"].map((what) => el.querySelector(what) as Element);
+      const look = () => {
+        if (clock && racer && getComputedStyle(racer).visibility === "visible") late.push(Number.parseFloat(clock.textContent));
+        requestAnimationFrame(look);
+      };
+      look();
+      return late;
+    });
     await page.hover(card);
     await page.waitForSelector(`${card}[data-running]`);
     await page.mouse.move(2, 2);
     await context.expect.poll(() => clock(page)).toBe(47);
     const [, ...shown] = await times();
     context.expect(Math.min(...shown.map(Number.parseFloat))).toBeLessThan(5);
+    // Whoever comes too late is not seen while the picture goes back to its beginning.
+    const ran = await late.jsonValue();
+    context.expect(ran.length).toBeGreaterThan(0);
+    context.expect(ran).toEqual(ran.toSorted((a, b) => a - b));
     await context.expect.poll(async () => same(before, await page.locator(".finish").screenshot())).toBe(true);
     await page.hover(card);
     await context.expect.poll(() => clock(page)).toBeLessThan(47);
