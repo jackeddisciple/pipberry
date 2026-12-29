@@ -1,0 +1,15 @@
+/* The berry of the logo wherever it plays along. With --leaf it lifts its leaves, or lets them hang. */
+.berry {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+
+  path {
+    transform: rotate(var(--leaf, 0deg));
+    transform-origin: 50px 25px;
+  }
+  path + path {
+    transform: rotate(calc(var(--leaf, 0deg) * -1));
+  }
+}

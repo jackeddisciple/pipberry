@@ -44,7 +44,7 @@ export const before = Array.from({ length: SEEN }, (_, i) => event(LAST - i, (SE
 export const count = (n: number) => n.toLocaleString("en-US");
 
 /** What happens to an event, one after the other, and for how many ms each step is shown. */
-const steps = { written: 620, stored: 380, committed: 640, read: 640, done: 760 };
+const steps = { written: 800, stored: 500, committed: 640, read: 800, done: 750 };
 /** And what happens to the events when the server is lost: nothing. */
 const loss = { lost: 1500, replaced: 1100 };
 /** After so many events. */

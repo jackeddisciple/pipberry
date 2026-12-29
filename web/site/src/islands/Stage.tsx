@@ -4,8 +4,8 @@ import * as m from "motion/react-m";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bucket, Crown, Server } from "../icons.ts";
 import { useLive, useStill } from "./live.ts";
-import { ease, Motion } from "./Motion.tsx";
-import { type Act, acts, agents, last, lasts, type Put, phases, record, scene, standing } from "./story.ts";
+import { Motion } from "./Motion.tsx";
+import { type Act, acts, agents, last, lasts, type Put, phases, record, scene, standing, way } from "./story.ts";
 
 const says: Record<Act, [title: string, text: string]> = {
   commit: ["Commit", "The owner creates the next record. The store takes it only if nobody has."],
@@ -19,6 +19,9 @@ const narrow = { width: 64, height: 54, step: 82, top: 96, agents: 272, spots: [
 
 /** After its last phase an act rests until somebody looks on. */
 const rest = last + 1;
+
+/** The chain is there to be followed, so it moves slower than what answers to a pointer. */
+const calm = { type: "spring", stiffness: 190, damping: 25 } as const;
 
 const useBrowserLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
@@ -73,9 +76,10 @@ export function Stage() {
   const spot = (who: Put["agent"]) => w * (g.spots[agents.indexOf(who)] ?? 0);
 
   return (
-    <Motion>
+    <Motion transition={calm}>
       <div className="stage">
-        <div ref={box} className={`scene ${width ? "ready" : ""}`} data-live="">
+        {/* Whoever only scrolls by gets to see one act, which is played to its end. */}
+        <div ref={box} className={`scene ${width ? "ready" : ""}`} data-live="1000">
           <div className="scene-label">
             <HugeiconsIcon icon={Bucket} size={16} aria-hidden />
             <span>your bucket</span>
@@ -91,7 +95,7 @@ export function Stage() {
                     key={`${at.turn}-${put.agent}`}
                     put={put}
                     phase={at.phase}
-                    late={now.act === "takeover"}
+                    delay={((phases[now.act][1] ?? way) - way) / 1000}
                     from={[spot(put.agent), g.agents - 6]}
                     to={[x(put.slot) + (now.puts.filter((p) => p.slot === put.slot).length > 1 ? (spot(put.agent) > x(put.slot) ? 14 : -14) : 0), g.top + g.height + 8]}
                   />
@@ -184,7 +188,8 @@ export function Stage() {
 interface BeamProps {
   put: Put;
   phase: number;
-  late: boolean;
+  /** After how many s it leaves. */
+  delay: number;
   from: [number, number];
   to: [number, number];
 }
@@ -192,7 +197,7 @@ interface BeamProps {
 const answers = { 200: ["200", "created"], 412: ["412", "taken"], lost: ["no answer"] };
 
 /** A request on its way to a slot, and what comes back. */
-function Beam({ put, phase, late, from: [ax, ay], to: [sx, sy] }: BeamProps) {
+function Beam({ put, phase, delay, from: [ax, ay], to: [sx, sy] }: BeamProps) {
   const up = `M${ax} ${ay}C${ax} ${ay - 70} ${sx} ${sy + 76} ${sx} ${sy}`;
   const down = `M${sx} ${sy}C${sx} ${sy + 76} ${ax} ${ay - 70} ${ax} ${ay}`;
   const back = put.answer === "lost" && phase >= 3;
@@ -201,7 +206,7 @@ function Beam({ put, phase, late, from: [ax, ay], to: [sx, sy] }: BeamProps) {
   const [cx, cy] = [(ax + sx) / 2, (ay + sy) / 2 + 2];
   return (
     <m.g exit={{ opacity: 0, transition: { duration: 0.3 } }}>
-      {phase === 0 && <Comet d={up} delay={late ? 0.55 : 0} />}
+      {phase === 0 && <Comet d={up} delay={delay} />}
       {phase >= 1 && <m.path className={`beam ${kind}`} d={up} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }} />}
       {back && <Comet d={down} />}
       {phase >= 2 && (
@@ -219,13 +224,14 @@ function Beam({ put, phase, late, from: [ax, ay], to: [sx, sy] }: BeamProps) {
 }
 
 function Comet({ d, delay = 0 }: { d: string; delay?: number }) {
+  const evenly = { duration: way / 1000, ease: "linear", delay } as const;
   return (
     <m.path
       className="comet"
       d={d}
       initial={{ pathLength: 0, pathOffset: 0, opacity: 0 }}
-      animate={{ pathLength: [0, 0.35, 0.35, 0], pathOffset: [0, 0.08, 0.6, 1], opacity: [0, 1, 1, 0] }}
-      transition={{ duration: 0.95, ease, delay, times: [0, 0.25, 0.7, 1] }}
+      animate={{ pathLength: [0, 0.3, 0.3, 0], pathOffset: [0, 0.1, 0.7, 1], opacity: [0, 1, 1, 0] }}
+      transition={{ ...evenly, times: [0, 0.3, 0.8, 1], opacity: { ...evenly, times: [0, 0.1, 0.8, 1] } }}
     />
   );
 }

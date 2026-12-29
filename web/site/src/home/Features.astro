@@ -4,6 +4,8 @@ import { facts } from "../facts.ts";
 import { finish } from "../finish.ts";
 import { Agreement, Api, Heartbeat, Layers, Recycle, Restore, Route, Users } from "../icons.ts";
 import { Failover } from "../islands/Failover.tsx";
+import { leaves, pips } from "../logo.ts";
+import { Berry } from "../parts/Berry.tsx";
 import Icon from "../parts/Icon.astro";
 import Logo from "../parts/Logo.astro";
 import Finish from "./Finish.astro";
@@ -24,6 +26,19 @@ const clients = [
   ["Go", "TypeScript", "CLI", "curl"],
   ["Connect", "gRPC", "gRPC-Web", "JSON"],
 ];
+
+/** The way of each group to the segment, and how its pips go on from there to their place in the berry, from the bottom up. */
+const groups = Array.from({ length: 8 }, (_, i) => 23 + i * 22);
+const wire = (y = 100) => `M62 ${y}C140 ${y} 130 100 206 100`;
+const inBox = "translate(224 71.4) scale(0.56)";
+const arrivals = pips.toReversed().map(({ cx, cy, r, fill }, n) => {
+  const [x, y] = [224 + cx * 0.56, 71.4 + cy * 0.56];
+  return { fill, r: r * 0.56, way: `${wire(groups[(n * 3 + 3) % 8])}S${x - 12} ${y} ${x} ${y}` };
+});
+
+/** The log that a restart reads: up to the checkpoint nothing, from there to its head everything, in as much time as it takes. */
+const ticks = Array.from({ length: 34 }, (_, i) => 16 + i * 8.6);
+const [mark, head] = [22, 33];
 ---
 
 <section class="wrap block-space" id="features">
@@ -60,20 +75,18 @@ const clients = [
     <article class="card" data-live>
       <div class="art">
         <svg class="drawing" viewBox="0 0 320 200" aria-hidden="true">
-          {Array.from({ length: 8 }, (_, i) => {
-            const y = 23 + i * 22;
-            const d = `M62 ${y}C140 ${y} 130 100 206 100`;
-            return (
-              <g>
-                <path d={d} class="wire" />
-                <path d={d} class="flow" style={`animation-delay:${-((i * 7) % 8) * 0.3}s`} pathLength="100" />
-                <rect x="24" y={y - 7} width="14" height="14" rx="4" class="solid" />
-                <rect x="44" y={y - 7} width="14" height="14" rx="4" class="solid" />
-              </g>
-            );
-          })}
-          <rect x="208" y="52" width="88" height="96" rx="16" class="solid lit-edge" />
-          {[0, 1, 2, 3, 4].map((i) => <rect x="222" y={67 + i * 14} width={[60, 44, 60, 52, 34][i]} height="6" rx="3" class="stripe" style={`animation-delay:${i * 0.14}s`} />)}
+          {groups.map((y) => (
+            <path d={wire(y)} class="wire" />
+            <rect x="24" y={y - 7} width="14" height="14" rx="4" class="solid" />
+            <rect x="44" y={y - 7} width="14" height="14" rx="4" class="solid" />
+          ))}
+          {arrivals.map(({ way }, n) => <path d={way} class="trail" pathLength="100" style={{ "--n": n }} />)}
+          <g class="segment">
+            <rect x="208" y="52" width="88" height="96" rx="16" class="solid lit-edge" />
+            <g transform={inBox}>{leaves.map((leaf) => <path {...leaf} class="sprout" />)}</g>
+            {arrivals.map(({ way, ...pip }, n) => <circle {...pip} class="arrival" style={{ "--n": n, "offset-path": `path('${way}')` }} />)}
+          </g>
+          <g transform={inBox}><g class="sent"><Berry width={100} height={100} /></g></g>
         </svg>
       </div>
       <h3><a href={`${base}cost/`}><Icon icon={Layers} size={20} />One upload for many groups</a></h3>
@@ -82,10 +95,17 @@ const clients = [
 
     <article class="card" data-live>
       <div class="art">
-        <svg class="drawing" viewBox="0 0 320 200" aria-hidden="true">
-          {Array.from({ length: 34 }, (_, i) => <rect x={16 + i * 8.6} y={i === 22 ? 62 : 82} width="3" height={i === 22 ? 76 : 36} rx="1.5" class={i < 22 ? "past" : i === 22 ? "mark" : "tail"} style={i > 22 ? `animation-delay:${(i - 22) * 0.07}s` : undefined} />)}
-          <text x="206" y="48" text-anchor="middle">checkpoint</text>
-          <text x="301" y="146" text-anchor="end">head</text>
+        <svg class="drawing restart" viewBox="0 0 320 200" style={{ "--sprint": facts.recovery.value.replace(" ", "") }} aria-hidden="true">
+          {ticks.map((x, i) => i === mark
+            ? <rect x={x} y="62" width="3" height="76" rx="1.5" class="mark" />
+            : <rect x={x} y="82" width="3" height="36" rx="1.5" class={i < mark ? "past" : "tail"} style={i > mark ? { "--at": (i - mark) / (head - mark) } : undefined} />)}
+          <text x={(ticks[mark] ?? 0) + 1.5} y="158" text-anchor="middle">checkpoint</text>
+          <text x={(ticks[head] ?? 0) + 3} y="158" text-anchor="end">head</text>
+          <text x="248" y="70" text-anchor="middle" class="took">{facts.recovery.value}</text>
+          <g class="runner" style={{ "--back": `${(ticks[mark] ?? 0) - (ticks[head] ?? 0)}px` }}>
+            <path d="M262 60h16M256 68h22M264 76h14" class="wind" />
+            <g class="runs"><Berry x={(ticks[head] ?? 0) + 1.5 - 17} y={82 - 17 * 1.946} width={34} height={34} /></g>
+          </g>
         </svg>
       </div>
       <h3><a href={`${base}protocols/recovery/`}><Icon icon={Restore} size={20} />Back in half a second</a></h3>

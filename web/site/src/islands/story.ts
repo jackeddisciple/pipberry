@@ -80,15 +80,17 @@ export function record(slot: number): Entry {
   return { slot, kind: s.act === "takeover" ? "epoch" : "append", epoch: firstEpoch + round + (taken ? 1 : 0), by: s.owner };
 }
 
+/** For how many ms a request is on its way to the store. */
+export const way = 1250;
 /** When a scene's phases start, in ms: requests leave, the store decides,
  * answers arrive, and who did not get one reads the log. */
 export const phases: Record<Act, readonly number[]> = {
-  commit: [0, 950, 1350, 2100],
-  lost: [0, 950, 1500, 2700],
-  takeover: [0, 1500, 1950, 2900],
-  fenced: [0, 950, 1400, 2300],
+  commit: [0, way, 1750, 2700],
+  lost: [0, way, 1950, 3500],
+  takeover: [0, 700 + way, 2550, 3750],
+  fenced: [0, way, 1850, 3000],
 };
-export const lasts: Record<Act, number> = { commit: 4200, lost: 5400, takeover: 5600, fenced: 5000 };
+export const lasts: Record<Act, number> = { commit: 4800, lost: 6200, takeover: 6450, fenced: 5700 };
 export const last = 3;
 
 export interface Standing {

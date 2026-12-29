@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { acts, agents, first, last, phases, record, scene, standing } from "../src/islands/story.ts";
+import { acts, agents, first, last, phases, record, scene, standing, way } from "../src/islands/story.ts";
 
 const turns = Array.from({ length: 60 }, (_, i) => i);
 
@@ -60,5 +60,6 @@ test("every act has a time for each of its phases", () => {
   for (const act of acts) {
     expect(phases[act]).toHaveLength(last + 1);
     expect([...phases[act]]).toEqual([...phases[act]].sort((a, b) => a - b));
+    expect(phases[act][1]).toBeGreaterThanOrEqual(way);
   }
 });

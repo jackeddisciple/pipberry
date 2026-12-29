@@ -129,41 +129,117 @@
   }
 }
 
-@keyframes fall {
-  from {
-    background: #d6d6dc;
-    transform: none;
-  }
-}
-
 @media (max-width: 45rem) {
   .ticks i:nth-child(2n) {
     display: none;
   }
 }
 
-.asked {
-  --fall: fall;
-}
-
+/* The berry rolls over the events and flattens them, up to those that the failure needs. */
 .ticks {
+  --berry: 2.125rem;
+
+  container-type: inline-size;
+  position: relative;
   display: flex;
   gap: 2px;
   height: 2.75rem;
+  margin-top: 1.5rem;
 
   i {
     flex: 1;
     border-radius: 2px;
     background: #232327;
     transform: scaleY(0.4);
-    animation: var(--fall, none) 0.7s var(--ease) backwards;
+    transform-origin: 50% 100%;
 
     &.kept {
       background: var(--pink);
       box-shadow: 0 0 12px rgb(255 92 147 / 0.6);
       transform: none;
-      animation: none;
     }
+  }
+  .roller {
+    position: absolute;
+    bottom: calc(1.1rem - var(--berry) * 0.027);
+    left: calc(var(--kept) * 100% + 0.25rem);
+    width: var(--berry);
+    height: var(--berry);
+  }
+  .berry {
+    transform-origin: 50% 60%;
+  }
+}
+
+.asked {
+  --roll: 1.25s;
+
+  i:not(.kept) {
+    --under: calc(0.15s + (1 - var(--at)) * var(--roll));
+
+    animation:
+      fall 0.32s var(--under) backwards,
+      fade 0.6s var(--under) backwards;
+  }
+  .roller {
+    animation:
+      rolls var(--roll) 0.2s linear backwards,
+      bump 0.5s calc(0.2s + var(--roll));
+  }
+  .berry {
+    animation:
+      turns var(--roll) 0.2s linear backwards,
+      halts 0.6s calc(0.2s + var(--roll));
+  }
+}
+
+@keyframes fall {
+  from {
+    transform: none;
+  }
+  30% {
+    transform: scaleY(0.3);
+  }
+}
+
+@keyframes fade {
+  from {
+    background: #d6d6dc;
+  }
+}
+
+@keyframes rolls {
+  from {
+    transform: translateX(calc((1 - var(--kept)) * 100cqi));
+  }
+}
+
+@keyframes turns {
+  from {
+    rotate: 1080deg;
+  }
+}
+
+@keyframes bump {
+  30% {
+    transform: translateX(0.625rem);
+    animation-timing-function: ease-in-out;
+  }
+}
+
+@keyframes halts {
+  12% {
+    scale: 0.8 1.16;
+    --leaf: 24deg;
+  }
+  40% {
+    rotate: 12deg;
+    scale: 1.06 0.95;
+    --leaf: -20deg;
+  }
+  70% {
+    rotate: -5deg;
+    --leaf: 8deg;
   }
 }
 

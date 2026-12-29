@@ -1,9 +1,11 @@
 import { HugeiconsIcon } from "@hugeicons/react";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
-import { type KeyboardEvent, useId, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, useId, useRef, useState } from "react";
 import type { Bug } from "../facts.ts";
 import { ArrowRight, Bug as Beetle } from "../icons.ts";
+import { Berry } from "../parts/Berry.tsx";
+import { useLive } from "./live.ts";
 import { ease, Motion } from "./Motion.tsx";
 
 const ticks = Array.from({ length: 96 }, (_, i) => i);
@@ -13,16 +15,20 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** The planted bugs: what each does, what notices, and how little is left of the run. */
 export function Bugs({ bugs }: { bugs: Bug[] }) {
   const [at, setAt] = useState(0);
-  const [asked, setAsked] = useState(false);
+  /** How often the berry has gone over the events of a run. */
+  const [rounds, setRounds] = useState(0);
   const wish = useRef<ReturnType<typeof setTimeout>>(undefined);
   const list = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const id = useId();
+  const again = () => setRounds((n) => n + 1);
+  useLive(panel, (on) => on && !panel.current?.querySelector(".ticks")?.getAnimations({ subtree: true }).length && again());
   const bug = bugs[at];
   if (!bug) return null;
 
   const show = (i: number) => {
     clearTimeout(wish.current);
-    setAsked(true);
+    again();
     setAt(i);
   };
   const keys = (e: KeyboardEvent) => {
@@ -61,7 +67,7 @@ export function Bugs({ bugs }: { bugs: Bug[] }) {
             </button>
           ))}
         </div>
-        <div className="bug" role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${at}`}>
+        <div ref={panel} className="bug" role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${at}`} data-live="">
           <AnimatePresence mode="wait" initial={false}>
             <m.div key={bug.name} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.22, ease }}>
               <p className="bug-name">
@@ -92,10 +98,13 @@ export function Bugs({ bugs }: { bugs: Bug[] }) {
                     <b>{count(bug.left)}</b> left to read
                   </span>
                 </p>
-                <div className={`ticks ${asked ? "asked" : ""}`} aria-hidden="true">
+                <div key={rounds} className={`ticks ${rounds ? "asked" : ""}`} style={{ "--kept": kept / ticks.length } as CSSProperties} aria-hidden="true">
                   {ticks.map((i) => (
-                    <i key={i} className={i < kept ? "kept" : ""} style={{ animationDelay: `${0.25 + (ticks.length - i) * 0.006}s` }} />
+                    <i key={i} className={i < kept ? "kept" : ""} style={{ "--at": i / ticks.length } as CSSProperties} />
                   ))}
+                  <span className="roller">
+                    <Berry />
+                  </span>
                 </div>
               </div>
               <div className="bug-links">

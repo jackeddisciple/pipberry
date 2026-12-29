@@ -1,6 +1,10 @@
 ---
 import { base } from "../address.ts";
 import { bugs, damage, facts } from "../facts.ts";
+import { Pause, Play } from "../icons.ts";
+import { Berry } from "../parts/Berry.tsx";
+import Icon from "../parts/Icon.astro";
+import "../styles/berry.css";
 import "../styles/numbers.css";
 
 const million = (Number(facts.soak.value) / 1e6).toFixed(1);
@@ -12,11 +16,27 @@ const numbers = [
 ];
 ---
 
-<section class="numbers wrap" aria-label="In numbers">
-  {numbers.map((n) => (
-    <a href={n.href} data-live>
-      <strong><span data-count={n.value.replaceAll(",", "")}>{n.value}</span>{n.of && <small> of {n.of}</small>}</strong>
-      <span>{n.says}</span>
-    </a>
-  ))}
+<section class="numbers" aria-label="In numbers">
+  <div class="strip" data-strip>
+    <span class="walker"><Berry /></span>
+    <div class="track">
+      {[false, true].map((again) => (
+        <ul class:list={{ again }} aria-hidden={again ? "true" : undefined}>
+          {numbers.map((n) => (
+            <li>
+              <a href={n.href} tabindex={again ? -1 : undefined} data-live>
+                <strong><span data-count={n.value.replaceAll(",", "")}>{n.value}</span>{n.of && <small> of {n.of}</small>}</strong>
+                <span>{n.says}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      ))}
+    </div>
+  </div>
+  <button type="button" class="hold" aria-label="Hold the numbers" aria-pressed="false"><Icon icon={Pause} size={16} /><Icon icon={Play} size={16} /></button>
 </section>
+
+<script>
+  import "./strip.ts";
+</script>

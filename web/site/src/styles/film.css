@@ -12,7 +12,7 @@
   pointer-events: none;
 
   &::before {
-    content: "Hover to play";
+    content: "Hover to replay";
   }
   [data-on] & {
     opacity: 0;
@@ -21,7 +21,7 @@
 
 @media (hover: none) {
   .hint::before {
-    content: "Tap to play";
+    content: "Tap to replay";
   }
   /* Or the tap would follow the link of the card. */
   .card.clip :is(.film, .finish) {

@@ -30,23 +30,213 @@ const listen = async (page: Page, what: string) => {
     });
   return () => said.jsonValue();
 };
+/** Counts from now on how often a part of the page begins to move. */
+const begins = async (page: Page, part: string) => {
+  const times = await page
+    .locator(part)
+    .first()
+    .evaluateHandle((el) => {
+      const times: number[] = [];
+      el.addEventListener("live", (e) => (e as CustomEvent<boolean>).detail && times.push(performance.now()));
+      return times;
+    });
+  return async () => (await times.jsonValue()).length;
+};
+/** Lets a part of the page that somebody has come by have its turn. */
+const turn = async (context: TestContext, page: Page, part: string) => {
+  await page.locator(`${part}[data-on]`).first().waitFor();
+  await page.locator(`${part}:not([data-on], [data-told], [data-running])`).first().waitFor();
+  await context.expect.poll(() => still(page, part)).toBe(true);
+};
 /** The newest line of the bucket at the top of the page. */
 const newest = async (page: Page) => (await page.locator(".keep li.fresh > div > *").allTextContents()).join(" ").trim();
 /** How many ms the clock of the race shows. */
 const clock = async (page: Page) => Number.parseFloat((await text(page, "[data-clock]")) ?? "");
 const act = (page: Page) => page.evaluate(() => document.querySelector(".acts [aria-current] strong")?.textContent);
 
-describe.concurrent("nothing moves by itself", () => {
-  test.for([".relay", ".stage", ".numbers", "#features .clip", "#features .two", "#evidence .bugs", "#evidence .clip", "#demo", "#use", "#cost", "#limits", ".start"])(
-    "%s",
+describe.concurrent("whoever comes by sees it move once", () => {
+  const card = (n: number) => `#features .card:nth-of-type(${n})`;
+  const [race, failover, upload, restart, readers, belt, spans, speaks] = [card(1), card(2), card(3), card(4), card(5), card(6), card(7), card(8)];
+
+  test.for([".glass", ".scene", race, failover, upload, restart, readers, belt, spans, speaks, ".bug", "#evidence .clip", ".start [data-live]"])(
+    "%s, and again for a pointer",
     async (part, context) => {
       const page = await open(context);
+      const times = await begins(page, part);
       await show(page, part);
-      await page.waitForLoadState("networkidle");
-      await page.waitForTimeout(700);
-      context.expect(await still(page, "body")).toBe(true);
+      await turn(context, page, part);
+      await page.waitForTimeout(500);
+      context.expect(await times()).toBe(1);
+      await page.hover(part);
+      await context.expect.poll(times).toBe(2);
     },
   );
+
+  /** Stops the story of a card at its very end. */
+  const end = (page: Page, card: string) =>
+    page.locator(card).evaluate((el) => {
+      el.setAttribute("data-told", "");
+      const parts = el.getAnimations({ subtree: true });
+      for (const part of parts) {
+        part.pause();
+        part.currentTime = Number(part.effect?.getComputedTiming().endTime) - 0.1;
+      }
+      return parts.length;
+    });
+  /** Where each part of a card is, how large, and in which colors. What moves is drawn less sharp, so pictures do not tell. */
+  const places = (page: Page, card: string) =>
+    page.locator(`${card} .art :not(g, .sent *)`).evaluateAll((parts) =>
+      parts.flatMap((part) => {
+        const { x, y, width, height } = part.getBoundingClientRect();
+        const { opacity, visibility, fill, backgroundColor } = getComputedStyle(part);
+        return [x, y, width, height, 255 * Number(opacity), 255 * Number(visibility === "visible"), ...(fill + backgroundColor).split(/[^\d.]+/).map(Number)];
+      }),
+    );
+
+  test.for([upload, restart, readers, spans])("%s ends as it is drawn", async (card, context) => {
+    const page = await open(context);
+    await show(page, card);
+    await turn(context, page, card);
+    const drawn = await places(page, card);
+    context.expect(await end(page, card)).toBeGreaterThan(0);
+    const ends = await places(page, card);
+    context.expect(ends).toHaveLength(drawn.length);
+    context.expect(Math.max(...ends.map((n, i) => Math.abs(n - (drawn[i] ?? 0))))).toBeLessThan(1);
+  });
+
+  test("what is kept and what is not go on by one round", async (context) => {
+    const page = await open(context);
+    await show(page, belt);
+    await turn(context, page, belt);
+    const drawn = await page.locator(`${belt} .art`).screenshot();
+    context.expect(await end(page, belt)).toBe(1);
+    context.expect(await same(drawn, await page.locator(`${belt} .art`).screenshot())).toBe(true);
+  });
+
+  test("but not before the berry of the heading is where it belongs", async (context) => {
+    const page = await open(context, "", { ...desk, viewport: { width: 1440, height: 1200 } });
+    const times = await begins(page, ".glass");
+    await page.waitForSelector("h1.playing");
+    await page.waitForTimeout(1500);
+    context.expect(await page.locator("h1.playing").count()).toBe(1);
+    context.expect(await times()).toBe(0);
+    await page.waitForSelector("h1.begun:not(.playing)");
+    await context.expect.poll(times).toBe(1);
+  });
+
+  test("but not whoever only scrolls past", async (context) => {
+    const page = await open(context);
+    const times = await begins(page, race);
+    await page.waitForLoadState("networkidle");
+    await page.locator(race).evaluate(async (el) => {
+      el.scrollIntoView({ block: "center", behavior: "instant" });
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+      scrollBy({ top: 2500, behavior: "instant" });
+    });
+    await page.waitForTimeout(700);
+    context.expect(await times()).toBe(0);
+  });
+
+  test.for(["#demo", "#cost", "#limits"])("%s moves for nobody but whoever uses it", async (part, context) => {
+    const page = await open(context);
+    await show(page, part);
+    await page.waitForLoadState("networkidle");
+    await page.waitForTimeout(700);
+    context.expect(await still(page, "body")).toBe(true);
+  });
+});
+
+describe.concurrent("the numbers", () => {
+  const strip = (page: Page) =>
+    page.locator("[data-strip]").evaluate((el) => {
+      const [first, second] = [...el.querySelectorAll("ul")].map((ul) => ({ x: ul.getBoundingClientRect().x, width: ul.offsetWidth }));
+      const { a, b } = new DOMMatrix(getComputedStyle(el.querySelector(".walker") as Element).transform);
+      return { first, second, room: el.clientWidth, lean: (Math.atan2(b, a) * 180) / Math.PI };
+    });
+  /** How many px they go to the left in half a second. */
+  const goes = async (page: Page) => {
+    const [before, , after] = [await strip(page), await page.waitForTimeout(500), await strip(page)];
+    const [from, to, round] = [before.first?.x ?? 0, after.first?.x ?? 0, after.first?.width ?? 1];
+    return (from - to + round) % round;
+  };
+  const rest = (context: TestContext, page: Page) => context.expect.poll(() => goes(page)).toBeLessThan(0.5);
+  const go = (context: TestContext, page: Page) => context.expect.poll(() => goes(page)).toBeGreaterThan(10);
+  const come = async (context: TestContext, how = desk) => {
+    const page = await open(context, "", how);
+    await show(page, "[data-strip]");
+    await go(context, page);
+    return page;
+  };
+
+  test.for([360, 1440, 2560])("go by without a seam, %i px wide", async (width, context) => {
+    const page = await come(context, { ...desk, viewport: { width, height: 900 } });
+    const { first, second, room } = await strip(page);
+    await context.expect.poll(async () => new Set(await page.locator("[data-strip] ul").allTextContents()).size).toBe(1);
+    context.expect((second?.x ?? 0) - (first?.x ?? 0)).toBeCloseTo(first?.width ?? 0, 1);
+    context.expect(first?.width).toBeGreaterThanOrEqual(room);
+    context.expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+
+  test("stop for a pointer, and the berry on them with it", async (context) => {
+    const page = await come(context);
+    const leans = [];
+    for (let i = 0; i < 8; i++) leans.push((await strip(page)).lean, await page.waitForTimeout(70));
+    context.expect(Math.max(...leans.map(Number).filter(Number.isFinite))).toBeGreaterThan(5);
+    await page.hover("[data-strip]");
+    await rest(context, page);
+    context.expect(Math.abs((await strip(page)).lean)).toBeLessThan(0.5);
+    await page.mouse.move(2, 2);
+    await go(context, page);
+  });
+
+  test("can be held", async (context) => {
+    const page = await come(context);
+    const button = page.getByRole("button", { name: "Hold the numbers" });
+    await button.click();
+    await rest(context, page);
+    context.expect(await button.getAttribute("aria-pressed")).toBe("true");
+    await button.click();
+    await go(context, page);
+  });
+
+  test("bring what a keyboard has reached to the middle", async (context) => {
+    const page = await come(context);
+    await page.focus(".hold");
+    await page.keyboard.press("Shift+Tab");
+    await rest(context, page);
+    const { left, right } = await page.evaluate(() => document.activeElement?.getBoundingClientRect() ?? { left: 0, right: 0 });
+    context.expect(Math.abs((left + right) / 2 - 720)).toBeLessThan(2);
+    await page.keyboard.press("Tab");
+    await go(context, page);
+  });
+
+  test("can be pulled along, and whoever pulls does not mean the link", async (context) => {
+    const page = await come(context);
+    const address = page.url();
+    const { x, y, width, height } = (await page.locator("[data-strip]").boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
+    await page.mouse.move(x + width * 0.7, y + height * 0.6);
+    await rest(context, page);
+    const before = (await strip(page)).first?.x ?? 0;
+    await page.mouse.down();
+    await page.mouse.move(x + width * 0.7 + 120, y + height * 0.6, { steps: 6 });
+    const { first } = await strip(page);
+    const round = first?.width ?? 1;
+    context.expect(((first?.x ?? 0) - before + round) % round).toBeCloseTo(120, 0);
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    context.expect(page.url()).toBe(address);
+  });
+
+  test.for([
+    ["asks for less motion", { reducedMotion: "reduce" }],
+    ["has no scripts", { javaScriptEnabled: false }],
+  ] as const)("stand side by side for who %s", async ([, how], context) => {
+    const page = await open(context, "", { ...desk, ...how });
+    const { x, width } = (await page.locator(".numbers li:visible").last().boundingBox()) ?? { x: 0, width: 0 };
+    context.expect(await page.locator(".numbers li:visible").count()).toBe(4);
+    context.expect(x + width).toBeLessThanOrEqual(1440);
+    context.expect(await page.locator(".walker:visible, .hold:visible").count()).toBe(0);
+  });
 });
 
 describe.concurrent("the berry of the logo", () => {
@@ -166,13 +356,23 @@ describe.concurrent("whoever points at something sees it move", () => {
     const page = await open(context);
     await page.waitForSelector(".relay.ready");
     context.expect(await newest(page)).toBe("Shipment left Singapore 4,218,908");
-    await page.hover(".keep");
-    await page.waitForFunction(() => {
-      const [line, reader] = [".keep li.fresh small", "[data-way=out] small"].map((what) => document.querySelector(what)?.textContent);
-      return line === "4,218,909" && reader === "Freight billed";
+    const seen = await page.locator(".relay").evaluateHandle((el) => {
+      const seen: string[] = [];
+      const note = () => {
+        const now = [".keep li.fresh small", "[data-way=out] small"].map((what) => el.querySelector(what)?.textContent).join(" ");
+        if (now !== seen.at(-1)) seen.push(now);
+      };
+      new MutationObserver(note).observe(el, { subtree: true, childList: true, characterData: true, attributes: true });
+      return seen;
     });
+    const checkout = await listen(page, '.app:has-text("Checkout") small');
+    await page.hover(".keep");
+    await context.expect.poll(checkout).toContain("Writing");
     await page.mouse.move(2, 500);
     await context.expect.poll(() => page.locator("[data-way=out] small").allTextContents()).toEqual(["Invoice opened", "Low risk", "+1 order"]);
+    const all = await seen.jsonValue();
+    context.expect(all).toContain("4,218,909 Freight billed");
+    context.expect(all.indexOf("4,218,909 Freight billed")).toBeLessThan(all.indexOf("4,218,909 Invoice opened"));
     await context.expect.poll(() => still(page, ".relay")).toBe(true);
     await page.waitForTimeout(1000);
     context.expect(await still(page, ".relay")).toBe(true);
@@ -219,16 +419,29 @@ describe.concurrent("whoever points at something sees it move", () => {
     const page = await open(context);
     const card = "#features .clip";
     await show(page, card);
-    await page.waitForLoadState("networkidle");
-    await page.waitForTimeout(700);
+    await turn(context, page, card);
     const before = await page.locator(".finish").screenshot();
     const times = await listen(page, "[data-clock]");
+    const late = await page.locator(card).evaluateHandle((el) => {
+      const late: number[] = [];
+      const [clock, racer] = ["[data-clock]", ".late"].map((what) => el.querySelector(what) as Element);
+      const look = () => {
+        if (clock && racer && getComputedStyle(racer).visibility === "visible") late.push(Number.parseFloat(clock.textContent));
+        requestAnimationFrame(look);
+      };
+      look();
+      return late;
+    });
     await page.hover(card);
     await page.waitForSelector(`${card}[data-running]`);
     await page.mouse.move(2, 2);
     await context.expect.poll(() => clock(page)).toBe(47);
     const [, ...shown] = await times();
     context.expect(Math.min(...shown.map(Number.parseFloat))).toBeLessThan(5);
+    // Whoever comes too late is not seen while the picture goes back to its beginning.
+    const ran = await late.jsonValue();
+    context.expect(ran.length).toBeGreaterThan(0);
+    context.expect(ran).toEqual(ran.toSorted((a, b) => a - b));
     await context.expect.poll(async () => same(before, await page.locator(".finish").screenshot())).toBe(true);
     await page.hover(card);
     await context.expect.poll(() => clock(page)).toBeLessThan(47);
@@ -238,10 +451,9 @@ describe.concurrent("whoever points at something sees it move", () => {
     const page = await open(context);
     const card = "#evidence .clip";
     await show(page, card);
-    await page.waitForLoadState("networkidle");
-    context.expect(await film(page, card)).toEqual({ at: 0, plays: false, ended: false });
+    await context.expect.poll(async () => (await film(page, card)).ended).toBe(true);
     await page.hover(card);
-    await context.expect.poll(async () => (await film(page, card)).at).toBeGreaterThan(0.3);
+    await context.expect.poll(async () => (await film(page, card)).plays).toBe(true);
     await page.mouse.move(2, 2);
     await context.expect.poll(async () => (await film(page, card)).ended).toBe(true);
     await page.hover(card);
@@ -263,7 +475,6 @@ describe.concurrent("whoever points at something sees it move", () => {
   test("an act of the story plays, and ends in a picture that stays", async (context) => {
     const page = await open(context);
     await show(page, ".stage");
-    context.expect(await act(page)).toBeUndefined();
     await page.hover('.acts button:has-text("Takeover")');
     await context.expect.poll(() => act(page)).toBe("Takeover");
     await page.waitForTimeout(3000);
@@ -271,6 +482,31 @@ describe.concurrent("whoever points at something sees it move", () => {
     await page.waitForTimeout(3000);
     context.expect(await still(page, ".scene")).toBe(true);
     context.expect(await act(page)).toBe("Takeover");
+  });
+
+  test("a request is seen on its whole way to the store", async (context) => {
+    const page = await open(context);
+    await show(page, ".scene");
+    await turn(context, page, ".scene");
+    const way = page.evaluate(
+      () =>
+        new Promise<{ head: number; seen: number }[]>((yes) => {
+          const way: { head: number; seen: number }[] = [];
+          const look = () => {
+            const comet = document.querySelector(".comet");
+            if (comet) {
+              const { strokeDasharray, strokeDashoffset, opacity } = getComputedStyle(comet);
+              way.push({ head: Number.parseFloat(strokeDasharray) - Number.parseFloat(strokeDashoffset), seen: Number(opacity) });
+            } else if (way.length) return yes(way);
+            requestAnimationFrame(look);
+          };
+          look();
+        }),
+    );
+    await page.click('.acts button:has-text("Commit")');
+    const between = (await way).filter(({ head }) => head > 0.35 && head < 0.85);
+    context.expect(between.length).toBeGreaterThan(3);
+    for (const { seen } of between) context.expect(seen).toBeGreaterThan(0.9);
   });
 
   test("a bug says what it breaks", async (context) => {

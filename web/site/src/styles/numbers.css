@@ -1,24 +1,27 @@
 .numbers {
-  display: grid;
-  gap: 3rem 2rem;
   padding-top: clamp(4.5rem, 9vw, 8rem);
 
-  a {
+  ul {
     display: grid;
-    align-content: start;
-    gap: 0.875rem;
+    gap: 3rem 2rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
     padding-top: 1.75rem;
     border-top: 1px solid var(--line);
+  }
+  a {
+    display: grid;
+    gap: 0.875rem;
     color: var(--quiet);
     font-size: 0.9375rem;
     line-height: 1.5;
     text-decoration: none;
-    transition:
-      border-color 0.3s,
-      color 0.3s;
+    transition: color 0.3s;
 
     &:hover {
-      border-color: var(--line-strong);
       color: var(--soft);
     }
   }
@@ -35,5 +38,105 @@
     font-size: 0.5em;
     font-weight: 500;
     letter-spacing: -0.02em;
+  }
+}
+
+.strip {
+  position: relative;
+  width: min(100% - 2.5rem, 75rem);
+  margin-inline: auto;
+}
+
+.walker,
+.numbers .again,
+.hold {
+  display: none;
+}
+
+@media (min-width: 48rem) {
+  .numbers ul {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (min-width: 64rem) {
+  .numbers ul {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+/* With scripts they go by, from the dark on one side into the dark on the other. Four of them are always wider than the window. */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  .strip {
+    --berry: 2.75rem;
+
+    width: min(100%, 100rem);
+    padding-top: calc(var(--berry) + 0.5rem);
+    overflow: clip;
+    mask: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+    touch-action: pan-y;
+    user-select: none;
+  }
+  .track {
+    display: flex;
+    width: max-content;
+    will-change: transform;
+
+    ul,
+    .again {
+      display: flex;
+      gap: 0;
+    }
+    li {
+      position: relative;
+      width: clamp(17.5rem, 30vw, 26rem);
+      padding-inline-end: clamp(2.5rem, 7vw, 6.5rem);
+
+      &::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 1px;
+        height: 0.5rem;
+        background: var(--line-strong);
+      }
+    }
+  }
+  /* It stands on the line with its two lowest pips. */
+  .walker {
+    display: block;
+    position: absolute;
+    top: calc(0.5rem + var(--berry) * 0.027 + 1px);
+    left: calc(50% - var(--berry) / 2);
+    width: var(--berry);
+    height: var(--berry);
+    transform-origin: 50% 97.3%;
+  }
+  .hold {
+    display: grid;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    margin: 1.25rem auto 0;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--quiet);
+    cursor: pointer;
+    transition: color 0.2s;
+
+    path,
+    rect {
+      fill: currentcolor;
+    }
+    &:hover {
+      color: var(--text);
+    }
+    &[aria-pressed="false"] .icon:last-child,
+    &[aria-pressed="true"] .icon:first-child {
+      display: none;
+    }
   }
 }

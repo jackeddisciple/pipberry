@@ -102,9 +102,6 @@
   .two {
     grid-column: span 2;
   }
-  .numbers {
-    grid-template-columns: repeat(2, 1fr);
-  }
   .proof > :last-child {
     grid-column: span 2;
   }
@@ -113,9 +110,6 @@
 @media (min-width: 64rem) {
   .cards {
     grid-template-columns: repeat(3, 1fr);
-  }
-  .numbers {
-    grid-template-columns: repeat(4, 1fr);
   }
   .proof > :last-child {
     grid-column: auto;

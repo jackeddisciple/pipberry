@@ -152,14 +152,14 @@ export function Relay({ children }: { children?: ReactNode }) {
                     initial={{ y: "0rem", scale: 1 }}
                     animate={{ y: `${y * 3.125}rem`, scale: 1 - y * 0.025 }}
                     exit={{ opacity: 0 }}
-                    transition={{ duration: 0.55, ease }}
+                    transition={{ duration: 0.7, ease }}
                   >
                     <m.div
                       initial={ways ? { clipPath: `inset(7px ${ways.row / 2 - 15}px round 15px)` } : false}
                       animate={{ clipPath: "inset(0px 0px round 14px)" }}
-                      transition={{ duration: 0.7, ease }}
+                      transition={{ duration: 0.9, ease }}
                     >
-                      <m.span className="disc" initial={ways ? { x: ways.row / 2 - 25 } : false} animate={{ x: 0 }} transition={{ duration: 0.7, ease }}>
+                      <m.span className="disc" initial={ways ? { x: ways.row / 2 - 25 } : false} animate={{ x: 0 }} transition={{ duration: 0.9, ease }}>
                         <Kind of={e} size={16} />
                       </m.span>
                       <m.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.4, delay: 0.15 }}>
@@ -217,7 +217,7 @@ function Disc({ event, way, seconds, delay = 0, small = false }: { event?: Event
       style={{ offsetPath: `path("${way}")` }}
       initial={{ offsetDistance: "0%", opacity: 0 }}
       animate={{ offsetDistance: "100%", opacity: 1 }}
-      transition={{ duration: seconds, delay, ease: [0.45, 0, 0.3, 1], opacity: { duration: 0.12, delay } }}
+      transition={{ duration: seconds, delay, ease: [0.45, 0, 0.45, 1], opacity: { duration: 0.12, delay } }}
       aria-hidden="true"
     >
       <Kind of={event} size={small ? 12 : 16} />

@@ -31,6 +31,7 @@ export { default as Link } from "@hugeicons/core-free-icons/Link04Icon";
 export { default as Menu } from "@hugeicons/core-free-icons/Menu02Icon";
 export { default as Microscope } from "@hugeicons/core-free-icons/MicroscopeIcon";
 export { default as News } from "@hugeicons/core-free-icons/NewsIcon";
+export { default as Pause } from "@hugeicons/core-free-icons/PauseIcon";
 export { default as Pencil } from "@hugeicons/core-free-icons/PencilEdit02Icon";
 export { default as Play } from "@hugeicons/core-free-icons/PlayIcon";
 export { default as Heartbeat } from "@hugeicons/core-free-icons/Pulse01Icon";

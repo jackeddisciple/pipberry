@@ -1,77 +1,130 @@
 /**
- * Nothing on this page moves by itself but the berry of the heading. What is marked with data-live rests as a finished picture, and
- * tells how it came about when somebody points at it or reaches it by keyboard. Where nobody can point,
- * it does so once, when it is scrolled to, and again when it is tapped.
+ * What is marked with data-live rests as a finished picture. It tells how it came about once, when somebody scrolls to
+ * it, and again for whoever points at it, reaches it by keyboard or taps it.
  */
-import { type AnimationPlaybackControls, animate, inView } from "motion";
+import { animate, inView } from "motion";
 import { ease } from "../islands/ease.ts";
+import { opened } from "./pip.ts";
 
-const ONCE = 5000;
+/** For how many ms what goes round and round does so for who only scrolls by, unless data-live says so itself. */
+const TURN = 5000;
+/** How much of it or of the window has to be seen for how many ms, and how many ms after another one it begins. */
+const SEEN = 0.6;
+const GLANCE = 150;
+const APART = 450;
+
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const canPoint = matchMedia("(hover: hover)").matches;
+/** When the last one began that had its turn. */
+let last = -APART;
 
 if (!still) for (const el of document.querySelectorAll<HTMLElement>("[data-live]")) enliven(el);
+
+type Look = "pointer" | "focus" | "turn";
 
 function enliven(el: HTMLElement) {
   const film = el.querySelector("video");
   if (film) project(el, film);
-  let on = false;
-  let glide: AnimationPlaybackControls | undefined;
-  let speed = 0;
+  const looks = new Set<Look>();
+  let had = false;
+  let ending: Animation[] = [];
 
-  const tell = (now: boolean) => {
-    if (now === on) return;
-    on = now;
-    el.dispatchEvent(new CustomEvent("live", { detail: on }));
-    if (on) {
-      el.setAttribute("data-on", "");
-      story(el);
-      count(el);
+  const look = (how: Look, now: boolean) => {
+    if (now === looks.has(how)) return;
+    if (now) {
+      looks.add(how);
+      begin();
+    } else {
+      looks.delete(how);
+      if (!looks.size) rest();
     }
-    // What goes round and round gathers speed, and runs out softly.
-    const endless = el.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().iterations === Infinity);
-    glide?.stop();
-    glide = animate(speed, on ? 1 : 0, {
-      duration: on ? 0.4 : 0.8,
-      ease: "easeOut",
-      onUpdate: (s) => {
-        speed = s;
-        for (const a of endless) a.playbackRate = Math.max(0.01, s);
-      },
-      onComplete: () => el.toggleAttribute("data-on", on),
-    });
+  };
+  const begin = async () => {
+    had = true;
+    await awake(el);
+    if (!looks.size) return;
+    for (const a of ending) a.effect?.updateTiming({ iterations: Infinity });
+    ending = [];
+    el.setAttribute("data-on", "");
+    el.dispatchEvent(new CustomEvent("live", { detail: true }));
+    tell(el);
+  };
+  // What goes round and round comes to the end of its round first.
+  const rest = async () => {
+    el.dispatchEvent(new CustomEvent("live", { detail: false }));
+    const rounds = parts(el, true);
+    ending = rounds;
+    for (const a of rounds) a.effect?.updateTiming({ iterations: (a.effect.getComputedTiming().currentIteration ?? 0) + 1 });
+    await Promise.allSettled(rounds.map((a) => a.finished));
+    if (looks.size || ending !== rounds) return;
+    el.removeAttribute("data-on");
+    ending = [];
+    for (const a of rounds) {
+      a.effect?.updateTiming({ iterations: Infinity });
+      a.currentTime = 0;
+    }
   };
 
-  el.addEventListener("pointerenter", (e) => e.pointerType !== "touch" && tell(true));
-  el.addEventListener("pointerleave", (e) => e.pointerType !== "touch" && tell(false));
-  el.addEventListener("focusin", (e) => (e.target as Element).matches(":focus-visible") && tell(true));
-  el.addEventListener("focusout", (e) => !el.contains(e.relatedTarget as Node | null) && tell(canPoint && el.matches(":hover")));
+  el.addEventListener("pointerenter", (e) => e.pointerType !== "touch" && look("pointer", true));
+  el.addEventListener("pointerleave", () => look("pointer", false));
+  el.addEventListener("focusin", (e) => (e.target as Element).matches(":focus-visible") && look("focus", true));
+  el.addEventListener("focusout", (e) => !el.contains(e.relatedTarget as Node | null) && look("focus", false));
 
   let timer: ReturnType<typeof setTimeout>;
-  const once = () => {
+  const turn = () => {
     clearTimeout(timer);
-    tell(false);
-    tell(true);
-    timer = setTimeout(() => tell(false), ONCE);
+    look("turn", false);
+    look("turn", true);
+    timer = setTimeout(() => look("turn", false), Number(el.dataset.live) || TURN);
   };
-  el.addEventListener("click", (e) => (e as PointerEvent).pointerType === "touch" && once());
-  if (!canPoint) {
+  el.addEventListener("click", (e) => (e as PointerEvent).pointerType === "touch" && turn());
+  opened.then(() =>
     inView(
       el,
       () => {
-        once();
+        const not = soon(() => had || turn());
+        return () => {
+          not();
+          look("turn", false);
+        };
       },
-      { amount: 0.6 },
-    );
-  }
+      { amount: Math.min(SEEN, (SEEN * innerHeight) / el.offsetHeight) },
+    ),
+  );
 }
 
-/** Plays what is told once, and leaves the finished picture. */
-function story(el: HTMLElement) {
+/** Does something in a moment, and not together with what others do. Returns how to call it off. */
+function soon(go: () => void) {
+  const ask = () => {
+    const wait = last + APART - performance.now();
+    if (wait > 0) {
+      timer = setTimeout(ask, wait);
+      return;
+    }
+    last = performance.now();
+    go();
+  };
+  let timer = setTimeout(ask, GLANCE);
+  return () => clearTimeout(timer);
+}
+
+/** An island that is still asleep hears nothing, and must not find its parts changed when it wakes up. */
+async function awake(el: HTMLElement) {
+  const island = el.closest("astro-island[ssr]");
+  if (island) await new Promise((yes) => island.addEventListener("astro:hydrate", yes, { once: true }));
+}
+
+/** What moves in there, either what goes round and round or what has an end. */
+function parts(el: HTMLElement, endless: boolean) {
+  return el.getAnimations({ subtree: true }).filter((a) => (a.effect?.getTiming().iterations === Infinity) === endless);
+}
+
+/** Plays what is told to its end, which is the finished picture. */
+async function tell(el: HTMLElement) {
   if (el.hasAttribute("data-told")) return;
+  count(el);
   el.setAttribute("data-told", "");
-  const parts = el.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().iterations !== Infinity);
-  Promise.allSettled(parts.map((a) => a.finished)).then(() => el.removeAttribute("data-told"));
+  await Promise.allSettled(parts(el, false).map((a) => a.finished));
+  el.removeAttribute("data-told");
 }
 
 function count(el: HTMLElement) {

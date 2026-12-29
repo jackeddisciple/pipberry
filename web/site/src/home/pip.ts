@@ -17,6 +17,12 @@ const BACK = 0.35;
 
 let stop: (() => void) | undefined;
 
+let over = () => {};
+/** Whether the way that the page opens with is over, or nobody was there to see it. Nothing else begins before. */
+export const opened = new Promise<void>((yes) => {
+  over = yes;
+});
+
 if (heading && pip) {
   const play = (from: Element) => {
     if (!stop && !reduced.matches) stop = perform(heading, pip, from);
@@ -24,6 +30,7 @@ if (heading && pip) {
   const open = () => {
     const { top, bottom } = heading.getBoundingClientRect();
     if (top > 0 && bottom < innerHeight) play(brand?.querySelector("svg") ?? pip);
+    if (!stop) over();
     heading.classList.add("begun");
   };
   const again = () => heading.classList.contains("begun") && play(pip);
@@ -32,7 +39,7 @@ if (heading && pip) {
   heading.addEventListener("click", (e) => (e as PointerEvent).pointerType === "touch" && again());
   new IntersectionObserver(([seen]) => !seen?.isIntersecting && stop?.()).observe(heading);
   reduced.addEventListener("change", () => stop?.());
-}
+} else over();
 
 /** Many a page is opened behind another one first. */
 function looked() {
@@ -105,6 +112,7 @@ function perform(heading: HTMLElement, pip: HTMLElement, from: Element) {
     pip.removeAttribute("style");
     pip.querySelector("svg")?.removeAttribute("style");
     stop = undefined;
+    over();
   };
   const { offsetWidth } = heading;
   const size = new ResizeObserver(() => heading.offsetWidth !== offsetWidth && end());

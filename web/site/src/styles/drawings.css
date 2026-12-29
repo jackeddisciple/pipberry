@@ -1,23 +1,13 @@
-/* What goes on runs while a card is pointed at, what is told once has its keyframes only then. */
+/* What goes round and round does so while somebody looks on. What is told once moves only then, and ends as it is drawn. */
 [data-on] {
   --run: running;
   --seen: 1;
 }
 
 [data-told] {
-  --stripe: stripe;
-  --tail: tail;
   --read: read;
+  --belt: belt;
   --grow: grow;
-}
-
-@keyframes flow {
-  from {
-    stroke-dashoffset: 112;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
 }
 
 .drawing {
@@ -25,6 +15,7 @@
   max-width: 22rem;
   height: 100%;
   margin-inline: auto;
+  overflow: visible;
 
   text {
     fill: var(--quiet);
@@ -37,6 +28,15 @@
   stroke: rgb(255 255 255 / 0.13);
   stroke-width: 1.25;
   vector-effect: non-scaling-stroke;
+}
+
+@keyframes flow {
+  from {
+    stroke-dashoffset: 112;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 
 .flow {
@@ -60,37 +60,333 @@
   }
 }
 
-@keyframes stripe {
-  from {
-    opacity: 0.15;
-    transform: scaleX(0.2);
+/* One upload for many groups: a berry goes out, and the next one comes together, pip by pip out of every group. */
+.arrival {
+  offset-distance: 100%;
+  offset-rotate: 0deg;
+}
+
+.trail {
+  fill: none;
+  stroke: rgb(255 255 255 / 0.55);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 10 200;
+  stroke-dashoffset: 12;
+}
+
+.sent {
+  visibility: hidden;
+  transform-origin: 50px 97px;
+}
+
+.sprout,
+.segment {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+
+[data-told] {
+  .sent {
+    animation: sent 0.75s backwards;
+  }
+  :is(.arrival, .trail) {
+    animation: arrival 1.1s cubic-bezier(0.45, 0.1, 0.5, 1) calc(0.35s + var(--n) * 0.11s) backwards;
+  }
+  .trail {
+    animation-name: trail;
+  }
+  .sprout {
+    animation: sprout 0.5s var(--spring) 2.5s backwards;
+  }
+  .segment {
+    animation: whole 0.55s var(--spring) 2.55s;
   }
 }
 
-.stripe {
-  fill: #c7c7cc;
-  transform-box: fill-box;
-  animation: var(--stripe, none) 0.7s var(--ease) backwards;
+@keyframes sent {
+  0% {
+    visibility: visible;
+    animation-timing-function: cubic-bezier(0.3, 0, 0.6, 1);
+  }
+  28% {
+    transform: translateY(6px) scale(1.12, 0.84);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.9, 0.6);
+  }
+  100% {
+    visibility: visible;
+    transform: translateY(-330px) scale(0.92, 1.1);
+  }
 }
 
+@keyframes arrival {
+  0% {
+    opacity: 0;
+    offset-distance: 0%;
+    fill: #d6d6dc;
+    transform: scale(0.55);
+  }
+  8% {
+    opacity: 1;
+  }
+  66% {
+    fill: #d6d6dc;
+    transform: scale(0.55);
+  }
+}
+
+@keyframes trail {
+  from {
+    stroke-dashoffset: 10;
+  }
+  to {
+    stroke-dashoffset: -90;
+  }
+}
+
+@keyframes sprout {
+  from {
+    transform: scale(0);
+  }
+}
+
+@keyframes whole {
+  from {
+    transform: scale(1.05, 0.93);
+  }
+}
+
+/* Back in half a second: the berry falls off the end of the log, comes back at the checkpoint and runs to the end. */
 .past {
   fill: #2c2c30;
 }
 
 .mark {
-  fill: var(--pink);
-  filter: drop-shadow(0 0 6px rgb(255 92 147 / 0.6));
-}
-
-@keyframes tail {
-  from {
-    fill: #3a3a3f;
-  }
+  fill: #f5f5f7;
 }
 
 .tail {
   fill: #d6d6dc;
-  animation: var(--tail, none) 0.4s backwards;
+}
+
+:is(.tail, .mark) {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+
+.wind {
+  stroke: rgb(255 255 255 / 0.5);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  opacity: 0;
+}
+
+.runs {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+
+[data-told] .restart {
+  .runner {
+    animation:
+      crash-goes 0.75s linear forwards,
+      drop-goes 0.75s 0.95s linear forwards,
+      sprint-goes var(--sprint) 1.85s linear forwards,
+      sprint-falls 0.16s 1.88s cubic-bezier(0.33, 0, 0.67, 0.33) forwards,
+      brake-goes 0.55s calc(1.85s + var(--sprint)) var(--ease) forwards;
+  }
+  .runs {
+    animation:
+      crash 0.75s linear forwards,
+      drop 0.75s 0.95s linear forwards,
+      crouch 0.3s 1.6s ease-out forwards,
+      sprint var(--sprint) 1.85s linear forwards,
+      brake 0.75s calc(1.85s + var(--sprint)) forwards;
+  }
+  .tail {
+    animation:
+      dim 0.3s calc(0.3s + (1 - var(--at)) * 0.3s) forwards,
+      lit 0.45s calc(1.85s + var(--at) * var(--sprint)) forwards;
+  }
+  .mark {
+    animation: hit 0.5s 1.28s;
+  }
+  .wind {
+    animation: wind var(--sprint) 1.9s;
+  }
+  .took {
+    animation: appear 0.5s calc(2s + var(--sprint)) backwards;
+  }
+}
+
+@keyframes crash-goes {
+  35% {
+    translate: 0;
+    transform: none;
+    animation-timing-function: cubic-bezier(0.33, 0, 0.67, 0.33);
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    translate: 14px;
+    transform: translateY(100px);
+    opacity: 0;
+  }
+}
+
+@keyframes crash {
+  8%,
+  24% {
+    rotate: -9deg;
+  }
+  16%,
+  32% {
+    rotate: 9deg;
+  }
+  100% {
+    rotate: 130deg;
+  }
+}
+
+@keyframes drop-goes {
+  0% {
+    opacity: 1;
+    translate: var(--back);
+    transform: translateY(-140px);
+    animation-timing-function: cubic-bezier(0.33, 0, 0.67, 0.33);
+  }
+  44%,
+  100% {
+    opacity: 1;
+    translate: var(--back);
+    transform: translateY(-20px);
+  }
+}
+
+@keyframes drop {
+  0%,
+  44% {
+    rotate: 0deg;
+    scale: 0.94 1.08;
+    --leaf: 26deg;
+  }
+  56% {
+    rotate: 0deg;
+    scale: 1.24 0.72;
+    --leaf: -26deg;
+  }
+  74% {
+    scale: 0.95 1.06;
+  }
+  100% {
+    rotate: 0deg;
+    scale: 1;
+  }
+}
+
+@keyframes crouch {
+  to {
+    rotate: -16deg;
+    scale: 1.08 0.88;
+  }
+}
+
+@keyframes sprint-goes {
+  0% {
+    translate: var(--back);
+    opacity: 1;
+  }
+  100% {
+    translate: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes sprint-falls {
+  from {
+    transform: translateY(-20px);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes sprint {
+  0%,
+  100% {
+    rotate: 20deg;
+    scale: 1.06 0.98;
+    --leaf: -24deg;
+  }
+}
+
+@keyframes brake-goes {
+  30% {
+    translate: 5px;
+  }
+}
+
+@keyframes brake {
+  25% {
+    rotate: -20deg;
+    scale: 1.05 0.92;
+    --leaf: 30deg;
+  }
+  60% {
+    rotate: 7deg;
+    scale: 0.98 1.03;
+  }
+  100% {
+    rotate: 0deg;
+    scale: 1;
+  }
+}
+
+@keyframes dim {
+  to {
+    fill: #3a3a3f;
+  }
+}
+
+@keyframes lit {
+  0% {
+    fill: #fff;
+  }
+  25% {
+    fill: #fff;
+    transform: scaleY(0.72);
+  }
+  60% {
+    transform: scaleY(1.06);
+  }
+  100% {
+    fill: #d6d6dc;
+    transform: none;
+  }
+}
+
+@keyframes hit {
+  20% {
+    transform: scaleY(0.88);
+  }
+  55% {
+    transform: scaleY(1.04);
+  }
+}
+
+@keyframes wind {
+  15%,
+  80% {
+    opacity: 1;
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 
 .readers,
@@ -175,7 +471,7 @@
     display: flex;
     gap: 0.625rem;
     width: max-content;
-    animation: belt 9s linear infinite var(--run, paused);
+    animation: var(--belt, none) 4s cubic-bezier(0.45, 0, 0.3, 1);
   }
   i {
     width: 3rem;

@@ -50,9 +50,10 @@ through the result in Chrome. While you write, `corepack pnpm --filter @pipberry
 looks like.
 
 What was measured is read from the evidence when the front page is built, never typed. The events at its
-top are made up. Nothing but the berry in the heading moves until somebody points at it, and whatever moves
-comes to rest as a finished picture. The race for a slot is one that the simulator still runs: if it stops
-doing so, `make evidence` finds another. The film is code in `web/site/films`:
+top are made up. What is marked with `data-live` rests as a finished picture: it moves once when somebody
+scrolls to it, and again for whoever points at it. Only the numbers go by without end, and they have a button
+that holds them. Whoever asks for less motion gets the pictures alone. The race for a slot is one that the
+simulator still runs: if it stops doing so, `make evidence` finds another. The film is code in `web/site/films`:
 `node films/render.ts shrink --draft` takes minutes, without `--draft` it takes a laptop a quarter of an hour.
 
 ## The inspector

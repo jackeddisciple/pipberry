@@ -1,5 +1,6 @@
 ---
 import { finish, type Writer } from "../finish.ts";
+import { Berry } from "../parts/Berry.tsx";
 import "../styles/finish.css";
 
 const { first, second, gap, command } = finish;
@@ -61,9 +62,9 @@ const lens = [under(first, 50 - apart / 2, -1), under(second, 50 + apart / 2, 1)
     </svg>
     <div class="now"></div>
     <div class="gap" style={{ "--at": second.landed }}><span>{gap.toFixed(3)} ms</span></div>
-    {lens.map((l) => (
+    {lens.map((l, i) => (
       <i class="hit" style={{ "--at": l.at, "--hit": l.x }}></i>
-      <i class="bead" style={{ "--hit": l.x, "--side": l.side, "--comes": l.comes, "--goes": l.goes }}></i>
+      <i class:list={["racer", { late: i }]} data-lands={l.at} style={{ "--hit": l.x, "--from": `${l.side * l.comes}` }}><Berry /></i>
     ))}
   </div>
 </div>
