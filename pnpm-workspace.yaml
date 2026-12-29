@@ -1,4 +1,5 @@
 packages:
+  - sdk/ts
   - web/*
 
 # svgo asks for versions with known holes.

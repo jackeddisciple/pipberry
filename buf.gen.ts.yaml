@@ -1,6 +1,7 @@
 # TypeScript code for the sdk/ts client, from the same files as the Go code.
-# Not run yet: buf generate --template buf.gen.ts.yaml (needs protoc-gen-es).
+# make proto runs it, and make proto-check fails if sdk/ts/src/gen is stale.
 version: v2
+clean: true
 plugins:
   - local: protoc-gen-es
     out: sdk/ts/src/gen

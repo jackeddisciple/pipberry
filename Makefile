@@ -110,17 +110,22 @@ tools: ## Install pinned buf and protobuf generators into GOBIN
 	@$(GO) install google.golang.org/protobuf/cmd/protoc-gen-go@$(PROTOC_GEN_GO)
 	@$(GO) install connectrpc.com/connect/cmd/protoc-gen-connect-go@$(PROTOC_GEN_CONNECT_GO)
 
+# protoc-gen-es comes with the packages of the workspace.
+BUF_TS := PATH="$(CURDIR)/sdk/ts/node_modules/.bin:$$PATH" $(BUF) generate --template buf.gen.ts.yaml
+
 .PHONY: proto
-proto: ## Regenerate api/gen from api/proto
+proto: node_modules ## Regenerate api/gen and sdk/ts/src/gen from api/proto
 	@$(BUF) generate
+	@$(BUF_TS)
 
 # Generates into bin/_proto-check: ignored by git, and by go ./... for the underscore.
 .PHONY: proto-check
-proto-check: ## buf lint, buf format, and fail if api/gen is stale
+proto-check: node_modules ## buf lint, buf format, and fail if api/gen or sdk/ts/src/gen is stale
 	@command -v $(BUF) >/dev/null || { echo "buf not found: make tools"; exit 1; }
 	@$(BUF) lint
 	@$(BUF) format --diff --exit-code
-	@$(BUF) generate -o bin/_proto-check && diff -r bin/_proto-check/api/gen api/gen || { echo "api/gen is stale: run make proto"; exit 1; }
+	@$(BUF) generate -o bin/_proto-check && $(BUF_TS) -o bin/_proto-check
+	@for d in api/gen sdk/ts/src/gen; do diff -r bin/_proto-check/$$d $$d || { echo "$$d is stale: run make proto"; exit 1; }; done
 
 .PHONY: proto-breaking
 proto-breaking: ## Fail on wire or JSON breaking changes against BASE (default main)

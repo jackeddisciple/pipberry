@@ -1,0 +1,34 @@
+{
+  "name": "@pipberry/client",
+  "version": "0.1.9",
+  "description": "Client for Pipberry, a distributed log that lives in object storage",
+  "license": "MIT",
+  "author": "Adarsh",
+  "homepage": "https://jackeddisciple.github.io/pipberry/sdk-typescript/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jackeddisciple/pipberry.git",
+    "directory": "sdk/ts"
+  },
+  "bugs": "https://github.com/jackeddisciple/pipberry/issues",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "types": "tsc && tsc -p tsconfig.build.json --noEmit",
+    "test": "vitest run tests"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@connectrpc/connect": "2.4.2",
+    "@connectrpc/connect-web": "2.4.2"
+  },
+  "devDependencies": {
+    "@bufbuild/protoc-gen-es": "2.17.0",
+    "@types/node": "24.19.5",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}
