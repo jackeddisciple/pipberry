@@ -35,7 +35,9 @@ type ProducerOptions struct {
 	MaxBatchBytes int
 	MaxBatchDelay time.Duration
 	// RetryTimeout is how long an ambiguous batch is retried before Wait
-	// returns ErrUnknownResult. Default 2 minutes.
+	// returns ErrUnknownResult. Default 2 minutes. One that an agent wants
+	// later, as the token is over its limit, waits for as long as it says, or
+	// fails with ErrOverLimit if that is past this.
 	RetryTimeout time.Duration
 	// ID is the producer ID; zero means a fresh UUIDv7. Reusing an ID across
 	// producers is only safe if the new one continues the old sequences.
@@ -344,12 +346,16 @@ func (p *Producer) produce(partition uint32, seq uint64, batch []*pending) (uint
 		}
 		return 0, refused, err
 	}
+	var wait time.Duration
 	for attempt := 0; ; attempt++ {
 		if attempt > 0 {
 			if time.Now().After(deadline) {
 				return 0, broken, fmt.Errorf("%w: %s partition %d sequence %d, retried for %v: %w", ErrUnknownResult, p.topic, partition, seq, p.opts.RetryTimeout, last)
 			}
-			if !sleep(p.ctx, p.c.backoff(attempt-1)) {
+			if !sleep(p.ctx, wait+p.c.backoff(attempt-1)) {
+				if !ambiguous {
+					return 0, broken, fmt.Errorf("%w: %w", ErrClosed, last)
+				}
 				return 0, broken, fmt.Errorf("%w: %s partition %d sequence %d: producer closed while retrying: %w", ErrUnknownResult, p.topic, partition, seq, last)
 			}
 		} else if p.ctx.Err() != nil {
@@ -364,10 +370,17 @@ func (p *Producer) produce(partition uint32, seq uint64, batch []*pending) (uint
 			if code := connect.CodeOf(rerr); code == connect.CodeUnauthenticated || code == connect.CodePermissionDenied || code == connect.CodeInvalidArgument {
 				return refuse(rerr)
 			}
+			if wait = comeBack(rerr); wait > 0 {
+				if time.Now().Add(wait).After(deadline) {
+					return refuse(adminError(rerr))
+				}
+				continue
+			}
 			ambiguous = true
 			p.c.rotate(k, ep)
 			continue
 		}
+		wait = 0
 		m := res.Msg
 		switch m.Result {
 		case pipberryv1.Result_RESULT_COMMITTED, pipberryv1.Result_RESULT_DUPLICATE:
@@ -440,8 +453,8 @@ func (p *Producer) Flush(ctx context.Context) error {
 }
 
 // Close flushes and stops the producer. If ctx ends first, retries stop:
-// records in flight then fail with ErrUnknownResult, queued ones with
-// ErrClosed.
+// records in flight then fail with ErrUnknownResult, and queued ones and those
+// no agent has taken in with ErrClosed.
 func (p *Producer) Close(ctx context.Context) error {
 	p.mu.Lock()
 	p.closed = true

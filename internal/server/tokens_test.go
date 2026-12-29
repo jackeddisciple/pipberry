@@ -190,7 +190,7 @@ func TestTokensChangeWhileTheAgentRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	accepted.grants.every = 0
+	accepted.users.every = 0
 	sv := serve(t, memory.New(memory.Config{}), HTTPConfig{Tokens: accepted})
 	check := func(when string, token string, want int) {
 		t.Helper()

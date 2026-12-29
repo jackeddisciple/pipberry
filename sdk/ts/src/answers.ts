@@ -20,6 +20,15 @@ export function retryable({ code }: ConnectError): boolean {
   }
 }
 
+/**
+ * How many milliseconds an agent wants to be spared by a token that is over its
+ * limit, or 0 if the error is about something else. Nothing was carried out then.
+ */
+export function comeBack({ code, metadata }: ConnectError): number {
+  const seconds = code === Code.ResourceExhausted ? Number(metadata.get("Retry-After")) : 0;
+  return seconds > 0 ? seconds * 1000 : 0;
+}
+
 function codeOf(e: ConnectError): ErrorCode {
   switch (e.code) {
     case Code.NotFound:
@@ -34,9 +43,10 @@ function codeOf(e: ConnectError): ErrorCode {
       return "unauthenticated";
     case Code.PermissionDenied:
       return "permission_denied";
+    case Code.ResourceExhausted:
+      return comeBack(e) ? "over_limit" : "unavailable";
     case Code.Unavailable:
     case Code.DeadlineExceeded:
-    case Code.ResourceExhausted:
     case Code.Canceled:
       return "unavailable";
     case Code.Unknown:

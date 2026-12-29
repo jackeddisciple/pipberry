@@ -28,6 +28,8 @@ func category(err error) string {
 		return conformance.ErrNotSent
 	case errors.Is(err, ErrOffsetOutOfRange):
 		return conformance.ErrOffsetOutOfRange
+	case errors.Is(err, ErrOverLimit):
+		return conformance.ErrOverLimit
 	}
 	return "unmapped: " + err.Error()
 }

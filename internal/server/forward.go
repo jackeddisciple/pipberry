@@ -67,11 +67,18 @@ func (f *forwarder) produce(ctx context.Context, owner, endpoint string, in *con
 		}
 	}
 	res, err := f.client(endpoint).Produce(ctx, req)
-	switch {
-	case err == nil:
+	if err == nil {
 		return connect.NewResponse(res.Msg), nil
-	case connect.CodeOf(err) == connect.CodeUnauthenticated || connect.CodeOf(err) == connect.CodePermissionDenied:
-		return nil, connect.NewError(connect.CodeOf(err), fmt.Errorf("owner %s does not accept this token", owner))
+	}
+	said := coded(err)
+	later := said.Meta().Get(retryAfter)
+	switch code := said.Code(); {
+	case code == connect.CodeUnauthenticated || code == connect.CodePermissionDenied:
+		return nil, connect.NewError(code, fmt.Errorf("owner %s does not accept this token: %s", owner, said.Message()))
+	case code == connect.CodeResourceExhausted && later != "":
+		no := connect.NewError(code, fmt.Errorf("owner %s: %s", owner, said.Message()))
+		no.Meta().Set(retryAfter, later)
+		return nil, no
 	default:
 		return connect.NewResponse(&pipberryv1.ProduceResponse{Result: ResultOf(core.UnknownResult), Reason: fmt.Sprintf("forwarded to owner %s: %v", owner, err)}), nil
 	}

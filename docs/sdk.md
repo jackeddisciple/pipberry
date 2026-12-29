@@ -50,17 +50,20 @@ Runnable versions are in [`examples/go`](../examples/go).
 - `INVALID_REQUEST` and `TOPIC_NOT_FOUND` fail the batch and the sequence is reused, unless an
   earlier attempt was ambiguous: then the refusal cannot prove the sequence unused, so the
   outcome is `ErrUnknownResult`.
+- A token over its [limit](operations/security.md#limits) is no failure. The producer waits for as long as
+  the agent says and sends the same bytes to the same agent. If that is past `RetryTimeout` the batch
+  fails at once with `ErrOverLimit` and the sequence is reused.
 - `OUT_OF_ORDER_SEQUENCE`, `UNKNOWN_PRODUCER` or giving up after `RetryTimeout` breaks that
   partition for this producer. Records still queued for it, and records sent to it later,
   fail with `ErrNotSent`: they never left the producer, so sending them again with a new
   producer cannot duplicate them. Other partitions carry on.
 - `Close` flushes. If its context ends first, retries stop: records in flight report
-  `ErrUnknownResult` and records still queued report `ErrClosed`.
+  `ErrUnknownResult`, and those still queued or not yet taken in by any agent report `ErrClosed`.
 - `Wait` returns a record's outcome once known, even if its own context has ended.
 
 Errors match `errors.Is` against `ErrUnknownResult`, `ErrNotSent`, `ErrSequence` (refined by
 `ErrOutOfOrderSequence` and `ErrUnknownProducer`), `ErrInvalid`, `ErrTopicNotFound`,
-`ErrTopicExists`, `ErrConflict`, `ErrUnavailable`, `ErrClosed`, `ErrOffsetOutOfRange` and
+`ErrTopicExists`, `ErrConflict`, `ErrUnavailable`, `ErrOverLimit`, `ErrClosed`, `ErrOffsetOutOfRange` and
 `ErrOffsetConflict`. Only `ErrUnknownResult` means a write may have happened; a sequence refused after an
 ambiguous attempt matches both it and the refusal.
 
@@ -68,7 +71,9 @@ ambiguous attempt matches both it and the refusal.
 
 One partition in offset order: `FromBeginning` (follows the log start), `FromOffset`,
 `FromEnd`, `Fresh` for fresh mode, `MaxWait` for the long poll (5 s) and `StopAtEnd`.
-Transport errors and `UNAVAILABLE` are retried across endpoints.
+Transport errors and `UNAVAILABLE` are retried across endpoints. Over the limit of the token a consumer,
+like every other call, waits for its turn. It ends with `ErrOverLimit` if that takes longer than one request
+may (30 s) or than its context lasts.
 
 Retention may trim records before a consumer gets to them. One that started at the beginning goes
 on at the log start; any other ends with `ErrOffsetOutOfRange`. `OnTrimmed(SkipTrimmed)` and
@@ -97,6 +102,6 @@ consumers that keep their own position.
 ## Conformance
 
 [`sdk/conformance`](../sdk/conformance) holds shared vectors (lost replies, trimmed logs, owner hints,
-unknown results, refused sequences, retry timeouts, oversized records) and a simulated agent
+unknown results, refused sequences, retry timeouts, used up limits, oversized records) and a simulated agent
 that decides sequences with the engine's own producer table and measures records as the
 engine does. Every SDK must pass all of them.

@@ -53,7 +53,7 @@ An append goes through these stages, and `all` is the whole way from request to 
 | `pipberry_cluster_groups` | gauge | `owned` | Groups by whether an agent that is up owns them. One that died has no metrics, so every agent counts all |
 | `pipberry_cluster_agents` | gauge | `state` | Agents that are `live`, `leaving` or `dead` |
 | `pipberry_alerts_total` | counter | `code` | What an operator has to look at. The [log](runbooks.md) has the details |
-| `pipberry_refused_calls_total` | counter | `reason` | Requests turned away because they had no good token (`unauthenticated`) or one for something else (`permission_denied`) |
+| `pipberry_refused_calls_total` | counter | `reason` | Requests turned away because they had no good token (`unauthenticated`), one for something else (`permission_denied`) or one over its [limits](security.md#limits) (`resource_exhausted`) |
 
 | `state` | |
 |---|---|

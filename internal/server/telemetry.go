@@ -52,7 +52,7 @@ var (
 	takeoverReasons = []format.ChangeReason{format.ReasonTakeover, format.ReasonHandoff}
 	stepdownReasons = []string{steppedFenced, steppedHandoff, steppedHalted}
 	readModes       = []reader.Mode{reader.Cached, reader.Fresh}
-	refusals        = []connect.Code{connect.CodeUnauthenticated, connect.CodePermissionDenied}
+	refusals        = []connect.Code{connect.CodeUnauthenticated, connect.CodePermissionDenied, connect.CodeResourceExhausted}
 	appendCodes     = []core.Code{core.Committed, core.Duplicate, core.NotOwner, core.UnknownResult, core.Unavailable, core.OutOfOrderSequence, core.UnknownProducer, core.InvalidRequest, core.TopicNotFound}
 )
 

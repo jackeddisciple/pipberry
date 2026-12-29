@@ -1,0 +1,70 @@
+{
+  "name": "over-limit-for-long",
+  "description": "A token whose day is used up: the client does not wait past its retry timeout. Nothing was written, so the partition goes on with the same sequence.",
+  "topic": {
+    "name": "orders",
+    "partitions": 2
+  },
+  "agents": [
+    {
+      "id": "agent-a",
+      "script": [
+        {
+          "action": "over_limit",
+          "retry_after": 3600
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "b"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "error": "over_limit"
+      },
+      {
+        "offset": 0
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      }
+    ],
+    "log": {
+      "0": [
+        "b"
+      ]
+    }
+  }
+}

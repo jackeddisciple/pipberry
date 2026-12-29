@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
+import { readdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -21,7 +22,7 @@ async function bundle(name: string, last: string, format: "esm" | "iife" = "esm"
   return outfile;
 }
 
-const clean = { vectors: 25, wrong: [] };
+const clean = { vectors: readdirSync(new URL("../../conformance/vectors", import.meta.url)).length, wrong: [] };
 
 /** Programs are taken from npm, none is part of the repository. */
 const programs = {

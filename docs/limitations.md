@@ -53,7 +53,8 @@ commands, settings and the API can still change with any release. The
   objects](evidence/b15-soak.md#bucket) after a day.
 - Credentials that the store refuses halt the groups of an agent until it is
   [restarted](operations/runbooks.md#group-halted).
-- Tokens are good for the whole cluster, not for single topics.
+- Each agent counts for itself what a token has [used up](operations/security.md#limits), and from zero
+  after a restart.
 - Homebrew no longer builds for Intel Macs. The bottle for them works as long as Homebrew lets it. The
   release archive does not depend on that.
 

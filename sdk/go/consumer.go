@@ -184,6 +184,11 @@ func (c *Consumer) fetch(ctx context.Context) error {
 			if !retryable(err) {
 				return adminError(err)
 			}
+			if over, err := c.c.sitOut(ctx, err, attempt); err != nil {
+				return err
+			} else if over {
+				continue
+			}
 			c.c.rotate(c.key, ep)
 			if !sleep(ctx, c.c.backoff(attempt)) {
 				return ctx.Err()

@@ -12,6 +12,7 @@ logged, at any level and in any encoding.
 | `group state` | info | A group changed its [state](metrics.md#groups) | `cg`, `state`, `was`, `epoch`, `head`, `reason` |
 | `ownership` | info | A takeover or handoff was asked for | `cg`, `request`, `code`, `owner`, `epoch`, `reason` |
 | `admin call` | info | Somebody created or altered a topic or moved a partition | `call`, `by` (the name of the token), `code`, `request` |
+| `a token is over its limit` | warn | Its calls are sent away for now. Once a minute at most for each token | `token`, `limit` |
 | `retention` | info | Records were trimmed | `topic`, `partition`, `before`, `log_start` |
 | `log forgotten` | info | Another agent serves the group and nobody read it here for five minutes, so its [index](../protocols/read.md#offset-index) left the memory | `cg`, `appends` |
 | `alert` | error | What an operator has to look at | `code`, `actor`, `reason`, and the objects it is about without the blocks in them |

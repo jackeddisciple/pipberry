@@ -173,6 +173,8 @@ func FuzzTokens(f *testing.F) {
 	f.Add("a produce sha256:00\n", "Bearer ")
 	f.Add("sha256:", "bearer sha256:")
 	f.Add(g.String()+"\n"+g.String(), "")
+	f.Add(g.String()+" topics=ada.*,shared calls=20/s,1000/day write=1MiB/s read=4MiB/s", "Bearer "+token)
+	f.Add(g.String()+" read=1023KiB/day,7B/s topics=a open=9", "Bearer "+token)
 	f.Fuzz(func(t *testing.T, file, header string) {
 		grants, err := parseGrants("tokens", []byte(file))
 		if err != nil {
@@ -186,11 +188,25 @@ func FuzzTokens(f *testing.F) {
 		}
 		if len(named) > 0 {
 			again, err := parseGrants("tokens", []byte(strings.Join(named, "\n")))
-			if err != nil || len(again) != len(named) || again[0].String() != named[0] {
+			if err != nil || len(again) != len(named) {
 				t.Fatalf("%q does not come back: %v %v", named, again, err)
 			}
+			for i, g := range again {
+				if g.String() != named[i] {
+					t.Fatalf("%q comes back as %q", named[i], g)
+				}
+				for _, topic := range g.Limits.Topics {
+					name := strings.TrimSuffix(topic, "*")
+					if longer := g.Limits.reaches(name + "\x00"); !g.Limits.reaches(name) || longer != slices.ContainsFunc(g.Limits.Topics, func(t string) bool {
+						start, open := strings.CutSuffix(t, "*")
+						return open && strings.HasPrefix(name, start)
+					}) || g.Limits.reaches("") {
+						t.Fatalf("%q reaches the wrong topics", topic)
+					}
+				}
+			}
 		}
-		r, err := newReread(nil, func() ([]Grant, error) { return grants, nil })
+		r, err := newReread(nil, func() (users, error) { return users{}.next(grants), nil })
 		if err != nil {
 			t.Fatal(err)
 		}

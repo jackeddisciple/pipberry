@@ -1,0 +1,74 @@
+{
+  "name": "over-limit-after-ambiguity",
+  "description": "A lost response and then a used up limit: the first attempt may have landed, so the outcome is unknown and the partition stops.",
+  "topic": {
+    "name": "orders",
+    "partitions": 2
+  },
+  "agents": [
+    {
+      "id": "agent-a",
+      "script": [
+        {
+          "action": "commit_then_drop"
+        },
+        {
+          "action": "over_limit",
+          "retry_after": 3600
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "a"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "partition": 0,
+        "records": [
+          {
+            "value": "b"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "results": [
+      {
+        "error": "unknown_result"
+      },
+      {
+        "error": "not_sent"
+      }
+    ],
+    "requests": [
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1
+      },
+      {
+        "agent": "agent-a",
+        "partition": 0,
+        "sequence": 0,
+        "records": 1,
+        "same_as": 0
+      }
+    ],
+    "log": {
+      "0": [
+        "a"
+      ]
+    }
+  }
+}

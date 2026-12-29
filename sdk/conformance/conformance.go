@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -41,9 +42,10 @@ const (
 	ErrClosed             = "closed"
 	ErrNotSent            = "not_sent"
 	ErrOffsetOutOfRange   = "offset_out_of_range"
+	ErrOverLimit          = "over_limit"
 )
 
-var categories = []string{ErrUnknownResult, ErrOutOfOrderSequence, ErrUnknownProducer, ErrInvalid, ErrTopicNotFound, ErrClosed, ErrNotSent, ErrOffsetOutOfRange}
+var categories = []string{ErrUnknownResult, ErrOutOfOrderSequence, ErrUnknownProducer, ErrInvalid, ErrTopicNotFound, ErrClosed, ErrNotSent, ErrOffsetOutOfRange, ErrOverLimit}
 
 type Vector struct {
 	Name        string   `json:"name"`
@@ -85,10 +87,13 @@ type Agent struct {
 //	                     the hinted agent's endpoint if Endpoint is set
 //	invalid, out_of_order, unknown_producer
 //	                     apply nothing, answer that result
+//	over_limit           apply nothing, fail the call with resource_exhausted
 type Action struct {
 	Action   string `json:"action"`
 	Hint     string `json:"hint,omitempty"`
 	Endpoint bool   `json:"endpoint,omitempty"`
+	// RetryAfter goes with the error of a failed call, in seconds.
+	RetryAfter int `json:"retry_after,omitempty"`
 }
 
 type Producer struct {
@@ -284,6 +289,9 @@ type Cluster struct {
 type seen struct {
 	agent string
 	req   *pipberryv1.ProduceRequest
+	at    time.Time
+	// after is how long the client was told to wait before it asks again.
+	after time.Duration
 }
 
 func Start(v Vector) *Cluster {
@@ -418,6 +426,12 @@ func (c *Cluster) matchRequests(want []Request) []string {
 			if w.SameAs != nil && !proto.Equal(s.req, c.seen[first[*w.SameAs]].req) {
 				diffs = append(diffs, fmt.Sprintf("request %d differs from request %d: a retry must resend identical bytes", j, first[*w.SameAs]))
 			}
+			// Timers may be a little early.
+			if j > 0 && w.SameAs != nil {
+				if told, waited := c.seen[j-1].after, s.at.Sub(c.seen[j-1].at); waited < told-5*time.Millisecond {
+					diffs = append(diffs, fmt.Sprintf("request %d came after %v, and was told to wait for %v", j, waited, told))
+				}
+			}
 			j++
 			matched++
 		}
@@ -465,11 +479,6 @@ func (g *agent) DescribeTopic(_ context.Context, req *connect.Request[pipberryv1
 	return connect.NewResponse(&pipberryv1.DescribeTopicResponse{Topic: &pipberryv1.TopicConfig{Name: t.Name, Revision: 1, Partitions: t.Partitions, CgSize: 1, MaxRecordBytes: t.MaxRecordBytes}}), nil
 }
 
-// errLost is fresh per call: interceptors stamp metadata on errors.
-func errLost() error {
-	return connect.NewError(connect.CodeUnavailable, errors.New("simulated: connection reset"))
-}
-
 // Fetch answers one record at a time, so that a trim can come between any
 // two of them.
 func (g *agent) Fetch(_ context.Context, req *connect.Request[pipberryv1.FetchRequest]) (*connect.Response[pipberryv1.FetchResponse], error) {
@@ -496,10 +505,21 @@ func (g *agent) Produce(_ context.Context, req *connect.Request[pipberryv1.Produ
 	defer c.mu.Unlock()
 	n := c.arrivals[g.a.ID]
 	c.arrivals[g.a.ID] = n + 1
-	c.seen = append(c.seen, seen{agent: g.a.ID, req: proto.Clone(req.Msg).(*pipberryv1.ProduceRequest)})
 	act := Action{Action: g.a.Default}
 	if n < len(g.a.Script) {
 		act = g.a.Script[n]
+	}
+	now := seen{agent: g.a.ID, req: proto.Clone(req.Msg).(*pipberryv1.ProduceRequest), at: time.Now()}
+	if act.Action == "over_limit" {
+		now.after = time.Duration(act.RetryAfter) * time.Second
+	}
+	c.seen = append(c.seen, now)
+	fail := func(code connect.Code, why string) error {
+		no := connect.NewError(code, errors.New("simulated: "+why))
+		if act.RetryAfter > 0 {
+			no.Meta().Set("Retry-After", strconv.Itoa(act.RetryAfter))
+		}
+		return no
 	}
 	answer := func(r pipberryv1.Result, why string) (*connect.Response[pipberryv1.ProduceResponse], error) {
 		return connect.NewResponse(&pipberryv1.ProduceResponse{Result: r, Reason: "simulated: " + why, OwnerHint: act.Hint}), nil
@@ -508,10 +528,10 @@ func (g *agent) Produce(_ context.Context, req *connect.Request[pipberryv1.Produ
 	case "", "pass":
 		return connect.NewResponse(c.apply(req.Msg)), nil
 	case "drop":
-		return nil, errLost()
+		return nil, fail(connect.CodeUnavailable, "connection reset")
 	case "commit_then_drop":
 		c.apply(req.Msg)
-		return nil, errLost()
+		return nil, fail(connect.CodeUnavailable, "connection reset")
 	case "unknown":
 		return answer(pipberryv1.Result_RESULT_UNKNOWN_RESULT, "unknown")
 	case "commit_then_unknown":
@@ -531,6 +551,8 @@ func (g *agent) Produce(_ context.Context, req *connect.Request[pipberryv1.Produ
 		return answer(pipberryv1.Result_RESULT_OUT_OF_ORDER_SEQUENCE, "out of order")
 	case "unknown_producer":
 		return answer(pipberryv1.Result_RESULT_UNKNOWN_PRODUCER, "unknown producer")
+	case "over_limit":
+		return nil, fail(connect.CodeResourceExhausted, "over the limit")
 	}
 	return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("vector %s: unknown action %q", c.v.Name, act.Action))
 }

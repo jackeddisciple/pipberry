@@ -133,6 +133,11 @@ func (c *Client) offsetCall(ctx context.Context, k partKey, rpc func(context.Con
 		switch {
 		case err != nil && !retryable(err) && ctx.Err() == nil:
 			return maybe, adminError(err)
+		case comeBack(err) > 0:
+			if _, err := c.sitOut(ctx, err, attempt); err != nil {
+				return maybe, err
+			}
+			continue
 		case err != nil:
 			maybe, why = true, err.Error()
 		case res == pipberryv1.Result_RESULT_OK:

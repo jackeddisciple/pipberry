@@ -10,5 +10,5 @@ test.each(vectors)("$name", async (v) => {
 });
 
 test("there are vectors", () => {
-  expect(vectors.length).toBeGreaterThanOrEqual(25);
+  expect(vectors.length).toBeGreaterThanOrEqual(29);
 });

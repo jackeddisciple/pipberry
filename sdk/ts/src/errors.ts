@@ -17,6 +17,7 @@ export type ErrorCode =
   | "not_owner"
   | "unauthenticated"
   | "permission_denied"
+  | "over_limit"
   | "unavailable"
   | "unexpected";
 

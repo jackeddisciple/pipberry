@@ -41,6 +41,8 @@ await producer.close();
   without a key take turns.
 - When a reply is lost, the owner changes or an agent cannot say what happened, the same bytes go out again
   under the same sequence, for up to `retryTimeoutMs` (2 minutes). Agents write a sequence once.
+- Over a [limit](operations/security.md#limits) of its token it waits until the agent has room again. If that
+  is past `retryTimeoutMs` the records fail with `over_limit`, and the producer is as good as before.
 - A partition that gives up is broken for that producer, since what came of its last batch is not known.
   Records behind it fail with `not_sent`. A new producer can send those again without writing any twice.
 - Look at what `send` returns, or at `flush`. A failure that nobody handles is an unhandled rejection.
@@ -91,6 +93,7 @@ Everything thrown is a `PipberryError` with a `code`, except the reason of a sig
 | `out_of_order_sequence`, `unknown_producer` | The partition no longer takes this producer. Use a new one |
 | `invalid`, `topic_not_found`, `topic_exists` | Ask for something else |
 | `unauthenticated`, `permission_denied` | The [token](operations/security.md#tokens) is missing, wrong or not good for this |
+| `over_limit` | The token has used up a [limit](operations/security.md#limits), and there is no room again soon. The message says when |
 | `offset_out_of_range` | Retention took the record. `consumer.logStart` is the first there is |
 | `offset_conflict`, `conflict` | Somebody else was first |
 | `unavailable`, `not_owner` | Nobody could do it in time |

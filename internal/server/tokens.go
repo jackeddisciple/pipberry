@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -72,6 +71,7 @@ type Grant struct {
 	// Name is empty for a token that was written down as it is.
 	Name   string
 	Scopes []Scope
+	Limits Limits
 	hash   [sha256.Size]byte
 }
 
@@ -80,12 +80,17 @@ const (
 	hashPrefix  = "sha256:"
 )
 
-// NewToken makes one that nobody can guess.
-func NewToken(name string, scopes []Scope) (string, Grant, error) {
+// NewToken makes one that nobody can guess. Its limits are written as in a
+// tokens file: topics=ada.* or write=1MiB/s,1GiB/day.
+func NewToken(name string, scopes []Scope, limits ...string) (string, Grant, error) {
 	raw := make([]byte, 32)
 	_, _ = rand.Read(raw)
 	token := tokenPrefix + base64.RawURLEncoding.EncodeToString(raw)
 	g := Grant{Name: name, Scopes: scopes, hash: sha256.Sum256([]byte(token))}
+	var err error
+	if g.Limits, err = parseLimits(limits); err != nil {
+		return "", g, err
+	}
 	return token, g, g.validate()
 }
 
@@ -101,6 +106,9 @@ func (g Grant) validate() error {
 			return fmt.Errorf("scope %q is none of %v", s, Scopes)
 		}
 	}
+	if !g.Limits.none() && slices.Contains(g.Scopes, ScopeMetrics) {
+		return errors.New("there are no limits for metrics, so a token that has some cannot be good for them")
+	}
 	return nil
 }
 
@@ -114,7 +122,7 @@ func join(scopes []Scope) string {
 
 // String is the grant's line in a tokens file.
 func (g Grant) String() string {
-	return fmt.Sprintf("%s %s %s%x", g.Name, join(g.Scopes), hashPrefix, g.hash)
+	return strings.Join(append([]string{g.Name, join(g.Scopes), fmt.Sprintf("%s%x", hashPrefix, g.hash)}, g.Limits.Fields()...), " ")
 }
 
 func bareGrant(token string) Grant { return Grant{Scopes: Scopes, hash: sha256.Sum256([]byte(token))} }
@@ -125,7 +133,7 @@ func parseGrant(line string) (Grant, error) {
 	if len(f) == 1 && !strings.HasPrefix(line, hashPrefix) {
 		return bareGrant(line), nil
 	}
-	if len(f) != 3 {
+	if len(f) < 3 {
 		return Grant{}, errors.New("neither a token nor a name, its scopes and a hash")
 	}
 	g := Grant{Name: f[0]}
@@ -136,15 +144,22 @@ func parseGrant(line string) (Grant, error) {
 	}
 	sum, err := hex.DecodeString(strings.TrimPrefix(f[2], hashPrefix))
 	if err != nil || len(sum) != len(g.hash) || !strings.HasPrefix(f[2], hashPrefix) {
-		return Grant{}, fmt.Errorf("%s ends in no %s and 64 hex digits, see pipberry token new", g.Name, hashPrefix)
+		return Grant{}, fmt.Errorf("%s has no %s and 64 hex digits, see pipberry token new", g.Name, hashPrefix)
 	}
 	copy(g.hash[:], sum)
+	if g.Limits, err = parseLimits(f[3:]); err != nil {
+		return Grant{}, fmt.Errorf("%s: %w", g.Name, err)
+	}
 	return g, g.validate()
 }
 
+// users are found by the hash of their token, so how long that takes tells
+// nobody anything about one.
+type users map[[sha256.Size]byte]*user
+
 // Tokens are who may do what. Nil is everybody and everything, which suits
 // local development only.
-type Tokens struct{ grants *reread[[]Grant] }
+type Tokens struct{ users *reread[users] }
 
 // ReadTokens takes tokens as they are, which are good for everything, and a
 // file of grants, which is read again when it changes. Both may be empty.
@@ -157,17 +172,40 @@ func ReadTokens(file string, bare []string, log *slog.Logger) (*Tokens, error) {
 		always = append(always, bareGrant(t))
 	}
 	if file == "" {
-		r, err := newReread(log, func() ([]Grant, error) { return always, nil })
-		return &Tokens{r}, err
+		return Accept(always...), nil
 	}
-	r, err := newReread(log, func() ([]Grant, error) {
+	known := users{}
+	r, err := newReread(log, func() (users, error) {
 		more, err := readGrants(file)
-		return slices.Concat(always, more), err
+		if err != nil {
+			return nil, err
+		}
+		known = known.next(slices.Concat(always, more))
+		return known, nil
 	}, file)
 	if err != nil {
 		return nil, err
 	}
 	return &Tokens{r}, nil
+}
+
+// Accept lets in who has one of these tokens.
+func Accept(grants ...Grant) *Tokens {
+	r, _ := newReread(nil, func() (users, error) { return users{}.next(grants), nil })
+	return &Tokens{r}
+}
+
+// next has those of grants. What went through with a token stays counted.
+func (c users) next(grants []Grant) users {
+	out := make(users, len(grants))
+	for _, g := range grants {
+		m := new(meter)
+		if before := c[g.hash]; before != nil {
+			m = before.meter
+		}
+		out[g.hash] = &user{g, m}
+	}
+	return out
 }
 
 func readGrants(file string) ([]Grant, error) {
@@ -208,29 +246,22 @@ func parseGrants(file string, raw []byte) ([]Grant, error) {
 
 var errNeedsToken = errors.New("a valid bearer token is required")
 
-// admit finds out who sends a request and whether they may.
-func (t *Tokens) admit(h http.Header, needs []Scope) (Grant, *connect.Error) {
+// admit finds out who sends a request and whether they may. That is nobody if
+// there are no tokens.
+func (t *Tokens) admit(h http.Header, needs []Scope) (*user, *connect.Error) {
 	if t == nil {
-		return Grant{}, nil
+		return nil, nil
 	}
 	token, ok := strings.CutPrefix(h.Get("Authorization"), "Bearer ")
-	sum, found := sha256.Sum256([]byte(token)), Grant{}
-	known := 0
-	for _, g := range t.grants.get() {
-		if subtle.ConstantTimeCompare(g.hash[:], sum[:]) == 1 {
-			known, found = 1, g
-		}
-	}
+	by := t.users.get()[sha256.Sum256([]byte(token))]
 	switch {
-	case !ok || known == 0:
-		return Grant{}, connect.NewError(connect.CodeUnauthenticated, errNeedsToken)
-	case !slices.ContainsFunc(needs, func(s Scope) bool { return slices.Contains(found.Scopes, s) }):
-		return found, connect.NewError(connect.CodePermissionDenied, fmt.Errorf("the token of %s is good for %s, and this takes %s", found.Name, join(found.Scopes), strings.ReplaceAll(join(needs), ",", " or ")))
+	case !ok || by == nil:
+		return nil, connect.NewError(connect.CodeUnauthenticated, errNeedsToken)
+	case !slices.ContainsFunc(needs, func(s Scope) bool { return slices.Contains(by.Scopes, s) }):
+		return by, connect.NewError(connect.CodePermissionDenied, fmt.Errorf("the token of %s is good for %s, and this takes %s", by.Name, join(by.Scopes), strings.ReplaceAll(join(needs), ",", " or ")))
 	}
-	return found, nil
+	return by, nil
 }
-
-type callerKey struct{}
 
 // guard lets nobody make a call their token is not good for. It decides by the
 // headers alone, before what is behind them is taken in.
@@ -245,12 +276,19 @@ func (a *Agent) guard(t *Tokens, next http.Handler) http.Handler {
 		by, no := t.admit(r.Header, needs)
 		if no != nil {
 			a.meters.refuse(no.Code())
+		} else if by != nil {
+			r = r.WithContext(context.WithValue(r.Context(), userKey{}, by))
+			leave, err := a.enter(r.Context(), by, r.URL.Path)
+			if err != nil {
+				no = coded(err)
+			} else {
+				defer leave()
+			}
+		}
+		if no != nil {
 			no.Meta().Set(AgentHeader, a.ID())
 			_ = refuse.Write(w, r, no)
 			return
-		}
-		if by.Name != "" {
-			r = r.WithContext(context.WithValue(r.Context(), callerKey{}, by.Name))
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -262,7 +300,10 @@ func (a *Agent) logChanges() connect.UnaryInterceptorFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 			res, err := next(ctx, req)
 			if call := req.Spec().Procedure; slices.Equal(calls[call], toChange) {
-				by, _ := ctx.Value(callerKey{}).(string)
+				by := ""
+				if c := userOf(ctx); c != nil {
+					by = c.Name
+				}
 				a.logChange(path.Base(call), by, req, res, err)
 			}
 			return res, err

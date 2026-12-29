@@ -114,7 +114,10 @@ func adminError(err error) error {
 	case connect.CodeUnavailable:
 		kind = ErrUnavailable
 	default:
-		return err
+		if comeBack(err) == 0 {
+			return err
+		}
+		kind = ErrOverLimit
 	}
 	return fmt.Errorf("%w: %s", kind, ce.Message())
 }
@@ -136,6 +139,11 @@ func call[Req, Res any](ctx context.Context, c *Client, req *Req, rpc func(*endp
 				return nil, ctx.Err()
 			}
 			return nil, adminError(err)
+		}
+		if over, err := c.sitOut(ctx, err, attempt); err != nil {
+			return nil, err
+		} else if over {
+			continue
 		}
 		c.rotate(k, ep)
 		if !sleep(ctx, c.backoff(attempt)) {

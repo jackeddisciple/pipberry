@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -34,6 +35,9 @@ type agentAt struct {
 type cluster struct {
 	ID     string    `json:"id"`
 	Agents []agentAt `json:"agents"`
+	// Token is good for everything, and Held is held to the limits asked for.
+	Token string `json:"token,omitempty"`
+	Held  string `json:"held,omitempty"`
 
 	bucket store.Store
 	tokens *server.Tokens
@@ -45,20 +49,31 @@ type clusters struct {
 	running map[string]*cluster
 }
 
-// create takes {"agents": 2}, "token" if they should ask for one, and "faults"
-// for a store that loses replies and is throttled now and then.
+// create takes {"agents": 2}, "token" if they should ask for one, "limits" such
+// as ["open=1"] for a token of its own that is held to them, and "faults" for a
+// store that loses replies and is throttled now and then.
 func (cs *clusters) create(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Agents int    `json:"agents"`
-		Token  string `json:"token"`
-		Faults bool   `json:"faults"`
+		Agents int      `json:"agents"`
+		Token  string   `json:"token"`
+		Limits []string `json:"limits"`
+		Faults bool     `json:"faults"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Agents < 1 || in.Agents > maxAgents {
 		http.Error(w, fmt.Sprintf("1 to %d agents: %v", maxAgents, err), http.StatusBadRequest)
 		return
 	}
-	c := &cluster{bucket: bucket(in.Faults)}
-	if in.Token != "" {
+	c := &cluster{bucket: bucket(in.Faults), Token: in.Token}
+	if len(in.Limits) > 0 {
+		scopes := []server.Scope{server.ScopeProduce, server.ScopeConsume, server.ScopeAdmin}
+		all, every, err := server.NewToken("all", scopes)
+		held, some, no := server.NewToken("ada", scopes, in.Limits...)
+		if err = cmp.Or(err, no); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		c.tokens, c.Token, c.Held = server.Accept(every, some), all, held
+	} else if in.Token != "" {
 		var err error
 		if c.tokens, err = server.ReadTokens("", []string{in.Token}, slog.New(slog.DiscardHandler)); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -73,7 +88,7 @@ func (cs *clusters) create(w http.ResponseWriter, r *http.Request) {
 		}
 		c.Agents = append(c.Agents, a)
 	}
-	if err := c.settle(r.Context(), in.Token); err != nil {
+	if err := c.settle(r.Context()); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -150,11 +165,11 @@ func (cs *clusters) find(r *http.Request) (*cluster, int) {
 
 // settle waits until every agent has heard of all others. A client that asks
 // before that learns of one, and is lost when that one goes.
-func (c *cluster) settle(ctx context.Context, token string) error {
+func (c *cluster) settle(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	for _, a := range c.Agents {
-		client, err := pipberry.Dial(ctx, a.URL, pipberry.WithToken(token))
+		client, err := pipberry.Dial(ctx, a.URL, pipberry.WithToken(c.Token))
 		if err != nil {
 			return err
 		}

@@ -29,9 +29,27 @@ stdout order-1
 ! exec pipberry topic create more --partitions 1
 stderr 'permission_denied'
 
+# A token can be held to some topics, and to so much a second or a day.
+readenv PIPBERRY_TOKEN ops
+exec pipberry topic create ada.clicks --partitions 1
+exec pipberry token new ada --allow produce,consume --topics 'ada.*' --open 8 --calls 100/s --write 1B/s
+stdout '^ada produce,consume sha256:[0-9a-f]+ topics=ada\.\* open=8 calls=100/s write=1B/s$'
+cp stderr ada
+append tokens stdout
+readenv PIPBERRY_TOKEN ada
+eventually 'ada.clicks' pipberry topic list
+exec pipberry topic list
+! stdout orders
+! exec pipberry produce orders --file examples/orders.jsonl
+stderr 'permission_denied: the token of ada is good for the topics ada\.\*, and this is about "orders"'
+exec pipberry produce ada.clicks --file examples/orders.jsonl
+! exec pipberry produce ada.clicks --file examples/orders.jsonl
+stderr 'over the limit of the token: ada may write 1B/s, come back in [0-9]+m'
+
 # Who changed what can be found out later. No token can.
 kill -INT agent
 wait agent
+stderr '"msg":"a token is over its limit","agent":"api-1","token":"ada","limit":"write=1B/s"'
 stderr '"msg":"admin call","agent":"api-1","call":"CreateTopic","by":"ops","code":"ok"'
 ! stderr 'pipberry_[A-Za-z0-9_-]{43}'
 
@@ -41,8 +59,13 @@ stderr 'scope "write" is none of'
 stderr 'good for nothing'
 ! exec pipberry token new a/b --allow admin
 stderr 'name'
-exec pipberry token new app --allow metrics --json
-stdout '"line": "app metrics sha256:'
+! exec pipberry token new app --allow produce --write 5
+stderr 'write: "5" is not an amount such as 1MiB/s or 1MiB/day'
+! exec pipberry token new app --allow metrics --calls 5/s
+stderr 'there are no limits for metrics'
+exec pipberry token new app --allow consume --calls 5/s --json
+stdout '"line": "app consume sha256:.* calls=5/s"'
+stdout '"calls": "5/s"'
 
 -- pipberry.yaml --
 cluster: test

@@ -28,7 +28,32 @@ one takes it back, without a restart. A file with a mistake in it changes nothin
 - Give all agents the same file. One that forwards a produce sends the client's token along.
 - Pages in a browser get no answer unless `server.allow_origins` has their [origin](../api.md#from-a-browser).
 
-The scopes are for the whole cluster. There are none for single topics yet.
+### Limits
+
+A token can also be held to some topics, and to so much a second or a day:
+
+```sh
+pipberry token new ada --allow produce,consume --topics 'ada.*,shared' \
+  --open 16 --calls 20/s --write 1MiB/s,1GiB/day --read 4MiB/s >> tokens
+```
+
+| Limit | |
+|---|---|
+| `topics` | Topics by name, or by how their names begin. Others get `permission_denied` and are in no list |
+| `open` | Calls at the same time. A fetch that waits for records is one of them |
+| `calls` | Calls a second, a day or both |
+| `write`, `read` | Bytes of records, measured as in a [batch](../sdk.md#producer-rules) |
+
+- What a second allows may come at once. A call beyond it waits for its turn, for up to a second.
+- After that, or once a day is used up, the answer is `resource_exhausted`, HTTP 429, with the limit in
+  its message and the seconds to wait in `Retry-After`. Nothing was written. The SDKs come back by
+  themselves when it is time, or fail if that is too long.
+- Days begin at midnight UTC. A batch that is larger than what is left of one is refused whole.
+- Each agent counts for itself, and from zero after a restart. With three agents a token may get three
+  times as much.
+- What is sent again counts again. A produce that is [forwarded](../api.md#results) counts on both agents.
+- There are none for `metrics`, so Prometheus wants a token of its own.
+- Agents up to 0.1.9 call a file with limits no good and keep the lines they have. Upgrade all first.
 
 ## TLS
 

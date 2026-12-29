@@ -44,7 +44,7 @@ func NewHandler(a *Agent, cfg HTTPConfig) http.Handler {
 		s.fwd = newForwarder(a.ID(), cfg.TLS)
 	}
 	path, h := pipberryv1connect.NewLogServiceHandler(s,
-		connect.WithInterceptors(agentHeader(a.ID()), a.logChanges()),
+		connect.WithInterceptors(agentHeader(a.ID()), a.logChanges(), a.keepWithin()),
 		connect.WithReadMaxBytes(cfg.MaxRequestBytes),
 		connect.WithCompressMinBytes(1024),
 	)

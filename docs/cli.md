@@ -41,7 +41,8 @@ pipberry sim zoo [--bugs zoo|all|id,...] [--trials n] [--out d] [--doc f]
 pipberry sim inspect <bundle> [--html] [--all] [--lane a,b]
 pipberry sim diff <bundle> [<bundle or trace>] [--without-plant] [--html] [--all] [--lane a,b]
 pipberry gc run [--dry-run] [--grace d] [--parallel n] [--every d [--listen a]] [--config f | --dir d]
-pipberry token new <name> --allow produce,consume,admin,metrics
+pipberry token new <name> --allow produce,consume,admin,metrics [--topics a,b.*] [--open n]
+    [--calls 20/s,10000/day] [--write 1MiB/s,1GiB/day] [--read 4MiB/s]
 pipberry verify <target> | --config f [--quick|--deep|--deep-sample 1%] [--json]
 pipberry version
 ```

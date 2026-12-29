@@ -1,6 +1,6 @@
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { failure, refusal } from "./answers.ts";
+import { comeBack, failure, refusal } from "./answers.ts";
 import type { CallOptions, Client } from "./client.ts";
 import { PipberryError } from "./errors.ts";
 import * as pb from "./gen/pipberry/v1/log_pb.ts";
@@ -168,7 +168,8 @@ export class Producer {
 
   /**
    * Flushes, and takes no more records. If the signal comes first retries end:
-   * records on their way fail with `unknown_result`, queued ones with `closed`.
+   * records on their way fail with `unknown_result`, and those that are queued
+   * or that no agent has taken in with `closed`.
    */
   async close({ signal }: CallOptions = {}): Promise<void> {
     this.#closed = true;
@@ -285,6 +286,7 @@ export class Producer {
     for (let attempt = 0; ; attempt++) {
       const ep = this.#routes.at(key);
       let last: PipberryError;
+      let wait = 0;
       try {
         const res = await ep.api.produce(req, { timeoutMs: this.#routes.attemptTimeoutMs, signal });
         switch (res.result) {
@@ -319,13 +321,19 @@ export class Producer {
         const failed = ConnectError.from(e);
         last = failure(failed);
         if (failed.code === Code.Unauthenticated || failed.code === Code.PermissionDenied || failed.code === Code.InvalidArgument) return refused(last);
-        doubt = true;
-        this.#routes.rotate(key, ep);
+        wait = comeBack(failed);
+        if (wait > 0) {
+          if (performance.now() + wait > until) return refused(last);
+        } else {
+          doubt = true;
+          this.#routes.rotate(key, ep);
+        }
       }
       if (performance.now() >= until) return { error: unknown(`no outcome after ${this.#retryTimeoutMs} ms: ${last.message}`, last), sequence: "doubt" };
       try {
-        await sleep(this.#routes.backoff(attempt), signal);
+        await sleep(wait + this.#routes.backoff(attempt), signal);
       } catch {
+        if (!doubt) return { error: closed(), sequence: "doubt" };
         return { error: unknown(`closed before there was an outcome: ${last.message}`, last), sequence: "doubt" };
       }
     }

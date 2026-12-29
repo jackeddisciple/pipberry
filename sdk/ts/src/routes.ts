@@ -1,6 +1,6 @@
 import { type CallOptions, Code, ConnectError, createClient, type Interceptor, type Client as Rpc } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
-import { failure, retryable } from "./answers.ts";
+import { comeBack, failure, retryable } from "./answers.ts";
 import type { ClientOptions } from "./client.ts";
 import { PipberryError } from "./errors.ts";
 import { AgentState, LogService } from "./gen/pipberry/v1/log_pb.ts";
@@ -118,7 +118,11 @@ export class Routes {
     this.given = [endpoint(options.baseUrl), ...(options.endpoints ?? []).map(endpoint)];
   }
 
-  /** Repeats a request that is harmless to repeat, on another agent each time, until an answer settles it. */
+  /**
+   * Repeats a request that is harmless to repeat, on another agent each time,
+   * until an answer settles it. Over the limit of its token it waits for as long
+   * as the agent says, unless a request would not take that long.
+   */
   async ask<T>(key: string, rpc: (api: Api, how: CallOptions) => Promise<T>, asking: Asking<T>): Promise<T> {
     const { signal, retryTimeoutMs, waitMs = 0, open } = asking;
     const until = performance.now() + retryTimeoutMs;
@@ -135,6 +139,12 @@ export class Routes {
         const failed = ConnectError.from(e);
         last = failure(failed);
         if (!signal?.aborted && !retryable(failed)) throw last;
+        const wait = comeBack(failed);
+        if (wait > 0) {
+          if (wait > this.attemptTimeoutMs || performance.now() + wait > until) throw last;
+          await sleep(wait + this.backoff(attempt), signal);
+          continue;
+        }
         asking.doubt = true;
         signal?.throwIfAborted();
       }
@@ -210,7 +220,12 @@ export class Routes {
   }
 
   async #identify(ep: Endpoint, options: CallOptions = {}): Promise<void> {
-    await ep.api.describeAgent({}, { timeoutMs: this.attemptTimeoutMs, ...options });
+    try {
+      await ep.api.describeAgent({}, { timeoutMs: this.attemptTimeoutMs, ...options });
+    } catch (e) {
+      // One that wants to be spared is there, and has said who it is.
+      if (!comeBack(ConnectError.from(e))) throw e;
+    }
   }
 
   /** Asks the given addresses who is there, until the agent is found or all have said. */

@@ -51,14 +51,18 @@ passed on once. If the owner does not answer, the result is `UNKNOWN_RESULT`: th
 been committed. Clients that can reach every agent do better without: a redirect is paid once,
 forwarding on every batch.
 
+One error is as good as an answer: `resource_exhausted` (HTTP 429) with a `Retry-After`. The token is over
+one of its [limits](operations/security.md#limits) and nothing was written. Send the same bytes to the
+same agent again after that many seconds, not before.
+
 Every response, errors included, carries `Pipberry-Agent: <agent id>`, so a client can map a
 `NOT_OWNER` hint to an endpoint.
 
 ## Authentication
 
-Bearer tokens, each good for some of `produce`, `consume`, `admin` and `metrics`: see
-[tokens](operations/security.md#tokens). Without any the API is open. Over TLS agents can also ask
-clients for a certificate.
+Bearer tokens, each good for some of `produce`, `consume`, `admin` and `metrics`, and if you like for
+some topics and so much a day: see [tokens](operations/security.md#tokens). Without any the API is open.
+Over TLS agents can also ask clients for a certificate.
 
 ## From a browser
 

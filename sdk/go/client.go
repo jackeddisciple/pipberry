@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -56,6 +57,9 @@ var (
 	// ErrOffsetOutOfRange means a consumer asked for an offset the log does
 	// not hold.
 	ErrOffsetOutOfRange = errors.New("pipberry: offset out of range")
+	// ErrOverLimit means that the token has used up what it is good for, and
+	// that waiting for more would take too long. Nothing was written.
+	ErrOverLimit = errors.New("pipberry: over the limit of the token")
 )
 
 type options struct {
@@ -281,6 +285,9 @@ func (c *Client) identify(ctx context.Context, ep *endpoint) error {
 	ctx, cancel := context.WithTimeout(ctx, c.opts.attemptTimeout)
 	defer cancel()
 	res, err := ep.api.DescribeAgent(ctx, connect.NewRequest(&pipberryv1.DescribeAgentRequest{}))
+	if comeBack(err) > 0 {
+		return nil // It is there, and has said who it is.
+	}
 	if err != nil {
 		return err
 	}
@@ -435,6 +442,34 @@ func retryable(err error) bool {
 	default:
 		return false
 	}
+}
+
+// comeBack is how long an agent asks to be spared by a token that is over its
+// limit. It is 0 if err is about anything else. Nothing was carried out then.
+func comeBack(err error) time.Duration {
+	var ce *connect.Error
+	if !errors.As(err, &ce) || ce.Code() != connect.CodeResourceExhausted {
+		return 0
+	}
+	seconds, _ := strconv.ParseUint(ce.Meta().Get("Retry-After"), 10, 31)
+	return time.Duration(seconds) * time.Second
+}
+
+// sitOut waits until a token that is over its limit may be used again. It
+// reports whether err was about that, and fails if a request would take less
+// time than the wait or if ctx ends before it.
+func (c *Client) sitOut(ctx context.Context, err error, attempt int) (bool, error) {
+	wait := comeBack(err)
+	if wait == 0 {
+		return false, nil
+	}
+	if end, ends := ctx.Deadline(); wait > c.opts.attemptTimeout || ends && time.Until(end) < wait {
+		return true, adminError(err)
+	}
+	if !sleep(ctx, wait+c.backoff(attempt)) {
+		return true, ctx.Err()
+	}
+	return true, nil
 }
 
 // NewProducerID returns a UUIDv7: 48 bits of Unix milliseconds, version and
