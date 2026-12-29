@@ -28,6 +28,8 @@ type HTTPConfig struct {
 	TLS *TLS
 	// Metrics are served at /metrics next to those of the agent.
 	Metrics []metrics.Source
+	// AllowOrigins are whose pages may call from a browser, see CORS.
+	AllowOrigins []string
 }
 
 // NewHandler serves the Connect API (Connect, gRPC and gRPC-Web, binary or
@@ -52,7 +54,7 @@ func NewHandler(a *Agent, cfg HTTPConfig) http.Handler {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.Handle("GET /metrics", cfg.Tokens.Scrape(a.meters.refuse, a.scraped(cfg.Metrics)...))
-	return mux
+	return CORS(cfg.AllowOrigins, mux)
 }
 
 func agentHeader(id string) connect.UnaryInterceptorFunc {

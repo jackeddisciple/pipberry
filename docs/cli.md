@@ -1,7 +1,7 @@
 # CLI
 
 ```
-pipberry dev [--minio] [--listen 127.0.0.1:9090]     one-process agent, in memory or on local MinIO
+pipberry dev [--minio] [--listen 127.0.0.1:9090] [--allow-origin o]  one-process agent, in memory or on local MinIO
 pipberry server start --config pipberry.yaml          run an agent
 pipberry topic create|describe|list|alter             manage topics
 pipberry produce <topic> --file events.jsonl          produce JSON lines

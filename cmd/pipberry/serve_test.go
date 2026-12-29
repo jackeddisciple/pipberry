@@ -116,6 +116,53 @@ func roundTrip(t *testing.T, c pipberryv1connect.LogServiceClient, token string)
 	}
 }
 
+// allowed is whether a page of origin may call the agent from a browser.
+func (r *running) allowed(t *testing.T, origin string) bool {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, r.url+"/healthz", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", origin)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	return res.Header.Get("Access-Control-Allow-Origin") != ""
+}
+
+func TestWhichPagesMayUseAnAgent(t *testing.T) {
+	const here, app = "http://localhost:5173", "https://app.example.com"
+	conf := filepath.Join(t.TempDir(), "pipberry.yaml")
+	if err := os.WriteFile(conf, []byte("storage: {provider: memory}\nserver: {allow_origins: ["+app+"]}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args            []string
+		onHere, elseApp bool
+	}{
+		{[]string{"dev"}, true, false},
+		{[]string{"dev", "--allow-origin", app}, false, true},
+		{[]string{"dev", "--allow-origin", app, "--allow-origin", "localhost"}, true, true},
+		{[]string{"server", "start"}, false, false},
+		{[]string{"server", "start", "--config", conf}, false, true},
+	} {
+		if c.args[0] == "server" {
+			t.Setenv("PIPBERRY_STORAGE_PROVIDER", "memory")
+		}
+		r := start(t, append(c.args, "--listen", "127.0.0.1:0")...)
+		if a, b := r.allowed(t, here), r.allowed(t, app); a != c.onHere || b != c.elseApp {
+			t.Errorf("%v: %s %v, %s %v", c.args, here, a, app, b)
+		}
+		r.stop()
+	}
+	var out, errs syncBuffer
+	if code := runContext(context.Background(), []string{"dev", "--listen", "127.0.0.1:0", "--allow-origin", "app.example.com"}, &out, &errs); code != 2 || !strings.Contains(errs.String(), "app.example.com") {
+		t.Errorf("no origin at all: exit %d, %s", code, errs.String())
+	}
+}
+
 func TestDevServesAndStopsCleanly(t *testing.T) {
 	r := start(t, "dev", "--listen", "127.0.0.1:0")
 	ag, err := r.client().DescribeAgent(context.Background(), connect.NewRequest(&pipberryv1.DescribeAgentRequest{}))

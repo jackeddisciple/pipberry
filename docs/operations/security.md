@@ -26,6 +26,7 @@ one takes it back, without a restart. A file with a mistake in it changes nothin
   `PIPBERRY_SERVER_TOKENS`. They are there for tests and for what was set up before scopes.
 - Without tokens the API is open, and the agent warns if it listens beyond loopback.
 - Give all agents the same file. One that forwards a produce sends the client's token along.
+- Pages in a browser get no answer unless `server.allow_origins` has their [origin](../api.md#from-a-browser).
 
 The scopes are for the whole cluster. There are none for single topics yet.
 

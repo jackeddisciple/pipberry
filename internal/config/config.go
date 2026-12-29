@@ -70,6 +70,8 @@ type Server struct {
 	AdvertiseURL   string `yaml:"advertise_url"`
 	ForwardToOwner bool   `yaml:"forward_to_owner"`
 	TokensFile     string `yaml:"tokens_file"`
+	// AllowOrigins are whose pages may call the agent from a browser.
+	AllowOrigins List `yaml:"allow_origins"`
 	// TLSCertFile and TLSKeyFile make the agent speak nothing but TLS. With
 	// TLSClientCAFile its clients need a certificate that CA signed. TLSCAFile
 	// signs those of the other agents, if no CA of the host does.
@@ -140,7 +142,7 @@ func Defaults() Config {
 			RequestTimeout: Duration(5 * time.Second), CommitDeadline: Duration(time.Minute),
 		},
 		Budget: Budget{Enabled: Auto, PerMonth: "from_profile", PerRunClassA: 100_000, PerRunClassB: 1_000_000},
-		Server: Server{Listen: "0.0.0.0:9090"},
+		Server: Server{Listen: "0.0.0.0:9090", AllowOrigins: List{}},
 		Write: Write{
 			MaxBatchBytes: 4 << 20, MaxBatchDelay: Duration(250 * time.Millisecond),
 			GroupBuffer: 64 << 20, AgentBuffer: 512 << 20,
@@ -213,6 +215,11 @@ func (c *Config) Validate() error {
 	if u := c.Server.AdvertiseURL; u != "" {
 		if err := format.ValidateEndpoint(u); err != nil {
 			return bad("server.advertise_url", "%v", err)
+		}
+	}
+	for _, o := range c.Server.AllowOrigins {
+		if u, err := url.Parse(o); o != "*" && o != "localhost" && (err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || o != u.Scheme+"://"+u.Host) {
+			return bad("server.allow_origins", "%q is not an origin such as https://app.example.com, nor localhost or *", o)
 		}
 	}
 	switch srv := c.Server; {
@@ -396,6 +403,19 @@ func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 	}
 	if err := d.UnmarshalText([]byte(n.Value)); err != nil {
 		return fmt.Errorf("line %d: %w", n.Line, err)
+	}
+	return nil
+}
+
+// List is some strings, separated by commas in the environment.
+type List []string
+
+func (l *List) UnmarshalText(b []byte) error {
+	*l = List{}
+	for s := range strings.SplitSeq(string(b), ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			*l = append(*l, s)
+		}
 	}
 	return nil
 }

@@ -154,6 +154,7 @@ func (c *cli) serverCmd() *cobra.Command {
 func (c *cli) devCmd() *cobra.Command {
 	var listen string
 	var useMinIO bool
+	var origins []string
 	cmd := &cobra.Command{
 		Use:   "dev",
 		Short: "Run a local single-agent cluster on an in-memory store or local MinIO",
@@ -163,6 +164,10 @@ func (c *cli) devCmd() *cobra.Command {
 			cfg.Cluster = "dev"
 			cfg.Write.MaxBatchDelay = config.Duration(5 * time.Millisecond)
 			cfg.Telemetry = config.Telemetry{LogLevel: slog.LevelWarn, LogFormat: server.LogText}
+			cfg.Server.AllowOrigins = origins
+			if err := cfg.Validate(); err != nil {
+				return usageError{err}
+			}
 			opts := serveOptions{cfg: cfg, agent: "dev", listen: listen, bucket: inMemory()}
 			if useMinIO {
 				var err error
@@ -175,6 +180,7 @@ func (c *cli) devCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&listen, "listen", c.getenv("PIPBERRY_SERVER_LISTEN", "127.0.0.1:9090"), "address to serve on; or set PIPBERRY_SERVER_LISTEN")
 	cmd.Flags().BoolVar(&useMinIO, "minio", false, "use MinIO from make minio-up instead of memory")
+	cmd.Flags().StringSliceVar(&origins, "allow-origin", []string{"localhost"}, "whose pages may call it from a browser: https://app.example.com, localhost for any port of this machine, or *")
 	return cmd
 }
 
@@ -391,7 +397,7 @@ func (c *cli) serve(ctx context.Context, o serveOptions) error {
 		return err
 	}
 	defer a.Close()
-	srv := server.NewHTTPServer(o.listen, server.NewHandler(a, server.HTTPConfig{Tokens: o.tokens, ForwardToOwner: o.cfg.Server.ForwardToOwner, TLS: o.secure, Metrics: sources}), o.secure, log)
+	srv := server.NewHTTPServer(o.listen, server.NewHandler(a, server.HTTPConfig{Tokens: o.tokens, ForwardToOwner: o.cfg.Server.ForwardToOwner, TLS: o.secure, Metrics: sources, AllowOrigins: o.cfg.Server.AllowOrigins}), o.secure, log)
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(srv, ln) }()
 

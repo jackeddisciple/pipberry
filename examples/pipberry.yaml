@@ -25,6 +25,7 @@ server:
   advertise_url: ""                # where others reach this agent; from listen if empty
   forward_to_owner: false
   tokens_file: ""                  # lines of pipberry token new; empty means no auth
+  allow_origins: []                # whose pages may call from a browser: [https://app.example.com], localhost, or "*"
   tls_cert_file: ""                # PEM, the whole chain; the agent speaks nothing but TLS then
   tls_key_file: ""
   tls_client_ca_file: ""           # clients need a certificate signed by this CA

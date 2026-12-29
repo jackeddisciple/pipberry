@@ -75,6 +75,9 @@ func TestFileErrors(t *testing.T) {
 		"unknown month":     "budget:\n  per_month: plenty\n",
 		"bad agent id":      "server:\n  agent_id: \"a b\"\n",
 		"bad advertise url": "server:\n  advertise_url: agent-a:9090\n",
+		"origin with path":  "server:\n  allow_origins: [https://app.example.com/]\n",
+		"origin of a host":  "server:\n  allow_origins: [app.example.com]\n",
+		"odd origin":        "server:\n  allow_origins: [\"ftp://app.example.com\"]\n",
 		"short lease":       "liveness:\n  lease_timeout: 3s\n",
 		"zero listing":      "liveness:\n  listing_interval: 0s\n",
 		"odd log level":     "telemetry:\n  log_level: chatty\n",
@@ -122,6 +125,19 @@ func TestTheBudgetSwitch(t *testing.T) {
 	}
 }
 
+func TestOriginsAreAListInTheFileAndInTheEnvironment(t *testing.T) {
+	file := write(t, "server:\n  allow_origins: [https://app.example.com, \"http://localhost:3000\", localhost]\n")
+	for env, want := range map[string]List{
+		"":                                {"https://app.example.com", "http://localhost:3000", "localhost"},
+		"PIPBERRY_SERVER_ALLOW_ORIGINS=*": {"*"},
+		"PIPBERRY_SERVER_ALLOW_ORIGINS=":  {},
+	} {
+		if got, err := Load(file, []string{env}); err != nil || !cmp.Equal(got.Server.AllowOrigins, want) {
+			t.Errorf("%q: %q %v, want %q", env, got.Server.AllowOrigins, err, want)
+		}
+	}
+}
+
 func TestMemoryProviderNeedsNoBucket(t *testing.T) {
 	if _, err := Load(write(t, "storage:\n  provider: memory\n  bucket: \"\"\n"), nil); err != nil {
 		t.Fatal(err)
@@ -138,6 +154,7 @@ func TestEnvironmentOverrides(t *testing.T) {
 		"PIPBERRY_CHECKPOINT_EVERY_GENERATIONS=50",
 		"PIPBERRY_SIMULATION_SEED=42",
 		"PIPBERRY_BUDGET_MAX_SPEND_USD=0",
+		"PIPBERRY_SERVER_ALLOW_ORIGINS=https://app.example.com, localhost",
 		"PIPBERRY_SERVER=http://ignored:1",
 		"PIPBERRY_S3_ACCESS_KEY=ignored",
 		"HOME=/tmp",
@@ -150,6 +167,7 @@ func TestEnvironmentOverrides(t *testing.T) {
 	want.Cluster, want.Storage.Bucket, want.Storage.PathStyle = "from-env", "other", false
 	want.Write.MaxBatchDelay, want.Write.MaxBatchBytes = Duration(100*time.Millisecond), 1<<20
 	want.Checkpoint.EveryGenerations, want.Simulation.Seed = 50, 42
+	want.Server.AllowOrigins = List{"https://app.example.com", "localhost"}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Fatal(diff)
 	}

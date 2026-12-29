@@ -60,6 +60,19 @@ Bearer tokens, each good for some of `produce`, `consume`, `admin` and `metrics`
 [tokens](operations/security.md#tokens). Without any the API is open. Over TLS agents can also ask
 clients for a certificate.
 
+## From a browser
+
+A page may call an agent once the agent lets its origin in. By default no page may.
+
+```yaml
+server:
+  allow_origins: [https://app.example.com]   # localhost is any page of the agent's own machine, "*" any page at all
+```
+
+`pipberry dev` lets in the pages of your own machine, and others with `--allow-origin`. Cookies are
+never used: a page can do what its token is good for and nothing else. Whoever opens the page can read
+that token, so give it one for [exactly what the page does](operations/security.md#tokens).
+
 ## Plain JSON
 
 ```sh
