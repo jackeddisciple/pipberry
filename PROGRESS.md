@@ -5,8 +5,8 @@ Version: 0.2.0
 Since then, on the site: the top of the front page is centered with its picture below, and the berry of the logo
 goes over the heading and into the bucket (`web/site/src/home/pip.ts`). What moves does so once when somebody
 scrolls to it, and again for a pointer (`home/live.ts`). The numbers go by without end, with the berry walking
-over them (`home/strip.ts`), and it plays along in the race for a slot, the shared upload, the restart and the
-planted bugs, each time in another way. The two pictures below the heading take about a third more time.
+over them (`home/strip.ts`), and it plays along in the shared upload, the restart and the planted bugs, each
+time in another way. The two pictures below the heading take about a third more time.
 Spend to date: $0
 Next: a playground that is open to everybody, which needs a machine that stays up, and the provider lab on
 AWS S3.
