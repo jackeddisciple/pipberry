@@ -15,7 +15,8 @@ each line of a trace (`internal/inspect/cause.go`), a page to step through a run
 (`web/inspector`, its bundle committed under `internal/inspect/web/dist`), `sim diff --without-plant`; limits
 of a token by topic, calls and bytes (`internal/server/limits.go`), and SDKs that wait when an agent says so;
 a playground for strangers (`deploy/playground`), whose days are clusters that MinIO throws away; the site
-knows all of it, and says how full an open playground is once `docs/playground.md` names one.
+knows all of it, and says how full an open playground is once `docs/playground.md` names one. npm has the
+client since the same day: `npm.yml` sent it there with provenance and without a token.
 Fixed, found on the way: the Go SDK kept one commit in doubt per group, so after two unknown outcomes in a
 row it took its own commit for somebody else's (`sdk/go/offsets.go`); it called records unknown that no agent
 had taken in when a producer was closed; on Linux a test waited for a workerd that nobody owned any more; the

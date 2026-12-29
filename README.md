@@ -54,7 +54,7 @@ p := client.Producer("orders", pipberry.ProducerOptions{})
 offset, err := p.Send(ctx, pipberry.Record{Key: []byte("order-42"), Value: body}).Wait(ctx)
 ```
 
-From TypeScript, in Node, Bun, Deno, a Worker or a browser:
+From TypeScript, in Node, Bun, Deno, a Worker or a browser, after `npm install @pipberry/client`:
 
 ```ts
 import { createClient } from "@pipberry/client";

@@ -73,6 +73,9 @@ cosign verify "ghcr.io/jackeddisciple/pipberry:$version" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
+The [TypeScript client](sdk-typescript.md) comes from npm with a signed statement of the commit and the
+workflow that made it. In a project that uses it, `npm audit signatures` checks that.
+
 ## The same bytes
 
 Builds are reproducible. In a clone, this gives the program that is in the archive, on any machine:

@@ -3,6 +3,10 @@
 `@pipberry/client` runs in Node 22 and later, in browsers, and in Bun, Deno and Workers. It gives the
 [same results as the Go SDK](#conformance), a lost reply included.
 
+```sh
+npm install @pipberry/client
+```
+
 ```ts
 import { createClient } from "@pipberry/client";
 
