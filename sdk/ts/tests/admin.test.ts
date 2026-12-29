@@ -1,6 +1,8 @@
+import { create, type MessageInitShape, toBinary } from "@bufbuild/protobuf";
 import { describe, expect, test } from "vitest";
+import { DescribePartitionResponseSchema } from "../src/gen/pipberry/v1/log_pb.ts";
 import { createClient } from "../src/index.ts";
-import { cluster, nowhere, quick } from "./cluster.ts";
+import { cluster, logOf, nowhere, quick } from "./cluster.ts";
 
 test("topics and partitions, from an agent", async () => {
   const { urls } = await cluster(1);
@@ -42,18 +44,36 @@ test("topics and partitions, from an agent", async () => {
   await expect(client.describePartition("orders", 9)).rejects.toMatchObject({ code: "topic_not_found" });
 });
 
-test("ownership moves by takeover and by handoff", async () => {
+test("ownership moves by takeover and by handoff, under one producer", async () => {
   const { urls } = await cluster(2);
   const client = quick(urls[0] ?? "");
   await client.connect();
-  await client.createTopic("orders", { partitions: 1 });
-  await client.describePartition("orders", 0);
-  expect(await client.takeOverPartition("orders", 0, { agent: "agent-b" })).toEqual({ commitGroup: "orders.g0", owner: "agent-b", epoch: 2n });
-  await expect(client.handOffPartition("orders", 0, "agent-b", { force: true })).rejects.toMatchObject({ code: "invalid" });
-  expect(await client.handOffPartition("orders", 0, "agent-a", { force: true })).toEqual({ commitGroup: "orders.g0", owner: "agent-a", epoch: 2n });
-  expect(await quick(urls[1] ?? "").describePartition("orders", 0)).toMatchObject({ sealed: true, successor: "agent-a" });
-  await expect(client.takeOverPartition("orders", 0, { agent: "agent-z" })).rejects.toMatchObject({ code: "invalid" });
+  // Its group belongs to agent-a by hash. One that did not would soon move again by itself.
+  await client.createTopic("payments", { partitions: 1 });
+  const producer = client.producer("payments", { maxBatchDelayMs: 1 });
+  const send = (from: number) => Promise.all(Array.from({ length: 10 }, (_, i) => producer.send({ value: `${from + i}` })));
+  await send(0);
+  expect(await client.takeOverPartition("payments", 0, { agent: "agent-b" })).toEqual({ commitGroup: "payments.g0", owner: "agent-b", epoch: 2n });
+  await send(10);
+  await expect(client.handOffPartition("payments", 0, "agent-b", { force: true })).rejects.toMatchObject({ code: "invalid" });
+  expect(await client.handOffPartition("payments", 0, "agent-a", { force: true })).toEqual({ commitGroup: "payments.g0", owner: "agent-a", epoch: 2n });
+  await send(20);
+  expect(await client.describePartition("payments", 0)).toMatchObject({ owner: "agent-a", epoch: 3n, sealed: false, nextOffset: 30n });
+  expect((await logOf(urls[0] ?? "", "payments", 0)).map((r) => r.value)).toEqual(Array.from({ length: 30 }, (_, i) => `${i}`));
+  await expect(client.takeOverPartition("payments", 0, { agent: "agent-z" })).rejects.toMatchObject({ code: "invalid" });
   await expect(client.takeOverPartition("nope", 0)).rejects.toMatchObject({ code: "topic_not_found" });
+});
+
+test("a partition that is sealed, and one that is in trouble", async () => {
+  const says =
+    (p: MessageInitShape<typeof DescribePartitionResponseSchema>): typeof fetch =>
+    async () =>
+      new Response(toBinary(DescribePartitionResponseSchema, create(DescribePartitionResponseSchema, p)), { headers: { "Content-Type": "application/proto" } });
+  const sealed = quick(nowhere, { fetch: says({ sealed: true, successor: "agent-b", checkpointGeneration: 7n, state: "sealed" }) });
+  expect(await sealed.describePartition("orders", 0)).toMatchObject({ sealed: true, successor: "agent-b", checkpoint: 7n, state: "sealed" });
+  const halted = quick(nowhere, { fetch: says({ state: "halted", reason: "no reply" }) });
+  const { successor, checkpoint, ...rest } = await halted.describePartition("orders", 0);
+  expect([successor, checkpoint, rest]).toEqual([undefined, undefined, expect.objectContaining({ sealed: false, state: "halted", reason: "no reply" })]);
 });
 
 test("every agent of the cluster is known, and which of those given do not answer", async () => {
@@ -76,6 +96,12 @@ test("a client outlives the only agent it was given", async () => {
   await client.connect();
   await kill("agent-a");
   expect(await client.describeTopic("orders")).toMatchObject({ name: "orders" });
+  expect(await client.agents()).toMatchObject([
+    { id: "", state: "unreachable", url: urls[0] },
+    { id: "agent-a" },
+    { id: "agent-b", state: "live", version: "test" },
+    { id: "agent-c", state: "live", version: "test" },
+  ]);
 });
 
 describe("nobody there", () => {

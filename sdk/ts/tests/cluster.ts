@@ -1,4 +1,7 @@
+import { createClient as rpc } from "@connectrpc/connect";
+import { createConnectTransport } from "@connectrpc/connect-web";
 import { inject, onTestFinished } from "vitest";
+import { LogService, ReadMode, Result } from "../src/gen/pipberry/v1/log_pb.ts";
 import { type Client, type ClientOptions, createClient } from "../src/index.ts";
 
 /** Asks the program that runs the agents for something. */
@@ -31,3 +34,19 @@ export const quick = (baseUrl: string, options: Omit<ClientOptions, "baseUrl"> =
 
 /** An address where nobody listens. */
 export const nowhere = "http://127.0.0.1:1";
+
+/** What a partition holds, read without the code under test. */
+export async function logOf(url: string, topic: string, partition: number): Promise<{ offset: bigint; key: string | undefined; value: string; headers: string[] }[]> {
+  const { fetch: read } = rpc(LogService, createConnectTransport({ baseUrl: url, useBinaryFormat: true }));
+  const text = (b: Uint8Array) => new TextDecoder().decode(b);
+  const log = [];
+  for (let offset = 0n; ; ) {
+    const res = await read({ topic, partition, offset, mode: ReadMode.FRESH });
+    if (res.result !== Result.OK) throw new Error(`fetch at ${offset}: ${Result[res.result]} ${res.reason}`);
+    for (const r of res.records) {
+      log.push({ offset: r.offset, key: r.key && text(r.key), value: text(r.value), headers: r.headers.map((h) => `${h.key}=${text(h.value)}`) });
+      offset = r.offset + 1n;
+    }
+    if (offset >= res.highWatermark) return log;
+  }
+}

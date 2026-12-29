@@ -25,6 +25,9 @@ export interface ConnectionOptions {
   fetch?: typeof globalThis.fetch | undefined;
 }
 
+/** What requests about a partition are routed by. */
+export const keyOf = (topic: string, partition: number): string => `${topic}/${partition}`;
+
 /** One agent's address. */
 export class Endpoint {
   readonly url: string;
@@ -158,7 +161,7 @@ export class Routes {
   /** Moves key off an agent that fails, unless another call already did. */
   rotate(key: string, from: Endpoint): void {
     if ((this.#routes.get(key) ?? this.given[0]) !== from) return;
-    const all = this.#all();
+    const all = this.all();
     this.#routes.set(key, all[(all.indexOf(from) + 1) % all.length] ?? this.given[0]);
   }
 
@@ -212,12 +215,12 @@ export class Routes {
 
   /** An agent's address, one that answers if there is a choice. */
   #serving(agent: string): Endpoint | undefined {
-    const known = this.#all().filter((ep) => ep.agent === agent);
+    const known = this.all().filter((ep) => ep.agent === agent);
     return known.find((ep) => !ep.down) ?? known[0];
   }
 
   /** The given addresses, then those of agents that do not answer at a given one, such as one that came back elsewhere. */
-  #all(): Endpoint[] {
+  all(): Endpoint[] {
     const learned = [...this.#learned].sort(([a], [b]) => (a < b ? -1 : 1));
     return [...this.given, ...learned.filter(([id, ep]) => !this.given.some((g) => g.agent === id && (g.url === ep.url || !g.down))).map(([, ep]) => ep)];
   }

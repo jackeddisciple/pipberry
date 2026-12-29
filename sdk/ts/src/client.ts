@@ -1,11 +1,12 @@
 import { Code, ConnectError, type CallOptions as RpcOptions } from "@connectrpc/connect";
 import { failure, PipberryError, request, retryable } from "./errors.ts";
 import * as pb from "./gen/pipberry/v1/log_pb.ts";
-import { type ConnectionOptions, type Endpoint, Routes } from "./routes.ts";
+import { Producer, type ProducerOptions } from "./producer.ts";
+import { type ConnectionOptions, type Endpoint, keyOf, Routes } from "./routes.ts";
 import { sleep } from "./time.ts";
 
 export interface ClientOptions extends ConnectionOptions {
-  /** How long a call is repeated while no agent gives an answer that settles it, two minutes unless given. */
+  /** How long a call or a batch is repeated while no agent gives an answer that settles it, two minutes unless given. */
   retryTimeoutMs?: number | undefined;
 }
 
@@ -108,6 +109,11 @@ export class Client {
     return this.#routes.connect(once(options));
   }
 
+  /** Sends records to a topic. Close it when there are no more. */
+  producer(topic: string, options: ProducerOptions = {}): Producer {
+    return new Producer(this, this.#routes, topic, { ...options, retryTimeoutMs: options.retryTimeoutMs ?? this.#retryTimeoutMs });
+  }
+
   /** Creates a topic, or finds that there is one just like it. */
   async createTopic(name: string, spec: TopicSpec = {}, options?: CallOptions): Promise<{ topic: Topic; created: boolean }> {
     const req = request(pb.CreateTopicRequestSchema, {
@@ -208,21 +214,21 @@ export class Client {
   async agents(options: CallOptions = {}): Promise<AgentInfo[]> {
     const how = { timeoutMs: this.#routes.attemptTimeoutMs, ...once(options) };
     const views: pb.DescribeClusterResponse[] = [];
-    const found = await Promise.all(
-      this.#routes.given.map(async ({ url, api }): Promise<AgentInfo> => {
-        try {
-          const a = await api.describeAgent({}, how);
-          await api.describeCluster({}, how).then(
-            (view) => views.push(view),
-            () => {},
-          );
-          return { id: a.agentId, cluster: a.cluster, state: "live", version: a.version, mode: a.mode, url, groups: [] };
-        } catch (e) {
-          options.signal?.throwIfAborted();
-          return { id: "", cluster: "", state: "unreachable", url, groups: [], error: ConnectError.from(e).rawMessage };
-        }
-      }),
-    );
+    const asked = this.#routes.all().map(async (ep): Promise<AgentInfo[]> => {
+      try {
+        const a = await ep.api.describeAgent({}, how);
+        await ep.api.describeCluster({}, how).then(
+          (view) => views.push(view),
+          () => {},
+        );
+        return [{ id: a.agentId, cluster: a.cluster, state: "live", version: a.version, mode: a.mode, url: ep.url, groups: [] }];
+      } catch (e) {
+        options.signal?.throwIfAborted();
+        if (!this.#routes.given.includes(ep)) return [];
+        return [{ id: "", cluster: "", state: "unreachable", url: ep.url, groups: [], error: ConnectError.from(e).rawMessage }];
+      }
+    });
+    const found = (await Promise.all(asked)).flat();
     const [view] = views;
     for (const a of view?.agents ?? []) {
       let info = found.find((o) => o.id === a.agentId);
@@ -266,8 +272,6 @@ export class Client {
 
 /** Starts a client. Nothing is sent before it is used. */
 export const createClient = (options: ClientOptions): Client => new Client(options);
-
-export const keyOf = (topic: string, partition: number): string => `${topic}/${partition}`;
 
 const once = ({ signal }: CallOptions): RpcOptions => (signal ? { signal } : {});
 
