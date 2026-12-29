@@ -5,7 +5,6 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -82,58 +81,6 @@ func TestSampleFollowsTheSchema(t *testing.T) {
 func TestGoldenText(t *testing.T) {
 	golden(t, "timeline.txt", []byte(text(t, timeline(t).View(Filter{}))))
 	golden(t, "timeline_all.txt", []byte(text(t, timeline(t).View(Filter{All: true}))))
-}
-
-func html(t *testing.T, tl *Timeline, all bool) string {
-	t.Helper()
-	var b bytes.Buffer
-	if err := tl.HTML(&b, all); err != nil {
-		t.Fatal(err)
-	}
-	return b.String()
-}
-
-// The page stands alone: every entry is in it, escaped, and it loads and
-// runs nothing.
-func TestGoldenHTML(t *testing.T) {
-	tl := timeline(t)
-	page := html(t, tl, false)
-	golden(t, "timeline.html", []byte(page))
-	if n := strings.Count(page, "<tr"); n != len(tl.Entries)+1 {
-		t.Errorf("%d rows for %d entries", n, len(tl.Entries))
-	}
-	if strings.Count(page, `id="violation"`) != 1 {
-		t.Error("want one anchor at the violation")
-	}
-	for _, bad := range []string{"<script", "src=", "http:", "https:", "@import", "url(", "ZgotmplZ"} {
-		if strings.Contains(page, bad) {
-			t.Errorf("the page holds %q", bad)
-		}
-	}
-	tl.Entries[0].Text = `<script>alert(1)</script>`
-	if page := html(t, tl, true); strings.Contains(page, "<script") || !strings.Contains(page, `id="routine" checked`) {
-		t.Error("a trace can inject markup, or all is not honored")
-	}
-}
-
-func TestALongPageLeavesRoutineOut(t *testing.T) {
-	tl := timeline(t)
-	for range most {
-		tl.Entries = append(tl.Entries, Entry{Lane: "store", Text: "nothing new", Detail: true})
-	}
-	routine := 0
-	for _, e := range tl.Entries {
-		if e.Detail {
-			routine++
-		}
-	}
-	page := html(t, tl, false)
-	if n := strings.Count(page, "<tr"); n != len(tl.Entries)-routine+1 || !strings.Contains(page, strconv.Itoa(routine)+" routine entries") || strings.Contains(page, `id="routine"`) {
-		t.Errorf("%d rows for %d entries, %d of them routine", n, len(tl.Entries), routine)
-	}
-	if n := strings.Count(html(t, tl, true), "<tr"); n != len(tl.Entries)+1 {
-		t.Errorf("%d rows for %d entries with all of them", n, len(tl.Entries))
-	}
 }
 
 // Every event the schema knows reads as words, not as its trace line.

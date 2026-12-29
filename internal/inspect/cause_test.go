@@ -72,6 +72,39 @@ func TestGoldenCauses(t *testing.T) {
 	}
 }
 
+// What each kept bug broke, and what that follows from.
+func TestGoldenViolations(t *testing.T) {
+	var out strings.Builder
+	for _, set := range []string{"zoo", "corpus"} {
+		dirs, err := bundle.Corpus(filepath.Join("..", "..", "testdata", set))
+		if err != nil || len(dirs) == 0 {
+			t.Fatalf("%d bundles, %v", len(dirs), err)
+		}
+		for _, dir := range dirs {
+			b, err := bundle.Read(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tl, err := OfBundle(b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintln(&out, filepath.Base(dir))
+			for _, e := range tl.Entries {
+				if e.Class != Violation {
+					continue
+				}
+				fmt.Fprintf(&out, "  %s\n", e.Text)
+				for _, l := range e.From {
+					at := slices.IndexFunc(tl.Entries, func(o Entry) bool { return o.Line == l })
+					fmt.Fprintf(&out, "    <- %s: %s\n", tl.Entries[at].Lane, tl.Entries[at].Text)
+				}
+			}
+		}
+	}
+	golden(t, "violations.txt", []byte(out.String()))
+}
+
 // answers says for the lines a client writes when it is answered which kinds
 // of request they answer.
 var answers = map[string][]string{

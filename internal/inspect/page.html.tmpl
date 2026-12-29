@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{.Policy}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<style>{{.Style}}</style>
+</head>
+<body>
+<header>
+<h1>{{.Title}}</h1>
+{{- if .Note}}
+<p>{{.Note}}</p>
+{{- end}}
+{{- if .Violation}}
+<p id="violation">{{.Violation}}</p>
+{{- end}}
+<dl>
+{{- range .Facts}}
+<div><dt>{{.Name}}</dt><dd>{{.Text}}</dd></div>
+{{- end}}
+</dl>
+</header>
+<noscript><p>The timeline needs JavaScript. <code>pipberry sim inspect</code> and <code>pipberry sim diff</code> print the same in a terminal.</p></noscript>
+<main></main>
+<svg hidden></svg>
+<template id="data">{{.Data}}</template>
+<script>{{.Script}}</script>
+</body>
+</html>

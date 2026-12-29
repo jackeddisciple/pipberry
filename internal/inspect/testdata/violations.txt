@@ -1,0 +1,129 @@
+ack-on-timeout
+  INV-01 producer-0 seq 0 was acked by agent-a and is not in the log
+    <- producer-0: batch 0 is committed: orders/0 offsets 0..0, says agent-a
+admits-any-store
+  INV-16 agent-a acknowledged producer-0 seq 0: store: provider is unsupported for authoritative mode: stale-get
+    <- producer-0: batch 0 is committed: orders/0 offsets 0..0, says agent-a
+cache-by-offset
+  INV-04 agent-a answered consumer-0 a record at 3 of {orders 0} that is not the one committed there
+    <- agent-a: reader/orders.g0 asks for reply reader.Result
+checkpoint-skips-producers
+  INV-12 cg/orders.g0/ckpt/99999999999999999997.json at head 2 differs from replay: producer 8369b1fa-d512-de84-c7eb-d57a921f4ae5 of orders/0 is missing
+    <- store: agent-a put orders.g0 checkpoint 2: ok
+collects-for-one
+  INV-10 seg/2026/01/01/00/agent-a-1-01KDVDNA6KWEPDNK6V492P3BTJ.seg deleted while orders.g0 record 3 references it
+    <- store: gc delete segment agent-a-1…2P3BTJ: ok
+commit-before-upload
+  INV-09 orders.g0 record 2: refmodel: referenced segment is unknown: gen 2 (append): seg/2026/01/01/00/agent-a-1-01KDVDNA3EMDRADYD3BXP3CT1W.seg
+    <- store: agent-a put orders.g0 record 2: ok, 1 record at epoch 1
+epoch-from-memory
+  INV-13 orders.g0 record 4: agent-b and agent-a both committed at epoch 3
+    <- store: agent-a put orders.g0 record 4: ok, epoch 3 begins, agent-a owns it
+forgets-retry
+  INV-15 probe-orders.g0 seq 0 took 2m2.249483103s to decide after the world went quiet
+  INV-15 the run did not settle: idle at 2m2.427730543s after 114 events, 0 producers and 0 consumers not done, 0 writes in flight, writer/orders.g0 on agent-a owes 1 answers
+  INV-15 {orders 0} got no owner: a batch sent once the faults stopped was never acknowledged
+gc-skips-slot-check
+  INV-10 seg/2026/01/01/00/agent-a-1-01KDVDNA359GQN4G3HK9WXCTZW.seg deleted while its intent (orders.g0, 2) was open
+    <- store: gc delete segment agent-a-1…WXCTZW: ok
+ignores-fence
+  INV-07 orders.g0 record 3: refmodel: epoch is not the epoch in effect: gen 3 (append): epoch 1, epoch in effect 2
+    <- store: agent-a put orders.g0 record 3: ok, 1 record at epoch 1
+link-at-seal
+  INV-08 orders.g0 record 3: refmodel: prev hash does not match the head: gen 3 (append): prev 9313e655db28273da9207764edaf34647668e63fd3f0e908c4a25e9385f0313b, head 3c781dffa2c27e56c3bb2a0cb63a02eedd6cfdcfd09432d0d0384bb3c9b84af5
+    <- store: agent-a put orders.g0 record 3: ok, 1 record at epoch 1
+offsets-at-seal
+  INV-02 orders.g0 record 3: refmodel: offsets do not start at the next offset: gen 3 (append): orders/0 first 0, next 1
+    <- store: agent-a put orders.g0 record 3: ok, 1 record at epoch 1
+offsets-past-log
+  INV-14 group-0: generation 1 commits offset 2 past the log's 1 records
+    <- store: agent-a put offsets group-0/orders/0 generation 1: ok
+partial-fetch
+  INV-05 agent-a answered consumer-0 offset 2 of {orders 0} where 0 was due
+    <- agent-a: reader/orders.g0 asks for reply reader.Result
+prunes-inline
+  INV-10 orders.g0 record 3 deleted while it holds orders/0 up to 1
+    <- store: gc delete orders.g0 record 3: ok
+prunes-takeovers
+  INV-08 orders.g0 record 11 deleted, which began an epoch
+    <- store: gc delete orders.g0 record 11: ok
+reads-from-listing
+  INV-04 agent-a answered consumer-0 offset 1 of {orders 0}, which commits only 1
+    <- agent-a: reader/orders.g0 asks for reply reader.Result
+recommits-on-timeout
+  INV-06 orders.g1 record 3: refmodel: producer sequence already committed: gen 3 (append): orders/1 producer 07875cf8-17c0-f8b8-8f75-85d85c41daf0 seq 0
+    <- store: agent-a put orders.g1 record 3: ok, 1 record at epoch 1
+recovery-skips-producers
+  INV-11 agent-a's writer at head 2 differs from replay: producer 8369b1fa-d512-de84-c7eb-d57a921f4ae5 of orders/0 is missing
+    <- agent-a: opens orders.g0: taking_over at record 2, epoch 1
+reuses-offsets
+  INV-02 orders.g1 record 8: refmodel: offsets do not start at the next offset: gen 8 (append): orders/1 first 1, next 2
+    <- store: agent-b put orders.g1 record 8: ok, 1 record at epoch 5
+serves-unclaimed
+  INV-13 orders.g0 record 2: agent-b and agent-a both committed at epoch 1
+    <- store: agent-a put orders.g0 record 2: ok, 1 record at epoch 1
+skips-dedup
+  INV-06 orders.g0 record 3: refmodel: producer sequence already committed: gen 3 (append): orders/0 producer 27124477-ef23-3417-81d9-76a30f03149c seq 0
+    <- store: agent-a put orders.g0 record 3: ok, 1 record at epoch 1
+skips-failover
+  INV-15 nobody took orders.g0 over within 19.0862728s of the faults stopping
+skips-head-probe
+  INV-03 consumer-1 was told orders/0 ends at 5, after producer-0 was given offsets 5..5
+    <- consumer-1: fresh read of orders/0 at 5: 0 records, end 5, says agent-b
+    <- producer-0: batch 4 is committed: orders/0 offsets 5..5, says agent-a
+trims-past-end
+  INV-02 orders.g0 record 2: refmodel: log start passes the next offset: gen 2 (trim): orders/0 log start 21 > next 0
+    <- store: agent-a put orders.g0 record 2: ok, trim at epoch 1
+trusts-missing
+  INV-11 agent-a's writer recovered orders.g0 up to 2, and it held 6 records when that began
+    <- agent-a: hears not_found for its get orders.g0 record 3
+trusts-slot
+  INV-12 cg/orders.g0/ckpt/99999999999999999994.json at head 5 differs from replay: head hash 9925398098b3dc6b, not 19de473402e543d3; epoch 2, not 1; owner "agent-a", not "agent-b"; orders/0 next offset 3, not 4; producer 257c7e86-f3a1-660b-60fd-9d2bda340a84 of orders/0 is missing
+    <- store: agent-a put orders.g0 checkpoint 5: ok
+writes-before-epoch
+  INV-07 orders.g0 record 3: refmodel: epoch is not the epoch in effect: gen 3 (append): epoch 2, epoch in effect 1
+    <- store: agent-b put orders.g0 record 3: ok, 1 record at epoch 2
+sc01-0x1-4ee4ec1c7de6
+  INV-16 agent-a acknowledged producer-0 seq 0: store: provider is unsupported for authoritative mode: stale-get
+    <- producer-0: batch 0 is committed: orders/0 offsets 0..0, says agent-a
+sc11-0x35-340af9861e16
+  INV-10 seg/2026/01/01/00/agent-a-1-01KDVDNA3AD3PBEXVA53N8KVFN.seg deleted while its intent (orders.g1, 2) was open
+    <- store: gc delete segment agent-a-1…N8KVFN: ok
+  INV-10 seg/2026/01/01/00/agent-a-1-01KDVDNA58MADB1PKB933DM2FX.seg deleted while its intent (orders.g1, 3) was open
+    <- store: gc delete segment agent-a-1…3DM2FX: ok
+  INV-10 seg/2026/01/01/00/agent-c-1-01KDVDNBNABVDGZG49H5JM2281.seg deleted while its intent (events-0.g0, 2) was open
+    <- store: gc delete segment agent-c-1…JM2281: ok
+  INV-09 events-0.g0 record 2: refmodel: referenced segment is unknown: gen 2 (append): seg/2026/01/01/00/agent-c-1-01KDVDNBNABVDGZG49H5JM2281.seg
+    <- store: agent-c put events-0.g0 record 2: ok, 1 record at epoch 1
+sc11-0x35-dcd4312858ca
+  INV-10 seg/2026/01/01/00/agent-a-1-01KDVDNA3Y0BP4CDH6T0EV7C8K.seg deleted while its intent (orders.g0, 2) was open
+    <- store: gc delete segment agent-a-1…EV7C8K: ok
+sc13-0x0-7621ad038bb6
+  INV-14 group-0: generation 1 commits offset 2 past the log's 1 records
+    <- store: agent-a put offsets group-0/orders/0 generation 1: ok
+sc14-0x1d7be49243d-9a04e0472de2
+  INV-05 consumer-0 at 0: agent-a answered TOPIC_NOT_FOUND: orders/3 is not in group orders.g1
+    <- consumer-0: gets reply from agent-a
+  INV-05 consumer-2 at 0: agent-a answered TOPIC_NOT_FOUND: orders/3 is not in group orders.g1
+    <- consumer-2: gets reply from agent-a
+  INV-05 group-0-m0 at 0: agent-a answered TOPIC_NOT_FOUND: orders/3 is not in group orders.g1
+    <- group-0-m0: gets reply from agent-a
+sc14-0x1d7be4dd184-cca790e26132
+  ALERT agent-b writer/orders.g1 raised store_refused at 13.691793399s: orders.g1: segment read back after 412: not_found
+    <- agent-b: writer/orders.g1 alerts store_refused: orders.g1: segment read back after 412: not_found
+sc14-0x1f14-1849102568a3
+  ALERT agent-b writer/orders.g1 raised store_refused at 5.399041045s: orders.g1: segment read back after 412: not_found
+    <- agent-b: writer/orders.g1 alerts store_refused: orders.g1: segment read back after 412: not_found
+sc14-0x29-8d54b83bdb28
+  INV-10 seg/2026/01/01/00/agent-a-3-01KDVDNMTKXPYQ3K99EP1D4ZM5.seg deleted while its intent (orders.g0, 18) was open
+    <- store: gc delete segment agent-a-3…1D4ZM5: ok
+  INV-10 seg/2026/01/01/00/agent-a-3-01KDVDNMVNM0WHX288Y2QZ11DS.seg deleted while its intent (orders.g0, 19) was open
+    <- store: gc delete segment agent-a-3…QZ11DS: ok, but its sender hears throttled
+sc14-0x7a127d-93c6ad983613
+  INV-15 nobody took events-0.g0 over within 26.34671978s of the faults stopping
+sc14-0xb84657cd4db2-e6a13a91c311
+  ALERT gc prune-3 raised corrupt_chain at 15.801728423s: prune: orders.g0: record 4 is missing and pruning did not take it
+    <- gc: prune-3 alerts corrupt_chain: prune: orders.g0: record 4 is missing and pruning did not take it
+sc15-0x132-fccd8e2eafb9
+  ALERT agent-a writer/orders.g1 raised corrupt_chain at 13.436155638s: recovery of orders.g1: record 6 breaks the chain: chain: prev hash does not match the head: gen 6 (append): prev 0717aa44f381d5ba97c2f5ada737dbbd899237b479a7f4e13dc977507d324d33, head 5a6c2db142b7540701f6eb6016e8b88c7aaaa287ad167c93cb7738efc3a5d9fa
+    <- agent-a: writer/orders.g1 alerts corrupt_chain: recovery of orders.g1: record 6 breaks the chain: chain: prev hash does not match the head: gen 6 (append): prev 0717aa44f381d5ba97c2f5ada737dbbd899237b479a7f4e13dc977507d324d33, head 5a6c2db142b7540701f6eb6016e8b88c7aaaa287ad167c93cb7738efc3a5d9fa

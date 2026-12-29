@@ -559,16 +559,33 @@ func (c *chains) openings() {
 }
 
 // violation links a violation to what broke the invariant: the line before
-// it, or the delete after it, which is checked before it is carried out.
+// it, or the delete after it, which is checked before it is carried out. A
+// check at the end of a run speaks of something else than its last line.
 func (c *chains) violation(i int) {
-	ns := c.events[i].NS
-	if next := i + 1; next < len(c.events) && c.events[next].NS == ns && c.events[next].Ev == "apply" && c.events[next].Str("op") == "delete" {
+	e, detail := &c.events[i], c.events[i].Str("detail")
+	if next := i + 1; next < len(c.events) && c.events[next].NS == e.NS && c.events[next].Ev == "apply" && c.events[next].Str("op") == "delete" {
 		c.follow(i, next)
 		return
 	}
-	for j := i - 1; j >= 0 && c.events[j].NS == ns; j-- {
-		if c.events[j].Ev != "violation" {
-			c.follow(i, j)
+	for j := i - 1; j >= 0; j-- {
+		b := &c.events[j]
+		switch {
+		case e.Str("inv") == "ALERT":
+			if b.Str("eff") == "alert" && strings.HasPrefix(detail, b.Lane+" "+b.Str("machine")+" raised "+b.Str("code")) {
+				c.follow(i, j)
+				return
+			}
+		case b.NS != e.NS:
+			return
+		case b.Ev != "violation":
+			key := b.Str("key")
+			group, _, _ := strings.Cut(strings.TrimPrefix(key, "groups/"), "/")
+			for _, name := range []string{b.Lane, b.Str("agent"), b.Str("cg"), key, group} {
+				if name != "" && strings.Contains(detail, name) {
+					c.follow(i, j)
+					break
+				}
+			}
 			return
 		}
 	}

@@ -534,6 +534,28 @@ func Replay(b *Bundle, mode string, build Build, allowMismatch bool) (*Outcome, 
 	return &Outcome{Mode: mode, Result: res, History: rep.Summary(), SameBuild: same, HashMatch: res.TraceHash == m.TraceSHA256, Took: time.Since(start)}, nil
 }
 
+// Rerun is b as this build runs it, to be looked at. Without its planted bug
+// it goes on for twice as long as b, to show what happens instead.
+func Rerun(b *Bundle, unplanted bool, build Build) (*Bundle, error) {
+	run := *b
+	if unplanted {
+		run.Manifest.Plant = ""
+	}
+	cfg, err := run.Config("")
+	if err != nil {
+		return nil, err
+	}
+	if unplanted {
+		cfg.StopAfter *= 2
+	}
+	sc, _, err := run.Load()
+	if err != nil {
+		return nil, err
+	}
+	out, _, _ := capture(sc, cfg, "", build)
+	return out, nil
+}
+
 func equalJSON(a, b map[string]any) bool {
 	x, err1 := json.Marshal(a)
 	y, err2 := json.Marshal(b)

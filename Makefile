@@ -377,6 +377,10 @@ node_modules:
 ts-check: node_modules ## Lint, types and tests of all TypeScript
 	@$(PNPM) run '/^(lint|types|test)$$/'
 
+.PHONY: inspector
+inspector: node_modules ## Bundle web/inspector for the Go code that embeds it, to be committed
+	@$(PNPM) --filter @pipberry/inspector run bundle
+
 COUNTEREXAMPLES := web/site/public/counterexamples
 
 .PHONY: counterexamples

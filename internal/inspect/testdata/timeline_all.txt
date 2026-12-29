@@ -4,7 +4,7 @@ violation   INV-10 at event 31, 505ms: a segment was deleted while orders.g0 rec
 size        44 events over 5.2s, 3 faults, minimized from 7311 events
 note        BZ-07 the gc deletes segments whose intent slots are still open
 shown       45 of 48 trace lines
-marks       ✗ violation  ◆ new epoch  ■ commit  □ write  ✓ ack  ! fault  ▲ node  ● other
+marks       ✗ violation  ◆ new epoch  ■ commit  □ write  ✓ ack  ○ read  ! fault  ▲ node  ● other
 
              agent-a
              │ agent-b
@@ -48,8 +48,8 @@ marks       ✗ violation  ◆ new epoch  ■ commit  □ write  ✓ ack  ! faul
     0.310000 ▲ │ │ │ │ │ │ │ │ │  agent-a     runs again
     0.310000 ▲ │ │ │ │ │ │ │ │ │  agent-a     clock jumps by -250ms
     0.400000 │ │ │ ✓ │ │ │ │ │ │  producer-0  batch 0 is committed: orders/0 offsets 0..2, says agent-b
-    0.410000 │ │ ● │ │ │ │ │ │ │  consumer-0  cached read of orders/0 at 0: 0 records, end 0, says agent-b
-    0.420000 │ │ ● │ │ │ │ │ │ │  consumer-0  fresh read of orders/0 at 0: 1 record, end 1, says agent-b
+    0.410000 │ │ ○ │ │ │ │ │ │ │  consumer-0  cached read of orders/0 at 0: 0 records, end 0, says agent-b
+    0.420000 │ │ ○ │ │ │ │ │ │ │  consumer-0  fresh read of orders/0 at 0: 1 record, end 1, says agent-b
     0.500000 │ │ │ │ │ │ │ ● │ │  gc          looks for segments to delete older than 0s
     0.500000 │ │ │ │ │ │ │ □ │ │  gc          deletes segment agent-a-1…N8KVFN
     0.500000 │ │ │ │ │ │ │ ● │ │  gc          sends delete segment agent-a-1…N8KVFN

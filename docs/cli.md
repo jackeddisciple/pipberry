@@ -39,7 +39,7 @@ pipberry sim replay --corpus d
 pipberry sim minimize <bundle> [--out d] [--runs n]
 pipberry sim zoo [--bugs zoo|all|id,...] [--trials n] [--out d] [--doc f]
 pipberry sim inspect <bundle> [--html] [--all] [--lane a,b]
-pipberry sim diff <bundle> [<bundle or trace>]
+pipberry sim diff <bundle> [<bundle or trace>] [--without-plant] [--html] [--all] [--lane a,b]
 pipberry gc run [--dry-run] [--grace d] [--parallel n] [--every d [--listen a]] [--config f | --dir d]
 pipberry token new <name> --allow produce,consume,admin,metrics
 pipberry verify <target> | --config f [--quick|--deep|--deep-sample 1%] [--json]
@@ -305,13 +305,17 @@ name of the bug.
 
 `sim inspect <bundle>` prints a bundle's trace as a timeline with a lane per agent, client and
 the store. `--all` adds reads of the store, messages and machine steps, `--lane a,b` keeps some
-lanes, and `--from` and `--until` take virtual times such as `1.5s`. `--html` writes a page to
-stdout that needs no scripts and no network. It leaves routine entries out if there are more than
-10,000 of them, unless asked for with `--all`.
+lanes, and `--from` and `--until` take virtual times such as `1.5s`.
+
+`--html` writes a page to stdout that needs no network and no other file. It has the timeline and the
+entries, what led to each and what it led to, filters and a search. Routine entries are in it too,
+hidden until asked for unless `--all` was given. `?` shows its keys, and the address keeps the chosen
+entry, so a link can point at one.
 
 `sim diff <bundle> [<bundle or trace>]` aligns two runs and shows what only one of them has, with
-the same filters. With one bundle it compares the recorded run with a replay by this build.
-Exit status is 0 whether or not they differ.
+the same filters, and with `--html` both of them side by side. With one bundle it compares the
+recorded run with a replay by this build, or, with `--without-plant`, with the same schedule and none
+of its planted bug. Exit status is 0 whether or not they differ.
 
 ## provider
 

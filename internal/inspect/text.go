@@ -10,14 +10,17 @@ import (
 )
 
 var marks = map[Class]string{
-	Violation: "✗", Epoch: "◆", Commit: "■", Write: "□", Ack: "✓", Fault: "!", Node: "▲",
+	Violation: "✗", Epoch: "◆", Commit: "■", Write: "□", Ack: "✓", Fetch: "○", Fault: "!", Node: "▲",
 }
 
-var legend = []struct {
+type legendEntry struct {
 	class Class
 	name  string
-}{
-	{Violation, "violation"}, {Epoch, "new epoch"}, {Commit, "commit"}, {Write, "write"}, {Ack, "ack"}, {Fault, "fault"}, {Node, "node"}, {Step, "other"},
+}
+
+// legend names the classes with a mark. The last stands for all others.
+var legend = []legendEntry{
+	{Violation, "violation"}, {Epoch, "new epoch"}, {Commit, "commit"}, {Write, "write"}, {Ack, "ack"}, {Fetch, "read"}, {Fault, "fault"}, {Node, "node"}, {Step, "other"},
 }
 
 func markOf(c Class) string {

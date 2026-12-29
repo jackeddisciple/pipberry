@@ -270,14 +270,18 @@ bundle like any other, with a scenario of fixed values.
 
 `sim inspect` draws a bundle as a timeline, a lane for each agent, client and the store. Reads
 of the store, messages and machine steps are hidden unless `--all`; `--lane`, `--from` and
-`--until` narrow it. `--html` writes a page that needs nothing else. `sim diff` lines two runs
-up and shows where they part, ignoring times and random IDs. Given one bundle, it compares the
-recorded run with a replay by this build.
+`--until` narrow it. `--html` writes a page that needs nothing else and starts at the violation:
+what led to it is lit, and each step of that can be followed back
+([ADR-028](adr/028-one-page-to-look-at-a-run.md)). `sim diff` lines two runs up and shows where they
+part, ignoring times and random IDs. Given one bundle, it compares the recorded run with a replay by
+this build. `--without-plant` replays it without its planted bug, which shows what a correct agent
+does with the same faults.
 
 ```sh
 pipberry sim minimize sim-out/bundles/<dir>            # writes a small bundle beside it
 pipberry sim inspect --html sim-out/bundles/<small> > bug.html
 pipberry sim diff sim-out/bundles/<small>              # after a fix: what it changed
+pipberry sim diff --without-plant --html sim-out/bundles/<small> > both.html
 ```
 
 The GC bug planted in the corpus goes from 4,894 events, 13 faults and 12 nodes to 59, 1 and 2.

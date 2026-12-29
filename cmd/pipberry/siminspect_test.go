@@ -82,6 +82,10 @@ func TestSimDiffAlignsRuns(t *testing.T) {
 	if want := strconv.Itoa(dropped) + " only in a, 0 only in b"; dropped == 0 || !strings.Contains(out, want) || !strings.Contains(out, " - ") {
 		t.Errorf("want %q in:\n%.2000s", want, out)
 	}
+	page := runOK(t, "sim", "diff", "--html", dir, file)
+	if !strings.HasPrefix(page, "<!doctype html>") || !strings.Contains(page, "SC-11 retention-and-gc seed 0x35") || !strings.Contains(page, file) || !strings.HasSuffix(page, "</html>\n") {
+		t.Errorf("--html:\n%.500s", page)
+	}
 	for _, tt := range []struct {
 		args []string
 		code int
@@ -89,11 +93,33 @@ func TestSimDiffAlignsRuns(t *testing.T) {
 	}{
 		{[]string{"sim", "diff"}, 2, "arg(s)"},
 		{[]string{"sim", "diff", file}, 2, "needs a second run"},
+		{[]string{"sim", "diff", "--without-plant", dir, file}, 2, "replays one bundle"},
+		{[]string{"sim", "diff", "--without-plant", filepath.Join("..", "..", "testdata", "corpus", "sc15-0x132-fccd8e2eafb9")}, 2, "no bug is planted"},
 		{[]string{"sim", "diff", dir, "nowhere"}, 1, "no such file"},
 		{[]string{"sim", "diff", dir, writeFile(t, "bad.jsonl", "nope\n")}, 1, "trace line 1"},
 	} {
 		if code, _, stderr := runCode(tt.args...); code != tt.code || !strings.Contains(stderr, tt.want) {
 			t.Errorf("%v: exit %d, stderr %q", tt.args, code, stderr)
+		}
+	}
+}
+
+// The same schedule without the planted bug breaks nothing, and shows what
+// happens instead. Bugs in the core are not in this build, and need not be.
+func TestSimDiffWithoutThePlantedBug(t *testing.T) {
+	for _, tt := range []struct{ bug, broke, instead string }{
+		{"gc-skips-slot-check", "- ✗ check", "+ ■ store            agent-a put orders.g0 record 2: ok, 1 record at epoch 1, after its sender gave up"},
+		{"ack-on-timeout", "- ✗ check", "+ ■ store            agent-a put orders.g0 record 2: ok, 1 record at epoch 1"},
+		{"skips-head-probe", "- ✗ check", "+ ○ consumer-1       fresh read of orders/0 at 5: 1 record, end 6"},
+	} {
+		out := runOK(t, "sim", "diff", "--without-plant", filepath.Join("..", "..", "testdata", "zoo", tt.bug))
+		for _, want := range []string{"the same schedule without " + tt.bug, tt.broke, tt.instead} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: no %q in\n%s", tt.bug, want, out)
+			}
+		}
+		if strings.Contains(out, "+ ✗") {
+			t.Errorf("%s: it breaks something without the bug too:\n%s", tt.bug, out)
 		}
 	}
 }

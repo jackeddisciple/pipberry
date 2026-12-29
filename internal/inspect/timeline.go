@@ -44,6 +44,8 @@ type Entry struct {
 	Line int
 	// From holds the lines of the entries that led to this one.
 	From []int
+	// covers is how many lines of the trace it stands for.
+	covers int
 }
 
 var uniquePart = regexp.MustCompile(`…[0-9A-Z]+`)
@@ -60,7 +62,8 @@ type Timeline struct {
 	Lanes   []string
 	Entries []Entry
 	// Lines is how long the trace is.
-	Lines int
+	Lines  int
+	events []trace.Event
 }
 
 // OfBundle is the timeline of the run a bundle holds.
@@ -109,12 +112,44 @@ func (t *Timeline) mark(v *bundle.Violation) {
 	if i > 0 {
 		last := &t.Entries[i-1]
 		e.At, e.Line = max(at, last.At), last.Line
-		if last.Class == Fetch || last.Class == Ack {
-			e.From = []int{last.Line}
-		}
+		e.From = told(t.Entries[:i], v.Detail)
 	}
 	t.Entries = slices.Insert(t.Entries, i, e)
 	t.Lanes = lanes(t.Entries)
+}
+
+var (
+	partOf  = regexp.MustCompile(` ([^ ]+/\d+)\b`)
+	earlier = regexp.MustCompile(`, after (\S+) was (?:given offsets (\d+\.\.\d+)|told it ends at (\d+))$`)
+)
+
+// told finds the answers that a finding of the history is about: the last of
+// the client it names first, and an earlier one that it cannot be true after.
+func told(entries []Entry, detail string) []int {
+	part := partOf.FindStringSubmatch(detail)
+	if part == nil {
+		return nil
+	}
+	var from []int
+	find := func(client string, says ...string) {
+		for i := range slices.Backward(entries) {
+			e := &entries[i]
+			if e.Lane == client && (e.Class == Ack || e.Class == Fetch) && !slices.ContainsFunc(says, func(s string) bool { return !strings.Contains(e.Text, s) }) {
+				from = append(from, e.Line)
+				return
+			}
+		}
+	}
+	client, _, _ := strings.Cut(detail, " ")
+	find(strings.TrimSuffix(client, ","), " "+part[1]+" ")
+	switch m := earlier.FindStringSubmatch(detail); {
+	case m == nil:
+	case m[2] != "":
+		find(m[1], " "+part[1]+" offsets "+m[2]+",")
+	default:
+		find(m[1], " "+part[1]+" ", ", end "+m[3]+",")
+	}
+	return from
 }
 
 // asked is one store request, gathered from all its lines.
@@ -156,13 +191,13 @@ func OfTrace(events []trace.Event) *Timeline {
 			splits[e.NS] = true
 		}
 	}
-	t := &Timeline{Lines: len(events)}
+	t := &Timeline{Lines: len(events), events: events}
 	from := causes(events)
 	line := make([]int, len(events))
 	for i := 0; i < len(events); i++ {
 		e := &events[i]
 		line[i] = i + 1
-		out := Entry{At: e.At(), Lane: e.Lane, Line: i + 1, Class: Step}
+		out := Entry{At: e.At(), Lane: e.Lane, Line: i + 1, Class: Step, covers: 1}
 		switch e.Ev {
 		case "apply":
 			r := reqs[e.Int("n")]
@@ -176,7 +211,7 @@ func OfTrace(events []trace.Event) *Timeline {
 			out.Text = fmt.Sprintf("%s %s: %s", r.lane, r.what(), r.applied)
 			if i+1 < len(events) && events[i+1].Ev == "record" {
 				i++
-				line[i] = i
+				line[i], out.covers = i, 2
 				out.Class, out.Text = Commit, out.Text+", "+landed(&events[i])
 				if events[i].Str("kind") == string(format.KindEpochChange) {
 					out.Class = Epoch

@@ -1,7 +1,7 @@
 # ADR-033: Each trace event has one shape, and the inspector reads only that
 
 - Status: Accepted
-- Date: 2026-12-22
+- Date: 2026-12-22, the page replaced by [ADR-028](028-one-page-to-look-at-a-run.md) on 2026-12-29
 
 ## Context
 
@@ -17,8 +17,8 @@ rely on what the lines mean.
 - `pipberry sim inspect` turns a bundle's trace into a timeline: a lane for each agent, client,
   the store and the network, with writes and their outcomes, new epochs, acknowledgements,
   faults and the violation. Machine steps, messages and lookups are there but hidden at first.
-- `--html` writes the same timeline as one page with no scripts and nothing to fetch, so it can
-  be attached to an issue and opened anywhere. Marks differ in shape as well as color.
+- `--html` writes the same timeline as one page with nothing to fetch, so it can be attached to an
+  issue and opened anywhere. Marks differ in shape as well as color.
 - `pipberry sim diff` aligns two timelines with Myers' algorithm in linear space. Entries are
   compared by what happened, not by time or random IDs. With one bundle it compares the
   recorded run with a replay by this build, as before and after a fix.
@@ -27,7 +27,7 @@ rely on what the lines mean.
 
 - A change to an event breaks a test before it breaks a reader.
 - The inspector works from the trace alone, so it can read bundles from other builds.
-- An interactive viewer can be built on the schema without touching the simulator.
+- An interactive viewer could be built on the schema without touching the simulator, and was.
 
 ## Alternatives considered
 

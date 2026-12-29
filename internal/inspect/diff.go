@@ -18,21 +18,8 @@ func (p Pair) Same() bool { return p.A != nil && p.B != nil }
 // other times, or drew other IDs, compares equal.
 func Diff(a, b *Timeline) []Pair {
 	ids := map[string]int{}
-	number := func(t *Timeline) []int {
-		out := make([]int, len(t.Entries))
-		for i := range t.Entries {
-			k := t.Entries[i].Key()
-			id, ok := ids[k]
-			if !ok {
-				id = len(ids)
-				ids[k] = id
-			}
-			out[i] = id
-		}
-		return out
-	}
 	var out []Pair
-	align(number(a), number(b), 0, 0, func(i, j int) {
+	align(number(a, ids), number(b, ids), 0, 0, func(i, j int) {
 		var p Pair
 		if i >= 0 {
 			p.A = &a.Entries[i]
@@ -42,6 +29,64 @@ func Diff(a, b *Timeline) []Pair {
 		}
 		out = append(out, p)
 	})
+	return out
+}
+
+// number gives entries with the same key the same number.
+func number(t *Timeline, ids map[string]int) []int {
+	out := make([]int, len(t.Entries))
+	for i := range t.Entries {
+		k := t.Entries[i].Key()
+		id, ok := ids[k]
+		if !ok {
+			id = len(ids)
+			ids[k] = id
+		}
+		out[i] = id
+	}
+	return out
+}
+
+// stretches is the same for all entries at once, as runs of matches: where
+// they start in either timeline, and how long they are. Routine entries are
+// aligned last, between those that Diff aligns without them.
+func stretches(a, b *Timeline) [][3]int {
+	ids := map[string]int{}
+	allA, allB := number(a, ids), number(b, ids)
+	pick := func(t *Timeline, all []int) (at, keys []int) {
+		for i := range t.Entries {
+			if !t.Entries[i].Detail {
+				at, keys = append(at, i), append(keys, all[i])
+			}
+		}
+		return at, keys
+	}
+	atA, keysA := pick(a, allA)
+	atB, keysB := pick(b, allB)
+	var out [][3]int
+	match := func(i, j int) {
+		if n := len(out); n > 0 && out[n-1][0]+out[n-1][2] == i && out[n-1][1]+out[n-1][2] == j {
+			out[n-1][2]++
+			return
+		}
+		out = append(out, [3]int{i, j, 1})
+	}
+	doneA, doneB := 0, 0
+	upTo := func(endA, endB int) {
+		align(allA[doneA:endA], allB[doneB:endB], doneA, doneB, func(i, j int) {
+			if i >= 0 && j >= 0 {
+				match(i, j)
+			}
+		})
+	}
+	align(keysA, keysB, 0, 0, func(i, j int) {
+		if i >= 0 && j >= 0 {
+			upTo(atA[i], atB[j])
+			match(atA[i], atB[j])
+			doneA, doneB = atA[i]+1, atB[j]+1
+		}
+	})
+	upTo(len(allA), len(allB))
 	return out
 }
 
