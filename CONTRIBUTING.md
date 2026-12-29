@@ -6,11 +6,12 @@ than a fix please open an issue first, so that nobody writes what cannot be merg
 ## Set up
 
 Go 1.27.5 or later, [golangci-lint](https://golangci-lint.run) v2 and [Buf](https://buf.build). Docker
-runs MinIO for the integration tests. Node (see [`.nvmrc`](.nvmrc)) is only needed for the site.
+runs MinIO for the integration tests. Node (see [`.nvmrc`](.nvmrc)) is for the site and the TypeScript client.
 
 ```sh
 make build        # both programs into bin/
 make check        # everything a pull request has to pass, Node included
+make client-use   # the TypeScript client, packed and used in every runtime
 make test-int     # storage, end to end, API, SDK and CLI suites on MinIO in Docker
 make help         # the rest
 ```

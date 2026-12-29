@@ -29,6 +29,25 @@ func post(t *testing.T, url, body string, out any) int {
 	return res.StatusCode
 }
 
+func TestPagesMayCallAllOfIt(t *testing.T) {
+	h, err := handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/vectors", "/clusters", "/real", "/real/1/stop"} {
+		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodOptions} {
+			r := httptest.NewRequest(method, path, http.NoBody)
+			r.Header.Set("Origin", "https://shop.example")
+			r.Header.Set("Access-Control-Request-Method", http.MethodPost)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if got := w.Header()["Access-Control-Allow-Origin"]; len(got) != 1 || got[0] != "https://shop.example" {
+				t.Errorf("%s %s lets in %q", method, path, got)
+			}
+		}
+	}
+}
+
 // What is committed on one agent is there on the next, after the first was
 // killed and after it came back.
 func TestRealAgentsShareABucketAndCanBeKilled(t *testing.T) {

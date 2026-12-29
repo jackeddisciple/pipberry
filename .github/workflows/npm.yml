@@ -1,0 +1,76 @@
+name: npm
+
+# The TypeScript client of a release. Started by hand it is a rehearsal, which
+# packs and tries the same and publishes nothing.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # No cache: other workflows can write to it.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: corepack enable
+      - name: the client has the version of the release
+        run: scripts/release-check.sh "${RELEASE:---any}"
+        env:
+          RELEASE: ${{ github.event_name == 'release' && github.ref_name || '' }}
+      - name: pack
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @pipberry/client exec playwright-core install --with-deps firefox webkit
+          pnpm --filter @pipberry/client pack --pack-destination "$RUNNER_TEMP/client"
+      - name: use that very package
+        run: PIPBERRY_TARBALL=$(ls "$RUNNER_TEMP"/client/*.tgz) make client-use BROWSERS=chrome,firefox,webkit
+      - uses: actions/upload-artifact@v7
+        with:
+          name: client
+          path: ${{ runner.temp }}/client
+          if-no-files-found: error
+
+  # Runs nothing of the repository and none of its dependencies.
+  publish:
+    needs: pack
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          name: client
+      - name: publish, unless npm has it
+        run: |
+          npm view "@pipberry/client@${GITHUB_REF_NAME#v}" version 2>/dev/null | grep . ||
+            npm publish ./*.tgz --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: npm hands out what was tried
+        run: |
+          mkdir npm
+          until npm pack "@pipberry/client@${GITHUB_REF_NAME#v}" --pack-destination npm; do sleep 10; done
+          cmp ./*.tgz npm/*.tgz

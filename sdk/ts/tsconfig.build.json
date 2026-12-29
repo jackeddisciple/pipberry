@@ -6,7 +6,9 @@
     "outDir": "dist",
     "noEmit": false,
     "declaration": true,
+    "stripInternal": true,
     "sourceMap": true,
+    "inlineSources": true,
     "rewriteRelativeImportExtensions": true
   },
   "include": ["src"]

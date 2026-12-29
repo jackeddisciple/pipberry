@@ -391,7 +391,11 @@ web: node_modules counterexamples ## Build the site into web/site/dist and follo
 
 .PHONY: web-use
 web-use: node_modules ## Go through web/site/dist in Chrome, with a pointer, a keyboard and a finger
-	@$(PNPM) run use
+	@$(PNPM) --filter @pipberry/site run use
+
+.PHONY: client-use
+client-use: node_modules ## Pack the TypeScript client and use it in Node, Bun, Deno, a Worker and the BROWSERS (chrome)
+	@$(PNPM) --filter @pipberry/client run use
 
 .PHONY: clean
 clean: ## Remove build and coverage output

@@ -11,8 +11,7 @@
     "format": "biome check --write .",
     "types": "pnpm -r run types",
     "test": "pnpm -r run test",
-    "build": "pnpm -r run build",
-    "use": "pnpm -r run use"
+    "build": "pnpm -r run build"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12"

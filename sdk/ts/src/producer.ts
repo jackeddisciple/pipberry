@@ -1,7 +1,8 @@
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { failure, refusal } from "./answers.ts";
 import type { CallOptions, Client } from "./client.ts";
-import { failure, PipberryError, refusal } from "./errors.ts";
+import { PipberryError } from "./errors.ts";
 import * as pb from "./gen/pipberry/v1/log_pb.ts";
 import { keyOf, type Routes } from "./routes.ts";
 import { sleep, unless } from "./time.ts";

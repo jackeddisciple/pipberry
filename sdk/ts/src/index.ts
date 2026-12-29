@@ -5,4 +5,3 @@ export { type ErrorCode, PipberryError } from "./errors.ts";
 export { type GroupOffset, type OffsetCommit, OffsetConflictError } from "./offsets.ts";
 export type { Bytes, Producer, ProducerOptions, ProducerRecord, Sent } from "./producer.ts";
 export { MAX_RECORD_BYTES, partitionFor } from "./producer.ts";
-export type { ConnectionOptions } from "./routes.ts";

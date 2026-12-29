@@ -87,6 +87,24 @@ jobs:
       - name: known vulnerabilities
         run: pnpm audit --audit-level high
 
+  client:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.mod"
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: corepack enable
+      - name: browsers that are not chrome
+        run: pnpm install --frozen-lockfile && pnpm --filter @pipberry/client exec playwright-core install --with-deps firefox webkit
+      - name: the typescript client as others get it
+        run: make client-use BROWSERS=chrome,firefox,webkit
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 25

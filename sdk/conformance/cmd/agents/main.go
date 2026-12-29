@@ -48,12 +48,16 @@ func handler() (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	real := &clusters{running: map[string]*cluster{}}
+	agents := http.NewServeMux()
+	agents.HandleFunc("POST /real", real.create)
+	agents.HandleFunc("POST /real/{id}/kill/{agent}", real.kill)
+	agents.HandleFunc("POST /real/{id}/start/{agent}", real.start)
+	agents.HandleFunc("POST /real/{id}/stop", real.stop)
 	mux := http.NewServeMux()
 	mux.Handle("/", conformance.Handler(vectors))
-	real := &clusters{running: map[string]*cluster{}}
-	mux.HandleFunc("POST /real", real.create)
-	mux.HandleFunc("POST /real/{id}/kill/{agent}", real.kill)
-	mux.HandleFunc("POST /real/{id}/start/{agent}", real.start)
-	mux.HandleFunc("POST /real/{id}/stop", real.stop)
+	for _, path := range []string{"/real", "/real/"} {
+		mux.Handle(path, server.CORS([]string{"*"}, agents))
+	}
 	return mux, nil
 }

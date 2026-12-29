@@ -1,7 +1,8 @@
+import { refusal, unsettled } from "./answers.ts";
 import type { CallOptions, Client } from "./client.ts";
-import { PipberryError, refusal } from "./errors.ts";
+import { PipberryError } from "./errors.ts";
 import * as pb from "./gen/pipberry/v1/log_pb.ts";
-import { type GroupOffset, OffsetConflictError, unsettled } from "./offsets.ts";
+import { type GroupOffset, OffsetConflictError } from "./offsets.ts";
 import { keyOf, type Routes } from "./routes.ts";
 import { int64, request } from "./wire.ts";
 

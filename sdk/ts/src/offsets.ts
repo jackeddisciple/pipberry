@@ -1,5 +1,6 @@
+import { refusal, unsettled } from "./answers.ts";
 import type { CallOptions } from "./client.ts";
-import { PipberryError, refusal } from "./errors.ts";
+import { PipberryError } from "./errors.ts";
 import * as pb from "./gen/pipberry/v1/log_pb.ts";
 import { type Asking, keyOf, type Routes } from "./routes.ts";
 import { int64, request } from "./wire.ts";
@@ -47,11 +48,7 @@ export class OffsetConflictError extends PipberryError {
 
 type Limits = CallOptions & { retryTimeoutMs: number };
 
-export const unsettled = (answer: { result: pb.Result; reason: string }): PipberryError | undefined => {
-  if (answer.result === pb.Result.OK || answer.result === pb.Result.OFFSET_CONFLICT || refusal(answer)) return undefined;
-  return new PipberryError(answer.result === pb.Result.UNAVAILABLE ? "unavailable" : "unknown_result", answer.reason);
-};
-
+/** @internal */
 export async function fetchOffset(routes: Routes, at: Place, limits: Limits): Promise<GroupOffset | undefined> {
   const req = request(pb.FetchOffsetRequestSchema, at);
   const res = await routes.ask(keyOf(at.topic, at.partition), (api, how) => api.fetchOffset(req, how), { ...limits, open: unsettled });
@@ -60,6 +57,7 @@ export async function fetchOffset(routes: Routes, at: Place, limits: Limits): Pr
   return res.committed && groupOffset(at, res.committed);
 }
 
+/** @internal */
 export async function commitOffset(routes: Routes, commit: OffsetCommit, limits: Limits): Promise<GroupOffset> {
   if (commit.on !== undefined) return commitOn(routes, commit, commit.on, limits);
   for (;;) {

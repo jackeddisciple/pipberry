@@ -1,6 +1,8 @@
 import { type CallOptions, Code, ConnectError, createClient, type Interceptor, type Client as Rpc } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
-import { failure, PipberryError, retryable } from "./errors.ts";
+import { failure, retryable } from "./answers.ts";
+import type { ClientOptions } from "./client.ts";
+import { PipberryError } from "./errors.ts";
 import { AgentState, LogService } from "./gen/pipberry/v1/log_pb.ts";
 import { sleep } from "./time.ts";
 
@@ -10,21 +12,6 @@ const AGENT_HEADER = "Pipberry-Agent";
 /** How often a client in use asks an agent who the others are, and how soon again if that one could not say. */
 const PEERS_EVERY_MS = 30_000;
 const PEERS_AGAIN_MS = 1_000;
-
-export interface ConnectionOptions {
-  /** An agent to start from, such as `http://localhost:9090`. */
-  baseUrl: string;
-  /** More agents to start from. The client learns about the others from the ones it reaches. */
-  endpoints?: readonly string[] | undefined;
-  /** A bearer token, if the agents ask for one. */
-  token?: string | undefined;
-  /** How long one request may take, 30 seconds unless given. A fetch may take the time it waits for records on top. */
-  attemptTimeoutMs?: number | undefined;
-  /** The wait before a request is repeated: `base` at first, doubled each time up to `max`, and part of it random. 50 and 2,000 unless given. */
-  backoffMs?: { base: number; max: number } | undefined;
-  /** What sends the requests, for a proxy or a certificate of your own. The `fetch` of the runtime unless given. */
-  fetch?: typeof globalThis.fetch | undefined;
-}
 
 type Api = Rpc<typeof LogService>;
 
@@ -52,7 +39,7 @@ export class Endpoint {
   /** Set while the last request got no answer from an agent. */
   down = false;
 
-  constructor(url: string, options: ConnectionOptions) {
+  constructor(url: string, options: ClientOptions) {
     this.url = url;
     const learn: Interceptor = (next) => async (req) => {
       if (options.token) req.header.set("Authorization", `Bearer ${options.token}`);
@@ -112,14 +99,14 @@ export function trusted(from: string, to: string): boolean {
 export class Routes {
   readonly given: readonly [Endpoint, ...Endpoint[]];
   readonly attemptTimeoutMs: number;
-  readonly #options: ConnectionOptions;
+  readonly #options: ClientOptions;
   readonly #backoff: { base: number; max: number };
   readonly #routes = new Map<string, Endpoint>();
   /** Agents that others told about, by ID. */
   readonly #learned = new Map<string, Endpoint>();
   #asked = Number.NEGATIVE_INFINITY;
 
-  constructor(options: ConnectionOptions) {
+  constructor(options: ClientOptions) {
     this.#options = options;
     this.attemptTimeoutMs = options.attemptTimeoutMs ?? 30_000;
     this.#backoff = options.backoffMs ?? { base: 50, max: 2_000 };

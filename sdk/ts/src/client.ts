@@ -1,13 +1,26 @@
 import { ConnectError, type CallOptions as RpcOptions } from "@connectrpc/connect";
+import { failure, refusal } from "./answers.ts";
 import { Consumer, type ConsumerOptions } from "./consumer.ts";
-import { failure, PipberryError, refusal } from "./errors.ts";
+import { PipberryError } from "./errors.ts";
 import * as pb from "./gen/pipberry/v1/log_pb.ts";
 import { commitOffset, fetchOffset, type GroupOffset, type OffsetCommit } from "./offsets.ts";
 import { Producer, type ProducerOptions } from "./producer.ts";
-import { type ConnectionOptions, type Endpoint, keyOf, Routes } from "./routes.ts";
+import { type Endpoint, keyOf, Routes } from "./routes.ts";
 import { given, int64, request } from "./wire.ts";
 
-export interface ClientOptions extends ConnectionOptions {
+export interface ClientOptions {
+  /** An agent to start from, such as `http://localhost:9090`. */
+  baseUrl: string;
+  /** More agents to start from. The client learns about the others from the ones it reaches. */
+  endpoints?: readonly string[] | undefined;
+  /** A bearer token, if the agents ask for one. */
+  token?: string | undefined;
+  /** How long one request may take, 30 seconds unless given. A fetch may take the time it waits for records on top. */
+  attemptTimeoutMs?: number | undefined;
+  /** The wait before a request is repeated: `base` at first, doubled each time up to `max`, and part of it random. 50 and 2,000 unless given. */
+  backoffMs?: { base: number; max: number } | undefined;
+  /** What sends the requests, for a proxy or a certificate of your own. The `fetch` of the runtime unless given. */
+  fetch?: typeof globalThis.fetch | undefined;
   /** How long a call or a batch is repeated while no agent gives an answer that settles it, two minutes unless given. */
   retryTimeoutMs?: number | undefined;
 }

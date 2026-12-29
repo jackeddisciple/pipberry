@@ -13,8 +13,8 @@ own producer table. The Go runner is `sdk/go/conformance_test.go`:
 
     go test ./sdk/go -run Conformance
 
-SDKs in other languages talk to the same agents over HTTP. This prints an address
-and ends with its input:
+The one for TypeScript is `sdk/ts/tests/vectors.ts`, which any runtime with `fetch` can load. SDKs in other
+languages talk to the same agents over HTTP. This prints an address and ends with its input:
 
     go run ./sdk/conformance/cmd/agents
 

@@ -2,6 +2,14 @@
   "name": "@pipberry/client",
   "version": "0.1.9",
   "description": "Client for Pipberry, a distributed log that lives in object storage",
+  "keywords": [
+    "pipberry",
+    "log",
+    "event streaming",
+    "object storage",
+    "s3",
+    "idempotent producer"
+  ],
   "license": "MIT",
   "author": "Adarsh",
   "homepage": "https://jackeddisciple.github.io/pipberry/sdk-typescript/",
@@ -12,13 +20,28 @@
   },
   "bugs": "https://github.com/jackeddisciple/pipberry/issues",
   "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
   "sideEffects": false,
   "engines": {
     "node": ">=22"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "types": "tsc && tsc -p tsconfig.build.json --noEmit",
-    "test": "vitest run tests"
+    "test": "vitest run tests",
+    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
+    "prepack": "pnpm run build",
+    "use": "vitest run --config use/vitest.config.ts"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
@@ -28,6 +51,8 @@
   "devDependencies": {
     "@bufbuild/protoc-gen-es": "2.17.0",
     "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   }
