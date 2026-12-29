@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"connectrpc.com/connect"
@@ -167,10 +168,10 @@ func groupOffset(group, topic string, partition uint32, w *pipberryv1.CommittedO
 type membership struct {
 	group, member string
 	loaded        bool
-	// at is the newest commit seen, and doubt one of ours on top of it that
-	// may have landed.
+	// at is the newest commit seen, and doubt those of ours on top of it of
+	// which one may have landed.
 	at    GroupOffset
-	doubt *OffsetCommit
+	doubt []OffsetCommit
 }
 
 // Group makes the consumer a member of a consumer group. It starts at the
@@ -217,13 +218,16 @@ func (c *Consumer) CommitWith(ctx context.Context, metadata string) error {
 	if err := c.join(ctx); err != nil {
 		return err
 	}
-	if !c.started || c.offset == g.at.Offset && metadata == g.at.Metadata && g.at.Generation > 0 && g.doubt == nil {
+	if !c.started || c.offset == g.at.Offset && metadata == g.at.Metadata && g.at.Generation > 0 && len(g.doubt) == 0 {
 		return nil
 	}
 	on := g.at.Generation
 	oc := OffsetCommit{Group: g.group, Topic: c.key.topic, Partition: c.key.partition, Offset: c.offset, Member: g.member, Metadata: metadata, On: &on}
 	at, err := c.c.CommitOffset(ctx, oc)
-	if d := g.doubt; d != nil && errors.Is(err, ErrOffsetConflict) && at.Generation == on+1 && at.Member == d.Member && at.Offset == d.Offset && at.Metadata == d.Metadata {
+	ours := func(d OffsetCommit) bool {
+		return at.Generation == on+1 && at.Member == d.Member && at.Offset == d.Offset && at.Metadata == d.Metadata
+	}
+	if errors.Is(err, ErrOffsetConflict) && slices.ContainsFunc(g.doubt, ours) {
 		g.at, g.doubt, on = at, nil, at.Generation
 		at, err = c.c.CommitOffset(ctx, oc)
 	}
@@ -231,7 +235,7 @@ func (c *Consumer) CommitWith(ctx context.Context, metadata string) error {
 	case err == nil, errors.Is(err, ErrOffsetConflict):
 		g.at, g.doubt = at, nil
 	case errors.Is(err, ErrUnknownResult):
-		g.doubt = &oc
+		g.doubt = append(g.doubt, oc)
 	}
 	return err
 }

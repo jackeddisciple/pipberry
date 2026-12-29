@@ -36,3 +36,28 @@ export const fails = (status: number, code: string): Response => Response.json({
 export const lost = (): never => {
   throw new TypeError("fetch failed", { cause: new Error("read ECONNRESET") });
 };
+
+/** Answers calls to one RPC in the agent's place, or lets them pass if there is nothing to say. */
+export const scripted =
+  (rpc: string, say: (body: Uint8Array) => Promise<Uint8Array | undefined> | Uint8Array | undefined): typeof fetch =>
+  async (url, how) => {
+    if (!String(url).endsWith(`/${rpc}`)) return fetch(url, how);
+    const said = await say(new Uint8Array(await new Response(how?.body ?? null).arrayBuffer()));
+    return said ? new Response(new Uint8Array(said), { headers: { "Content-Type": "application/proto", "Pipberry-Agent": "agent-a" } }) : fetch(url, how);
+  };
+
+/** Loses calls to one RPC, before an agent sees them or the answer on its way back, until it is healed. */
+export function lossy(rpc: string, fate: (n: number) => "request" | "reply" | undefined) {
+  const line = {
+    calls: 0,
+    healed: false,
+    fetch: (async (url, how) => {
+      if (line.healed || !String(url).endsWith(`/${rpc}`)) return fetch(url, how);
+      const lose = fate(line.calls++);
+      if (lose === "request") return lost();
+      const answer = await fetch(url, how);
+      return lose ? lost() : answer;
+    }) as typeof fetch,
+  };
+  return line;
+}

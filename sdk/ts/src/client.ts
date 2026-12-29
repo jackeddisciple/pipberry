@@ -1,9 +1,11 @@
-import { Code, ConnectError, type CallOptions as RpcOptions } from "@connectrpc/connect";
-import { failure, PipberryError, request, retryable } from "./errors.ts";
+import { ConnectError, type CallOptions as RpcOptions } from "@connectrpc/connect";
+import { Consumer, type ConsumerOptions } from "./consumer.ts";
+import { failure, PipberryError, refusal } from "./errors.ts";
 import * as pb from "./gen/pipberry/v1/log_pb.ts";
+import { commitOffset, fetchOffset, type GroupOffset, type OffsetCommit } from "./offsets.ts";
 import { Producer, type ProducerOptions } from "./producer.ts";
 import { type ConnectionOptions, type Endpoint, keyOf, Routes } from "./routes.ts";
-import { sleep } from "./time.ts";
+import { given, int64, request } from "./wire.ts";
 
 export interface ClientOptions extends ConnectionOptions {
   /** How long a call or a batch is repeated while no agent gives an answer that settles it, two minutes unless given. */
@@ -114,14 +116,37 @@ export class Client {
     return new Producer(this, this.#routes, topic, { ...options, retryTimeoutMs: options.retryTimeoutMs ?? this.#retryTimeoutMs });
   }
 
+  /**
+   * Reads one partition in order. Once it has read it waits out any outage.
+   * Before that it gives up as other calls do.
+   */
+  consumer(topic: string, options: ConsumerOptions): Consumer {
+    return new Consumer(this, this.#routes, topic, options, this.#retryTimeoutMs);
+  }
+
+  /** Where a consumer group is in a partition, or nothing if it never committed there. */
+  fetchOffset(group: string, topic: string, partition: number, options: CallOptions = {}): Promise<GroupOffset | undefined> {
+    return fetchOffset(this.#routes, { group, topic, partition }, { ...options, retryTimeoutMs: this.#retryTimeoutMs });
+  }
+
+  /**
+   * Puts a consumer group at an offset. `on` is the generation this builds on,
+   * and if somebody committed since it fails with an `OffsetConflictError`.
+   * Without `on` it commits whatever others did. If it fails with
+   * `unknown_result` the commit may stand, and is safe to repeat.
+   */
+  commitOffset(commit: OffsetCommit, options: CallOptions = {}): Promise<GroupOffset> {
+    return commitOffset(this.#routes, commit, { ...options, retryTimeoutMs: this.#retryTimeoutMs });
+  }
+
   /** Creates a topic, or finds that there is one just like it. */
   async createTopic(name: string, spec: TopicSpec = {}, options?: CallOptions): Promise<{ topic: Topic; created: boolean }> {
     const req = request(pb.CreateTopicRequestSchema, {
       name,
       partitions: spec.partitions ?? 0,
       cgSize: spec.cgSize ?? 0,
-      retentionMs: int64(spec.retentionMs) ?? 0n,
-      retentionBytes: int64(spec.retentionBytes) ?? 0n,
+      retentionMs: int64(spec.retentionMs ?? 0),
+      retentionBytes: int64(spec.retentionBytes ?? 0),
       maxRecordBytes: spec.maxRecordBytes ?? 0,
     });
     const { topic, created } = await this.#call((api, how) => api.createTopic(req, how), options);
@@ -134,8 +159,8 @@ export class Client {
       name,
       ...given({
         partitions: change.partitions,
-        retentionMs: int64(change.retentionMs),
-        retentionBytes: int64(change.retentionBytes),
+        retentionMs: change.retentionMs === undefined ? undefined : int64(change.retentionMs),
+        retentionBytes: change.retentionBytes === undefined ? undefined : int64(change.retentionBytes),
         maxRecordBytes: change.maxRecordBytes,
         ifRevision: change.ifRevision,
       }),
@@ -242,22 +267,8 @@ export class Client {
     return found.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
-  /** Repeats a call that is harmless to repeat, on another agent each time, until one gives an answer that settles it. */
-  async #call<T>(rpc: (api: Endpoint["api"], how: RpcOptions) => Promise<T>, options: CallOptions = {}): Promise<T> {
-    const until = performance.now() + this.#retryTimeoutMs;
-    for (let attempt = 0; ; attempt++) {
-      const ep = this.#routes.at("");
-      try {
-        return await rpc(ep.api, { timeoutMs: this.#routes.attemptTimeoutMs, ...once(options) });
-      } catch (e) {
-        options.signal?.throwIfAborted();
-        const failed = ConnectError.from(e);
-        if (!retryable(failed) || failed.code === Code.Aborted) throw failure(failed);
-        if (performance.now() >= until) throw failure(failed, `gave up after ${this.#retryTimeoutMs} ms: `);
-        this.#routes.rotate("", ep);
-      }
-      await sleep(this.#routes.backoff(attempt), options.signal);
-    }
+  #call<T>(rpc: (api: Endpoint["api"], how: RpcOptions) => Promise<T>, { signal }: CallOptions = {}): Promise<T> {
+    return this.#routes.ask("", rpc, { signal, retryTimeoutMs: this.#retryTimeoutMs });
   }
 
   async #once<T>(rpc: (how: RpcOptions) => Promise<T>, options: CallOptions): Promise<T> {
@@ -275,17 +286,6 @@ export const createClient = (options: ClientOptions): Client => new Client(optio
 
 const once = ({ signal }: CallOptions): RpcOptions => (signal ? { signal } : {});
 
-const int64 = (v: bigint | number | undefined): bigint | undefined => {
-  if (typeof v !== "number") return v;
-  if (!Number.isSafeInteger(v)) throw new PipberryError("invalid", `${v} is not a whole number, or too large for one: use a bigint`);
-  return BigInt(v);
-};
-
-/** Leaves out what is not given. */
-function given<T extends object>(fields: T) {
-  return Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) as { [K in keyof T]?: NonNullable<T[K]> };
-}
-
 function topicOf(t: pb.TopicConfig | undefined): Topic {
   if (!t) throw new PipberryError("unexpected", "the agent answered without a topic");
   return {
@@ -302,16 +302,7 @@ function topicOf(t: pb.TopicConfig | undefined): Topic {
 }
 
 function ownership(res: pb.TakeOverPartitionResponse | pb.HandOffPartitionResponse): Ownership {
-  switch (res.result) {
-    case pb.Result.OK:
-      return { commitGroup: res.commitGroup, owner: res.owner, epoch: res.epoch };
-    case pb.Result.NOT_OWNER:
-      throw new PipberryError("not_owner", `the owner is ${res.owner}`);
-    case pb.Result.TOPIC_NOT_FOUND:
-      throw new PipberryError("topic_not_found", res.reason);
-    case pb.Result.INVALID_REQUEST:
-      throw new PipberryError("invalid", res.reason);
-    default:
-      throw new PipberryError("unavailable", res.reason);
-  }
+  if (res.result === pb.Result.OK) return { commitGroup: res.commitGroup, owner: res.owner, epoch: res.epoch };
+  if (res.result === pb.Result.NOT_OWNER) throw new PipberryError("not_owner", `the owner is ${res.owner}`);
+  throw refusal(res) ?? new PipberryError("unavailable", res.reason);
 }

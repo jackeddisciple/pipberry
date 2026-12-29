@@ -1,5 +1,5 @@
-import { create, type DescMessage, type MessageInitShape, type MessageShape, toBinary } from "@bufbuild/protobuf";
 import { Code, type ConnectError } from "@connectrpc/connect";
+import { Result } from "./gen/pipberry/v1/log_pb.ts";
 
 /**
  * What went wrong. A record that failed with `unknown_result` may have been
@@ -45,7 +45,6 @@ export function retryable({ code }: ConnectError): boolean {
     case Code.Unknown:
     case Code.DeadlineExceeded:
     case Code.ResourceExhausted:
-    case Code.Aborted:
     case Code.Internal:
       return true;
     default:
@@ -83,13 +82,16 @@ function codeOf(e: ConnectError): ErrorCode {
 
 export const failure = (e: ConnectError, before = ""): PipberryError => new PipberryError(codeOf(e), before + e.rawMessage, { cause: e });
 
-/** A request that is known to fit its message. Sent anyway, one that does not would look like an agent in trouble. */
-export function request<T extends DescMessage>(schema: T, init: MessageInitShape<T>): MessageShape<T> {
-  try {
-    const message = create(schema, init);
-    toBinary(schema, message);
-    return message;
-  } catch (e) {
-    throw new PipberryError("invalid", e instanceof Error ? e.message : String(e), { cause: e });
+/** The error of an answer that turns a request down for good, or nothing. */
+export function refusal({ result, reason }: { result: Result; reason: string }): PipberryError | undefined {
+  switch (result) {
+    case Result.TOPIC_NOT_FOUND:
+      return new PipberryError("topic_not_found", reason);
+    case Result.INVALID_REQUEST:
+      return new PipberryError("invalid", reason);
+    case Result.OFFSET_OUT_OF_RANGE:
+      return new PipberryError("offset_out_of_range", reason);
+    default:
+      return undefined;
   }
 }

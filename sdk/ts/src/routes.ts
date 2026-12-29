@@ -1,7 +1,8 @@
 import { type CallOptions, Code, ConnectError, createClient, type Interceptor, type Client as Rpc } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
-import { failure, PipberryError } from "./errors.ts";
+import { failure, PipberryError, retryable } from "./errors.ts";
 import { AgentState, LogService } from "./gen/pipberry/v1/log_pb.ts";
+import { sleep } from "./time.ts";
 
 /** The response header that names the agent that answered. */
 const AGENT_HEADER = "Pipberry-Agent";
@@ -25,13 +26,27 @@ export interface ConnectionOptions {
   fetch?: typeof globalThis.fetch | undefined;
 }
 
+type Api = Rpc<typeof LogService>;
+
+export interface Asking<T> {
+  signal?: AbortSignal | undefined;
+  /** How long to go on without an answer that settles it. */
+  retryTimeoutMs: number;
+  /** How long the agent may wait before it answers, on top of the time for a request. */
+  waitMs?: number;
+  /** Why an answer settles nothing, or nothing if it does. All do unless given. */
+  open?: (answer: T) => PipberryError | undefined;
+  /** Set once an attempt may have been carried out without an answer that says so. */
+  doubt?: boolean;
+}
+
 /** What requests about a partition are routed by. */
 export const keyOf = (topic: string, partition: number): string => `${topic}/${partition}`;
 
 /** One agent's address. */
 export class Endpoint {
   readonly url: string;
-  readonly api: Rpc<typeof LogService>;
+  readonly api: Api;
   /** Who answered last, empty before anybody did. */
   agent = "";
   /** Set while the last request got no answer from an agent. */
@@ -114,6 +129,32 @@ export class Routes {
       return new Endpoint(url, options);
     };
     this.given = [endpoint(options.baseUrl), ...(options.endpoints ?? []).map(endpoint)];
+  }
+
+  /** Repeats a request that is harmless to repeat, on another agent each time, until an answer settles it. */
+  async ask<T>(key: string, rpc: (api: Api, how: CallOptions) => Promise<T>, asking: Asking<T>): Promise<T> {
+    const { signal, retryTimeoutMs, waitMs = 0, open } = asking;
+    const until = performance.now() + retryTimeoutMs;
+    for (let attempt = 0; ; attempt++) {
+      signal?.throwIfAborted();
+      const ep = this.at(key);
+      let last: PipberryError | undefined;
+      try {
+        const answer = await rpc(ep.api, { timeoutMs: this.attemptTimeoutMs + waitMs, ...(signal && { signal }) });
+        last = open?.(answer);
+        if (!last) return answer;
+        if (last.code !== "unavailable") asking.doubt = true;
+      } catch (e) {
+        const failed = ConnectError.from(e);
+        last = failure(failed);
+        if (!signal?.aborted && !retryable(failed)) throw last;
+        asking.doubt = true;
+        signal?.throwIfAborted();
+      }
+      if (performance.now() >= until) throw new PipberryError(last.code, `gave up after ${retryTimeoutMs} ms: ${last.message}`, { cause: last });
+      this.rotate(key, ep);
+      await sleep(this.backoff(attempt), signal);
+    }
   }
 
   /** Where requests about key go now. Being asked is what keeps the list of agents fresh. */

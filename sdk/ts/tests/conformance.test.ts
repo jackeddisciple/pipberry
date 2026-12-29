@@ -5,7 +5,7 @@ import { run, type Vector } from "./vectors.ts";
 
 const vectors = await ask<Vector[]>("/vectors");
 
-test.each(vectors.filter((v) => v.steps.every((s) => s.send)))("$name", async (v) => {
+test.each(vectors)("$name", async (v) => {
   expect(await run(sdk, inject("agents"), v), v.description).toEqual([]);
 });
 

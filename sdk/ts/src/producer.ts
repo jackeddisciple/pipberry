@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import type { CallOptions, Client } from "./client.ts";
-import { failure, PipberryError } from "./errors.ts";
+import { failure, PipberryError, refusal } from "./errors.ts";
 import * as pb from "./gen/pipberry/v1/log_pb.ts";
 import { keyOf, type Routes } from "./routes.ts";
 import { sleep, unless } from "./time.ts";
@@ -302,18 +302,17 @@ export class Producer {
             last = new PipberryError(res.result === pb.Result.UNAVAILABLE ? "unavailable" : "unknown_result", res.reason);
             doubt = true;
             break;
-          case pb.Result.INVALID_REQUEST:
-            return refused(new PipberryError("invalid", res.reason));
-          case pb.Result.TOPIC_NOT_FOUND:
-            return refused(new PipberryError("topic_not_found", res.reason));
           case pb.Result.OUT_OF_ORDER_SEQUENCE:
           case pb.Result.UNKNOWN_PRODUCER: {
             const code = res.result === pb.Result.UNKNOWN_PRODUCER ? "unknown_producer" : "out_of_order_sequence";
             const error = new PipberryError(code, `${what}: ${res.reason}`);
             return { error: doubt ? unknown(`refused after an attempt with an unknown outcome: ${res.reason}`, error) : error, sequence: "doubt" };
           }
-          default:
+          default: {
+            const no = refusal(res);
+            if (no) return refused(no);
             return { error: unknown(`the agent answers ${res.result}, which means nothing here`), sequence: "doubt" };
+          }
         }
       } catch (e) {
         const failed = ConnectError.from(e);

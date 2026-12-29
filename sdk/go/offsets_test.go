@@ -224,6 +224,34 @@ func TestACommitInDoubtIsRecognizedAsOurs(t *testing.T) {
 	}
 }
 
+// An outage may outlast more than one commit. Whichever of them landed, it was
+// this member and nobody else.
+func TestSeveralCommitsInDoubtAreRecognizedAsOurs(t *testing.T) {
+	a := newAgent(t)
+	l := &lossy{h: server.NewHandler(a.Agent, server.HTTPConfig{}), rpc: "CommitOffset"}
+	c := dial(t, h2cServer(t, l).URL)
+	createTopic(t, c, "orders", TopicSpec{Partitions: 1})
+	fill(t, c, 10)
+	cons := c.Consumer("orders", 0, Group("billing", "m1"))
+	l.fail = func(int32) (bool, bool) { return false, true }
+	for range 2 {
+		read(t, cons, 2)
+		short, cancel := context.WithTimeout(testCtx(t), 100*time.Millisecond)
+		if err := cons.Commit(short); !errors.Is(err, ErrUnknownResult) {
+			t.Fatalf("%v", err)
+		}
+		cancel()
+	}
+	l.healed.Store(true)
+	read(t, cons, 1)
+	if err := cons.Commit(testCtx(t)); err != nil {
+		t.Fatalf("the commits in doubt were our own: %v", err)
+	}
+	if got, _, err := c.FetchOffset(testCtx(t), "billing", "orders", 0); err != nil || got.Offset != 5 || got.Generation != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
 func TestOffsetsSurviveTheAgentThatWroteThem(t *testing.T) {
 	s := memory.New(memory.Config{})
 	a, b := startAgent(t, s, "agent-a"), startAgent(t, s, "agent-b")
