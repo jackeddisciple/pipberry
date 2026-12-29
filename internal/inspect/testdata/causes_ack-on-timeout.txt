@@ -1,0 +1,96 @@
+  1 0.000000 agent-a: reader/orders.g0 handles start
+  2 0.000020 agent-a: writer/orders.g0 handles start
+  3 0.000020 agent-a: writer/orders.g0 asks for get orders.g0 hint   <- 2
+  4 0.000020 agent-a: sends get orders.g0 hint   <- 3
+  5 0.000020 agent-a: writer/orders.g0 asks for list cg/orders.g0/ckpt/   <- 2
+  6 0.000020 agent-a: sends list cg/orders.g0/ckpt/   <- 5
+  7 0.000040 agent-a: writer/orders.g0 handles request writer.Describe   <- 2
+  8 0.000060 agent-a: reader/orders.g1 handles start
+  9 0.000080 agent-a: writer/orders.g1 handles start
+ 10 0.000080 agent-a: writer/orders.g1 asks for get orders.g1 hint   <- 9
+ 11 0.000080 agent-a: sends get orders.g1 hint   <- 10
+ 12 0.000080 agent-a: writer/orders.g1 asks for list cg/orders.g1/ckpt/   <- 9
+ 13 0.000080 agent-a: sends list cg/orders.g1/ckpt/   <- 12
+ 14 0.000100 agent-a: writer/orders.g1 handles request writer.Describe   <- 9
+ 15 0.004161 store: agent-a get orders.g0 hint: not_found   <- 4
+ 16 0.007386 store: agent-a list cg/orders.g0/ckpt/: ok   <- 6
+ 17 0.007779 store: agent-a get orders.g1 hint: not_found   <- 11
+ 18 0.008433 producer-0: sends produce to agent-a
+ 19 0.009152 agent-a: gets produce from producer-0   <- 18
+ 20 0.009937 agent-a: hears not_found for its get orders.g0 hint   <- 15
+ 21 0.009937 agent-a: writer/orders.g0 handles store not_found   <- 20
+ 22 0.013149 agent-a: hears not_found for its get orders.g1 hint   <- 17
+ 23 0.013149 agent-a: writer/orders.g1 handles store not_found   <- 22
+ 24 0.014149 store: agent-a list cg/orders.g1/ckpt/: ok   <- 13
+ 25 0.023102 agent-a: hears ok for its list cg/orders.g0/ckpt/   <- 16
+ 26 0.023102 agent-a: writer/orders.g0 handles store ok   <- 25
+ 27 0.023102 agent-a: writer/orders.g0 asks for list cg/orders.g0/log/   <- 26
+ 28 0.023102 agent-a: sends list cg/orders.g0/log/   <- 27
+ 29 0.032611 store: agent-a list cg/orders.g0/log/: ok   <- 28
+ 30 0.035176 agent-a: hears ok for its list cg/orders.g1/ckpt/   <- 24
+ 31 0.035176 agent-a: writer/orders.g1 handles store ok   <- 30
+ 32 0.035176 agent-a: writer/orders.g1 asks for list cg/orders.g1/log/   <- 31
+ 33 0.035176 agent-a: sends list cg/orders.g1/log/   <- 32
+ 34 0.060853 agent-a: hears ok for its list cg/orders.g0/log/   <- 29
+ 35 0.060853 agent-a: writer/orders.g0 handles store ok   <- 34
+ 36 0.060853 agent-a: writer/orders.g0 asks for get orders.g0 record 1   <- 35
+ 37 0.060853 agent-a: sends get orders.g0 record 1   <- 36
+ 38 0.062475 store: agent-a list cg/orders.g1/log/: ok   <- 33
+ 39 0.064506 store: agent-a get orders.g0 record 1: not_found   <- 37
+ 40 0.075066 agent-a: hears ok for its list cg/orders.g1/log/   <- 38
+ 41 0.075066 agent-a: writer/orders.g1 handles store ok   <- 40
+ 42 0.075066 agent-a: writer/orders.g1 asks for get orders.g1 record 1   <- 41
+ 43 0.075066 agent-a: sends get orders.g1 record 1   <- 42
+ 44 0.075887 agent-a: hears not_found for its get orders.g0 record 1   <- 39
+ 45 0.075887 agent-a: writer/orders.g0 handles store not_found   <- 44
+ 46 0.075887 agent-a: writer/orders.g0 asks for timer in 1m0s   <- 45
+ 47 0.075887 agent-a: writer/orders.g0 asks for put orders.g0 record 1   <- 45
+ 48 0.075887 agent-a: sends put orders.g0 record 1   <- 47
+ 49 0.084088 store: agent-a put orders.g0 record 1: ok, genesis at epoch 1   <- 48
+ 51 0.084964 store: agent-a get orders.g1 record 1: not_found   <- 43
+ 52 0.091343 agent-a: hears not_found for its get orders.g1 record 1   <- 51
+ 53 0.091343 agent-a: writer/orders.g1 handles store not_found   <- 52
+ 54 0.091343 agent-a: writer/orders.g1 asks for timer in 1m0s   <- 53
+ 55 0.091343 agent-a: writer/orders.g1 asks for put orders.g1 record 1   <- 53
+ 56 0.091343 agent-a: sends put orders.g1 record 1   <- 55
+ 57 0.097555 agent-a: hears ok for its put orders.g0 record 1   <- 49
+ 58 0.097555 agent-a: writer/orders.g0 handles store ok   <- 57
+ 59 0.097555 agent-a: writer/orders.g0 asks for reply writer.Status   <- 7 58
+ 60 0.097555 agent-a: opens orders.g0: serving at record 1, epoch 1   <- 59
+ 61 0.097555 agent-a: writer/orders.g0 asks for timer in 2s   <- 58
+ 62 0.097555 agent-a: writer/orders.g0 asks for timer in 10s   <- 58
+ 63 0.097555 agent-a: writer/orders.g0 asks for timer in 5s   <- 58
+ 64 0.097555 agent-a: writer/orders.g0 handles request writer.Produce   <- 19 60
+ 65 0.097555 agent-a: writer/orders.g0 asks for timer in 5ms   <- 64
+ 66 0.099602 store: agent-a put orders.g1 record 1: ok, genesis at epoch 1   <- 56
+ 68 0.102555 agent-a: writer/orders.g0 handles timer   <- 65
+ 69 0.102555 agent-a: writer/orders.g0 asks for timer in 1m0s
+ 70 0.102555 agent-a: writer/orders.g0 asks for put segment agent-a-1…WXCTZW   <- 68
+ 71 0.102555 agent-a: sends put segment agent-a-1…WXCTZW   <- 70
+ 72 0.108659 store: agent-a put segment agent-a-1…WXCTZW: ok   <- 71
+ 73 0.115055 agent-a: hears ok for its put segment agent-a-1…WXCTZW   <- 72
+ 74 0.115055 agent-a: writer/orders.g0 handles store ok   <- 73
+ 75 0.115055 agent-a: writer/orders.g0 asks for timer in 1m0s   <- 74
+ 76 0.115055 agent-a: writer/orders.g0 asks for put orders.g0 record 2   <- 74
+ 77 0.115055 agent-a: sends put orders.g0 record 2   <- 76
+ 78 0.116868 agent-a: hears ok for its put orders.g1 record 1   <- 66
+ 79 0.116868 agent-a: writer/orders.g1 handles store ok   <- 78
+ 80 0.116868 agent-a: writer/orders.g1 asks for reply writer.Status   <- 14 79
+ 81 0.116868 agent-a: opens orders.g1: serving at record 1, epoch 1   <- 80
+ 82 0.116868 agent-a: writer/orders.g1 asks for timer in 2s   <- 79
+ 83 0.116868 agent-a: writer/orders.g1 asks for timer in 10s   <- 79
+ 84 0.116868 agent-a: writer/orders.g1 asks for timer in 5s   <- 79
+ 85 0.124866 store: error_before hits agent-a's put orders.g0 record 2   <- 77
+ 86 0.140000 world: faults stop, and whatever is down restarts
+ 87 0.140000 net: heals
+ 88 0.140000 agent-a: runs at full speed
+ 89 0.146263 probe-orders.g1: sends produce to agent-a
+ 90 0.146533 agent-a: hears throttled for its put orders.g0 record 2   <- 85
+ 91 0.146533 agent-a: writer/orders.g0 handles store throttled   <- 90
+ 92 0.146533 agent-a: writer/orders.g0 asks for reply writer.Result   <- 64 91
+ 93 0.146533 agent-a: reader/orders.g0 handles request reader.Acked   <- 92
+ 94 0.146533 agent-a: reader/orders.g0 asks for reply reader.AckedResult   <- 93
+ 95 0.146533 agent-a: sends reply to producer-0   <- 94
+ 96 0.146689 producer-0: gets reply from agent-a   <- 95
+ 97 0.146689 producer-0: batch 0 is committed: orders/0 offsets 0..0, says agent-a   <- 96
+ 98 0.146689 check: INV-01 producer-0 seq 0 was acked by agent-a and is not in the log   <- 97

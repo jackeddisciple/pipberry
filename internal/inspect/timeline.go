@@ -42,6 +42,8 @@ type Entry struct {
 	Detail bool
 	// Line is the entry's line in the trace, from 1.
 	Line int
+	// From holds the lines of the entries that led to this one.
+	From []int
 }
 
 var uniquePart = regexp.MustCompile(`…[0-9A-Z]+`)
@@ -105,7 +107,11 @@ func (t *Timeline) mark(v *bundle.Violation) {
 	}
 	e := Entry{At: at, Lane: trace.LaneCheck, Class: Violation, Text: v.Invariant + " " + v.Detail}
 	if i > 0 {
-		e.At, e.Line = max(at, t.Entries[i-1].At), t.Entries[i-1].Line
+		last := &t.Entries[i-1]
+		e.At, e.Line = max(at, last.At), last.Line
+		if last.Class == Fetch || last.Class == Ack {
+			e.From = []int{last.Line}
+		}
 	}
 	t.Entries = slices.Insert(t.Entries, i, e)
 	t.Lanes = lanes(t.Entries)
@@ -151,8 +157,11 @@ func OfTrace(events []trace.Event) *Timeline {
 		}
 	}
 	t := &Timeline{Lines: len(events)}
+	from := causes(events)
+	line := make([]int, len(events))
 	for i := 0; i < len(events); i++ {
 		e := &events[i]
+		line[i] = i + 1
 		out := Entry{At: e.At(), Lane: e.Lane, Line: i + 1, Class: Step}
 		switch e.Ev {
 		case "apply":
@@ -167,6 +176,7 @@ func OfTrace(events []trace.Event) *Timeline {
 			out.Text = fmt.Sprintf("%s %s: %s", r.lane, r.what(), r.applied)
 			if i+1 < len(events) && events[i+1].Ev == "record" {
 				i++
+				line[i] = i
 				out.Class, out.Text = Commit, out.Text+", "+landed(&events[i])
 				if events[i].Str("kind") == string(format.KindEpochChange) {
 					out.Class = Epoch
@@ -215,6 +225,12 @@ func OfTrace(events []trace.Event) *Timeline {
 			out.Class, out.Text, out.Detail = plain(e)
 		}
 		t.Entries = append(t.Entries, out)
+	}
+	for k := range t.Entries {
+		e := &t.Entries[k]
+		for _, i := range from[e.Line-1] {
+			e.From = append(e.From, line[i])
+		}
 	}
 	t.Lanes = lanes(t.Entries)
 	return t
@@ -466,16 +482,41 @@ type Filter struct {
 }
 
 // View is the timeline with only what f picks. The violation always shows.
+// What followed from an entry that is left out follows from its causes.
 func (t *Timeline) View(f Filter) *Timeline {
 	v := *t
 	v.Entries = nil
-	for _, e := range t.Entries {
+	out := map[int]*Entry{}
+	for i := range t.Entries {
+		e := &t.Entries[i]
 		switch {
 		case e.Class == Violation:
 		case e.Detail && !f.All, len(f.Lanes) > 0 && !slices.Contains(f.Lanes, e.Lane), e.At < f.From, f.Until > 0 && e.At > f.Until:
+			out[e.Line] = e
 			continue
 		}
-		v.Entries = append(v.Entries, e)
+		v.Entries = append(v.Entries, *e)
+	}
+	left := map[int][]int{}
+	var bridge func(from []int) []int
+	bridge = func(from []int) []int {
+		var near []int
+		for _, l := range from {
+			e, gone := out[l]
+			if !gone {
+				near = append(near, l)
+				continue
+			}
+			if _, done := left[l]; !done {
+				left[l] = bridge(e.From)
+			}
+			near = append(near, left[l]...)
+		}
+		slices.Sort(near)
+		return slices.Compact(near)
+	}
+	for i := range v.Entries {
+		v.Entries[i].From = bridge(v.Entries[i].From)
 	}
 	v.Lanes = lanes(v.Entries)
 	return &v

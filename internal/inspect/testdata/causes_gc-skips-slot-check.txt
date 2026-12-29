@@ -1,0 +1,103 @@
+  1 0.000000 agent-a: reader/orders.g0 handles start
+  2 0.000020 agent-a: writer/orders.g0 handles start
+  3 0.000020 agent-a: writer/orders.g0 asks for get orders.g0 hint   <- 2
+  4 0.000020 agent-a: sends get orders.g0 hint   <- 3
+  5 0.000020 agent-a: writer/orders.g0 asks for list cg/orders.g0/ckpt/   <- 2
+  6 0.000020 agent-a: sends list cg/orders.g0/ckpt/   <- 5
+  7 0.000040 agent-a: writer/orders.g0 handles request writer.Describe   <- 2
+  8 0.004161 store: agent-a get orders.g0 hint: not_found   <- 4
+  9 0.007386 store: agent-a list cg/orders.g0/ckpt/: ok   <- 6
+ 10 0.008433 producer-0: sends produce to agent-a
+ 11 0.009152 agent-a: gets produce from producer-0   <- 10
+ 12 0.011860 agent-a: hears not_found for its get orders.g0 hint   <- 8
+ 13 0.011860 agent-a: writer/orders.g0 handles store not_found   <- 12
+ 14 0.021455 agent-a: hears ok for its list cg/orders.g0/ckpt/   <- 9
+ 15 0.021455 agent-a: writer/orders.g0 handles store ok   <- 14
+ 16 0.021455 agent-a: writer/orders.g0 asks for list cg/orders.g0/log/   <- 15
+ 17 0.021455 agent-a: sends list cg/orders.g0/log/   <- 16
+ 18 0.034644 store: agent-a list cg/orders.g0/log/: ok   <- 17
+ 19 0.050361 agent-a: hears ok for its list cg/orders.g0/log/   <- 18
+ 20 0.050361 agent-a: writer/orders.g0 handles store ok   <- 19
+ 21 0.050361 agent-a: writer/orders.g0 asks for get orders.g0 record 1   <- 20
+ 22 0.050361 agent-a: sends get orders.g0 record 1   <- 21
+ 23 0.055731 store: agent-a get orders.g0 record 1: not_found   <- 22
+ 24 0.064641 agent-a: hears not_found for its get orders.g0 record 1   <- 23
+ 25 0.064641 agent-a: writer/orders.g0 handles store not_found   <- 24
+ 26 0.064641 agent-a: writer/orders.g0 asks for timer in 1m0s   <- 25
+ 27 0.064641 agent-a: writer/orders.g0 asks for put orders.g0 record 1   <- 25
+ 28 0.064641 agent-a: sends put orders.g0 record 1   <- 27
+ 29 0.073251 store: agent-a put orders.g0 record 1: ok, genesis at epoch 1   <- 28
+ 31 0.096844 agent-a: hears ok for its put orders.g0 record 1   <- 29
+ 32 0.096844 agent-a: writer/orders.g0 handles store ok   <- 31
+ 33 0.096844 agent-a: writer/orders.g0 asks for reply writer.Status   <- 7 32
+ 34 0.096844 agent-a: opens orders.g0: serving at record 1, epoch 1   <- 33
+ 35 0.096844 agent-a: writer/orders.g0 asks for timer in 2s   <- 32
+ 36 0.096844 agent-a: writer/orders.g0 asks for timer in 10s   <- 32
+ 37 0.096844 agent-a: writer/orders.g0 asks for timer in 5s   <- 32
+ 38 0.096844 agent-a: writer/orders.g0 handles request writer.Produce   <- 11 34
+ 39 0.096844 agent-a: writer/orders.g0 asks for timer in 5ms   <- 38
+ 40 0.101844 agent-a: writer/orders.g0 handles timer   <- 39
+ 41 0.101844 agent-a: writer/orders.g0 asks for timer in 1m0s
+ 42 0.101844 agent-a: writer/orders.g0 asks for put segment agent-a-1…WXCTZW   <- 40
+ 43 0.101844 agent-a: sends put segment agent-a-1…WXCTZW   <- 42
+ 44 0.124686 store: agent-a put segment agent-a-1…WXCTZW: ok   <- 43
+ 45 0.131992 agent-a: hears ok for its put segment agent-a-1…WXCTZW   <- 44
+ 46 0.131992 agent-a: writer/orders.g0 handles store ok   <- 45
+ 47 0.131992 agent-a: writer/orders.g0 asks for timer in 1m0s   <- 46
+ 48 0.131992 agent-a: writer/orders.g0 asks for put orders.g0 record 2   <- 46
+ 49 0.131992 agent-a: sends put orders.g0 record 2   <- 48
+ 50 0.143070 store: delayed_apply hits agent-a's put orders.g0 record 2   <- 49
+ 51 0.375000 gc: looks for segments to delete older than 0s
+ 52 0.375000 gc: pass-1 handles start   <- 51
+ 53 0.375020 gc: pass-1 handles request gc.Collect   <- 51
+ 54 0.375020 gc: pass-1 asks for list seg/   <- 53
+ 55 0.375020 gc: sends list seg/   <- 54
+ 56 0.402223 store: gc list seg/: ok   <- 55
+ 57 0.425719 gc: hears ok for its list seg/   <- 56
+ 58 0.425719 gc: pass-1 handles store ok   <- 57
+ 59 0.425719 gc: pass-1 asks for get segment agent-a-1…WXCTZW   <- 58
+ 60 0.425719 gc: sends get segment agent-a-1…WXCTZW   <- 59
+ 61 0.429818 store: gc get segment agent-a-1…WXCTZW: ok   <- 60 44
+ 62 0.436554 gc: hears ok for its get segment agent-a-1…WXCTZW   <- 61
+ 63 0.436554 gc: pass-1 handles store ok   <- 62
+ 64 0.436554 gc: pass-1 asks for timer in 30s   <- 63
+ 65 0.436554 gc: pass-1 asks for get topics/orders/rev-0000000001.json   <- 63
+ 66 0.436554 gc: sends get topics/orders/rev-0000000001.json   <- 65
+ 67 0.442933 store: gc get topics/orders/rev-0000000001.json: not_found   <- 66
+ 68 0.447062 gc: hears not_found for its get topics/orders/rev-0000000001.json   <- 67
+ 69 0.447062 gc: pass-1 handles store not_found   <- 68
+ 70 0.447062 gc: pass-1 asks for list cg/orders.g0/ckpt/   <- 69
+ 71 0.447062 gc: sends list cg/orders.g0/ckpt/   <- 70
+ 72 0.467394 store: gc list cg/orders.g0/ckpt/: ok   <- 71
+ 73 0.473771 gc: hears ok for its list cg/orders.g0/ckpt/   <- 72
+ 74 0.473771 gc: pass-1 handles store ok   <- 73
+ 75 0.473771 gc: pass-1 asks for get orders.g0 hint   <- 74
+ 76 0.473771 gc: sends get orders.g0 hint   <- 75
+ 77 0.476969 store: gc get orders.g0 hint: not_found   <- 76
+ 78 0.481872 gc: hears not_found for its get orders.g0 hint   <- 77
+ 79 0.481872 gc: pass-1 handles store not_found   <- 78
+ 80 0.481872 gc: pass-1 asks for list cg/orders.g0/log/   <- 79
+ 81 0.481872 gc: sends list cg/orders.g0/log/   <- 80
+ 82 0.507704 store: gc list cg/orders.g0/log/: ok   <- 81
+ 83 0.524189 gc: hears ok for its list cg/orders.g0/log/   <- 82
+ 84 0.524189 gc: pass-1 handles store ok   <- 83
+ 85 0.524189 gc: pass-1 asks for get orders.g0 record 1   <- 84
+ 86 0.524189 gc: sends get orders.g0 record 1   <- 85
+ 87 0.535230 store: gc get orders.g0 record 1: ok   <- 86 29
+ 88 0.537937 gc: hears ok for its get orders.g0 record 1   <- 87
+ 89 0.537937 gc: pass-1 handles store ok   <- 88
+ 90 0.537937 gc: pass-1 asks for get orders.g0 record 2   <- 89
+ 91 0.537937 gc: sends get orders.g0 record 2   <- 90
+ 92 0.549560 store: gc get orders.g0 record 2: not_found   <- 91
+ 93 0.555285 gc: hears not_found for its get orders.g0 record 2   <- 92
+ 94 0.555285 gc: pass-1 handles store not_found   <- 93
+ 95 0.555285 gc: pass-1 asks for get orders.g0 record 1   <- 94
+ 96 0.555285 gc: sends get orders.g0 record 1   <- 95
+ 97 0.565234 store: gc get orders.g0 record 1: ok   <- 96 29
+ 98 0.570711 gc: hears ok for its get orders.g0 record 1   <- 97
+ 99 0.570711 gc: pass-1 handles store ok   <- 98
+100 0.570711 gc: deletes segment agent-a-1…WXCTZW   <- 99
+101 0.570711 gc: sends delete segment agent-a-1…WXCTZW   <- 100
+102 0.570711 gc: pass-1 asks for reply gc.Report   <- 53 99
+103 0.595558 check: INV-10 seg/2026/01/01/00/agent-a-1-01KDVDNA359GQN4G3HK9WXCTZW.seg deleted while its intent (orders.g0, 2) was open   <- 104
+104 0.595558 store: gc delete segment agent-a-1…WXCTZW: ok   <- 101 44
