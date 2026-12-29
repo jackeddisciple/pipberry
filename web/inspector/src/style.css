@@ -8,6 +8,7 @@
   --text: #f5f5f7;
   --soft: #b4b4bb;
   --quiet: #8e8e93;
+  --faint: #7c7c82;
   --off: #5a5a5f;
   --pink: #ff5c93;
   --blue: #659dfb;
@@ -518,8 +519,15 @@ path {
   }
 }
 
-.dim .entry {
-  opacity: 0.5;
+.row.dim {
+  .at,
+  .who,
+  .what {
+    color: var(--faint);
+  }
+  .mark {
+    opacity: 0.4;
+  }
 }
 
 .two {
@@ -739,6 +747,7 @@ dialog {
     --text: #191919;
     --soft: #444;
     --quiet: #666;
+    --faint: #666;
     --pink: #c2185b;
     --blue: #1f5fd0;
     --amber: #8a5a00;
@@ -757,7 +766,7 @@ dialog {
   .fold {
     break-inside: avoid;
   }
-  .list .dim .entry {
+  .row.dim .mark {
     opacity: 1;
   }
 }

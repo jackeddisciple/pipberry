@@ -44,3 +44,28 @@ func TestCorpusReplays(t *testing.T) {
 		t.Fatalf("%d fixed, %d planted and %d minimized bundles; the corpus needs each", fixed, planted, small)
 	}
 }
+
+// The site shows every planted bug beside the same run without it, in which
+// nothing may break. Nor may it in a run that showed a real bug since fixed.
+func TestWithoutItsBugARunBreaksNothing(t *testing.T) {
+	dirs, err := filepath.Glob("../../testdata/*/*/bundle.json")
+	if err != nil || len(dirs) < 35 {
+		t.Fatalf("%d bundles, %v", len(dirs), err)
+	}
+	for _, path := range dirs {
+		t.Run(filepath.Base(filepath.Dir(path)), func(t *testing.T) {
+			t.Parallel()
+			b, err := Read(filepath.Dir(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err := Rerun(b, b.Manifest.Plant != "", CurrentBuild("test"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if run.Manifest.Violation != nil || run.Manifest.Plant != "" {
+				t.Errorf("%+v", run.Manifest)
+			}
+		})
+	}
+}

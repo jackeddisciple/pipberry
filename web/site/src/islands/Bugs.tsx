@@ -98,10 +98,16 @@ export function Bugs({ bugs }: { bugs: Bug[] }) {
                   ))}
                 </div>
               </div>
-              <a className="more" href={bug.href}>
-                Read what is left of it
-                <HugeiconsIcon icon={ArrowRight} size={16} aria-hidden />
-              </a>
+              <div className="bug-links">
+                <a className="more" href={bug.href}>
+                  Read what is left of it
+                  <HugeiconsIcon icon={ArrowRight} size={16} aria-hidden />
+                </a>
+                <a className="more" href={bug.beside}>
+                  See it beside a run without the bug
+                  <HugeiconsIcon icon={ArrowRight} size={16} aria-hidden />
+                </a>
+              </div>
             </m.div>
           </AnimatePresence>
         </div>

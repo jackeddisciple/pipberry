@@ -31,3 +31,4 @@ node_modules/
 /web/site/dist/
 /web/site/public/counterexamples/
 /web/site/.astro/
+/web/inspector/browser/failed/

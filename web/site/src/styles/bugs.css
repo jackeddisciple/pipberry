@@ -99,6 +99,12 @@
   text-wrap: balance;
 }
 
+.bug-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2rem;
+}
+
 .shrink {
   margin-bottom: 1.75rem;
 

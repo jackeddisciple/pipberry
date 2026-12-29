@@ -54,6 +54,14 @@ picture. The race for a slot is one that the simulator still runs: if it stops d
 finds another. The film is code in `web/site/films`: `node films/render.ts shrink --draft` takes minutes,
 without `--draft` it takes a laptop a quarter of an hour.
 
+## The inspector
+
+`web/inspector` is the page that `sim inspect --html` writes. `make inspector` bundles it into
+`internal/inspect/web/dist`, which is committed, and a test fails if the two do not match.
+`make inspector-use` reads every kept bundle in a browser and compares the pages with pictures of them,
+taken with a font of boxes so that every machine draws the same. If they were meant to change, delete the
+old ones in `web/inspector/browser/pictures`, run it twice and look at the new ones.
+
 ## Another store
 
 `pipberry provider test` runs the [lab](docs/provider-lab.md) on it. It sends some ten thousand

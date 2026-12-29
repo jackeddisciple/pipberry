@@ -173,7 +173,7 @@ export class Timeline {
       const [x1, y1] = place(side, cause);
       const [x2, y2] = place(side, effect);
       if (Math.max(x1, x2) < left || Math.min(x1, x2) > right || (Math.abs(x2 - x1) < 1 && y1 === y2)) continue;
-      const bend = y1 === y2 ? Math.min(LANE * 0.8, Math.abs(x2 - x1) / 5) : 0;
+      const bend = y1 === y2 ? Math.min(LANE * 0.8, y1 - 1, Math.abs(x2 - x1) / 5) : 0;
       const mid = at((x1 + x2) / 2);
       add(near ? "cause near" : "cause", bend ? `M${at(x1)} ${y1}Q${mid} ${y1 - bend * 2} ${at(x2)} ${y2}` : `M${at(x1)} ${y1}C${mid} ${y1} ${mid} ${y2} ${at(x2)} ${y2}`);
     }

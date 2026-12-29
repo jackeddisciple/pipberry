@@ -137,8 +137,11 @@ func TestACounterexampleIsSavedAndReplays(t *testing.T) {
 		t.Fatal(err)
 	}
 	var doc bytes.Buffer
-	if rep.WriteDoc(&doc); !strings.Contains(doc.String(), "](https://jackeddisciple.github.io/pipberry/counterexamples/offsets-past-log.html)") {
-		t.Errorf("the page does not lead to it:\n%s", &doc)
+	rep.WriteDoc(&doc)
+	for _, page := range []string{"offsets-past-log", "offsets-past-log-side-by-side"} {
+		if !strings.Contains(doc.String(), "](https://jackeddisciple.github.io/pipberry/counterexamples/"+page+".html)") {
+			t.Errorf("the page does not lead to %s:\n%s", page, &doc)
+		}
 	}
 	// Measuring again replaces it.
 	run(t, Options{Bugs: pick(t, sim.PlantOffsetsPastLog), Trials: 1, Limit: 100, From: 1, Parallel: 4, Out: dir})
@@ -227,8 +230,10 @@ func TestThePublishedPageCoversEveryBug(t *testing.T) {
 		}) {
 			t.Errorf("%s %s has no row: run make zoo", p.Zoo, p.Name)
 		}
-		if !strings.Contains(string(raw), "/counterexamples/"+p.Name+".html)") {
-			t.Errorf("no link to the counterexample of %s: run make zoo", p.Name)
+		for _, page := range []string{p.Name, p.Name + "-side-by-side"} {
+			if !strings.Contains(string(raw), "/counterexamples/"+page+".html)") {
+				t.Errorf("no link to the page %s: run make zoo", page)
+			}
 		}
 	}
 	if strings.Contains(string(raw), "not caught") {

@@ -34,7 +34,8 @@ export class Detail {
   constructor(private readonly on: On) {}
 
   private button(label: string, title: string, does: () => void): HTMLButtonElement {
-    const b = el("button", { type: "button", className: "pill", title, aria: { label: title.replace(/ \(.*/, "") } }, label);
+    const b = el("button", { type: "button", className: "pill", title }, label);
+    if (label.length === 1) b.setAttribute("aria-label", title.replace(/ \(.*/, ""));
     b.addEventListener("click", does);
     return b;
   }

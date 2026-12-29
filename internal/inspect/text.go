@@ -30,7 +30,8 @@ func markOf(c Class) string {
 	return "●"
 }
 
-func seconds(d time.Duration) string { return fmt.Sprintf("%.6f", d.Seconds()) }
+// Rounded before it is a fraction, as the page does it too.
+func seconds(d time.Duration) string { return fmt.Sprintf("%.6f", d.Round(time.Microsecond).Seconds()) }
 
 // Text draws the timeline for a terminal: a column per lane, and each entry
 // marked on its own.

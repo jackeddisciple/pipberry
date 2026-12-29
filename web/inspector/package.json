@@ -6,10 +6,11 @@
     "bundle": "node tools/bundle.ts",
     "types": "tsc",
     "test": "vitest run tests",
-    "use": "vitest run browser --testTimeout 60000 --hookTimeout 60000 --expect.poll.timeout 30000 --maxConcurrency 4"
+    "use": "vitest run --config browser/vitest.config.ts"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
+    "axe-core": "4.14.1",
     "esbuild": "0.28.2",
     "playwright-core": "1.66.1",
     "typescript": "6.0.3",

@@ -9,7 +9,8 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/sim"
 )
 
-// Pages is where the site shows each counterexample.
+// Pages is where the site shows each counterexample, alone and beside the
+// run without the bug.
 const Pages = "https://jackeddisciple.github.io/pipberry/counterexamples/"
 
 // WriteDoc renders the evidence page. It holds nothing that depends on the
@@ -23,8 +24,9 @@ the scenario meant to provoke it, and seeds run in order until the simulator has
 times, by the invariant it is meant to break. "Median" is how many seeds that takes, "worst" the
 longest wait, and "fail" how many of all the seeds broke anything. A bug counts as caught if the
 median is within %s seeds. The first failure is then [minimized](../adr/034-minimizing-failures.md),
-and the name of the bug leads to what is left of it, drawn as a timeline. For bugs that nobody
-planted see [what the simulator found](found-bugs.md).
+and the name of the bug leads to what is left of it, drawn as a timeline. How many events that is
+leads to the same run beside one without the bug. For bugs that nobody planted see
+[what the simulator found](found-bugs.md).
 
 `, r.Trials, group(r.Limit))
 	table(w, in, true)
@@ -82,7 +84,8 @@ func table(w io.Writer, rs []Result, numbered bool) {
 			fmt.Fprintf(w, "not caught in %s | | | | | | |\n", group(r.Seeds))
 			continue
 		}
-		fmt.Fprintf(w, "%s | %s | %d%% | %s | %s | %d | %d |\n", r.median(), group(r.Worst), (100*r.Failed+r.Seeds/2)/r.Seeds, group(int(r.Before.Events)), group(int(r.After.Events)), r.After.Faults, r.After.Nodes)
+		fmt.Fprintf(w, "%s | %s | %d%% | %s | [%s](%s%s-side-by-side.html) | %d | %d |\n", r.median(), group(r.Worst), (100*r.Failed+r.Seeds/2)/r.Seeds, group(int(r.Before.Events)),
+			group(int(r.After.Events)), Pages, r.Bug.Name, r.After.Faults, r.After.Nodes)
 		small = append(small, int(r.After.Events))
 	}
 	if len(small) > 0 {

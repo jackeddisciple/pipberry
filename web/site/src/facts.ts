@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { base, root } from "./docs.ts";
 
 const read = (file: string) => readFileSync(join(root, file), "utf8");
-const number = (text: string) => Number(text.replace(/[^\d.]/g, ""));
+/** The number a cell says, also if it is a link. */
+const number = (text: string) => Number(text.replace(/\]\(.*/, "").replace(/[^\d.]/g, ""));
 
 /** What a page says, or an error once it says something else. */
 export function quote(file: string, pattern: RegExp): string {
@@ -57,7 +58,9 @@ export interface Bug {
   /** Events of the first run that failed, and of what the minimizer left of it. */
   events: number;
   left: number;
+  /** The run that shows it, and the same run beside one without the bug. */
   href: string;
+  beside: string;
 }
 
 const invariants = Object.fromEntries(rows(read("docs/evidence/traceability.md"), "| Invariant | What must hold |").map((r) => [r.Invariant, r["What must hold"]]));
@@ -74,6 +77,7 @@ export const bugs: Bug[] = [...rows(zoo, "| ID | Bug |"), ...rows(zoo, "| Bug | 
     events: number(r.Events ?? ""),
     left: number(r.Minimized ?? ""),
     href: `${base}counterexamples/${name}.html`,
+    beside: `${base}counterexamples/${name}-side-by-side.html`,
   };
 });
 

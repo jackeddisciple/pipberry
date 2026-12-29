@@ -36,6 +36,7 @@ export const shapes: Record<string, string> = {
 export const mark = (id: string): SVGSVGElement =>
   draw("svg", { viewBox: "-8 -8 16 16", class: "mark", "aria-hidden": "true" }, draw("path", { class: id, d: `M0 0${shapes[id]}` }));
 
-export const seconds = (ns: number): string => (ns / 1e9).toFixed(6);
+/** To the microsecond, and rounded as in a terminal. */
+export const seconds = (ns: number): string => (Math.round(ns / 1e3) / 1e6).toFixed(6);
 
 export const upper = (s: string): string => s.slice(0, 1).toUpperCase() + s.slice(1);

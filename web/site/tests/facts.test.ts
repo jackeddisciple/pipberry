@@ -29,8 +29,10 @@ describe("the bugs that were planted", () => {
     expect(new Set(bugs.map((b) => b.name)).size).toBe(28);
     for (const b of bugs) {
       expect(b.href).toBe(`/pipberry/counterexamples/${b.name}.html`);
+      expect(b.beside).toBe(`/pipberry/counterexamples/${b.name}-side-by-side.html`);
       expect(b.breaks).toMatch(/^INV-\d\d$/);
       expect(b.rule.length).toBeGreaterThan(10);
+      expect(b.left).toBeGreaterThan(0);
       expect(b.left).toBeLessThan(b.events);
       expect(b.median).toBeGreaterThan(0);
     }

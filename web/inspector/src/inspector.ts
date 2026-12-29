@@ -105,10 +105,7 @@ export function inspector(main: HTMLElement, m: Model, all: boolean): void {
   main.append(top, el("div", { className: "body" }, el("div", { className: two ? "entries two" : "entries" }, ...heads, list.root), detail.root), help);
   new ResizeObserver(() => main.style.setProperty("--top", `${top.offsetHeight}px`)).observe(top);
 
-  find.addEventListener("input", () => {
-    filter.find = find.value;
-    update();
-  });
+  find.addEventListener("input", search);
   document.addEventListener("keydown", key);
   addEventListener("hashchange", () => fromHash());
   fromHash() || (violations[0] && choose(violations[0], false));
@@ -133,6 +130,11 @@ export function inspector(main: HTMLElement, m: Model, all: boolean): void {
     found.textContent = filter.find ? `${view.rows.length.toLocaleString("en")} found` : "";
   }
 
+  function search(): void {
+    filter.find = find.value;
+    update();
+  }
+
   function choose(p: Pick, reveal = true): void {
     chosen = p;
     const row = rowOf(m, p);
@@ -140,7 +142,8 @@ export function inspector(main: HTMLElement, m: Model, all: boolean): void {
     update();
     timeline.show(p);
     if (reveal) list.reveal(p, ...room());
-    const name = p === violations[0] ? "violation" : `${m.runs.length > 1 ? "ab"[p.side] : ""}${m.runs[p.side].line[p.i]}`;
+    const first = violations[0]?.side === p.side && violations[0].i === p.i;
+    const name = first ? "violation" : `${m.runs.length > 1 ? "ab"[p.side] : ""}${m.runs[p.side].line[p.i]}`;
     history.replaceState(null, "", `#${name}`);
   }
 
@@ -234,7 +237,12 @@ export function inspector(main: HTMLElement, m: Model, all: boolean): void {
 
   function key(e: KeyboardEvent): void {
     if (e.target === find) {
-      if (e.key === "Escape" || e.key === "Enter") list.root.focus({ preventScroll: true });
+      if (e.key !== "Escape" && e.key !== "Enter") return;
+      // Some browsers empty the field by themselves, and tell nobody once it has lost the focus.
+      e.preventDefault();
+      if (e.key === "Escape") find.value = "";
+      search();
+      list.root.focus({ preventScroll: true });
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey || help.open) return;

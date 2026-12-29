@@ -381,13 +381,20 @@ ts-check: node_modules ## Lint, types and tests of all TypeScript
 inspector: node_modules ## Bundle web/inspector for the Go code that embeds it, to be committed
 	@$(PNPM) --filter @pipberry/inspector run bundle
 
+.PHONY: inspector-use
+inspector-use: node_modules bin/pipberry ## Read every kept bundle in the inspector, in the BROWSERS (chromium), and compare it with its pictures
+	@$(PNPM) --filter @pipberry/inspector exec playwright-core install chromium-headless-shell
+	@$(PNPM) --filter @pipberry/inspector run use
+
 COUNTEREXAMPLES := web/site/public/counterexamples
 
 .PHONY: counterexamples
-counterexamples: bin/pipberry ## Draw the run of each planted bug, and of each real one that is fixed, for the site
+counterexamples: bin/pipberry ## Draw the run of each planted bug, alone and beside the run without it, and of each real one that is fixed
 	@mkdir -p $(COUNTEREXAMPLES)
 	@for b in $$(ls -d testdata/zoo/*) $$(dirname $$(grep -l '"expect": "clean"' testdata/corpus/*/bundle.json)); do \
 	  bin/pipberry sim inspect --html $$b > $(COUNTEREXAMPLES)/$$(basename $$b).html || exit 1; done
+	@for b in testdata/zoo/*; do \
+	  bin/pipberry sim diff --without-plant --html $$b > $(COUNTEREXAMPLES)/$$(basename $$b)-side-by-side.html || exit 1; done
 
 .PHONY: web
 web: node_modules counterexamples ## Build the site into web/site/dist and follow every link on it

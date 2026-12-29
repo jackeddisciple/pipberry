@@ -79,10 +79,10 @@
  80 0.481872 gc: pass-1 asks for list cg/orders.g0/log/   <- 79
  81 0.481872 gc: sends list cg/orders.g0/log/   <- 80
  82 0.507704 store: gc list cg/orders.g0/log/: ok   <- 81
- 83 0.524189 gc: hears ok for its list cg/orders.g0/log/   <- 82
- 84 0.524189 gc: pass-1 handles store ok   <- 83
- 85 0.524189 gc: pass-1 asks for get orders.g0 record 1   <- 84
- 86 0.524189 gc: sends get orders.g0 record 1   <- 85
+ 83 0.524190 gc: hears ok for its list cg/orders.g0/log/   <- 82
+ 84 0.524190 gc: pass-1 handles store ok   <- 83
+ 85 0.524190 gc: pass-1 asks for get orders.g0 record 1   <- 84
+ 86 0.524190 gc: sends get orders.g0 record 1   <- 85
  87 0.535230 store: gc get orders.g0 record 1: ok   <- 86 29
  88 0.537937 gc: hears ok for its get orders.g0 record 1   <- 87
  89 0.537937 gc: pass-1 handles store ok   <- 88

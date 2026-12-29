@@ -84,6 +84,16 @@ jobs:
         run: make web
       - name: the site in a browser
         run: make web-use
+      - name: browsers for the inspector
+        run: pnpm --filter @pipberry/inspector exec playwright-core install --with-deps chromium-headless-shell firefox webkit
+      - name: the inspector in three browsers
+        run: make inspector-use BROWSERS=chromium,firefox,webkit
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: inspector-pictures
+          path: web/inspector/browser/failed/
+          if-no-files-found: ignore
       - name: known vulnerabilities
         run: pnpm audit --audit-level high
 
