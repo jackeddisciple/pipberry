@@ -9,12 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
+	"path"
 	"slices"
-	"sort"
 	"strconv"
 	"sync"
 
@@ -26,6 +26,7 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/core/producer"
 	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
+	"github.com/jackeddisciple/pipberry/internal/server"
 )
 
 const AgentHeader = "Pipberry-Agent"
@@ -193,15 +194,16 @@ func (r Request) String() string {
 }
 
 // Load reads every vector in dir, sorted by file name.
-func Load(dir string) ([]Vector, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
+func Load(dir string) ([]Vector, error) { return load(os.DirFS(dir), ".") }
+
+func load(from fs.FS, dir string) ([]Vector, error) {
+	names, err := fs.Glob(from, path.Join(dir, "*.json"))
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(files)
 	var out []Vector
-	for _, f := range files {
-		raw, err := os.ReadFile(f)
+	for _, f := range names {
+		raw, err := fs.ReadFile(from, f)
 		if err != nil {
 			return nil, err
 		}
@@ -214,7 +216,7 @@ func Load(dir string) ([]Vector, error) {
 		if dec.More() {
 			return nil, fmt.Errorf("%s: data after the vector", f)
 		}
-		v.file = f
+		v.file = path.Base(f)
 		if err := v.validate(); err != nil {
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
@@ -242,7 +244,7 @@ func (v *Vector) validate() error {
 	switch {
 	case v.Name == "" || v.Description == "":
 		return errors.New("name and description are required")
-	case v.Name+".json" != filepath.Base(v.file):
+	case v.Name+".json" != v.file:
 		return fmt.Errorf("name %q does not match the file name", v.Name)
 	case len(v.Agents) == 0 || v.Topic.Partitions == 0:
 		return errors.New("at least one agent and one partition")
@@ -290,7 +292,7 @@ func Start(v Vector) *Cluster {
 		path, h := pipberryv1connect.NewLogServiceHandler(&agent{c: c, a: a}, connect.WithInterceptors(stamp(a.ID)))
 		mux := http.NewServeMux()
 		mux.Handle(path, h)
-		srv := httptest.NewUnstartedServer(mux)
+		srv := httptest.NewUnstartedServer(server.CORS([]string{"*"}, mux))
 		srv.Config.Protocols = new(http.Protocols)
 		srv.Config.Protocols.SetHTTP1(true)
 		srv.Config.Protocols.SetUnencryptedHTTP2(true)

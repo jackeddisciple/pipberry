@@ -13,6 +13,24 @@ own producer table. The Go runner is `sdk/go/conformance_test.go`:
 
     go test ./sdk/go -run Conformance
 
+SDKs in other languages talk to the same agents over HTTP. This prints an address
+and ends with its input:
+
+    go run ./sdk/conformance/cmd/agents
+
+| Call | Does |
+|---|---|
+| `GET /vectors` | Lists every vector |
+| `POST /clusters` with `{"vector": "happy-path"}` | Starts its agents: `{"id": "1", "urls": [...]}` |
+| `POST /clusters/1/trim` | Takes a `trim` step |
+| `POST /clusters/1/check` with `{"results": [...], "reads": [...]}` | Stops them and lists every difference: `{"diffs": []}` |
+
+It also runs real agents on a bucket in memory: `POST /real` with `{"agents": 2}`, then
+`/real/1/kill/agent-a`, `/real/1/start/agent-a` and `/real/1/stop`. Pages in a browser may call all of it.
+
+`keys.json` says which partition a key goes to. Every SDK has to agree, or records of
+one key lose their order.
+
 Records of one `send` step go out as one batch: queue them, then flush.
 A `trim` step drops records as retention does, and a `read` step has a named
 consumer return up to `records` records: `expect.reads` holds the offsets, how
