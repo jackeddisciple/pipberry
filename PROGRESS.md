@@ -1,9 +1,45 @@
 # Progress
 
 ## Current
-Version: 0.1.9
+Version: 0.2.0
 Spend to date: $0
-Next: a TypeScript SDK, and an inspector that steps through a run in the browser.
+Next: a playground that is open to everybody, which needs a machine that stays up, and the provider lab on
+AWS S3.
+
+## 0.2.0 (2026-12-29)
+Shipped: a TypeScript SDK (`sdk/ts`, the package `@pipberry/client`) with producers, consumers, groups,
+topics and takeovers, made of web standards alone so that it runs in Node, browsers, Bun, Deno and Workers; the
+simulated agents of the vectors as a program that SDKs in any language can talk to, and real ones with a kill
+switch (`sdk/conformance/cmd/agents`); agents that let web pages in (`internal/server/cors.go`); what led to
+each line of a trace (`internal/inspect/cause.go`), a page to step through a run and two runs side by side
+(`web/inspector`, its bundle committed under `internal/inspect/web/dist`), `sim diff --without-plant`; limits
+of a token by topic, calls and bytes (`internal/server/limits.go`), and SDKs that wait when an agent says so;
+a playground for strangers (`deploy/playground`), whose days are clusters that MinIO throws away; the site
+knows all of it, and says how full an open playground is once `docs/playground.md` names one.
+Fixed, found on the way: the Go SDK kept one commit in doubt per group, so after two unknown outcomes in a
+row it took its own commit for somebody else's (`sdk/go/offsets.go`); it called records unknown that no agent
+had taken in when a producer was closed; on Linux a test waited for a workerd that nobody owned any more; the
+page of the playground gave up a token it had just got if the browser keeps nothing for it.
+Decisions: ADR-028 (one page carries a run and its viewer, Go decides and the page shows), ADR-046 (each
+agent counts for itself, and a refusal over a limit is an answer: nothing was written), ADR-047 (a day of the
+playground is a cluster, and the store throws it away). What the simulator writes did not change, so every
+bundle still replays by its hash.
+New dependencies: `@bufbuild/protobuf`, `@connectrpc/connect` and `@connectrpc/connect-web` for the SDK, the
+runtime of its generated code and the protocol of the agents. For building and testing alone
+`@bufbuild/protoc-gen-es`, which makes that code, esbuild, which bundles the viewer and measures the SDK, and
+playwright-core and axe-core, which the site had already. cloudflared, as a container, for whoever opens a
+playground to others. Nothing new in Go.
+Numbers: 1,175,000 new seeds on GitHub's runners, 8.3 billion events, 116 million store faults, 6.3 million
+takeovers, no broken invariant, and nothing found in 61,843 audited buckets; 24 fuzz targets for ten minutes
+each without a crash; 29 vectors in nine runtimes; the client writes 470,000 to 560,000 records of 100 bytes a
+second to one agent in memory on this laptop and reads 1.1 to 1.28 million, and is 47 KB minified and gzipped;
+a page of a minimized run is about 35 KB, that of the longest kept run with its 34,473 entries 0.8 MB; 15,514
+links on 176 pages of the site, none broken.
+Requests used: in-memory store and MinIO only.
+Open issues: no playground is open to everybody; what a token has used up is counted by each agent for
+itself and from zero after a restart; AWS S3 is still untested; `bench_reads` failed once on a laptop that
+ran everything else at the same time (6.75 bytes read per byte asked for, 1.86 as a rule), not since, and
+nothing it measures has changed since 0.1.9.
 
 ## 0.1.9 (2026-12-28)
 Shipped: releases made by a workflow from a tag (`.goreleaser.yaml`, `.github/workflows/release.yml`):

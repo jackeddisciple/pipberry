@@ -1,0 +1,260 @@
+{
+  "build": {
+    "commit": "e737dd2e5e45f3e9726426f9b008288f89a8bc8c",
+    "go": "go1.27.5",
+    "sim": "e737dd2",
+    "dirty": false
+  },
+  "machine": {
+    "os": "linux",
+    "arch": "amd64",
+    "cpus": 4,
+    "gomaxprocs": 4,
+    "go": "go1.27.5",
+    "ci": true
+  },
+  "plan": {
+    "scenarios": [
+      "SC-14"
+    ],
+    "seeds": 1000000,
+    "from": 202612290000000,
+    "shard": "1/4",
+    "parallel": 4,
+    "verify": 19
+  },
+  "seeds": 250000,
+  "failed": 0,
+  "verified": 13158,
+  "damaged": 0,
+  "events": 1805375431,
+  "faults": 26697410,
+  "takeovers": 1390495,
+  "history": {
+    "operations": 29958925,
+    "inconclusive": 0,
+    "largest_partition": 963,
+    "slowest_check_ns": 107329013,
+    "cached_reads": 11946538,
+    "stale_reads": 54952,
+    "stalest_ns": 85234108
+  },
+  "seconds": 3867.270365458,
+  "seeds_per_min_core": 969.6761916349462,
+  "events_per_second": 116708.63816022531,
+  "digest": "3a2852026998d7d4818b477c33766fd8b25c08977b0e00c296d7e220a1bb8335",
+  "scenario_summaries": [
+    {
+      "id": "SC-14",
+      "name": "swarm",
+      "seeds": 250000,
+      "failed": 0,
+      "events": 1805375431,
+      "faults": 26697410,
+      "takeovers": 1390495,
+      "history": {
+        "operations": 29958925,
+        "inconclusive": 0,
+        "largest_partition": 963,
+        "slowest_check_ns": 107329013,
+        "cached_reads": 11946538,
+        "stale_reads": 54952,
+        "stalest_ns": 85234108
+      }
+    }
+  ],
+  "coverage": [
+    {
+      "feature": "buggify.ckpt.now",
+      "seeds": 124880,
+      "times": 1387476
+    },
+    {
+      "feature": "buggify.gc.eager",
+      "seeds": 125001,
+      "times": 76842
+    },
+    {
+      "feature": "buggify.hint.fail",
+      "seeds": 124449,
+      "times": 383994
+    },
+    {
+      "feature": "buggify.owner.idle_probe",
+      "seeds": 125184,
+      "times": 708029
+    },
+    {
+      "feature": "buggify.reader.rest",
+      "seeds": 125005,
+      "times": 695830
+    },
+    {
+      "feature": "buggify.runtime.small_mailbox",
+      "seeds": 125032,
+      "times": 784261
+    },
+    {
+      "feature": "buggify.writer.delay_commit",
+      "seeds": 125425,
+      "times": 399552
+    },
+    {
+      "feature": "buggify.writer.tiny_batches",
+      "seeds": 124709,
+      "times": 584676
+    },
+    {
+      "feature": "chaos.clocks",
+      "seeds": 74740,
+      "times": 677625
+    },
+    {
+      "feature": "chaos.deaths",
+      "seeds": 37386,
+      "times": 49712
+    },
+    {
+      "feature": "chaos.disrupt",
+      "seeds": 125452,
+      "times": 749541
+    },
+    {
+      "feature": "chaos.pause",
+      "seeds": 75317,
+      "times": 168301
+    },
+    {
+      "feature": "chaos.slow",
+      "seeds": 75475,
+      "times": 408200
+    },
+    {
+      "feature": "chaos.split_brain",
+      "seeds": 74955,
+      "times": 119510
+    },
+    {
+      "feature": "liveness",
+      "seeds": 124473
+    },
+    {
+      "feature": "net.drop",
+      "seeds": 125014,
+      "times": 551848
+    },
+    {
+      "feature": "net.dup",
+      "seeds": 125015,
+      "times": 564753
+    },
+    {
+      "feature": "net.reorder",
+      "seeds": 125017,
+      "times": 1156236
+    },
+    {
+      "feature": "operator.gc",
+      "seeds": 250000
+    },
+    {
+      "feature": "operator.join",
+      "seeds": 125327
+    },
+    {
+      "feature": "operator.leave",
+      "seeds": 124438
+    },
+    {
+      "feature": "operator.rolling",
+      "seeds": 250000
+    },
+    {
+      "feature": "store.budget",
+      "seeds": 37477
+    },
+    {
+      "feature": "store.burst",
+      "seeds": 75410,
+      "times": 1157981
+    },
+    {
+      "feature": "store.conflict_after",
+      "seeds": 125389,
+      "times": 580974
+    },
+    {
+      "feature": "store.conflict_before",
+      "seeds": 124766,
+      "times": 603979
+    },
+    {
+      "feature": "store.corrupt",
+      "seeds": 74779,
+      "times": 132183
+    },
+    {
+      "feature": "store.delayed_apply",
+      "seeds": 124858,
+      "times": 527593
+    },
+    {
+      "feature": "store.error_after",
+      "seeds": 125098,
+      "times": 3568336
+    },
+    {
+      "feature": "store.error_before",
+      "seeds": 124820,
+      "times": 3649340
+    },
+    {
+      "feature": "store.hang",
+      "seeds": 124790,
+      "times": 1425101
+    },
+    {
+      "feature": "store.lost_reply",
+      "seeds": 124722,
+      "times": 2332624
+    },
+    {
+      "feature": "store.outage_fail",
+      "seeds": 74979,
+      "times": 10757191
+    },
+    {
+      "feature": "store.outage_hang",
+      "seeds": 75164,
+      "times": 1962108
+    },
+    {
+      "feature": "store.spike",
+      "seeds": 74814
+    },
+    {
+      "feature": "workload.admin",
+      "seeds": 166596
+    },
+    {
+      "feature": "workload.groups",
+      "seeds": 166612,
+      "times": 106419
+    },
+    {
+      "feature": "workload.rate_change",
+      "seeds": 250000,
+      "times": 1797205
+    },
+    {
+      "feature": "writer.inline",
+      "seeds": 99921
+    },
+    {
+      "feature": "writer.shared",
+      "seeds": 100224
+    }
+  ],
+  "failing_combos": [],
+  "failures": []
+}

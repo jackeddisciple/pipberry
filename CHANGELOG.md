@@ -4,6 +4,84 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/). Everything before 1.0.0 is experimental.
 
+## [0.2.0] - 2026-12-29
+
+Pipberry can be used from TypeScript now, a failed run opens as a page to step through, and a cluster can
+be shared with people who do not know each other. The new SDK gives the same results as the one for Go, a
+lost reply included, and 29 shared test vectors hold both to that. A token can be held to its topics and to
+so much a second or a day, and on that stands a playground that two commands start. The engine, the formats
+and the protocols did not change, so nothing has to be migrated. Total spend: $0.
+
+### Added
+
+**A TypeScript SDK** ([guide](docs/sdk-typescript.md))
+- `@pipberry/client` has producers, consumers, groups, topics and takeovers, for Node 22 and later, browsers,
+  Bun, Deno and Workers. A batch without an answer goes out again with the same bytes under the same
+  sequence, so it is written once. Every error has a `code`, and only `unknown_result` means that something
+  may have been written.
+- It finds its way between agents by itself, follows the owner of a partition, and never takes a token from
+  `https` to `http` or from another machine to `localhost`.
+- [The vectors](sdk/conformance) that hold the Go SDK hold this one as well, judged by the same Go code.
+  `sdk/conformance/cmd/agents` runs those simulated agents as a program for SDKs in any language, and real
+  ones that can be killed.
+- `make client-use` packs the client and uses that very package in Node 22, 24 and 26, Bun, Deno, workerd and
+  browsers: all vectors, and a producer and a group that lose their agent halfway. A release does that and
+  then publishes the package with provenance (`.github/workflows/npm.yml`).
+- Its API code is made from the same proto files as the one for Go, and CI fails if it is stale.
+
+**A run to step through** ([how](docs/simulation.md#from-a-failure-to-its-cause))
+- `pipberry sim inspect --html` writes one file with the timeline of a run, every entry, what led to it and
+  what it led to, with filters and a search. It opens at the violation with all that led to it lit. It loads
+  nothing from anywhere, and building Pipberry still takes no Node.
+- Every line of a trace knows what it could not have happened without: the write behind an answer, the commit
+  behind an epoch, the acknowledgement behind a violation. That comes from the trace alone, so old bundles
+  have it too.
+- `pipberry sim diff --without-plant` runs a bundle again without its planted bug, and `--html` puts the two
+  runs side by side. [All 28 planted bugs](docs/evidence/bug-zoo.md) are on the site like that.
+- [ADR-028](docs/adr/028-one-page-to-look-at-a-run.md) has the reasons.
+
+**Tokens with limits** ([how](docs/operations/security.md#limits))
+- `pipberry token new ada --allow produce,consume --topics 'ada.*' --open 16 --calls 20/s --write 1MiB/s,1GiB/day`
+  makes a token for some topics and for so much. It sees no other topic, not even in a list.
+- Whoever goes over a limit gets HTTP 429 with a `Retry-After`, which says that nothing was written. Both SDKs
+  wait and send the same bytes again, or fail with `ErrOverLimit` and `over_limit` if that takes too long.
+  Four new vectors hold them to it.
+- A call that is over a limit already is refused before its body is read
+  ([ADR-046](docs/adr/046-each-agent-counts-for-itself.md)).
+
+**A playground** ([how](docs/playground.md))
+- `docker compose -f deploy/playground/docker-compose.yml up -d --build` starts a Pipberry for strangers.
+  Whoever asks gets a topic and a token until midnight UTC, when all of it begins anew. A tunnel lets others in.
+- One visitor cannot use up what is another's. While three take all they can get on 64 connections each, a
+  fourth is not refused once.
+- It takes no store but a MinIO next to it, so it cannot run up a bill, and no code of Pipberry deletes what
+  visitors wrote: the store does ([ADR-047](docs/adr/047-a-day-is-a-cluster.md)).
+- `GET /status` says how many tokens are left, and [its page](https://jackeddisciple.github.io/pipberry/playground/)
+  on the site shows that once one is open to everybody.
+
+**From a web page** ([how](docs/api.md#from-a-browser))
+- Agents answer pages of the origins in `server.allow_origins`, and none by default. `pipberry dev` lets in
+  those of your own machine, and others with `--allow-origin`.
+
+### Changed
+- A page of `sim inspect --html` takes JavaScript now. Without it the page names the commands that print the
+  same in a terminal.
+- Go SDK: records that no agent had taken in when a producer was closed report `ErrClosed` and no longer
+  `ErrUnknownResult`, as nothing about them is in doubt.
+- `pipberry_refused_calls_total` has a reason more, `resource_exhausted`, and the log says once a minute which
+  token is over which limit.
+
+### Fixed
+- Go SDK: after two commits in a row whose outcome nobody could say, a member of a group could be told that
+  somebody else had committed first, about a commit of its own (since 0.1.2). Nothing was lost by that.
+
+### Known limits
+- No playground is open to everybody yet.
+- Each agent counts for itself what a token has used up, and from zero after a restart.
+- Agents up to 0.1.9 call a tokens file with limits no good and keep the lines they have. Upgrade all of them
+  before you give a token limits.
+- [The others](docs/limitations.md) are as they were. AWS S3 is still not tested.
+
 ## [0.1.9] - 2026-12-28
 
 Pipberry can now be installed, looked at and checked by people who have never seen it. Releases are signed
@@ -1595,6 +1673,7 @@ will write.
   replayed from the bucket alone to the writer's exact state; orphaned segments can never be
   committed; corruption in the chain or in a referenced segment stops replay.
 
+[0.2.0]: https://github.com/jackeddisciple/pipberry/compare/v0.1.9...v0.2.0
 [0.1.9]: https://github.com/jackeddisciple/pipberry/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/jackeddisciple/pipberry/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/jackeddisciple/pipberry/compare/v0.1.6...v0.1.7

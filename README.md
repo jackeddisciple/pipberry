@@ -98,7 +98,7 @@ Measured on one Apple M1 laptop that runs the load, the agents and MinIO togethe
 ## How it is tested
 
 - **Simulation.** The real state machines run as a whole cluster under virtual time, replayed exactly
-  from one seed. [No seed of 1,175,000](docs/evidence/campaigns.md) broke an invariant before 0.1.9.
+  from one seed. [No seed of 1,175,000](docs/evidence/campaigns.md) broke an invariant before 0.2.0.
 - **Planted bugs.** 28 protocol mistakes were put in on purpose, and each is caught within a median of
   [10 seeds or fewer](docs/evidence/bug-zoo.md). A failing run becomes a bundle that replays anywhere,
   shrinks to what can be read and opens as [a page to step through](docs/simulation.md#from-a-failure-to-its-cause).
