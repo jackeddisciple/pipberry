@@ -9,9 +9,13 @@ import { createClient } from "@pipberry/client";
 const client = createClient({ baseUrl: "http://localhost:9090", token });
 
 const producer = client.producer("orders", { maxBatchDelayMs: 20 });
-const { partition, offset } = await producer.send({ key: "order-42", value: JSON.stringify({ qty: 1 }) });
+const { partition, offset } = await producer.send({
+  key: "order-42",
+  value: JSON.stringify({ qty: 1 }),
+});
 
-for await (const record of client.consumer("orders", { partition, from: offset, fresh: true })) {
+const consumer = client.consumer("orders", { partition, from: offset, fresh: true });
+for await (const record of consumer) {
   await handle(record.offset, record.json()); // idempotent by offset
 }
 ```
@@ -25,7 +29,9 @@ A consumer hands out bytes, with `record.text()` and `record.json()` for the val
 the next: records for one partition are written in the order of the calls.
 
 ```ts
-for (const order of orders) producer.send({ key: order.id, value: JSON.stringify(order) }).catch(report);
+for (const order of orders) {
+  producer.send({ key: order.id, value: JSON.stringify(order) }).catch(report);
+}
 await producer.flush(); // everything sent so far is written, or this fails
 await producer.close();
 ```
@@ -58,7 +64,10 @@ after the last record. Once it has read anything it waits out every outage.
 ### Groups
 
 ```ts
-const consumer = client.consumer("orders", { partition: 0, group: { name: "billing", member: "worker-1" } });
+const consumer = client.consumer("orders", {
+  partition: 0,
+  group: { name: "billing", member: "worker-1" },
+});
 let handled = 0;
 for await (const record of consumer) {
   await handle(record.offset, record.json());

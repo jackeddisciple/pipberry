@@ -51,8 +51,13 @@ const config :Workerd.Config = (
   sockets = [(name = "http", address = "127.0.0.1:0", http = (), service = "main")],
 );`,
   );
-  const workerd = spawn("npx", ["-y", "-p", "workerd@1.20261225.1", "workerd", "serve", "worker.capnp", "--control-fd=1"], { cwd: folder, stdio: ["ignore", "pipe", "inherit"] });
-  onTestFinished(() => void workerd.kill());
+  // Its own group: npx and the shell below it may go without a word to what they run.
+  const workerd = spawn("npx", ["-y", "-p", "workerd@1.20261225.1", "workerd", "serve", "worker.capnp", "--control-fd=1"], {
+    cwd: folder,
+    detached: true,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  onTestFinished(() => void process.kill(-Number(workerd.pid)));
   const [listening] = await once(createInterface(workerd.stdout), "line");
   const answer = await fetch(`http://127.0.0.1:${JSON.parse(listening).port}/`);
   expect(await answer.json()).toEqual(clean);
