@@ -242,6 +242,13 @@ button.app {
   }
 }
 
+@container (min-width: 48rem) {
+  .apps {
+    grid-template-columns: minmax(0, 17rem) auto minmax(0, 17rem);
+    justify-content: space-between;
+  }
+}
+
 @container (max-width: 32rem) {
   .apps {
     gap: 2.25rem;

@@ -2,6 +2,8 @@
 
 ## Current
 Version: 0.2.0
+Since then, on the site: the top of the front page is centered with its picture below, and the berry of the logo
+goes over the heading and into the bucket (`web/site/src/home/pip.ts`).
 Spend to date: $0
 Next: a playground that is open to everybody, which needs a machine that stays up, and the provider lab on
 AWS S3.

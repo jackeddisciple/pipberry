@@ -49,6 +49,118 @@ describe.concurrent("nothing moves by itself", () => {
   );
 });
 
+describe.concurrent("the berry of the logo", () => {
+  const says = "Your log lives in a bucket. And nowhere else.";
+  const goes = (page: Page) => page.waitForSelector("h1.playing");
+  const rests = (page: Page) => page.waitForSelector("h1.begun:not(.playing)");
+  /** How far the berry is from the middle of the u, in widths of that letter. */
+  const off = (page: Page) =>
+    page.evaluate(() => {
+      const [word, berry] = [document.querySelector(".part")?.firstChild as Text, document.querySelector("h1 .pip svg")?.getBoundingClientRect()];
+      const range = document.createRange();
+      range.setStart(word, word.data.indexOf("u"));
+      range.setEnd(word, word.data.indexOf("u") + 1);
+      const u = range.getBoundingClientRect();
+      return berry ? Math.hypot((berry.left + berry.right - u.left - u.right) / 2, Math.max(0, berry.bottom - u.bottom)) / u.width : Number.NaN;
+    });
+
+  test.for([
+    ["a desk", desk],
+    ["a phone", phone],
+  ] as const)("goes over the heading when the page opens on %s, and stays in the bucket", async ([, how], context) => {
+    const page = await open(context, "", how);
+    await goes(page);
+    context.expect(await page.locator(".brand[data-away]").count()).toBe(1);
+    context.expect(await page.getByRole("heading", { level: 1, name: says, exact: true }).count()).toBe(1);
+    await rests(page);
+    context.expect(await page.locator(".cast, .flies, [data-away]").count()).toBe(0);
+    context.expect(await off(page)).toBeLessThan(0.1);
+    await context.expect.poll(() => still(page, ".hero-text")).toBe(true);
+    context.expect(await page.getByRole("heading", { level: 1, name: says, exact: true }).count()).toBe(1);
+  });
+
+  test("goes again for whoever points at the heading, and the bar keeps its own", async (context) => {
+    const page = await open(context);
+    await rests(page);
+    await page.hover("h1");
+    await goes(page);
+    context.expect(await page.locator(".brand[data-away]").count()).toBe(0);
+    await rests(page);
+    await page.waitForTimeout(500);
+    context.expect(await page.locator("h1.playing").count()).toBe(0);
+  });
+
+  test("comes from the bar for whoever has the pointer on the heading already", async (context) => {
+    const page = await open(context);
+    await page.mouse.move(720, 250);
+    await page.reload({ waitUntil: "load" });
+    await page.mouse.move(724, 254);
+    await goes(page);
+    context.expect(await page.locator(".brand[data-away]").count()).toBe(1);
+  });
+
+  test("goes again for a finger", async (context) => {
+    const page = await open(context, "", phone);
+    await rests(page);
+    await page.tap("h1");
+    await goes(page);
+    await rests(page);
+  });
+
+  test("moves letters that stand where the real ones do", async (context) => {
+    const page = await open(context);
+    await rests(page);
+    await page.addStyleTag({ content: ".pip { opacity: 0 }" });
+    const before = await page.locator("h1").screenshot();
+    await page.evaluate(() => {
+      window.requestAnimationFrame = () => 0;
+    });
+    await page.hover("h1");
+    await goes(page);
+    context.expect(await same(before, await page.locator("h1").screenshot())).toBe(true);
+  });
+
+  test("is back in the bucket as soon as nobody sees it, or the page gets another width", async (context) => {
+    const page = await open(context);
+    await goes(page);
+    await show(page, "#cost");
+    await rests(page);
+    context.expect(await page.locator(".cast, .flies, [data-away]").count()).toBe(0);
+    await show(page, "h1");
+    await page.hover("h1");
+    await goes(page);
+    await page.setViewportSize({ width: 700, height: 900 });
+    await rests(page);
+    context.expect(await off(page)).toBeLessThan(0.1);
+  });
+
+  test("waits until somebody looks at the page", async (context) => {
+    const page = await open(context, "404.html");
+    await page.addInitScript(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    });
+    await page.goto(new URL("./", page.url()).href);
+    await page.waitForLoadState("networkidle");
+    await page.waitForTimeout(1000);
+    context.expect(await page.locator("h1:is(.playing, .begun)").count()).toBe(0);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { value: false });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await goes(page);
+  });
+
+  test("just sits there for who asks for less motion", async (context) => {
+    const page = await open(context, "", { ...desk, reducedMotion: "reduce" });
+    context.expect(await page.isVisible("h1 .pip")).toBe(true);
+    await page.hover("h1");
+    await page.waitForTimeout(1000);
+    context.expect(await page.locator("h1.playing").count()).toBe(0);
+    context.expect(await off(page)).toBeLessThan(0.1);
+    context.expect(await still(page, ".hero-text")).toBe(true);
+  });
+});
+
 describe.concurrent("whoever points at something sees it move", () => {
   test("events reach the bucket, and then the other services", async (context) => {
     const page = await open(context);
@@ -257,6 +369,7 @@ describe.concurrent("without a pointer", () => {
   test("a page without scripts is all there", async (context) => {
     const page = await open(context, "", { ...desk, javaScriptEnabled: false });
     for (const part of ["#features", "#evidence", "#demo", "#use", "#cost", "#limits"]) context.expect(await page.isVisible(`${part} h2`)).toBe(true);
+    context.expect(await page.isVisible("h1 .pip")).toBe(true);
     context.expect(await page.locator(".foot nav a").count()).toBeGreaterThan(20);
   });
 });

@@ -184,6 +184,10 @@
       background: #ff7dab;
     }
   }
+  &.plain:not(:hover) {
+    border-color: transparent;
+    background: none;
+  }
   &.small {
     min-height: 2.125rem;
     padding: 0 0.875rem;

@@ -1,5 +1,5 @@
 /**
- * Nothing on this page moves by itself. What is marked with data-live rests as a finished picture, and
+ * Nothing on this page moves by itself but the berry of the heading. What is marked with data-live rests as a finished picture, and
  * tells how it came about when somebody points at it or reaches it by keyboard. Where nobody can point,
  * it does so once, when it is scrolled to, and again when it is tapped.
  */

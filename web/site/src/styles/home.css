@@ -40,19 +40,19 @@
 
 .hero {
   display: grid;
-  row-gap: clamp(3.5rem, 9vw, 5rem);
-  padding-top: clamp(3.5rem, 7vw, 6rem);
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 3rem;
+  padding-top: clamp(3rem, 4vw, 3.5rem);
 
   h1 {
     margin: 0;
-    font-size: clamp(2.875rem, 7.4vw, 5.75rem);
+    font-size: clamp(2.25rem, 11.6vw, 3.25rem);
     font-weight: 600;
     letter-spacing: -0.045em;
-    line-height: 1;
+    line-height: 1.06;
   }
   .line {
     display: block;
-    padding-bottom: 0.06em;
   }
   .pink {
     color: var(--pink);
@@ -66,7 +66,6 @@
 .pill {
   display: inline-flex;
   align-items: center;
-  justify-self: start;
   gap: 0.5rem;
   padding: 0.25rem 0.75rem 0.25rem 0.25rem;
   border: 1px solid var(--line);
@@ -112,7 +111,10 @@
 }
 
 .lead {
-  max-width: 35rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  max-width: 48rem;
 
   p {
     margin: 0 0 1.75rem;
@@ -126,6 +128,7 @@
 .actions {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 0.75rem;
 }
 
@@ -133,22 +136,30 @@
   position: relative;
   z-index: 1;
   display: grid;
-  justify-items: start;
-  gap: 2.25rem;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 1.5rem;
+  text-align: center;
 }
 
-@media (min-width: 64rem) {
-  .hero {
-    grid-template-columns: minmax(0, 1fr) clamp(29rem, 41vw, 34rem);
-    column-gap: 3rem;
-    align-items: center;
-
-    h1 {
-      font-size: clamp(3.5rem, 5.55vw, 5rem);
-    }
+@media (min-width: 34rem) {
+  .hero h1 {
+    font-size: clamp(2.875rem, 7.4vw, 6rem);
   }
-  .stage {
-    grid-column: 1 / -1;
+}
+
+/* A phone has no room for a window around the picture. */
+@media (min-width: 48rem) {
+  .glass {
+    padding: clamp(2rem, 3.5vw, 3rem);
+    border: 1px solid var(--line);
+    border-radius: 1.75rem;
+    background: radial-gradient(60% 55% at 50% 0, rgb(255 255 255 / 0.075), transparent), #060607;
+
+    .relay {
+      max-width: 60rem;
+      margin-inline: auto;
+    }
   }
 }
 

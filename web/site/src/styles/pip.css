@@ -1,0 +1,116 @@
+/* The heading at the top of the front page, and the berry that goes over it. See home/pip.ts. */
+[data-hops] {
+  /* Between two lines there is less room for it. */
+  --pip: 0.52em;
+
+  position: relative;
+  isolation: isolate;
+  cursor: default;
+}
+
+@media (min-width: 34rem) {
+  [data-hops] {
+    --pip: 0.6em;
+  }
+}
+
+.part {
+  position: relative;
+  display: inline-block;
+  white-space: nowrap;
+}
+
+/* It sits in the u as in a bucket: behind its sides, and out at the top. */
+.pip {
+  position: absolute;
+  z-index: -1;
+  bottom: 0.455em;
+  left: 2.4em;
+  width: var(--pip);
+  height: var(--pip);
+  margin-left: calc(var(--pip) / -2);
+  transform-origin: 50% 97.3%;
+
+  svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+  path {
+    transform: rotate(var(--leaf, 0deg));
+    transform-origin: 50px 25px;
+  }
+  path + path {
+    transform: rotate(calc(var(--leaf, 0deg) * -1));
+  }
+}
+
+/* It is on its way. Without scripts, or for who asks for less motion, it is there from the start. */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  [data-hops]:not(.begun) .pip {
+    visibility: hidden;
+  }
+}
+
+[data-hops].playing {
+  .line {
+    color: transparent;
+  }
+  .pip {
+    visibility: visible;
+  }
+  &:not(.dives) .pip {
+    visibility: hidden;
+  }
+}
+
+/* Its double, over everything there is, the bar included. */
+.pip.flies {
+  z-index: 20;
+  bottom: auto;
+  width: 1em;
+  height: 1em;
+  margin: 0;
+  pointer-events: none;
+}
+
+.cast {
+  position: absolute;
+  inset: 0;
+  color: var(--text);
+  pointer-events: none;
+
+  span {
+    position: absolute;
+    line-height: normal;
+    white-space: pre;
+  }
+  .pink {
+    color: color-mix(in srgb, var(--pink), #fff var(--lit, 0%));
+  }
+  i {
+    position: absolute;
+    top: -0.5em;
+    left: -0.5em;
+    width: 1em;
+    height: 1em;
+    border-radius: 50%;
+    background: var(--pink);
+
+    &:nth-of-type(3n) {
+      background: #ffd0df;
+    }
+  }
+}
+
+/* The berry of the logo in the bar, while it is away and when it is back. */
+.brand svg > :is(circle, path:nth-of-type(-n + 2)) {
+  transform-origin: 50px 60px;
+  transition: scale 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  [data-away] & {
+    scale: 0;
+    transition: none;
+  }
+}

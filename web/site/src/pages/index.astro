@@ -18,6 +18,7 @@ import Copy from "../parts/Copy.astro";
 import Icon from "../parts/Icon.astro";
 import Logo from "../parts/Logo.astro";
 import "../styles/home.css";
+import "../styles/pip.css";
 import "../styles/relay.css";
 import "../styles/stage.css";
 ---
@@ -36,9 +37,8 @@ import "../styles/stage.css";
     <section class="hero wrap">
       <div class="hero-text">
       <a class="pill" href={`${base}releases/v${release}/`}><span>v{release}</span>What is new<Icon icon={ArrowRight} size={14} /></a>
-      <h1 id="_top">
-        <span class="line">Your log lives</span>
-        <span class="line">in a bucket.</span>
+      <h1 id="_top" data-hops>
+        <span class="line">Your log lives <span class="part">in a bucket.<span class="pip" aria-hidden="true"><Logo height={48} /></span></span></span>
         <span class="line pink">And nowhere else.</span>
       </h1>
       <div class="lead">
@@ -48,12 +48,12 @@ import "../styles/stage.css";
         </p>
         <div class="actions">
           <a class="button primary" href={start}>Get started</a>
-          <a class="button" href={`${base}evidence/bug-zoo/`}>See the evidence</a>
+          <a class="button plain" href={`${base}evidence/bug-zoo/`}>See the evidence</a>
         </div>
         <Copy text="brew install jackeddisciple/tap/pipberry" />
       </div>
       </div>
-      <div data-live><Relay client:load><Logo height={44} /></Relay></div>
+      <div class="glass" data-live><Relay client:load><Logo height={44} /></Relay></div>
       <Stage client:load />
     </section>
     <Numbers />
@@ -69,4 +69,5 @@ import "../styles/stage.css";
 
 <script>
   import "../home/live.ts";
+  import "../home/pip.ts";
 </script>
