@@ -1,0 +1,20 @@
+---
+import { playground } from "../facts.ts";
+---
+
+<p class="open" data-at={playground} data-pagefind-ignore hidden></p>
+
+<script>
+  import { line, type Status } from "../open.ts";
+
+  const says = document.querySelector<HTMLElement>(".open");
+  const at = says?.dataset.at;
+  if (says && at) {
+    const status: Status | undefined = await fetch(`${at}/status`, { signal: AbortSignal.timeout(10_000) })
+      .then((r) => (r.ok ? r.json() : undefined))
+      .catch(() => undefined);
+    says.textContent = line(status);
+    says.toggleAttribute("data-up", status !== undefined);
+    says.hidden = false;
+  }
+</script>

@@ -42,5 +42,7 @@ pipberry version || exit 1
 paste Quickstart '^created topic orders with 4 partitions' '^produced 12 records' '^0.*order-2' '^2.*order-11' \
   '^next offset: +3' 'genesis' '^takeovers' '^segments .* read' '^result +ok'
 paste 'Find a bug' 'INV-10' '^events +5988 +59$'
-grep -q INV-10 bug.html || { echo "there is no bug.html"; failed=1; }
+for page in bug.html both.html; do
+  grep -q INV-10 $page || { echo "there is no $page"; failed=1; }
+done
 exit $failed

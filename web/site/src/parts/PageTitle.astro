@@ -3,6 +3,7 @@ import { repo } from "../address.ts";
 import { Caret, Copy, Github, Pencil, Tick } from "../icons.ts";
 import { day, releases } from "../releases.ts";
 import Icon from "./Icon.astro";
+import Open from "./Open.astro";
 import "../styles/title.css";
 
 const { entry, sidebar, editUrl } = Astro.locals.starlightRoute;
@@ -19,6 +20,7 @@ const source = `${Astro.url.pathname.replace(/\/$/, "")}.md`;
     </p>
   )}
   <h1 id="_top">{release?.name ?? entry.data.title}</h1>
+  {entry.id === "playground" && <Open />}
   {editUrl && (
     <div class="title-tools print:hidden" data-pagefind-ignore>
       <button type="button" class="ghost" data-copy-page={source}>

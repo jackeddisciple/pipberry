@@ -21,7 +21,9 @@ export const menus: Menu[] = [
     label: "Docs",
     items: [
       item("Install", "Homebrew, an archive, the image or Go", "install", icons.Download),
+      item("Playground", "One to share, a token each", "playground", icons.Try),
       item("Go SDK", "Producers, consumers and groups", "sdk", icons.Source),
+      item("TypeScript SDK", "Node, browsers and Workers", "sdk-typescript", icons.Typescript),
       item("CLI", "Run, read, inspect and verify", "cli", icons.Command),
       item("HTTP API", "Connect, gRPC and plain JSON", "api", icons.Api),
       item("Operations", "Deploy it, watch it, fix it", "operations", icons.Server),

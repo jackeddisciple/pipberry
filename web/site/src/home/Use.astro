@@ -9,10 +9,12 @@ import Heading from "./Heading.astro";
 import "../styles/use.css";
 
 const go = quote("docs/sdk.md", /```go\n([\s\S]*?)\n```/);
+const ts = quote("docs/sdk-typescript.md", /```ts\n([\s\S]*?)\n```/);
 const shell = quote("README.md", /```sh\n(pipberry dev [\s\S]*?)\npipberry sim run/);
 const http = quote("docs/api.md", /```sh\n(curl [\s\S]*?)\ncurl -s [^\n]*CommitOffset/);
 const links = [
   { label: "Go SDK", says: "Producers, consumers, groups", href: `${base}sdk/` },
+  { label: "TypeScript SDK", says: "Node, browsers, Bun, Deno, Workers", href: `${base}sdk-typescript/` },
   { label: "CLI", says: "From the first agent to an audit", href: `${base}cli/` },
   { label: "HTTP API", says: "Anything that can send JSON", href: `${base}api/` },
 ];
@@ -26,6 +28,7 @@ const links = [
     <div>
       <Tabs client:visible>
         <Code slot="go" code={go} lang="go" frame="none" />
+        <Code slot="ts" code={ts} lang="ts" frame="none" />
         <Code slot="shell" code={shell} lang="sh" frame="none" />
         <Code slot="http" code={http} lang="sh" frame="none" />
       </Tabs>

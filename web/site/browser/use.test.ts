@@ -1,5 +1,5 @@
-import type { Page } from "playwright-core";
-import { describe, test } from "vitest";
+import type { Page, Route } from "playwright-core";
+import { describe, type TestContext, test } from "vitest";
 import { cast, chapters, script } from "../src/demo.ts";
 import { spend } from "../src/facts.ts";
 import { desk, open, phone, same, show } from "./open.ts";
@@ -293,8 +293,61 @@ describe.concurrent("what can be pressed", () => {
   test("a tab shows its code", async (context) => {
     const page = await open(context);
     await show(page, ".window");
-    await page.click('.window [role=tab]:has-text("HTTP")');
-    await context.expect.poll(() => page.isVisible('.panels .on:has-text("LogService/Produce")')).toBe(true);
+    for (const [tab, code] of [
+      ["TypeScript", "createClient"],
+      ["HTTP", "LogService/Produce"],
+    ]) {
+      await page.click(`.window [role=tab]:has-text("${tab}")`);
+      await context.expect.poll(() => page.isVisible(`.panels .on:has-text("${code}")`)).toBe(true);
+    }
+  });
+
+  test("every tab has room on a phone", async (context) => {
+    const page = await open(context, "", { ...phone, viewport: { width: 360, height: 780 } });
+    await show(page, ".window");
+    const [bar, ...tabs] = await page.locator(".window-bar, .window-bar [role=tab]").evaluateAll((all) => all.map((el) => el.getBoundingClientRect().right));
+    context.expect(tabs).toHaveLength(4);
+    context.expect(Math.max(...tabs)).toBeLessThan(bar ?? 0);
+  });
+});
+
+describe.concurrent("the page of the playground", () => {
+  const at = "https://play.example.com";
+  /** The page as it is built when the docs name this address, and what the playground there was asked. */
+  const built = async (context: TestContext, address: string, answer?: Parameters<Route["fulfill"]>[0]) => {
+    const page = await open(context, "install/");
+    const asked: string[] = [];
+    await page.route("**/playground/", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: (await response.text()).replace(/data-at(="[^"]*")?/, `data-at="${address}"`) });
+    });
+    await page.route(`${at}/**`, (route) => {
+      asked.push(route.request().url());
+      return route.fulfill({ headers: { "access-control-allow-origin": "*" }, ...answer });
+    });
+    await page.goto(new URL("../playground/", page.url()).href);
+    await page.waitForLoadState("networkidle");
+    return { page, asked };
+  };
+
+  test("says nothing of one that is not there", async (context) => {
+    const { page, asked } = await built(context, "");
+    context.expect(await page.locator(".open").count()).toBe(1);
+    context.expect(await page.isVisible(".open")).toBe(false);
+    context.expect(asked).toEqual([]);
+  });
+
+  test("says how the open one is", async (context) => {
+    const { page, asked } = await built(context, at, { json: { tokens: 13, left: 187, until: "2026-12-30T00:00:00Z" } });
+    await page.locator(".open").waitFor();
+    context.expect(await page.locator(".open").innerText()).toBe("Open, with 187 of 200 tokens left until midnight UTC");
+    context.expect(asked).toEqual([`${at}/status`]);
+  });
+
+  test("says so if the open one does not answer", async (context) => {
+    const { page } = await built(context, at, { body: "<title>Error 1033</title>" });
+    await page.locator(".open").waitFor();
+    context.expect(await page.locator(".open").innerText()).toBe("Not answering right now");
   });
 });
 

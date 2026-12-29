@@ -102,6 +102,16 @@
   }
 }
 
+@media (max-width: 30rem) {
+  .window-bar button {
+    padding-inline: 0.625rem;
+
+    svg {
+      display: none;
+    }
+  }
+}
+
 .panels {
   display: grid;
 

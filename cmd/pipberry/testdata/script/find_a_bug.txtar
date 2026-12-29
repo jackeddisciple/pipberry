@@ -4,6 +4,8 @@
 stdout 'sim-out/bundles/sc11-0x35-a5bc32a7eaf5'
 exec pipberry sim minimize sim-out/bundles/sc11-0x35-a5bc32a7eaf5
 stdout '^events +5988 +59$'
-exec pipberry sim inspect --html sim-out/bundles/sc11-0x35-f30ce8d8707b
+env small=sim-out/bundles/sc11-0x35-f30ce8d8707b
+exec pipberry sim inspect --html $small
 stdout 'INV-10'
-exec pipberry sim diff sim-out/bundles/sc11-0x35-f30ce8d8707b
+exec pipberry sim diff --html --without-plant $small
+stdout 'the same schedule without gc-skips-slot-check'

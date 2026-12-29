@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { base, root } from "./docs.ts";
+import { openAt } from "./open.ts";
 
 const read = (file: string) => readFileSync(join(root, file), "utf8");
 /** The number a cell says, also if it is a link. */
@@ -82,6 +83,8 @@ export const bugs: Bug[] = [...rows(zoo, "| ID | Bug |"), ...rows(zoo, "| Bug | 
 });
 
 export const damage = rows(read("docs/evidence/detection-matrix.md"), "| Damage | What happens |").length;
+
+export const playground = openAt(read("docs/playground.md"));
 
 export const release = quote("CHANGELOG.md", /^## \[(\d+\.\d+\.\d+)\]/m);
 

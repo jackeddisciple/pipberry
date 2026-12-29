@@ -24,6 +24,31 @@
   text-wrap: balance;
 }
 
+.open {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  margin: 0.875rem 0 0;
+  color: var(--soft);
+  font-size: 0.9375rem;
+
+  &::before {
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    margin-top: calc((1lh - 0.5rem) / 2);
+    border-radius: 50%;
+    background: var(--quiet);
+    content: "";
+  }
+  &[data-up]::before {
+    background: #5bd6a2;
+  }
+  &[hidden] {
+    display: none;
+  }
+}
+
 .title-tools {
   display: flex;
   flex-wrap: wrap;

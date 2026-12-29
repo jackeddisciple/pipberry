@@ -21,8 +21,8 @@ const spans = [
   { name: "commit create", from: 132, ms: 9 },
 ];
 const clients = [
-  ["Go SDK", "CLI", "curl"],
-  ["Connect", "gRPC", "gRPC-Web"],
+  ["Go", "TypeScript", "CLI", "curl"],
+  ["Connect", "gRPC", "gRPC-Web", "JSON"],
 ];
 ---
 
@@ -124,7 +124,7 @@ const clients = [
       <div class="art">
         <div class="speaks" aria-hidden="true">
           <svg viewBox="0 0 640 200" preserveAspectRatio="none" aria-hidden="true">
-            {[48, 100, 152].flatMap((y, i) => [`M60 ${y}C210 ${y} 200 100 320 100`, `M580 ${y}C430 ${y} 440 100 320 100`].map((d, j) => (
+            {[40, 80, 120, 160].flatMap((y, i) => [`M60 ${y}C210 ${y} 200 100 320 100`, `M580 ${y}C430 ${y} 440 100 320 100`].map((d, j) => (
               <>
                 <path d={d} class="wire" />
                 <path d={d} class="flow" pathLength="100" style={`animation-delay:${-(i * 2 + j) * 0.55}s`} />
@@ -136,7 +136,10 @@ const clients = [
         </div>
       </div>
       <h3><a href={`${base}api/`}><Icon icon={Api} size={20} />Speaks what you speak</a></h3>
-      <p>Connect, gRPC, gRPC-Web and plain JSON on one port, a Go SDK with idempotent producers, and a CLI for everything else.</p>
+      <p>
+        Connect, gRPC, gRPC-Web and plain JSON on one port, and a CLI. The <a href={`${base}sdk/`}>Go</a> and the <a href={`${base}sdk-typescript/`}>TypeScript SDK</a> repeat what got no
+        answer and never write it twice, checked by the same test vectors.
+      </p>
     </article>
   </div>
 </section>

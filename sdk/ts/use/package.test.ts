@@ -87,15 +87,15 @@ export async function shop(client: Client, signal: AbortSignal): Promise<bigint>
 }
 export const client = createClient({ baseUrl: "http://localhost:9090", token: "secret", fetch });
 `;
-  const guide = blocks(readFileSync(join(import.meta.dirname, "../../../docs/sdk-typescript.md"), "utf8"));
+  const guide = ["docs/sdk-typescript.md", "README.md"].flatMap((f) => blocks(readFileSync(join(import.meta.dirname, "../../..", f), "utf8")));
   const guided = `import type { Client, Producer } from "@pipberry/client";
-${guide.flatMap((b) => b.match(/^import .*$/gm) ?? []).join("\n")}
-declare const client: Client, producer: Producer, token: string, orders: { id: string }[];
+${[...new Set(guide.flatMap((b) => b.match(/^import .*$/gm) ?? []))].join("\n")}
+declare const client: Client, producer: Producer, token: string, body: Uint8Array<ArrayBuffer>, orders: { id: string }[];
 declare function handle(offset: bigint, value: unknown): Promise<void>;
 declare function report(e: unknown): void;
 ${guide.map((b, i) => `export async function example${i}() {\n${b.replace(/^import .*$/gm, "")}}`).join("\n")}
 `;
-  test("of the guide are those of the package", () => expect(guide.length).toBeGreaterThan(2));
+  test("of the guide and the README are those of the package", () => expect(guide.length).toBeGreaterThan(3));
   const projects = {
     "of a server": { module: "nodenext", lib: ["es2023"], types: ["node"] },
     "of a page": { module: "preserve", moduleResolution: "bundler", lib: ["es2023", "dom", "dom.iterable"], types: [] },

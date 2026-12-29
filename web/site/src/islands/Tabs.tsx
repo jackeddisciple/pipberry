@@ -1,11 +1,12 @@
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import * as m from "motion/react-m";
 import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
-import { Api, Command, Source } from "../icons.ts";
+import { Api, Command, Source, Typescript } from "../icons.ts";
 import { Motion } from "./Motion.tsx";
 
 const tabs = [
   { key: "go", label: "Go", icon: Source },
+  { key: "ts", label: "TypeScript", icon: Typescript },
   { key: "shell", label: "Terminal", icon: Command },
   { key: "http", label: "HTTP", icon: Api },
 ] as const satisfies { key: string; label: string; icon: IconSvgElement }[];

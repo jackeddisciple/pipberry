@@ -54,6 +54,16 @@ p := client.Producer("orders", pipberry.ProducerOptions{})
 offset, err := p.Send(ctx, pipberry.Record{Key: []byte("order-42"), Value: body}).Wait(ctx)
 ```
 
+From TypeScript, in Node, Bun, Deno, a Worker or a browser:
+
+```ts
+import { createClient } from "@pipberry/client";
+
+const client = createClient({ baseUrl: "http://localhost:9090" });
+const { partition, offset } = await client.producer("orders").send({ key: "order-42", value: body });
+for await (const r of client.consumer("orders", { partition, from: offset })) await handle(r.offset, r.value);
+```
+
 ## What it does
 
 - **Commits that settle.** One writer per group, idempotent producers, and a reply that never came is
@@ -65,9 +75,13 @@ offset, err := p.Send(ctx, pipberry.Record{Key: []byte("order-42"), Value: body}
 - **Consumer groups, retention, garbage collection** and pruning, with credentials of their own.
 - **Knobs for the bill.** Shared segments, small batches inside the commit record and bigger groups cut
   requests and change no guarantee. `pipberry bench cost` [prices a workload](docs/cost.md) first.
-- **Connect, gRPC, gRPC-Web and JSON** on one port, a [CLI](docs/cli.md) and a [Go SDK](docs/sdk.md).
+- **Connect, gRPC, gRPC-Web and JSON** on one port, a [CLI](docs/cli.md), and SDKs for [Go](docs/sdk.md) and
+  [TypeScript](docs/sdk-typescript.md) that never write a retry twice, held to the same
+  [test vectors](sdk/conformance).
 - **Built to be run.** Metrics, traces and logs share one ID per attempt. A dashboard, tested alerts,
-  [runbooks](docs/operations/README.md), TLS and [scoped tokens](docs/operations/security.md) come along.
+  [runbooks](docs/operations/README.md) and TLS come along.
+- **Made to be shared.** A [token](docs/operations/security.md#limits) can be held to some topics and to so
+  much a second or a day. On that stands [a playground](docs/playground.md) that two commands start.
 
 Measured on one Apple M1 laptop that runs the load, the agents and MinIO together
 ([all results](docs/evidence/benchmarks.md), [how](docs/benchmarks.md)):
@@ -86,8 +100,8 @@ Measured on one Apple M1 laptop that runs the load, the agents and MinIO togethe
 - **Simulation.** The real state machines run as a whole cluster under virtual time, replayed exactly
   from one seed. [No seed of 1,175,000](docs/evidence/campaigns.md) broke an invariant before 0.1.9.
 - **Planted bugs.** 28 protocol mistakes were put in on purpose, and each is caught within a median of
-  [10 seeds or fewer](docs/evidence/bug-zoo.md). A failing run becomes a bundle that replays anywhere and
-  shrinks to what can be read.
+  [10 seeds or fewer](docs/evidence/bug-zoo.md). A failing run becomes a bundle that replays anywhere,
+  shrinks to what can be read and opens as [a page to step through](docs/simulation.md#from-a-failure-to-its-cause).
 - **[Real bugs](docs/evidence/found-bugs.md).** Six that nobody planted, each with the run that showed it.
 - **A verifier** that shares no code with the engine audits a bucket, even a live one, and names all
   [71 kinds of damage](docs/evidence/detection-matrix.md) it is tested with.
@@ -103,8 +117,9 @@ Measured on one Apple M1 laptop that runs the load, the agents and MinIO togethe
 ```sh
 pipberry sim run --scenario SC-11 --seed 53 --plant gc-skips-slot-check   # fails, writes a bundle
 pipberry sim minimize sim-out/bundles/sc11-0x35-a5bc32a7eaf5              # 5,988 events to 59
-pipberry sim inspect --html sim-out/bundles/sc11-0x35-f30ce8d8707b > bug.html
-pipberry sim diff sim-out/bundles/sc11-0x35-f30ce8d8707b                  # after a fix: what changed
+small=sim-out/bundles/sc11-0x35-f30ce8d8707b
+pipberry sim inspect --html $small > bug.html                             # step through it
+pipberry sim diff --html --without-plant $small > both.html               # beside a run without the bug
 ```
 
 ## Check it yourself

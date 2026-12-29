@@ -62,8 +62,12 @@ commands, settings and the API can still change with any release. The
 
 - Members of a consumer group agree among themselves on who reads which partition. Nobody assigns them.
 - Records are read through the agents, not from the bucket directly.
-- Go has an [SDK](sdk.md). Everybody else has [JSON over HTTP](api.md) and has to follow the producer
-  rules on their own.
+- There is an SDK for [Go](sdk.md) and one for [TypeScript](sdk-typescript.md). Everybody else has
+  [JSON over HTTP](api.md) and has to follow the producer rules on their own.
+- A page in a browser holds its token where whoever opens the page can read it, and over plain HTTP it has
+  [six connections](sdk-typescript.md#in-a-browser) for all it reads.
+- No [playground](playground.md) is open to everybody. It was tried in its containers and through a tunnel for
+  minutes, never for a full day of strangers.
 
 ## In what checks it
 
