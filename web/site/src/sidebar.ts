@@ -8,7 +8,7 @@ const group = (label: string, slugs: string[], collapsed = false) => ({ label, c
 const decisions = files().filter((f) => f.startsWith("docs/adr/"));
 
 export const sidebar: Sidebar = [
-  group("Use it", ["install", "cli", "api", "sdk", "sdk-typescript", "cost"]),
+  group("Use it", ["install", "playground", "cli", "api", "sdk", "sdk-typescript", "cost"]),
   group("Run it", ["operations", "operations/metrics", "operations/logs", "operations/traces", "operations/runbooks", "operations/security", "storage"]),
   group("Protocol", ["correctness", "protocols/commit", "protocols/read", "protocols/recovery", "protocols/liveness", "protocols/offsets", "protocols/retention", "formats"]),
   group("Test it", ["core", "simulation", "verifier", "provider-lab", "benchmarks"]),

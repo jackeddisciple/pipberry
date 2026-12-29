@@ -1,0 +1,59 @@
+# A Pipberry for strangers: docs/playground.md. Only this machine reaches it
+# until the profile "tunnel" lets the rest of the world in.
+name: pipberry-playground
+services:
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    command: server /data --address :9000
+    environment:
+      MINIO_ROOT_USER: playground
+      MINIO_ROOT_PASSWORD: ${PLAYGROUND_SECRET:-nobody-else-gets-here}
+      MINIO_API_DELETE_CLEANUP_INTERVAL: 10s
+      MINIO_BROWSER: "off"
+    volumes: ["days:/data"]
+    networks: [inside]
+    mem_limit: 2g
+    restart: unless-stopped
+
+  playground:
+    build:
+      context: ../..
+      dockerfile: deploy/playground/Dockerfile
+    command: --listen :9090 --store http://minio:9000 --address-header CF-Connecting-IP
+    environment:
+      PIPBERRY_S3_ACCESS_KEY: playground
+      PIPBERRY_S3_SECRET_KEY: ${PLAYGROUND_SECRET:-nobody-else-gets-here}
+      GOMEMLIMIT: 800MiB
+    depends_on: [minio]
+    ports: ["127.0.0.1:${PIPBERRY_PLAYGROUND_PORT:-19190}:9090"]
+    networks: [inside, outside]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    restart: unless-stopped
+
+  # Without a TUNNEL_TOKEN it gets a new address every time it starts, which
+  # docker compose logs tunnel shows.
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    profiles: [tunnel]
+    command: tunnel --no-autoupdate ${TUNNEL_TOKEN:+run}
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+      TUNNEL_URL: http://playground:9090
+    depends_on: [playground]
+    networks: [outside]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    restart: unless-stopped
+
+networks:
+  inside:
+    internal: true
+  outside:
+
+volumes:
+  days:

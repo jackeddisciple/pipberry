@@ -19,8 +19,6 @@ import (
 	"github.com/jackeddisciple/pipberry/internal/budget"
 	"github.com/jackeddisciple/pipberry/internal/config"
 	"github.com/jackeddisciple/pipberry/internal/core/reader"
-	"github.com/jackeddisciple/pipberry/internal/core/topics"
-	"github.com/jackeddisciple/pipberry/internal/core/writer"
 	"github.com/jackeddisciple/pipberry/internal/format"
 	"github.com/jackeddisciple/pipberry/internal/liveness"
 	"github.com/jackeddisciple/pipberry/internal/metrics"
@@ -324,28 +322,11 @@ func advertised(s config.Server, addr net.Addr) string {
 }
 
 func agentConfig(o serveOptions, cache reader.Cache, addr net.Addr, log *slog.Logger) server.AgentConfig {
-	cfg := o.cfg
-	var stride format.Stride
-	if cfg.GC.PruneChain {
-		stride = format.DefaultPruneStride
-	}
-	ac := server.AgentConfig{
-		Cluster: cfg.Cluster, Agent: o.agent, Store: o.bucket.store, Version: version, Logger: log,
-		Writer: writer.Config{
-			MaxBatchBytes: int(cfg.Write.MaxBatchBytes), MaxBatchDelay: cfg.Write.MaxBatchDelay.D(), InlineBytes: int(cfg.Write.InlineThreshold), Shared: cfg.Write.SharedSegments,
-			CommitDeadline: cfg.Storage.CommitDeadline.D(),
-			IdleProbe:      server.DefaultIdleProbe, MinDwell: cfg.Liveness.MinDwell.D(),
-			CheckpointEvery: uint64(cfg.Checkpoint.EveryGenerations), CheckpointBlocks: server.DefaultCheckpointBlocks, CheckpointInterval: cfg.Checkpoint.MaxInterval.D(),
-			HintEvery: server.DefaultHintEvery, HintInterval: server.DefaultHintInterval,
-		},
-		Reader: reader.Config{Cache: cache, RefreshInterval: cfg.Read.HeadRefresh.D()},
-		Liveness: &liveness.Config{
-			Endpoint: advertised(cfg.Server, addr), Heartbeat: cfg.Liveness.HeartbeatInterval.D(), Listing: cfg.Liveness.ListingInterval.D(),
-			Lease: cfg.Liveness.LeaseTimeout.D(), MinDwell: cfg.Liveness.MinDwell.D(),
-		},
-		Catalog:       topics.Config{Deadline: cfg.Storage.CommitDeadline.D(), PruneStride: stride},
-		MaxGroupBytes: int64(cfg.Write.GroupBuffer), MaxAgentBytes: int64(cfg.Write.AgentBuffer),
-		RetentionInterval: cfg.Retention.CheckInterval.D(),
+	ac, live := server.Configured(o.cfg), o.cfg.Liveness
+	ac.Agent, ac.Store, ac.Version, ac.Logger, ac.Reader.Cache = o.agent, o.bucket.store, version, log, cache
+	ac.Liveness = &liveness.Config{
+		Endpoint: advertised(o.cfg.Server, addr), Heartbeat: live.HeartbeatInterval.D(), Listing: live.ListingInterval.D(),
+		Lease: live.LeaseTimeout.D(), MinDwell: live.MinDwell.D(),
 	}
 	if m := o.bucket.meter; m != nil {
 		ac.Budget = m.Open

@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pipberry playground</title>
+<meta name="description" content="A log to try, gone by midnight UTC.">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: dark;
+  --line: rgb(255 255 255 / 0.1);
+  --text: #f5f5f7;
+  --soft: #b4b4bb;
+  --quiet: #8e8e93;
+  --pink: #ff5c93;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: clamp(1.5rem, 5vw, 3.5rem) clamp(1.25rem, 5vw, 3rem) 6rem;
+  background: #000;
+  color: var(--soft);
+  font: 1rem/1.6 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+a { color: var(--text); text-underline-offset: 0.2em; text-decoration-color: var(--quiet); }
+a:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 2px solid var(--pink); outline-offset: 3px; }
+h1, h2, p, pre, dl, dd { margin: 0; }
+h1, h2, strong { color: var(--text); font-weight: 600; }
+header { display: flex; align-items: center; gap: 0.625rem; color: var(--text); font-weight: 600; }
+header span { color: var(--quiet); font-weight: 400; }
+h1 {
+  max-width: 14ch;
+  margin-top: clamp(4rem, 12vw, 8rem);
+  font-size: clamp(2.5rem, 7vw, 4.5rem);
+  letter-spacing: -0.045em;
+  line-height: 1.02;
+}
+.lead { max-width: 34rem; margin-top: 1.75rem; font-size: 1.125rem; }
+.ask { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.5rem; margin-top: 2.5rem; }
+button { border: 0; font: inherit; cursor: pointer; }
+#ask { padding: 0.75rem 1.375rem; border-radius: 99rem; background: var(--text); color: #000; font-weight: 600; transition: background 0.2s; }
+#ask:hover { background: #fff; }
+#ask:disabled { background: #2c2c2e; color: var(--quiet); cursor: default; }
+[role="status"] { color: var(--quiet); font-size: 0.9375rem; }
+#yours { margin-top: clamp(4rem, 9vw, 6rem); }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 0.625rem 2rem; padding: 1.5rem; border: 1px solid var(--line); border-radius: 1rem; background: #0a0a0b; }
+dt { color: var(--quiet); }
+dd { min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+code { font: 0.875em var(--mono); }
+#token, #topic { font: 0.875rem/1.75 var(--mono); }
+h2 { margin-top: 3.5rem; font-size: 1.25rem; letter-spacing: -0.02em; }
+h2 + p { margin-top: 0.375rem; }
+.code { margin-top: 1.25rem; border: 1px solid var(--line); border-radius: 1rem; background: #0a0a0b; }
+.code div { display: flex; justify-content: space-between; padding: 0.625rem 1.5rem; border-bottom: 1px solid var(--line); color: var(--quiet); font-size: 0.8125rem; }
+.code button { padding: 0; background: none; color: var(--soft); }
+.code button:hover { color: var(--text); }
+pre { padding: 1.25rem 1.5rem; color: #e8e8ed; font: 0.8125rem/1.75 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+footer { margin-top: clamp(4rem, 9vw, 6rem); padding-top: 1.75rem; border-top: 1px solid var(--line); color: var(--quiet); font-size: 0.9375rem; }
+footer p + p { margin-top: 0.625rem; }
+</style>
+</head>
+<body>
+<header>
+<svg width="26" height="26" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 25C37 25 31 17 30 5C43 6 50 13 50 25Z" fill="#5BD6A2"/><path d="M50 25C63 25 69 17 70 5C57 6 50 13 50 25Z" fill="#5BD6A2"/><circle cx="30" cy="36" r="9.4" fill="#FF5C93"/><circle cx="50" cy="36" r="9.4" fill="#FF5C93"/><circle cx="70" cy="36" r="9.4" fill="#FF5C93"/><circle cx="20" cy="53.3" r="9.4" fill="#FF5C93"/><circle cx="40" cy="53.3" r="9.4" fill="#FF5C93"/><circle cx="60" cy="53.3" r="9.4" fill="#FFD0DF"/><circle cx="80" cy="53.3" r="9.4" fill="#FF5C93"/><circle cx="30" cy="70.6" r="9.4" fill="#FF5C93"/><circle cx="50" cy="70.6" r="9.4" fill="#FF5C93"/><circle cx="70" cy="70.6" r="9.4" fill="#FF5C93"/><circle cx="40" cy="87.9" r="9.4" fill="#FF5C93"/><circle cx="60" cy="87.9" r="9.4" fill="#FF5C93"/></svg>
+<div>pipberry <span>playground</span></div>
+</header>
+<main>
+<h1>A log to try, gone by midnight.</h1>
+<p class="lead">One agent on one bucket, shared by whoever comes by. You get a topic and a token that is good for nothing else. At midnight UTC all of it is gone and a new day begins.</p>
+<div class="ask">
+<button id="ask" type="button">Get a token</button>
+<p id="how" role="status"></p>
+</div>
+<noscript><p class="lead">This page needs JavaScript. Without it, <code>curl -X POST</code> the address <code>/token</code> here.</p></noscript>
+<section id="yours" aria-label="What is yours" hidden>
+<dl>
+<dt>Topic</dt><dd id="topic"></dd>
+<dt>Token</dt><dd id="token"></dd>
+<dt>Good until</dt><dd id="until"></dd>
+<dt>Calls</dt><dd id="calls"></dd>
+<dt>Writes</dt><dd id="write"></dd>
+<dt>Reads</dt><dd id="read"></dd>
+</dl>
+<h2>From the command line</h2>
+<p>With <a href="https://jackeddisciple.github.io/pipberry/install/">pipberry installed</a>. This writes five orders and reads them back.</p>
+<div class="code"><pre data-for="shell">export PIPBERRY_SERVER={server}
+export PIPBERRY_TOKEN={token}
+seq 5 | sed 's/.*/{"key": "order-&amp;", "value": {"qty": &amp;}}/' |
+  pipberry produce {topic} --partition 0
+pipberry consume {topic} --partition 0</pre></div>
+<h2>With nothing but curl</h2>
+<p>Paste it twice. The second time the agent knows the batch, answers <code>RESULT_DUPLICATE</code> and writes nothing.</p>
+<div class="code"><pre data-for="curl">call() {
+  curl -s {server}/pipberry.v1.LogService/$1 -d "$2" \
+    -H 'Content-Type: application/json' -H 'Authorization: Bearer {token}'
+  echo
+}
+call Produce '{"topic": "{topic}", "partition": 1,
+  "producerId": "AZUAAAAAAAAAAAAAAAAACg==", "records": [{"value": "aGk="}]}'
+call Fetch '{"topic": "{topic}", "partition": 1, "mode": "READ_MODE_FRESH"}'</pre></div>
+<h2>From a program</h2>
+<p>The rest is in the pages on the <a href="https://jackeddisciple.github.io/pipberry/sdk/">Go</a> and the <a href="https://jackeddisciple.github.io/pipberry/sdk-typescript/">TypeScript SDK</a>.</p>
+<div class="code"><pre data-for="go">client, err := pipberry.Dial(ctx, "{server}",
+	pipberry.WithToken("{token}"))</pre></div>
+<div class="code"><pre data-for="ts">const client = createClient({
+  baseUrl: "{server}",
+  token: "{token}",
+});</pre></div>
+</section>
+</main>
+<footer>
+<p>Whoever runs this can read what you write, so write nothing that matters to anybody.</p>
+<p><a href="https://github.com/jackeddisciple/pipberry">Source</a>, and <a href="https://jackeddisciple.github.io/pipberry/playground/">how to run one of your own</a>.</p>
+</footer>
+<script>
+const $ = (id) => document.getElementById(id);
+const blocks = [...document.querySelectorAll("pre")].map((pre) => ({ pre, text: pre.textContent }));
+
+for (const { pre } of blocks) {
+  const bar = document.createElement("div");
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.textContent = "Copy";
+  copy.addEventListener("click", async () => {
+    await navigator.clipboard.writeText(pre.textContent);
+    copy.textContent = "Copied";
+    setTimeout(() => { copy.textContent = "Copy"; }, 1500);
+  });
+  bar.append(pre.dataset.for, copy);
+  pre.before(bar);
+}
+
+/** What this browser has from last time. Some keep nothing, and say so by throwing. */
+const mine = {
+  get() {
+    try {
+      return JSON.parse(localStorage.getItem("mine"));
+    } catch {
+      return null;
+    }
+  },
+  set(token) {
+    try {
+      localStorage.setItem("mine", JSON.stringify(token));
+    } catch {}
+  },
+};
+
+/** 20/s,10000/day in words. */
+function say(limit) {
+  if (!limit) return "as many as you like";
+  const parts = limit.split(",").map((part) => part.match(/^(\d+)(\w*)\/(s|day)$/));
+  return parts.map(([, n, unit, per]) => `${Number(n).toLocaleString("en")}${unit && ` ${unit}`} a ${per === "s" ? "second" : per}`).join(", ");
+}
+
+function show({ token, topic, until, limits: all }) {
+  $("topic").textContent = topic;
+  $("token").textContent = token;
+  $("until").textContent = `${new Date(until).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}, your time`;
+  const limits = Object.fromEntries(all.map((l) => l.split("=")));
+  for (const kind of ["calls", "write", "read"]) $(kind).textContent = say(limits[kind]);
+  if (limits.open) $("calls").textContent += `, ${limits.open} at a time`;
+  const words = { server: location.origin, token, topic };
+  for (const { pre, text } of blocks) pre.textContent = text.replace(/\{(server|token|topic)\}/g, (_, word) => words[word]);
+  $("yours").hidden = false;
+  $("ask").textContent = "Get another";
+}
+
+async function status() {
+  const res = await fetch("/status").catch(() => undefined);
+  if (!res?.ok) {
+    $("how").textContent = "It is starting. Give it a moment.";
+    return setTimeout(status, 5000);
+  }
+  const { tokens, left } = await res.json();
+  $("how").textContent = `${left} of ${left + tokens} tokens left today`;
+}
+
+$("ask").addEventListener("click", async () => {
+  $("ask").disabled = true;
+  try {
+    const res = await fetch("/token", { method: "POST" });
+    const got = await res.json();
+    if (!res.ok) {
+      $("how").textContent = got.error;
+      return;
+    }
+    mine.set(got);
+    show(got);
+    await status();
+  } catch {
+    $("how").textContent = "Nobody answered. Try again in a moment.";
+  } finally {
+    $("ask").disabled = false;
+  }
+});
+
+const last = mine.get();
+if (last && Date.parse(last.until) > Date.now()) show(last);
+status();
+</script>
+</body>
+</html>

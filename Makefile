@@ -180,7 +180,11 @@ bin/toxiproxy-server:
 
 .PHONY: test-int
 test-int: minio-up bin/toxiproxy-server ## Store conformance, faults on the wire, end to end, the API, the SDK and CLI scripts against MinIO
-	@PIPBERRY_S3_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) $(GO) test -tags integration -count=1 -run Integration ./internal/faultproxy/ ./internal/providerlab/ ./internal/simreal/ ./internal/store/s3/ ./deploy/policies/ ./internal/roles/ ./internal/collect/ ./internal/e2e/ ./internal/server/ ./sdk/go/ ./cmd/pipberry/
+	@PIPBERRY_S3_ENDPOINT=http://127.0.0.1:$(MINIO_PORT) $(GO) test -tags integration -count=1 -run Integration ./internal/faultproxy/ ./internal/providerlab/ ./internal/simreal/ ./internal/store/s3/ ./deploy/policies/ ./internal/roles/ ./internal/collect/ ./internal/e2e/ ./internal/server/ ./sdk/go/ ./cmd/pipberry/ ./deploy/playground/
+
+.PHONY: playground-use
+playground-use: node_modules bin/pipberry ## Start the playground in containers of its own and do what a stranger does there
+	@scripts/playground-check.sh
 
 ## ---- benchmarks -------------------------------------------------------------
 

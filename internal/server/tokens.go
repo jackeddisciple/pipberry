@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path"
@@ -127,8 +128,9 @@ func (g Grant) String() string {
 
 func bareGrant(token string) Grant { return Grant{Scopes: Scopes, hash: sha256.Sum256([]byte(token))} }
 
-// parseGrant reads a line. Its errors do not repeat what may be a token.
-func parseGrant(line string) (Grant, error) {
+// ParseGrant reads a line of a tokens file. Its errors do not repeat what may be
+// a token.
+func ParseGrant(line string) (Grant, error) {
 	f := strings.Fields(line)
 	if len(f) == 1 && !strings.HasPrefix(line, hashPrefix) {
 		return bareGrant(line), nil
@@ -195,6 +197,15 @@ func Accept(grants ...Grant) *Tokens {
 	return &Tokens{r}
 }
 
+// Add lets in one more, until the file these came from changes.
+func (t *Tokens) Add(g Grant) {
+	t.users.mu.Lock()
+	defer t.users.mu.Unlock()
+	next := maps.Clone(*t.users.now.Load())
+	next[g.hash] = &user{g, new(meter)}
+	t.users.now.Store(&next)
+}
+
 // next has those of grants. What went through with a token stays counted.
 func (c users) next(grants []Grant) users {
 	out := make(users, len(grants))
@@ -225,7 +236,7 @@ func parseGrants(file string, raw []byte) ([]Grant, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		g, err := parseGrant(line)
+		g, err := ParseGrant(line)
 		if err == nil && g.Name != "" && names[g.Name] {
 			err = fmt.Errorf("%s is there twice", g.Name)
 		}

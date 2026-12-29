@@ -9,11 +9,12 @@ Go 1.27.5 or later, [golangci-lint](https://golangci-lint.run) v2 and [Buf](http
 runs MinIO for the integration tests. Node (see [`.nvmrc`](.nvmrc)) is for the site and the TypeScript client.
 
 ```sh
-make build        # both programs into bin/
-make check        # everything a pull request has to pass, Node included
-make client-use   # the TypeScript client, packed and used in every runtime
-make test-int     # storage, end to end, API, SDK and CLI suites on MinIO in Docker
-make help         # the rest
+make build            # both programs into bin/
+make check            # everything a pull request has to pass, Node included
+make client-use       # the TypeScript client, packed and used in every runtime
+make playground-use   # the playground in its containers, as a stranger finds it
+make test-int         # storage, end to end, API, SDK and CLI suites on MinIO in Docker
+make help             # the rest
 ```
 
 `make check` takes a while. `go test ./internal/...` for what you touch gets you far, and CI runs all

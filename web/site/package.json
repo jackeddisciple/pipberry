@@ -7,7 +7,8 @@
     "build": "astro build && node tools/links.ts dist",
     "types": "astro check",
     "test": "vitest run tests",
-    "use": "vitest run browser --testTimeout 60000 --hookTimeout 60000 --expect.poll.timeout 30000 --maxConcurrency 4"
+    "use": "vitest run browser --testTimeout 60000 --hookTimeout 60000 --expect.poll.timeout 30000 --maxConcurrency 4",
+    "playground": "vitest run playground --testTimeout 60000 --hookTimeout 60000"
   },
   "dependencies": {
     "@astrojs/react": "7.1.11",
